@@ -310,11 +310,12 @@ pub fn hold(stance: &Stance, tuning: &Tuning) -> Hold {
             shield_out: 0.6,
             ..rest
         },
+        // A shove has no pose of its own until M2 part 4: it is drawn as a quick.
         Stance::WindUp {
-            kind: AttackKind::Quick,
+            kind: kind @ (AttackKind::Quick | AttackKind::Shove),
             elapsed,
         } => {
-            let part = fraction(elapsed, tuning.quick.windup);
+            let part = fraction(elapsed, attack(tuning, kind).windup);
             Hold {
                 weapon_angle: between(REST_ANGLE, QUICK_BACK, part),
                 weapon_reach: between(REST_REACH, 0.85, part),
@@ -377,6 +378,7 @@ fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
     match kind {
         AttackKind::Quick => &tuning.quick,
         AttackKind::Heavy => &tuning.heavy,
+        AttackKind::Shove => &tuning.shove,
     }
 }
 

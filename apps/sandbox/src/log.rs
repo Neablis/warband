@@ -518,6 +518,8 @@ fn account(lines: &[Line]) -> Result<String, String> {
                 match kind {
                     AttackKind::Quick => quicks += 1,
                     AttackKind::Heavy => heavies += 1,
+                    // Logging the shove button is M2 part 4; no attack press begins one.
+                    AttackKind::Shove => {}
                 }
                 told.push((step.step, said));
             }
@@ -737,7 +739,9 @@ fn drops(event: &Event, you: Option<FighterId>) -> bool {
         | Event::Fell { .. }
         | Event::Blocked { .. }
         | Event::GuardBroke { .. }
-        | Event::Dodged { .. } => None,
+        | Event::Dodged { .. }
+        | Event::Pinned { .. }
+        | Event::ShoveResisted { .. } => None,
     };
     whose.is_some() && whose == you
 }
@@ -836,13 +840,16 @@ fn attack(
                 | Event::TooTired { .. }
                 | Event::Blocked { .. }
                 | Event::GuardBroke { .. }
-                | Event::Dodged { .. } => {}
+                | Event::Dodged { .. }
+                | Event::Pinned { .. }
+                | Event::ShoveResisted { .. } => {}
             }
         }
     }
     let name = match kind {
         AttackKind::Quick => "quick",
         AttackKind::Heavy => "HEAVY",
+        AttackKind::Shove => "shove",
     };
     let Some(press) = press else {
         let said = format!("attack: no click recorded -> {name}, {fate}");
@@ -965,7 +972,10 @@ fn blow(event: &Event, you: FighterId) -> Option<String> {
         | Event::Blocked { .. }
         | Event::GuardBroke { .. }
         | Event::Dodged { .. }
-        | Event::Feinted { .. } => None,
+        | Event::Feinted { .. }
+        // Recorded from M2 part 4.
+        | Event::Pinned { .. }
+        | Event::ShoveResisted { .. } => None,
     }
 }
 
@@ -973,6 +983,7 @@ fn kind_name(kind: AttackKind) -> &'static str {
     match kind {
         AttackKind::Quick => "quick",
         AttackKind::Heavy => "heavy",
+        AttackKind::Shove => "shove",
     }
 }
 
@@ -983,6 +994,7 @@ fn doing(caught: Caught) -> &'static str {
         Caught::FromBehind => "from behind",
         Caught::WindingUp(AttackKind::Quick) => "while winding up a quick",
         Caught::WindingUp(AttackKind::Heavy) => "while winding up a heavy",
+        Caught::WindingUp(AttackKind::Shove) => "while winding up a shove",
         Caught::Swinging => "while swinging",
         Caught::Recovering => "while recovering",
         Caught::Staggered => "while staggered",

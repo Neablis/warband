@@ -82,7 +82,9 @@ pub(crate) fn move_fighters(
     let max_turn = tuning.turn_rate.to_radians() * seconds;
     for f in fighters {
         let command = commands.get(&f.id).copied().unwrap_or_default();
+        let pinned = f.pinned_left > 0;
         match f.stance {
+            _ if pinned => {}
             Stance::Ready
             | Stance::Guarding
             | Stance::WindUp { .. }
@@ -100,6 +102,7 @@ pub(crate) fn move_fighters(
             Vec2::ZERO
         };
         let velocity = match f.stance {
+            _ if pinned => Vec2::ZERO,
             Stance::Ready => mv * tuning.walk_speed,
             Stance::Guarding | Stance::WindUp { .. } => mv * tuning.guard_speed,
             Stance::Dodging { dir, .. } => dir * tuning.dodge_speed,

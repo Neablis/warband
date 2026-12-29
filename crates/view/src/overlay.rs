@@ -38,6 +38,7 @@ fn words(intent: Intent) -> &'static str {
         Intent::Punish => "punish",
         Intent::Feint => "feint",
         Intent::HangBack => "hang back",
+        Intent::Shove => "shove",
     }
 }
 
@@ -92,6 +93,7 @@ pub(crate) fn arcs(
         let numbers = match shown(f) {
             AttackKind::Quick => &tuning.quick,
             AttackKind::Heavy => &tuning.heavy,
+            AttackKind::Shove => &tuning.shove,
         };
         // A blow lands on a body whose edge is inside this.
         let reach = to_pixels(Vec2::new(numbers.reach, 0.0)).x;

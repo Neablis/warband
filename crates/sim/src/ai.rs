@@ -55,6 +55,8 @@ pub enum Intent {
     Feint,
     /// Stays just out of reach of a much stronger enemy, waiting for an opening.
     HangBack,
+    /// Pins an enemy an ally can then strike from the side or back.
+    Shove,
 }
 
 /// The attack the AI is throwing.
@@ -136,6 +138,8 @@ struct Enemy {
     pos: Vec2,
     facing: Vec2,
     stamina: f32,
+    pinned: bool,
+    pinnable: bool,
     level: u8,
     distance: f32,
     /// Steps it expects them to be unable to act.
@@ -152,6 +156,8 @@ struct Around {
     /// positive: away from the allies within `SHARED` of it and toward its back. 0
     /// with none.
     step: f32,
+    /// Whether one of them can reach its side or back, past what its guard covers.
+    flanked: bool,
 }
 
 /// What `me` does this step.
@@ -230,6 +236,8 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     let mut allies = 0;
     let mut step = 0.0;
     let mut shared = false;
+    let mut flanked = false;
+    let strike = quick_range(world);
     for f in &world.fighters {
         if f.side != own.side || f.id == own.id {
             continue;
@@ -243,6 +251,7 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
         }
         shared = true;
         allies += u32::from(apart <= CROWD * CROWD);
+        flanked |= apart <= strike * strike && !guards(world, enemy, seen.pos);
         step += away_from(seen.pos - enemy.pos);
     }
     if shared {
@@ -251,7 +260,24 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     Around {
         allies,
         step: step.clamp(-1.0, 1.0),
+        flanked,
     }
+}
+
+/// Whether the enemy's guard would cover a blow from `from`.
+fn guards(world: &World, enemy: &Enemy, from: Vec2) -> bool {
+    enemy.facing.angle_to(from - enemy.pos).abs() <= world.tuning.guard_arc_deg.to_radians() * 0.5
+}
+
+/// Whether to pin the enemy for an ally. Only the one its guard is toward does, since
+/// the others have a clean blow already.
+fn shove_is_worth_it(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> bool {
+    world.tuning.pin_steps > 0
+        && enemy.pinnable
+        && around.flanked
+        && guards(world, enemy, own.pos)
+        && enemy.distance <= danger_range(world)
+        && own.stamina >= world.tuning.shove.stamina
 }
 
 /// Whether the enemy is so much stronger that `own` keeps clear of it.
@@ -267,6 +293,7 @@ fn opening(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &
         || enemy.stamina < EXHAUSTED * world.tuning.max_stamina
         || enemy.facing.dot(own.pos - enemy.pos) < 0.0
         || around.allies >= ENOUGH_ALLIES
+        || enemy.pinned
 }
 
 /// Decides, once for each attack it sees, whether an untrained fighter has each habit
@@ -319,6 +346,8 @@ fn nearest_enemy(world: &World, own: &Fighter, delay: u16) -> Option<Enemy> {
                 pos,
                 facing: seen.facing,
                 stamina: seen.stamina,
+                pinned: seen.pinned,
+                pinnable: seen.pinnable,
                 level: f.level,
                 distance: own.pos.distance(pos),
                 busy: busy_for(world, seen.stance).saturating_sub(delay),
@@ -334,6 +363,7 @@ fn busy_for(world: &World, stance: Stance) -> u16 {
     let of = |kind| match kind {
         AttackKind::Quick => &world.tuning.quick,
         AttackKind::Heavy => &world.tuning.heavy,
+        AttackKind::Shove => &world.tuning.shove,
     };
     match stance {
         Stance::Ready | Stance::Guarding | Stance::Down => 0,
@@ -372,6 +402,10 @@ fn heavy_range(world: &World) -> f32 {
     world.tuning.heavy.reach + world.tuning.body_radius - 0.1
 }
 
+fn shove_range(world: &World) -> f32 {
+    world.tuning.shove.reach + world.tuning.body_radius - 0.1
+}
+
 /// Inside this an enemy could hit.
 fn danger_range(world: &World) -> f32 {
     world.tuning.heavy.reach + world.tuning.body_radius + 0.2
@@ -404,6 +438,8 @@ fn think(
         return Intent::HangBack;
     } else if enemy.busy > world.tuning.quick.windup {
         Intent::Punish
+    } else if shove_is_worth_it(world, own, enemy, around) {
+        Intent::Shove
     } else if feared(own, enemy) {
         Intent::Strike
     } else if mind.blocked_at.is_some_and(|at| {
@@ -522,6 +558,15 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             command.guard = enemy.distance <= danger_range(world)
                 && enemy.busy == 0
                 && mind.expects_blow != Some(false);
+        }
+        Intent::Shove => {
+            if enemy.distance > shove_range(world) {
+                command.mv = toward + round;
+            } else if free && enemy.pinnable && own.stamina >= world.tuning.shove.stamina {
+                mind.swing = Swing::Quick;
+                command.shove_pressed = true;
+                command.guard = own.guard_was_held;
+            }
         }
         Intent::Strike | Intent::Punish | Intent::Feint => {
             let feint = mind.intent == Intent::Feint;

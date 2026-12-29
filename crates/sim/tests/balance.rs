@@ -160,7 +160,7 @@ fn scripted(habit: Habit, w: &World, me: &Fighter, them: FighterId, heavy: &mut 
     // throw the quick.
     let (range, cost) = match start {
         Some(AttackKind::Heavy) => (heavy_range, t.heavy.stamina),
-        Some(AttackKind::Quick) | None => (quick_range, t.quick.stamina),
+        Some(AttackKind::Quick | AttackKind::Shove) | None => (quick_range, t.quick.stamina),
     };
     let mut command = Command {
         face,
@@ -312,4 +312,18 @@ fn no_single_habit_wins() {
     }
     println!("{report}");
     assert!(!failed, "{report}");
+}
+
+#[test]
+#[ignore = "KI-20261229-h: recruits already win 400 of 400 against the champion, so no gain can show"]
+fn shoving_helps_recruits() {
+    let scenario = scenario::by_name("champion-v-twenty").unwrap();
+    let unpinned = Tuning {
+        pin_steps: 0,
+        ..Tuning::default()
+    };
+    let with = many(&scenario).wins[1];
+    let without = fight::run_many(&scenario, &unpinned, 1, FIGHTS).wins[1];
+    println!("recruits won {with} with the shove, {without} without");
+    assert!(with > without, "{with} with the shove, {without} without");
 }

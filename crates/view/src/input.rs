@@ -251,6 +251,8 @@ impl InputLatch {
             attack_held: self.attack.held() || self.pull != Pull::Spent,
             guard: self.guard.held() || self.pad_guard.held() || guard_tapped,
             dodge_pressed: self.dodge.take_press() | self.pad_dodge.take_press(),
+            // Nothing is bound to it yet: the key and the button are M2 part 4.
+            shove_pressed: false,
         }
     }
 

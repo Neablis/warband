@@ -14,4 +14,5 @@ pub struct Command {
     pub attack_held: bool,
     pub guard: bool,
     pub dodge_pressed: bool,
+    pub shove_pressed: bool,
 }

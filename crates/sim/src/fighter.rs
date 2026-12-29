@@ -17,6 +17,8 @@ pub enum Side {
 pub enum AttackKind {
     Quick,
     Heavy,
+    /// Pins instead of hurting.
+    Shove,
 }
 
 /// What a fighter is doing. `elapsed` and `left` are steps.
@@ -54,6 +56,7 @@ pub enum Stance {
 pub enum Press {
     Attack,
     Dodge,
+    Shove,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,4 +98,8 @@ pub struct Fighter {
     pub slipped: Vec<FighterId>,
     /// Steps a block has added to the current swing's recovery.
     pub recoil: u16,
+    /// Steps a shove still holds the feet: no walking, turning or dodging.
+    pub pinned_left: u16,
+    /// Steps after a pin in which another cannot take.
+    pub pin_immune_left: u16,
 }

@@ -21,6 +21,8 @@
     guard_after_break: 0.5,
     stagger_threshold: 0.2,
     press_memory_steps: 10,
+    pin_steps: 30,
+    pin_immune_steps: 90,
     quick: (
         windup: 14,
         active: 3,
@@ -46,5 +48,18 @@
         max_targets: 3,
         block_recoil: 0,
         block_stagger: 24,
+    ),
+    shove: (
+        windup: 10,
+        active: 3,
+        recovery: 20,
+        reach: 1.0,
+        arc_deg: 70.0,
+        guard_damage: 0.0,
+        health_damage: 0.0,
+        stamina: 15.0,
+        max_targets: 1,
+        block_recoil: 0,
+        block_stagger: 0,
     ),
 )

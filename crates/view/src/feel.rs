@@ -72,9 +72,12 @@ pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction {
             (0, 0.0),
             None,
         ),
-        Event::Swung { .. } | Event::Staggered { .. } | Event::Feinted { .. } => {
-            (None, (0, 0.0), None)
-        }
+        // What a pin looks and sounds like is M2 part 4.
+        Event::Swung { .. }
+        | Event::Staggered { .. }
+        | Event::Feinted { .. }
+        | Event::Pinned { .. }
+        | Event::ShoveResisted { .. } => (None, (0, 0.0), None),
     };
     Reaction {
         flash,

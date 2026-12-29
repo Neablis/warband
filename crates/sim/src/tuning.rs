@@ -54,8 +54,14 @@ pub struct Tuning {
     /// A fraction of the target's maximum health or guard.
     pub stagger_threshold: f32,
     pub press_memory_steps: u16,
+    /// Steps a shove pins for. 0 switches pinning off.
+    pub pin_steps: u16,
+    /// Steps after a pin ends before another can take.
+    pub pin_immune_steps: u16,
     pub quick: AttackTuning,
     pub heavy: AttackTuning,
+    /// Only its timing, reach, arc, stamina and targets count: a shove is not a blow.
+    pub shove: AttackTuning,
 }
 
 impl Default for Tuning {
@@ -84,6 +90,8 @@ impl Default for Tuning {
             guard_after_break: 0.5,
             stagger_threshold: 0.20,
             press_memory_steps: 10,
+            pin_steps: 30,
+            pin_immune_steps: 90,
             quick: AttackTuning {
                 windup: 14,
                 active: 3,
@@ -109,6 +117,19 @@ impl Default for Tuning {
                 max_targets: 3,
                 block_recoil: 0,
                 block_stagger: 24,
+            },
+            shove: AttackTuning {
+                windup: 10,
+                active: 3,
+                recovery: 20,
+                reach: 1.0,
+                arc_deg: 70.0,
+                guard_damage: 0.0,
+                health_damage: 0.0,
+                stamina: 15.0,
+                max_targets: 1,
+                block_recoil: 0,
+                block_stagger: 0,
             },
         }
     }
@@ -181,6 +202,8 @@ static FIELDS: &[Field] = &[
     real!(0.0, 1.0, guard_after_break),
     real!(0.0, 1.0, stagger_threshold),
     whole!(0.0, 60.0, press_memory_steps),
+    whole!(0.0, 120.0, pin_steps),
+    whole!(0.0, 600.0, pin_immune_steps),
     whole!(1.0, 120.0, quick.windup),
     whole!(1.0, 60.0, quick.active),
     whole!(0.0, 120.0, quick.recovery),
@@ -203,6 +226,17 @@ static FIELDS: &[Field] = &[
     whole!(1.0, 20.0, heavy.max_targets),
     whole!(0.0, 120.0, heavy.block_recoil),
     whole!(0.0, 120.0, heavy.block_stagger),
+    whole!(1.0, 120.0, shove.windup),
+    whole!(1.0, 60.0, shove.active),
+    whole!(0.0, 120.0, shove.recovery),
+    real!(0.1, 5.0, shove.reach),
+    real!(1.0, 360.0, shove.arc_deg),
+    real!(0.0, 500.0, shove.guard_damage),
+    real!(0.0, 500.0, shove.health_damage),
+    real!(0.0, 100.0, shove.stamina),
+    whole!(1.0, 20.0, shove.max_targets),
+    whole!(0.0, 120.0, shove.block_recoil),
+    whole!(0.0, 120.0, shove.block_stagger),
 ];
 
 impl Tuning {
@@ -256,6 +290,7 @@ impl Tuning {
         for (name, cost) in [
             ("quick.stamina", self.quick.stamina),
             ("heavy.stamina", self.heavy.stamina),
+            ("shove.stamina", self.shove.stamina),
             ("dodge_stamina", self.dodge_stamina),
         ] {
             if cost > self.max_stamina {
@@ -354,7 +389,12 @@ mod tests {
     #[test]
     fn a_cost_no_one_can_pay_is_refused() {
         let max = Tuning::default().max_stamina;
-        for name in ["quick.stamina", "heavy.stamina", "dodge_stamina"] {
+        for name in [
+            "quick.stamina",
+            "heavy.stamina",
+            "shove.stamina",
+            "dodge_stamina",
+        ] {
             let mut t = Tuning {
                 max_stamina: max / 2.0,
                 ..Tuning::default()

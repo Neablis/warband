@@ -27,6 +27,9 @@ pub struct Seen {
     pub facing: Vec2,
     pub stance: Stance,
     pub stamina: f32,
+    pub pinned: bool,
+    /// Neither pinned nor resting from a pin.
+    pub pinnable: bool,
 }
 
 pub struct World {
@@ -69,6 +72,8 @@ impl World {
                     struck: Vec::new(),
                     slipped: Vec::new(),
                     recoil: 0,
+                    pinned_left: 0,
+                    pin_immune_left: 0,
                 }
             })
             .collect();
@@ -105,6 +110,8 @@ impl World {
             facing: f.facing,
             stance: f.stance,
             stamina: f.stamina,
+            pinned: f.pinned_left > 0,
+            pinnable: f.pinned_left == 0 && f.pin_immune_left == 0,
         }));
         self.history.push_front(now);
     }
@@ -119,6 +126,8 @@ impl World {
         combat::apply_commands(&mut self.fighters, commands, &self.tuning, &mut events);
         bodies::move_fighters(&mut self.fighters, commands, &self.tuning);
         bodies::separate(&mut self.fighters, self.tuning.body_radius);
+        // Before the blows, so that a new pin holds for its full count of steps.
+        combat::advance_pins(&mut self.fighters, &self.tuning);
         combat::resolve_hits(&mut self.fighters, &self.tuning, &mut events);
         combat::regenerate(&mut self.fighters, &self.tuning);
         self.tick = self.tick.saturating_add(1);
@@ -191,9 +200,12 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         struck,
         slipped,
         recoil,
+        pinned_left,
+        pin_immune_left,
     } = fighter;
     (id, side, level, remembered).hash(hasher);
     (struck, slipped, recoil).hash(hasher);
+    (pinned_left, pin_immune_left).hash(hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
     for number in [ai_skill, health, guard, stamina] {
         number.to_bits().hash(hasher);

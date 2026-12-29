@@ -990,3 +990,68 @@ fn counters_from_a_block_against_two() {
     println!("answered in {answered} of 100 fights");
     assert!(answered >= 95, "answered in {answered} of 100 fights");
 }
+
+#[test]
+fn ai_does_not_shove_alone() {
+    let duel = scenario::by_name("duel").unwrap();
+    for seed in 1..=100 {
+        let mut w = World::new(&duel, Tuning::default(), seed);
+        let mut driver = Driver::new(&w, seed);
+        while !w.is_over() && w.tick < fight::MAX_STEPS {
+            let events = driver.step(&mut w, Command::default());
+            assert!(
+                !events.iter().any(|e| matches!(e, Event::Pinned { .. })),
+                "seed {seed}, step {}",
+                w.tick
+            );
+        }
+    }
+}
+
+#[test]
+fn shoves_for_an_ally_behind_the_enemy() {
+    let spawn = |side, x| Spawn {
+        side,
+        level: 1,
+        ai_skill: 1.0,
+        pos: vec2(x, 0.0),
+        stands: false,
+    };
+    // The AI in front of the enemy, and its ally at the enemy's back.
+    let scenario = Scenario {
+        name: "test".to_owned(),
+        spawns: vec![
+            spawn(Side::Blue, 0.0),
+            spawn(Side::Red, 1.2),
+            spawn(Side::Blue, 2.4),
+        ],
+        player: None,
+    };
+    let mut shoved = 0;
+    for seed in 0..100 {
+        let mut w = World::new(&scenario, Tuning::default(), seed);
+        let mut mind = Mind::new(seed, AI);
+        shoved += u32::from((0..12).any(|_| {
+            let command = ai::decide(&w, AI, &mut mind);
+            w.step(&BTreeMap::new());
+            command.shove_pressed
+        }));
+    }
+    // Some seeds make a wrong choice instead.
+    assert!(shoved >= 80, "{shoved} of 100");
+}
+
+#[test]
+fn hang_back_ends_when_the_champion_is_pinned() {
+    for seed in 0..100 {
+        let mut w = match_up(9, 1, 2.3, seed);
+        w.fighters[0].pinned_left = 200;
+        let mut mind = Mind::new(seed, FOE);
+        // Long enough for the recruit to see the pin.
+        for _ in 0..30 {
+            w.step(&BTreeMap::new());
+        }
+        ai::decide(&w, FOE, &mut mind);
+        assert_ne!(mind.intent, Intent::HangBack, "seed {seed}");
+    }
+}
