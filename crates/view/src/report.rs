@@ -33,6 +33,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fall_line_names_the_right_blows() {
+        assert_eq!(
+            fall_line(AttackKind::Quick, Caught::WindingUp(AttackKind::Heavy)),
+            "Felled by a quick, winding up a heavy"
+        );
+        assert_eq!(
+            fall_line(AttackKind::Heavy, Caught::Open),
+            "Felled by a heavy, standing open"
+        );
+    }
+
+    #[test]
     fn fall_line_covers_every_cause() {
         let kinds = [AttackKind::Quick, AttackKind::Heavy];
         let causes = [
