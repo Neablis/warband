@@ -1,0 +1,41 @@
+name: cache
+
+# A cache saved on main can be read by every PR; one saved by a PR only by that
+# PR. This rebuilds main's when the dependency build may have changed. GitHub
+# drops a cache unused for about 7 days: run this by hand after a quiet spell.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - "**/Cargo.toml"
+      - rust-toolchain.toml
+      # The files in the cache key (rust-build/action.yml).
+      - .cargo/**
+      - scripts/setup.sh
+      - .github/workflows/ci.yml
+      - .github/workflows/cache.yml
+      - .github/actions/**
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-build
+        with:
+          deps-only: "true"

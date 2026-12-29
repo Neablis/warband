@@ -1,0 +1,15 @@
+# Clippy reads the nearest clippy.toml only, so the root file's lines are repeated.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+
+# Same seed, same fight (AGENTS.md, invariant 4). Randomness crates are not
+# dependencies of sim yet; `scripts/check-sim-wall.mjs` keeps them in dice.rs.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "its order differs between runs; use BTreeMap or a Vec" },
+    { path = "std::collections::HashSet", reason = "its order differs between runs; use BTreeSet or a Vec" },
+    { path = "std::hash::RandomState", reason = "it is seeded at random on every run" },
+    { path = "std::time::Instant", reason = "sim counts steps and never reads a clock" },
+    { path = "std::time::SystemTime", reason = "sim counts steps and never reads a clock" },
+]

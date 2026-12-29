@@ -6,6 +6,6 @@ node scripts/state-digest.mjs || true
 if command -v cargo >/dev/null 2>&1; then
   echo "RUST: $(cargo --version)"
 else
-  echo "RUST: not installed. Nothing here compiles until Mitchell installs it from rustup.rs."
+  echo "RUST: not installed. Run scripts/setup.sh (cloud: docs/guidelines/cloud.md)."
 fi
 exit 0

@@ -1,8 +1,8 @@
 # Warband: operating manual
 
-A single-player, top-down, 16-pixel warband simulator. The heart of it is being an ordinary soldier
-inside a living chain of command. Mitchell owns the design, the merges and the word "fun". Agents
-plan, build, review and report.
+A single-player, top-down, 16-pixel warband simulator. The heart of it is a living chain of
+command, where what you do in battle decides who you become, as a commander or a career soldier.
+Mitchell owns the design, the merges and the word "fun". Agents plan, build, review and report.
 
 ## Invariants
 
@@ -30,7 +30,7 @@ crates/view/      shared Bevy layer: drawing, light, sound, input
 apps/sandbox/     the permanent testing program (invariant 2)
 apps/batch/       runs fights with no graphics
 apps/game/        the game, after the sandbox has earned it
-scripts/          process tools and checks, plain Node with no packages
+scripts/          setup.sh, and process tools and checks in plain Node with no packages
 docs/             design, decisions, milestones, plans, playtests, known issues
 ```
 
@@ -57,11 +57,14 @@ docs/             design, decisions, milestones, plans, playtests, known issues
 
 | Tier | The branch changes | Run |
 |---|---|---|
-| 1 Prose | only `docs/`, `.claude/`, root `*.md`, `.github/*.md` | Nothing. CI only reports `ci-ok` |
+| 1 Prose | only `docs/`, `.claude/`, `.agents/`, root `*.md`, `.github/*.md`, or `*.md` in `crates/` and `apps/` that no Rust includes | Nothing. CI only reports `ci-ok` |
 | 2 Scoped code | anything else | Tests and clippy for the packages touched, and `node scripts/lint.mjs` |
 | 3 Final review | a milestone's top part | CI green on its current head, then Mitchell plays it |
 
-`node --test "scripts/**/__tests__/**/*.test.mjs"` is the scoped run for a change in `scripts/`.
+`node --test "scripts/**/__tests__/**/*.test.mjs"` is the scoped run for a change in `scripts/`. CI
+builds no Rust for a change to its `.mjs` files alone (`ci-gate.mjs` excepted).
+
+Rust is written and reviewed by `docs/guidelines/rust.md`.
 
 Done also means: every new test was seen failing first; anything skipped is written down as skipped;
 defects left in are in `docs/known-issues/`; docs that the change made untrue are fixed in the same PR.
@@ -76,6 +79,8 @@ Mitchell amends a gate.
 - CI minutes come out of one monthly allowance shared by every private repo on the account. Open PRs
   as **drafts**, and mark one ready only when you believe it is green. Never re-run a red job in the
   hope that it passes.
+- CI's `workspace` job has a 15 minute budget (`scripts/ci-gate.mjs`) and warns above it. It builds
+  Bevy from the cache `cache.yml` saves on `main`; after a week without use, run that workflow by hand.
 - A first Bevy build takes minutes. Start it in the background and do something else. Two worktrees
   each build their own copy, so parallel builders are not free.
 - Timing measurements are worthless while something else is compiling. Run them alone, in
@@ -101,5 +106,9 @@ Mitchell amends a gate.
 | `node scripts/milestones.mjs`, `node scripts/candidates.mjs` | the roadmap; unscheduled ideas |
 | `node scripts/pr-digest.mjs` | what changed on open PRs since the last look |
 | `node scripts/lint.mjs` | every check that needs no Rust |
+| `scripts/setup.sh [--check]` | get a machine ready, or say what is missing (`docs/guidelines/cloud.md`) |
+| `cargo clippy --profile ci -p <package> --all-targets -- -D warnings` | lint as CI does, with the quick build |
+| `cargo test --profile ci -p <package>` | test a package other than `sim` |
+| `cargo test --profile sim-test -p sim` | test `sim` as CI does |
 | `node scripts/milestone.mjs close <M>` | the gate-close edits, as a preview until `--confirm` |
 | `node scripts/session-metrics.mjs --milestone <transcript>` | the Spend block for a retro |

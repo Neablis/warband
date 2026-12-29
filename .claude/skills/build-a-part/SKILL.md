@@ -13,7 +13,7 @@ hooks know a part by that name. The brief names the base.
    scope even when the brief does not list it, except STATUS, the milestone file and the plan: those
    are part 0's, so report them.
 3. **Scoped checks**, and nothing more:
-   - `cargo test -p <each package you changed>`. Balance tests run many fights: add `--release`.
+   - `cargo test -p <each package you changed>`. Balance tests run many fights: run `sim`'s with `--profile sim-test`, as CI does.
    - A change to a public type or function in `sim` adds `cargo check --workspace --tests`.
    - `cargo fmt --all` and `cargo clippy -p <package> --all-targets -- -D warnings`.
    - `node scripts/lint.mjs`.

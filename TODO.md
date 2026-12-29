@@ -18,15 +18,15 @@ Scope and gates are in each milestone's file. Unscheduled ideas are in `docs/can
 
 No milestone numbers until each is planned, because playing M1 and M2 will change them.
 
-1. The recruit's week: one squad of six named people, three linked battles, a campfire after each, one
-   vacant post (spec section 9)
+1. First command: three linked battles, a doubtful order, a report and a small muster after each, played
+   as a commander and as a soldier (spec section 9)
 
-   **Stop rule 2:** nothing below starts until Mitchell has played it and wants to know what happens to
-   these people next.
+   **Stop rule 2:** nothing below starts until Mitchell has played it both ways and wants to take the
+   force into the next battle as a commander, and wants the next job as a soldier.
 2. Ability primitives: content files, live reload, one relic and one new class as proof
 3. The ford: squads, orders, nerve, terrain
 4. The lines: 40 v 40, and support roles that are worth playing
 5. Balance tools: batch comparisons, role swaps, replays
-6. One career: one army, one war, planner days, promotion to captain
+6. One war, both careers: one army, the full loop, to captain or as a soldier to the end
 7. The world: factions, towns, distant armies, every start
 8. Legends: near-gods, pacts, relics, continuing after death

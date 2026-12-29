@@ -1,0 +1,6 @@
+# One compiler everywhere: a new release cannot turn CI red or change a fight on
+# its own. Raise it on purpose, between milestones.
+[toolchain]
+channel = "1.101.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

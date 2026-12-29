@@ -23,6 +23,45 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# What CI compiles to check and test: nothing optimised, no debug info, so that
+# Bevy builds as fast as it can. `dev` stays as it is, for playing.
+[profile.ci]
+inherits = "dev"
+opt-level = 0
+debug = false
+
+# The inherited `dev` package override would still build dependencies at 3.
+[profile.ci.package."*"]
+opt-level = 0
+
+# `sim`'s tests, here and in CI: release speed, with the overflow and debug
+# assertions a release build drops.
+[profile.sim-test]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true
+
+# Every package inherits these. `clippy.toml` lets tests unwrap, expect and panic.
+[workspace.lints.rust]
+# `unsafe` is where Rust stops checking memory, and nobody here reviews it.
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+# Each of these ends the program in front of the player. Handle the case instead.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+# Debug printing left behind, in a loop that runs for every soldier.
+dbg_macro = "deny"
+# `let _ = save()` drops the error, and the failure goes unseen.
+let_underscore_must_use = "deny"
+# `a == b` on computed floats is almost never true, so the rule never fires.
+float_cmp = "deny"
+# The bans in `crates/sim/clippy.toml`; denied so they fail without `-D warnings`.
+disallowed_types = "deny"
+
 # Versions are declared ahead of the crates that will use them (the M1 tech stack).
 # Remove this allow once every workspace dependency above has a crate using it.
 [workspace.lints.cargo]
