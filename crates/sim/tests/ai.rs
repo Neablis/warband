@@ -186,7 +186,8 @@ fn sometimes_guards_before_a_quick_lands() {
             })
         })
         .count();
-    assert!(blocked >= 1, "never blocked a quick in 100 fights");
+    // Measured 100; 8 with the AI never choosing to guard.
+    assert!(blocked >= 90, "blocked a quick in {blocked} of 100 fights");
 }
 
 #[test]
@@ -201,6 +202,239 @@ fn punishes_a_broken_guard() {
             struck |= matches!(driver.minds[0].intent, Intent::Strike | Intent::Punish);
         }
         assert!(struck, "seed {seed}: never went for the broken guard");
+    }
+}
+
+/// The AI's command each step, guarding within reach of a foe who throws a quick that
+/// either reaches it or, thrown facing away, misses. And the step the AI blocked it on.
+fn commands_round_a_block(seed: u64, away: bool) -> (Vec<Command>, Option<usize>) {
+    let mut w = world(1.0, 1.5, seed);
+    let mut mind = Mind::new(seed, AI);
+    let mut blocked = None;
+    let commands = (0usize..90)
+        .map(|step| {
+            let command = ai::decide(&w, AI, &mut mind);
+            let mut theirs = facing_ai(
+                &w,
+                Command {
+                    attack_pressed: step == 30,
+                    ..Command::default()
+                },
+            );
+            if away {
+                theirs.face = -theirs.face;
+            }
+            let events = w.step(&BTreeMap::from([(AI, command), (FOE, theirs)]));
+            if events
+                .iter()
+                .any(|e| matches!(e, Event::Blocked { who: AI, .. }))
+            {
+                blocked.get_or_insert(step);
+            }
+            command
+        })
+        .collect();
+    (commands, blocked)
+}
+
+/// A block is the AI's own, but it is the enemy's blow it learns of by it.
+#[test]
+fn cannot_answer_a_blow_on_its_guard_faster_than_a_person() {
+    let mut blocks = 0;
+    let mut ever_differed = false;
+    for seed in 0..600 {
+        let (hit, blocked) = commands_round_a_block(seed, false);
+        let Some(blocked) = blocked else {
+            continue;
+        };
+        blocks += 1;
+        let (miss, _) = commands_round_a_block(seed, true);
+        if let Some(first) = (0..hit.len()).find(|&i| hit[i] != miss[i]) {
+            ever_differed = true;
+            assert!(
+                first >= blocked + 15,
+                "seed {seed}: the AI answered its block {} steps after it",
+                first - blocked
+            );
+        }
+    }
+    assert!(blocks >= 300, "blocked in only {blocks} of 600 fights");
+    assert!(
+        ever_differed,
+        "the AI never answered, so this proves nothing"
+    );
+}
+
+/// An AI that always rethinks on the same steps of the six for one id answers sooner or
+/// later than the other id does, every time.
+#[test]
+fn neither_id_has_a_thinking_step_of_its_own() {
+    let duel = scenario::by_name("duel").unwrap();
+    // For each id, how many fights had it thinking on each of the six steps.
+    let mut counts = [[0u32; 6]; 2];
+    for seed in 0..600 {
+        let mut w = World::new(&duel, Tuning::default(), seed);
+        let mut driver = Driver::new(&w, seed);
+        let mut seen = [None, None];
+        let mut before = [driver.minds[0].intent, driver.minds[1].intent];
+        while !w.is_over() && w.tick < 600 {
+            let tick = w.tick;
+            driver.step(&mut w, Command::default());
+            for id in 0..2 {
+                let now = driver.minds[id].intent;
+                // Every mind thinks on its first step, whatever its turn.
+                if tick > 0 && now != before[id] {
+                    let phase = tick % 6;
+                    assert_eq!(
+                        *seen[id].get_or_insert(phase),
+                        phase,
+                        "seed {seed}: id {id} changed its mind off its step"
+                    );
+                }
+                before[id] = now;
+            }
+        }
+        for (count, phase) in counts.iter_mut().zip(seen) {
+            if let Some(phase) = phase {
+                count[phase as usize] += 1;
+            }
+        }
+    }
+    // An even share is 100 of 600.
+    for (id, count) in counts.iter().enumerate() {
+        assert!(
+            count.iter().all(|n| (60..=140).contains(n)),
+            "id {id} thought on each step in {count:?} fights"
+        );
+    }
+}
+
+/// What the AI did against a foe stood facing it, close enough to strike.
+struct Watched {
+    /// How many of `steps` steps it meant each of these.
+    blocking: u32,
+    striking: u32,
+    events: Vec<Event>,
+    steps: u32,
+    dodged: bool,
+}
+
+/// The foe never tires or wears down and never moves. `foe` says what else it does,
+/// told the step.
+fn watch(seed: u64, steps: u32, foe: fn(u32) -> Command) -> Watched {
+    let mut w = world(1.0, 1.5, seed);
+    let mut driver = Driver::new(&w, seed);
+    let mut watched = Watched {
+        blocking: 0,
+        striking: 0,
+        events: Vec::new(),
+        steps,
+        dodged: false,
+    };
+    for step in 0..steps {
+        w.fighters[0].stamina = 100.0;
+        w.fighters[1].guard = 100.0;
+        w.fighters[1].health = 100.0;
+        w.fighters[1].pos = vec2(1.5, 0.0);
+        watched
+            .events
+            .extend(play(&mut w, &mut driver, 1, |w| facing_ai(w, foe(step))));
+        watched.dodged |= matches!(w.fighters[0].stance, Stance::Dodging { .. });
+        watched.blocking += u32::from(driver.minds[0].intent == Intent::Block);
+        watched.striking += u32::from(matches!(
+            driver.minds[0].intent,
+            Intent::Strike | Intent::Feint
+        ));
+    }
+    watched
+}
+
+fn hold_guard(_: u32) -> Command {
+    Command {
+        guard: true,
+        ..Command::default()
+    }
+}
+
+#[test]
+fn goes_at_a_held_guard_with_heavies() {
+    let (mut striking, mut steps, mut heavies) = (0, 0, 0);
+    for seed in 0..100 {
+        let watched = watch(seed, 300, hold_guard);
+        striking += watched.striking;
+        steps += watched.steps;
+        heavies += u32::from(watched.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::Swung {
+                    who: AI,
+                    kind: AttackKind::Heavy
+                }
+            )
+        }));
+    }
+    // Measured 24339 of 30000 (81%), and a heavy in all 100 fights.
+    assert!(
+        striking * 100 >= steps * 60,
+        "meant to strike on {striking} of {steps} steps"
+    );
+    assert!(heavies >= 90, "swung a heavy in {heavies} of 100 fights");
+}
+
+#[test]
+fn sometimes_feints() {
+    let feinted = (0..100)
+        .filter(|&seed| {
+            watch(seed, 300, hold_guard)
+                .events
+                .contains(&Event::Feinted { who: AI })
+        })
+        .count();
+    // Measured 25.
+    assert!(feinted >= 10, "feinted in {feinted} of 100 fights");
+}
+
+#[test]
+fn guards_in_reach_of_a_free_enemy() {
+    let (mut blocking, mut steps) = (0, 0);
+    for seed in 0..100 {
+        let watched = watch(seed, 120, nothing);
+        blocking += watched.blocking;
+        steps += watched.steps;
+    }
+    // Measured 11401 of 12000 (95%).
+    assert!(
+        blocking * 100 >= steps * 80,
+        "guarded on {blocking} of {steps} steps"
+    );
+}
+
+#[test]
+fn dodges_a_heavy_it_sees_coming() {
+    let dodged = (0..100)
+        .filter(|&seed| watch(seed, 120, |step| heavy_at_0(step.wrapping_sub(30))).dodged)
+        .count();
+    // Measured 23. In the other fights it mostly steps out of reach first.
+    assert!(dodged >= 10, "dodged the heavy in {dodged} of 100 fights");
+}
+
+#[test]
+fn aims_where_a_walking_enemy_has_got_to() {
+    let mut w = world(1.0, 6.0, 1);
+    let mut mind = Mind::new(1, AI);
+    let walk = Command {
+        mv: Vec2::Y,
+        ..Command::default()
+    };
+    for step in 0..60 {
+        let command = ai::decide(&w, AI, &mut mind);
+        // Once what it sees is of an enemy already walking.
+        if step >= 30 {
+            let there = w.fighters[1].pos - w.fighters[0].pos;
+            let off = command.face.angle_to(there).to_degrees().abs();
+            assert!(off < 0.5, "step {step}: aimed {off} degrees off");
+        }
+        w.step(&BTreeMap::from([(AI, command), (FOE, walk)]));
     }
 }
 
