@@ -1,0 +1,112 @@
+name: ci
+
+# Private repo: hosted minutes come out of one monthly allowance shared with
+# every other private repo on the account, and a Bevy build is the expensive
+# part. So:
+#   - drafts run nothing, and a milestone's parts are all drafts. The one full
+#     run is on the top part, when it is marked ready;
+#   - a prose-only PR runs only `changes` and `ci-ok`;
+#   - `sim`, which builds no Bevy, reports first.
+# There is no path filter: `ci-ok` should always report.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  changes:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      # A pull_request run checks out the PR merged into its base, so the diff
+      # against the first parent is the whole PR.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - id: diff
+        run: |
+          set -euo pipefail
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/paths"
+          node scripts/ci-gate.mjs changes < "$RUNNER_TEMP/paths" | tee -a "$GITHUB_OUTPUT"
+
+  scripts:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node scripts/lint.mjs
+      - run: node --test "scripts/**/__tests__/**/*.test.mjs"
+
+  sim:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Until M0 lands there is no workspace, and these steps skip.
+      - if: hashFiles('Cargo.toml') != ''
+        run: cargo fmt --all --check
+      - if: hashFiles('Cargo.toml') != ''
+        name: sim pulls in no Bevy
+        run: |
+          set -euo pipefail
+          cargo tree -p sim --edges normal,build > "$RUNNER_TEMP/tree"
+          ! grep -i bevy "$RUNNER_TEMP/tree"
+      - if: hashFiles('Cargo.toml') != ''
+        run: cargo test -p sim --release
+
+  workspace:
+    needs: [changes, sim]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - if: hashFiles('Cargo.toml') != ''
+        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - if: hashFiles('Cargo.toml') != ''
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - if: hashFiles('Cargo.toml') != ''
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - if: hashFiles('Cargo.toml') != ''
+        run: cargo test --workspace
+
+  ci-ok:
+    if: always() && github.event.pull_request.draft == false
+    needs: [changes, scripts, sim, workspace]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci-gate.mjs
+          sparse-checkout-cone-mode: false
+      - run: node scripts/ci-gate.mjs verdict
+        env:
+          NEEDS: ${{ toJSON(needs) }}

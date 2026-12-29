@@ -1,0 +1,32 @@
+---
+name: build-a-part
+description: The hot loop for one milestone part in warband, run by a phase-implementer subagent. Red-first test, implement, scoped local checks (never the whole workspace), self-check of its own diff, push, and a draft PR on the part below it. Use when building or fixing one part of a milestone.
+---
+
+# Build a part
+
+One part, one branch in the stack, one **draft** PR. The branch is `claude/m<N>-part<K>-<slug>`; the
+hooks know a part by that name. The brief names the base.
+
+1. **Red first** (`write-a-test`). Write the test, run it, see it fail for the reason it names.
+2. **Implement** inside the part's file scope.
+3. **Scoped checks**, and nothing more:
+   - `cargo test -p <each package you changed>`. Balance tests run many fights: add `--release`.
+   - A change to a public type or function in `sim` adds `cargo check --workspace --tests`.
+   - `cargo fmt --all` and `cargo clippy -p <package> --all-targets -- -D warnings`.
+   - `node scripts/lint.mjs`.
+   - A rules or tuning change: the `batch` command the plan names, same seeds, before and after.
+   - A change to what is drawn or played: run the sandbox once and check the terminal for errors.
+     Say plainly what you could and could not see.
+
+   A hook refuses whole-workspace tests here; CI runs them once, on the top part. The commit hook
+   checks formatting and that the touched packages compile.
+4. **Self-check** `git diff origin/<base>...HEAD`: scope, invariants, comments.
+5. **Push, then open the PR as a draft** with `gh pr create --draft --base <base>`. Fill the
+   template; put `Part K of N`, the base and "lands through the top part's PR" at the top. Never
+   mark a part ready yourself.
+6. **Report** in the `phase-implementer` format. You are then closed.
+
+**A fix** is the same loop on the same branch, by a new agent from a brief. It goes on the lowest
+part whose code it changes, then upward: check out each part above in turn, `git merge` the one
+below, push, to the top. Report every part's new sha. Never rebase or force-push a part.

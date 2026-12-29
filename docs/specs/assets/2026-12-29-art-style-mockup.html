@@ -1,0 +1,227 @@
+<style>
+  .styles { display: grid; gap: 1.75rem; }
+  .style { background: var(--bg-secondary); border: 2px solid var(--border); border-radius: 12px; overflow: hidden; cursor: pointer; }
+  .style.selected { border-color: var(--selected-border); }
+  .style canvas { display: block; width: 100%; image-rendering: pixelated; }
+  .style .foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.25rem; padding: 1.1rem; align-items: center; }
+  .style h3 { margin: 0 0 .35rem; }
+  .style p { margin: 0 0 .4rem; font-size: .92rem; line-height: 1.45; color: var(--text-primary); }
+  .style .foot canvas { border-radius: 6px; }
+  .cast { font-size: .8rem !important; margin: .4rem 0 0 !important; }
+  @media (max-width: 700px) { .style .foot { grid-template-columns: 1fr; } }
+</style>
+
+<h2>The ford at Harrow Creek, three ways</h2>
+<p class="subtitle">Same battle and same screen area each time. The white arrow marks you. Click the one that feels like your game.</p>
+
+<div class="styles cards" style="display:grid;grid-template-columns:1fr">
+  <div class="style" data-choice="a-tiny-armies" onclick="toggleSelect(this)">
+    <canvas data-scene="8" width="320" height="180" role="img" aria-label="Battle drawn with tiny 8 pixel soldiers"></canvas>
+    <div class="foot">
+      <div><h3>A. Tiny armies</h3>
+        <p><b data-count="8"></b> soldiers in view, 8 pixels tall. Flat colors, like an NES game.</p>
+        <p>Best sense of scale. Race and gear barely show, so you'd rely on labels to find Pim or Odda.</p></div>
+      <div><canvas data-cast="8" width="150" height="34"></canvas><p class="cast">Human, dwarf, elf, wizard, orc</p></div>
+    </div>
+  </div>
+  <div class="style" data-choice="b-classic-party" onclick="toggleSelect(this)">
+    <canvas data-scene="16" width="320" height="180" role="img" aria-label="Battle drawn with 16 pixel soldiers"></canvas>
+    <div class="foot">
+      <div><h3>B. Classic RPG</h3>
+        <p><b data-count="16"></b> soldiers in view, 16 pixels tall. Limited colors and dark outlines.</p>
+        <p>You can read race, weapon, shield and helmet at a glance, and still see whole squads.</p></div>
+      <div><canvas data-cast="16" width="150" height="34"></canvas><p class="cast">Human, dwarf, elf, wizard, orc</p></div>
+    </div>
+  </div>
+  <div class="style" data-choice="c-modern-retro" onclick="toggleSelect(this)">
+    <canvas data-scene="24" width="320" height="180" role="img" aria-label="Battle drawn with 24 pixel soldiers and dusk lighting"></canvas>
+    <div class="foot">
+      <div><h3>C. Modern retro</h3>
+        <p><b data-count="24"></b> soldiers in view, 24 pixels tall. Shading, shadows and firelight.</p>
+        <p>The most mood and gear detail. Fewer people fit, and every generated item takes more art.</p></div>
+      <div><canvas data-cast="24" width="150" height="34"></canvas><p class="cast">Human, dwarf, elf, wizard, orc</p></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const W = 320, H = 180;
+  const rng = s => () => (s = (s * 16807) % 2147483647) / 2147483647;
+  const shade = (hex, f) => {
+    const n = parseInt(hex.slice(1), 16);
+    const c = [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.max(0, Math.min(255, Math.round(v * f))));
+    return `rgb(${c})`;
+  };
+  const KINDS = {
+    human:  { skin: '#e8b088', helm: '#a8b0b8', weapon: 'spear', shield: true },
+    you:    { skin: '#e8b088', hair: '#b04820', weapon: 'spear', shield: true },
+    dwarf:  { skin: '#d89870', helm: '#d8a030', beard: '#c05818', weapon: 'axe', shield: true, short: true },
+    elf:    { skin: '#f0c8a0', hair: '#e8d060', ears: true, weapon: 'bow' },
+    wizard: { skin: '#e0a880', hat: '#6040a8', weapon: 'staff', robe: '#6040a8' },
+    orc:    { skin: '#609840', helm: '#585048', tusks: true, weapon: 'axe' },
+    orcSpear: { skin: '#70a848', hair: '#282028', tusks: true, weapon: 'spear' }
+  };
+  const TEAM = { ally: '#3868c0', foe: '#a83028' };
+  const cache = {};
+
+  function sprite(size, kind, team) {
+    const key = size + kind + team;
+    if (cache[key]) return cache[key];
+    const o = KINDS[kind], pad = 2;
+    const c = document.createElement('canvas');
+    c.width = c.height = size + pad * 2;
+    const g = c.getContext('2d');
+    const P = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x + pad, y + pad, w, h); };
+    const cloth = o.robe || TEAM[team], wood = '#805028', steel = '#d8e0e8', dark = '#201820';
+
+    if (size === 8) {
+      const d = o.short ? 1 : 0;
+      P(2, 7, 1, 1, dark); P(5, 7, 1, 1, dark);
+      P(1, 4, 6, 3, cloth);
+      P(2, 1 + d, 4, 3, o.skin);
+      P(2, d, 4, o.hat ? 2 : 1, o.hat || o.helm || o.hair);
+      if (o.beard) P(2, 4, 4, 2, o.beard);
+      if (o.weapon === 'spear') { P(7, 0, 1, 7, wood); P(7, 0, 1, 1, steel); }
+      if (o.weapon === 'axe') { P(7, 2, 1, 5, wood); P(6, 2, 2, 1, steel); }
+      if (o.weapon === 'bow') P(7, 2, 1, 5, wood);
+      if (o.weapon === 'staff') { P(7, 1, 1, 6, wood); P(7, 0, 1, 1, '#60e8f0'); }
+      if (o.shield) P(0, 4, 2, 2, steel);
+      return cache[key] = c;
+    }
+
+    if (size === 16) {
+      const d = o.short ? 2 : 0;
+      P(5, 13, 2, 3, dark); P(9, 13, 2, 3, dark);
+      P(4, 8 + d, 8, 6 - d, cloth);
+      if (o.robe) P(4, 12, 8, 3, cloth);
+      P(4, 11 + d, 8, 1, '#402818');
+      P(3, 9 + d, 1, 3, o.skin); P(12, 9 + d, 1, 3, o.skin);
+      P(5, 2 + d, 6, 6, o.skin);
+      if (o.ears) { P(4, 4, 1, 2, o.skin); P(11, 4, 1, 2, o.skin); }
+      if (o.hair) { P(5, 1 + d, 6, 2, o.hair); P(5, 3 + d, 1, 2, o.hair); P(10, 3 + d, 1, 2, o.hair); }
+      if (o.helm) { P(5, 1 + d, 6, 3, o.helm); P(4, 3 + d, 8, 1, shade(o.helm, .7)); }
+      if (o.hat) { P(3, 3, 10, 1, shade(o.hat, .7)); P(5, 1, 6, 2, o.hat); P(7, -1, 3, 2, o.hat); }
+      P(6, 5 + d, 1, 1, dark); P(9, 5 + d, 1, 1, dark);
+      if (o.beard) { P(5, 6 + d, 6, 3, o.beard); P(6, 9 + d, 4, 1, o.beard); }
+      if (o.tusks) { P(6, 7, 1, 1, '#f8f8e8'); P(9, 7, 1, 1, '#f8f8e8'); }
+      if (o.weapon === 'spear') { P(14, 1, 1, 14, wood); P(14, -1, 1, 3, steel); }
+      if (o.weapon === 'axe') { P(13, 5, 1, 9, wood); P(12, 4, 4, 3, steel); }
+      if (o.weapon === 'bow') { P(13, 4, 1, 1, wood); P(14, 5, 1, 7, wood); P(13, 12, 1, 1, wood); }
+      if (o.weapon === 'staff') { P(14, 3, 1, 12, wood); P(13, 1, 3, 2, '#60e8f0'); }
+      if (o.shield) { P(1, 8 + d, 4, 5, steel); P(2, 9 + d, 2, 3, team === 'ally' ? '#5890e8' : '#a83028'); }
+    } else {
+      const d = o.short ? 3 : 0;
+      const S = (x, y, w, h, col) => { P(x, y, w, h, col); P(x, y, w, 1, shade(col, 1.22)); P(x + w - 1, y + 1, 1, h - 1, shade(col, .72)); P(x, y + h - 1, w, 1, shade(col, .72)); };
+      S(8, 19, 3, 5, '#584030'); S(13, 19, 3, 5, '#584030');
+      S(6, 12 + d, 12, 9 - d, cloth);
+      if (o.robe) S(6, 18, 12, 5, cloth);
+      P(6, 17 + (d ? 1 : 0), 12, 1, '#402818'); P(11, 17 + (d ? 1 : 0), 2, 1, '#e8c050');
+      S(4, 13 + d, 2, 6 - (d ? 1 : 0), o.skin); S(18, 13 + d, 2, 6 - (d ? 1 : 0), o.skin);
+      S(8, 3 + d, 8, 9, o.skin);
+      if (o.ears) { P(6, 6, 2, 2, o.skin); P(16, 6, 2, 2, o.skin); }
+      if (o.hair) { S(7, 2 + d, 10, 3, o.hair); P(7, 5 + d, 1, 4, o.hair); P(16, 5 + d, 1, 4, shade(o.hair, .72)); }
+      if (o.helm) { S(7, 1 + d, 10, 5, o.helm); P(6, 6 + d, 12, 1, shade(o.helm, .6)); P(11, 6 + d, 2, 3, shade(o.helm, .8)); }
+      if (o.hat) { S(4, 4, 16, 2, shade(o.hat, 1)); S(7, 1, 10, 3, o.hat); S(10, -2, 5, 3, o.hat); }
+      P(9, 7 + d, 2, 2, dark); P(13, 7 + d, 2, 2, dark); P(9, 7 + d, 1, 1, '#f8f8f8'); P(13, 7 + d, 1, 1, '#f8f8f8');
+      if (o.beard) { S(8, 9 + d, 8, 4, o.beard); P(9, 13 + d, 6, 2, shade(o.beard, .85)); }
+      if (o.tusks) { P(9, 10, 1, 2, '#f8f8e8'); P(14, 10, 1, 2, '#f8f8e8'); }
+      if (o.weapon === 'spear') { P(21, 2, 1, 21, wood); P(20, 0, 3, 2, steel); P(21, -2, 1, 2, '#ffffff'); }
+      if (o.weapon === 'axe') { P(20, 7, 1, 14, wood); S(18, 5, 6, 5, '#b8c0c8'); }
+      if (o.weapon === 'bow') { P(20, 6, 1, 1, wood); P(21, 7, 1, 3, wood); P(22, 10, 1, 4, wood); P(21, 14, 1, 3, wood); P(20, 17, 1, 1, wood); P(20, 7, 1, 10, '#d8d0c0'); }
+      if (o.weapon === 'staff') { P(21, 5, 1, 18, wood); P(20, 2, 3, 3, '#60e8f0'); P(21, 2, 1, 1, '#ffffff'); }
+      if (o.shield) { S(1, 12 + d, 6, 8, '#b8c0c8'); P(2, 13 + d, 4, 5, team === 'ally' ? '#4878d0' : '#a83028'); P(3, 15 + d, 2, 1, '#e8c050'); }
+    }
+    // dark outline around the finished figure
+    const img = g.getImageData(0, 0, c.width, c.height), a = img.data, n = c.width, solid = [];
+    for (let i = 0; i < n * n; i++) solid[i] = a[i * 4 + 3] > 0;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      if (!solid[i] && ((x && solid[i - 1]) || (x < n - 1 && solid[i + 1]) || (y && solid[i - n]) || (y < n - 1 && solid[i + n])))
+        { a[i * 4] = 24; a[i * 4 + 1] = 16; a[i * 4 + 2] = 28; a[i * 4 + 3] = 255; }
+    }
+    g.putImageData(img, 0, 0);
+    return cache[key] = c;
+  }
+
+  const PAL = {
+    8:  { grass: '#489030', tuft: '#60b040', water: '#2858b8', foam: '#78a8f0', ford: '#b89058', stone: '#d8b878', tree: '#185820', treeHi: '#287830' },
+    16: { grass: '#588838', tuft: '#78a848', water: '#3060a0', foam: '#80b0d8', ford: '#a88858', stone: '#c8b080', tree: '#204828', treeHi: '#387038' },
+    24: { grass: '#526b3a', tuft: '#6d8748', water: '#2f5878', foam: '#86b0b8', ford: '#8f7650', stone: '#b89c70', tree: '#223c2c', treeHi: '#3c5f38' }
+  };
+  const RIVER = [66, 104], FORD = [104, 216];
+
+  function troops(size) {
+    const r = rng(size * 77 + 5), out = [];
+    const step = { 8: [10, 11], 16: [19, 19], 24: [29, 27] }[size];
+    const rows = { 8: 5, 16: 3, 24: 2 }[size];
+    const add = (kind, team, x, y) => out.push({ kind, team, x: Math.round(x), y: Math.round(y), t: r() * 4 | 0 });
+    const cols = Math.floor((W - 56) / step[0]);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const x = 34 + i * step[0] + (r() - .5) * 3;
+      const k = j === rows - 1 ? (r() < .15 ? 'wizard' : 'elf') : (r() < .22 ? 'dwarf' : 'human');
+      add(k, 'ally', x, RIVER[1] + size + 4 + j * step[1] + (r() - .5) * 2);
+    }
+    const me = out[Math.floor(cols / 2)]; me.kind = 'you'; out[Math.floor(cols / 2) + 1].kind = 'dwarf';
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      if (r() < .12) continue;
+      add(r() < .6 ? 'orc' : 'orcSpear', 'foe', 34 + i * step[0] + (r() - .5) * 5, RIVER[0] - 6 - j * step[1] + (r() - .5) * 3);
+    }
+    const fc = Math.floor((FORD[1] - FORD[0] - 8) / step[0]), fr = size === 8 ? 3 : 1;
+    for (let j = 0; j < fr; j++) for (let i = 0; i < fc; i++)
+      add(r() < .6 ? 'orc' : 'orcSpear', 'foe', FORD[0] + 4 + step[0] / 2 + i * step[0] + (r() - .5) * 3, RIVER[1] - 3 - j * step[1]);
+    return out.filter(s => s.y > size * .6 && s.y < H).sort((a, b) => a.y - b.y);
+  }
+
+  function drawScene(cv, size, f) {
+    const g = cv.getContext('2d'), p = PAL[size], r = rng(42), list = cv._t || (cv._t = troops(size));
+    const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); };
+    R(0, 0, W, H, p.grass);
+    for (let i = 0; i < 260; i++) R(r() * W, r() * H, size === 8 ? 1 : 2, 1, p.tuft);
+    const [y0, y1] = RIVER;
+    R(0, y0, W, y1 - y0, p.water);
+    for (let i = 0; i < 70; i++) { const x = (r() * W + f * 2) % W; R(x, y0 + 3 + r() * (y1 - y0 - 6), 3 + r() * 5 | 0, 1, p.foam); }
+    R(0, y0, W, 1, p.stone); R(0, y1, W, 1, p.stone);
+    R(FORD[0], y0, FORD[1] - FORD[0], y1 - y0 + 1, p.ford);
+    for (let i = 0; i < 46; i++) R(FORD[0] + r() * (FORD[1] - FORD[0] - 5), y0 + 1 + r() * (y1 - y0 - 3), 3 + r() * 3 | 0, 2, p.stone);
+    const tree = (x, y) => { const s = 9; R(x - 1, y - 3, 3, 4, '#503820'); R(x - s, y - 14, s * 2, 11, p.tree); R(x - s + 3, y - 18, s * 2 - 6, 5, p.tree); R(x - s + 3, y - 15, 7, 4, p.treeHi); };
+    for (const s of list) {
+      const im = sprite(size, s.kind, s.team), bob = (f + s.t) % 4 === 0 ? 1 : 0;
+      if (size === 24) { g.fillStyle = 'rgba(16,12,28,.35)'; g.fillRect(s.x - 10, s.y - 2, 20, 4); g.fillRect(s.x - 8, s.y - 3, 16, 6); }
+      if (s.kind === 'you') { g.fillStyle = '#fff'; g.fillRect(s.x - size / 2, s.y, size, 1); }
+      g.drawImage(im, s.x - im.width / 2 | 0, s.y - size - 2 - bob);
+    }
+    [[10, 32], [11, 62], [308, 40], [312, 64], [9, 132], [12, 172], [310, 128], [309, 168]].forEach(t => tree(t[0], t[1]));
+    if (size === 24) {
+      g.globalCompositeOperation = 'multiply';
+      const l = g.createLinearGradient(0, 0, 0, H); l.addColorStop(0, '#9a86b8'); l.addColorStop(1, '#e8c8a8');
+      g.fillStyle = l; g.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = 'lighter';
+      [[70, 118], [250, 118], [160, 70]].forEach(([x, y], i) => {
+        const q = g.createRadialGradient(x, y, 0, x, y, 52 + (f + i) % 3); q.addColorStop(0, 'rgba(255,150,50,.42)'); q.addColorStop(1, 'rgba(255,120,30,0)');
+        g.fillStyle = q; g.fillRect(0, 0, W, H);
+      });
+      g.globalCompositeOperation = 'source-over';
+    }
+    const me = list.find(s => s.kind === 'you');
+    if (me) { const ay = me.y - size - 8 - (f % 2); for (let i = 0; i < 4; i++) { R(me.x - 4 + i, ay + i, 9 - i * 2, 1, '#fff'); } }
+    document.querySelector(`[data-count="${size}"]`).textContent = list.length;
+  }
+
+  function drawCast(cv, size) {
+    const g = cv.getContext('2d');
+    g.fillStyle = PAL[size].grass; g.fillRect(0, 0, cv.width, cv.height);
+    ['human', 'dwarf', 'elf', 'wizard', 'orc'].forEach((k, i) => {
+      const im = sprite(size, k, k === 'orc' ? 'foe' : 'ally');
+      g.drawImage(im, 15 + i * 30 - (im.width >> 1), 31 - size - 2);
+    });
+  }
+
+  let f = 0;
+  const scenes = [...document.querySelectorAll('[data-scene]')];
+  const paint = () => { scenes.forEach(c => drawScene(c, +c.dataset.scene, f)); f++; };
+  document.querySelectorAll('[data-cast]').forEach(c => drawCast(c, +c.dataset.cast));
+  paint();
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(paint, 280);
+})();
+</script>

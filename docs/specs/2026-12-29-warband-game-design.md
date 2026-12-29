@@ -1,0 +1,313 @@
+# Warband game: design
+
+Status: approved 2026-12-29. Nothing is built yet.
+
+Items marked **(my call)** were filled in by Claude and not explicitly chosen. All numbers are starting values, to be tuned in the sandbox.
+
+## 1. Intent
+
+A single-player, top-down, 16-pixel warband simulator in a classic fantasy world that runs with or without the player.
+
+**The heart of the game is being an ordinary soldier inside a living chain of command.** Taking orders is as valid a way to play as giving them. Other systems exist to make that career matter, and stay simpler.
+
+### Goals
+- A soldier's life is fun by itself, not a tutorial before owning a warband.
+- Every soldier uses the same races, classes, skills and gear rules as the player.
+- Fighting is good both in a duel and in a crowd.
+- Support roles are useful and fun to play.
+- Most people are weak; a rare few are worth armies.
+
+### Not in scope for now (my call)
+Multiplayer, browser and mobile versions, and deep town-running or trade.
+
+### What would make it a failure, even if it works
+- Duels are good but crowds are noise, or crowds are good but duels are dull.
+- The player wins battles alone at low level, so the army is decoration.
+- Officers' skill only matters while the player is watching.
+
+## 2. The player's life
+
+### Battles
+- Real-time control of one body, at every rank.
+- Orders can be disobeyed. The cost is social (trust, reputation, discipline), not a "mission failed" screen.
+- The player's local fight matters even when the wider battle is lost.
+- Promotion depends on who saw you, what they think of you, and which posts are vacant.
+
+### Between battles
+- Routine days are planned on a screen: duties, training, friendships, gear, trouble.
+- Key moments (ambush, summons, a fight on watch) are played on foot in the battle view.
+- Pay, loot shares and rations flow through the chain of command.
+- A soldier can finish a contract, buy their way out, or desert and be hunted.
+
+### Command
+- **Level** is what you can do. **Rank** is who listens to you. They are independent.
+- Officers get a rough battle map showing only what they have seen or been told.
+- You can order anyone below you, at any depth. Whatever you don't order, your subordinates decide using their own skill and personality.
+- A commander may fight in the front line and trust the captains. The result depends on who was chosen.
+- Fighting and leading are separate abilities. Leadership is never shown as a number (my call); it is judged from record, witnesses and experience.
+- Passing someone over for promotion can hurt them. They may sulk, leave, undermine the choice, or prove you wrong.
+- Bypassing an officer to order their troops is noticed (my call).
+
+### Starts
+Recruit, mercenary leader, rich noble with a bought band, prince with assigned rank. All are one system: a person placed in a hierarchy. Authority is **granted, bought, inherited or earned**. Trust is tracked separately, per person.
+
+### Death modes
+| Mode | On death | Saving (my call) |
+|---|---|---|
+| Iron Man | The story ends | One automatic save |
+| Legacy (default) | Continue as someone you knew, or a stranger | One automatic save |
+| Easy | Wounded or captured, never killed | Free saving |
+
+Legacy is built first, because taking over any person is the hard part.
+
+## 3. Power, classes and gear
+
+### Power curve
+Point value doubles every two levels: `points = 2^((level - 1) / 2)`.
+
+| Level | Who | Points |
+|---|---|---|
+| 1 | Recruit | 1 |
+| 5 | Veteran | 4 |
+| 9 | Famous champion | 16 |
+| 13 | Hero of the realm | 64 |
+| 17 | Archmage, ancient vampire | 256 |
+| 20 | Near-god | about 700 |
+
+Points are a prediction of worth, not a stat. As a first guess, offense and durability each grow by the **square root** of points, so a level 9 champion is about 4x a recruit in each, not 16x. Automatic battles then correct the guess.
+
+### Growth
+- Using a skill improves it. Enough skill gains in a tree raise that class level. Class levels sum to character level.
+- Each level needs much more use than the last. Easy opponents teach little.
+- Support actions earn growth when they matter: healing a real wound, or a rally that stops a rout.
+- Any person can enter any tree. Neighboring trees have synergies; the strongest skills need deep commitment.
+- Race sets natural stat growth. Any race can do anything, some with more difficulty.
+- **Practice stops near level 12.** Going further needs an extraordinary event: a pact, a relic, divine favor or slaying a legend. Anyone can have one, including your corporal or rival.
+
+### Classes
+Familiar archetypes with original names, trees and numbers, using D&D's shape (abilities, races, archetypes, multiclassing). If any SRD text is reused, confirm and follow its license's credit terms.
+
+### Gear
+`power (0-10) = place (0-4) + craft (0-3) + owner's standing (0-2) + luck (-1 to +1)`
+
+- Each power step multiplies strength, matching the character curve. Legendary items can exceed 10.
+- Power is a budget spent on damage, protection, weight and traits. Culture and environment decide the spending and the look.
+- Gear exists before it is looted: its owner fights with it.
+- Troops can be equipped by the player, or paid to choose for themselves.
+
+## 4. Combat model
+
+This is the riskiest part of the game, and the reason the sandbox comes first.
+
+### One rule set for duels and crowds
+- **Health** is hard to restore in battle.
+- **Guard** absorbs blows from the front, drains when blocking, and recovers with a moment of safety. At zero it breaks, leaving the fighter open to a serious hit.
+- **Stamina** pays for attacks, dodges and skills. It is what eventually stops a hero.
+- **Nerve** decides whether a soldier holds, hesitates or runs. Friends, officers, losses and visible threats move it.
+
+| Situation | How the same rules play out |
+|---|---|
+| Equals dueling | Breaking guard takes about four clean blows, so timing, spacing, feints and stamina decide it |
+| Champion against recruits | About one blow breaks a recruit's guard, so they plow through until tired or surrounded |
+| One against several equals | Guard covers only the front, so movement matters more than swordplay |
+| In a line | Neighbors cover your sides; you exploit openings others create, and make openings for them |
+
+Enemies do not politely take turns. Low-nerve soldiers hang back because they are afraid, so a frightening fighter really does get more room.
+
+### Actions
+Every action has a wind-up, an active moment and a recovery. Wind-ups must be readable at 16 pixels through pose, flash and sound.
+
+### Controls (my call)
+| Input | Action |
+|---|---|
+| WASD, mouse | Move, face |
+| Left click, hold | Quick attack, heavy attack |
+| Right click | Raise guard; cancels a heavy wind-up as a feint |
+| Space | Dodge step |
+| 1-4 | Skills |
+| Q | Quick orders: hold, advance, fall back, follow me, attack that |
+| M | Officer's map |
+
+### Support roles
+| Role | Active job | Countered by |
+|---|---|---|
+| Healer | Drag back and revive the fallen, restore guard nearby | Must stand close to danger |
+| Buffer | Time a rally before a charge or break | Weak alone |
+| Archer | Pick off exposed targets, suppress a line | Shields, bodies, cover |
+| Rogue | Slip around edges, strike people already fighting | Reserves, alert guards, light |
+| Mage | Break formations with slow, visible spells | Archers, rogues |
+
+- **Can archers snipe mages at the back?** Yes, with an angle. Flat shots are accurate but bodies and shields stop them. Arcing shots pass over the line but scatter. Height or a flank makes a snipe possible, and a casting mage glows.
+- **Can rogues sneak around?** Yes. Being noticed depends on facing, light and attention, and soldiers in a fight barely watch their backs. A rogue gets one or two kills, then needs a way out.
+
+## 5. Simulation scale
+
+| Where | How it runs |
+|---|---|
+| Player's zone | Real-time individuals, up to about 500 |
+| Other zones in the battle | Squad against squad every few seconds, using points, nerve, terrain and officer skill |
+| Rest of the world | Armies resolved daily with quick calculations |
+
+- Larger battles use zones and waves. A collapsing zone sends enemies to its neighbors.
+- Matchups modify points: recruits who cannot hurt a dragon do not beat it by number.
+- Converting between levels of detail preserves casualties, points and nerve.
+- Quick results are checked against many real simulated fights, so shortcuts stay honest.
+
+### People
+Distant soldiers are unit numbers ("40 dwarf spearmen, veteran"). On meeting the player, one becomes a permanent person whose class, gear and history fit the unit, and the unit's count drops by one. Officers, nobles and rivals are always real people.
+
+## 6. Style
+
+16-pixel characters with limited colors and dark outlines, plus dusk, campfire and spell lighting. "8-bit" is the look, not a hardware limit. Characters and gear are drawn from layers (body, shape, material, culture colors), so generated items need no individual art. Officers can zoom out, where soldiers become simpler marks.
+
+## 7. Approaches considered
+
+### Engine
+| Option | Trade-off |
+|---|---|
+| Godot + C# | Strong editor and UI tools; weaker fit for raw crowd simulation |
+| **Rust + Bevy (chosen)** | Built for large numbers of things; steeper learning, and breaking changes about every three months |
+| TypeScript in browser | Fastest to share; most tools built by hand, least performance headroom |
+
+### Sandbox
+| Option | Trade-off |
+|---|---|
+| Throwaway browser page | Fastest start; every rule rebuilt later |
+| **Permanent sandbox on the game's own code (chosen)** | Slower first fight; everything proven there is already in the game |
+
+### Defining abilities, classes and relics
+| Option | Trade-off |
+|---|---|
+| Rust code for each ability | Unlimited, but slow to try ideas and hard to balance in bulk |
+| **Data files combining shared primitives (my call)** | Fast to change; a truly new idea first needs a new primitive |
+| Embedded scripting language | Flexible without recompiling, but slower in crowds and a second language to maintain |
+
+## 8. Architecture
+
+```
+ content files (classes, skills, relics, scenarios)
+        |
+        v
+ sim  -- plain Rust, no Bevy ------------------+
+   rules, combat, abilities, soldier AI,       |
+   orders, nerve, later world and careers      |
+        |                                      |
+        v                                      v
+ view -- shared Bevy layer               batch runner
+   drawing, light, sound, input          no graphics, many fights
+        |
+   +----+-----+
+   v          v
+ sandbox     game
+```
+
+- **The sandbox and game are two thin programs over the same `sim`, `view` and content files.** Neither may hold combat rules of its own.
+- `sim` has no Bevy dependency, which confines engine upgrades to `view` and the two programs.
+- One Bevy version is pinned and upgraded only between milestones. Version 0.20 was the latest found on 2026-12-29; confirm it and add-on compatibility at setup.
+- `sim` advances in fixed steps (60 per second to start). The same start, seed and inputs give the same result on the same build. That enables replays and tests.
+- Soldiers make decisions less often than they move, with those decisions spread across steps.
+- Player input and AI produce the same commands. There is no separate player rule path, so the player can take over any soldier.
+
+### Ability primitives
+Everything a class, skill, spell or relic does is composed from:
+
+| Primitive | Examples |
+|---|---|
+| Action | wind-up, active time, recovery, cost, movement |
+| Target | self, arc, line, circle, flat shot, arcing shot, nearby allies |
+| Effect | damage, guard damage, restore, push, drag, stun, change nerve, apply status |
+| Status | timed changes to stats or behavior, with stacking rules |
+| Trigger | on hit, block, guard break, kill, ally falls, cast, timer |
+| Condition | from behind, target already fighting, in darkness, weaker than me |
+
+Illustrative relic (final format is left to the builder):
+
+```ron
+Relic(
+  name: "Banner Shard of the Ninth",
+  stage: Experimental,
+  when: AllyFalls(within: 6.0),
+  effects: [
+    To(NearbyAllies(6.0), RestoreGuard(40)),
+    To(NearbyAllies(6.0), ChangeNerve(15)),
+    To(Wearer, SpendStamina(20)),
+  ],
+)
+```
+
+If an idea can't be expressed, the missing piece is added to `sim` as a general primitive. No item or class gets private special-case code. Triggers have a chain limit so relics can't set each other off forever.
+
+### From experiment to game
+1. **Experimental:** loads only in the sandbox.
+2. **Proven:** has automated tests, behaves in the batch runner, and the project owner says it is fun. The game can load it.
+
+Promotion changes a label. No code is copied or rewritten.
+
+## 9. First project: the sandbox
+
+### What it does
+- Pick a scenario, or place any soldiers by race, class, level and gear.
+- Take control of any soldier on either side, or watch.
+- Pause, slow down, step forward, and restart with the same seed.
+- Change numbers live, and save good values back to the content files.
+- Reload edited content without restarting.
+- Show overlays for reach, guard, stamina, nerve, vision and AI intent.
+- Record and replay a fight.
+- Run a matchup many times without graphics, and compare two versions.
+
+### Scenarios
+| Scenario | It works if |
+|---|---|
+| 1 v 1, equal | The player loses to a better fighter and knows why |
+| 1 v 3, equal | Standing still loses; smart movement can win |
+| Champion v 20 recruits | Plowing through feels great, and carelessness still kills |
+| Two champions | Lasts several exchanges, not one blow or a slog |
+| Hold the ford with a squad | Orders and position change the result |
+| Two lines, 40 v 40 | There is always a useful decision to make |
+| Same line, as each support role | The role has its own decisions and visible impact |
+| 500 soldiers | Smooth and readable |
+
+### Balance check
+Replace 10% of one side's points with a role and run hundreds of mirrored battles. As a starting rule, flag a role that wins under 40% in every scenario (useless) or over 60% in every scenario (dominant). This measures viability; fun is judged by playing.
+
+### Build order
+1. **Duel:** movement, attack, guard, dodge, stamina, one capable AI, restart, live tuning, and a minimal no-graphics runner.
+2. **Outnumbered:** 1 v 3, champion v 20, and an early 500-soldier speed check.
+3. **Ability primitives:** content files, reload, one relic and one new class as proof.
+4. **The ford:** squads, orders, nerve, terrain.
+5. **The lines:** 40 v 40 and all five support roles.
+6. **Balance tools:** full batch comparisons, replays, and the 500-soldier target.
+
+**Stop rule:** do not move past step 2 until the owner finds both the duel and the crowd fun.
+
+### Performance target (my call)
+500 live soldiers at 60 frames per second on the owner's M1 Max, with the simulation using at most half of each frame. A minimum supported computer is chosen later.
+
+### Testing
+- Automated tests for each primitive and formula.
+- Fixed-seed fights that must repeat exactly.
+- Batch runs for balance.
+- Hands-on play for feel, against the scenario table.
+
+## 10. After the sandbox
+
+1. **One career:** one army, one war, planner days, promotion to captain, one handmade region.
+2. **The world:** generated per career (my call), with factions, towns, distant armies and all starts.
+3. **Legends:** near-gods, pacts, relics, and continuing after death.
+
+Each gets its own design and plan.
+
+## 11. Risks
+
+| Risk | Response |
+|---|---|
+| Duel and crowd fun pull apart | Both are tested in steps 1 and 2, before anything else |
+| 16-pixel wind-ups are hard to read | Tested in step 1 with pose, flash and sound; exaggerate as needed |
+| Bevy upgrades break things | Engine-free `sim`, pinned version |
+| Primitives become an over-general puzzle | Add one only when a real skill or relic needs it |
+| Points mispredict real fights | Correct them from batch results, including matchups |
+| Scope | The sandbox must earn each later stage |
+
+## 12. Left to the builder
+
+Exact file format, crate names, spatial lookup method, UI library, sprite layering method, AI technique, and all starting numbers not given here.
