@@ -1,7 +1,6 @@
 # ADR-003: Abilities, classes and relics are data
 
-Status: accepted by Mitchell with the design, 2026-12-29. Built after First command, the step that
-follows M2.
+Status: accepted by Mitchell with the design, 2026-12-29. Built after First command.
 
 **Decision.** Content is RON files that combine shared primitives: action, target, effect, status,
 trigger, condition. A missing idea is added to `sim` as a general primitive. No item or class gets its
