@@ -266,10 +266,13 @@ pub(crate) fn fighters(
                 sprite.image = art.get(Picture::Weapon(look, turn, hold.tip_flash), &mut images);
                 // Placed so that the painted tip is exactly the reach away.
                 let out = hold.weapon_reach * figure::PIXELS_PER_METRE - figure::WEAPON_TIP;
-                (
-                    snapped(hand + direction * out),
-                    depth(at.y) + 0.0002 * behind,
-                )
+                // Raised over the shoulder, it must not cover the face.
+                let back = if hold.weapon_angle.abs() > 1.2 {
+                    -1.0
+                } else {
+                    behind
+                };
+                (snapped(hand + direction * out), depth(at.y) + 0.0002 * back)
             }
             Part::Shield => {
                 shown = !down;

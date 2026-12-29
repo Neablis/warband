@@ -27,7 +27,6 @@ const WOOD: Rgb = [128, 80, 40];
 const BELT: Rgb = [64, 40, 24];
 const GOLD: Rgb = [232, 192, 80];
 const WHITE: Rgb = [255, 255, 255];
-const DUST: Rgb = [200, 208, 184];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pose {
@@ -198,11 +197,6 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
     }
     paint(8 + hx, 5 + hy, 1, 1, DARK);
     paint(10 + hx, 5 + hy, 1, 1, DARK);
-    if pose == Pose::Dodge {
-        for y in [6, 9, 12] {
-            paint(-2, y, 6, 1, DUST);
-        }
-    }
     if pose == Pose::Down {
         canvas = lying(&canvas);
     }
