@@ -1,6 +1,6 @@
 # Combat Sandbox (Duel and Crowd) Implementation Plan
 
-> **For agentic workers:** Task 1 is M0, Tasks 2 to 11 are M1, Tasks 12 to 14 are M2. Build them with the `build-a-milestone` skill; the milestone files in `docs/milestones/` group the tasks into parts. Where a step says `cargo test --workspace`, run only the packages you touched: CI runs the whole workspace once, on the milestone's top part. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Task 1 is M0, Tasks 2 to 11 are M1, Tasks 12 to 14, with 12A and 12B, are M2. Build them with the `build-a-milestone` skill; the milestone files in `docs/milestones/` group the tasks into parts. Where a step says `cargo test --workspace`, run only the packages you touched: CI runs the whole workspace once, on the milestone's top part. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the first playable part of the permanent sandbox: a 1 v 1 duel, 1 v 3, champion v 20 recruits, and a 500-soldier speed check, all on one combat rule set.
 
@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/2026-12-29-warband-game-design.md`
 
-**Scope:** This covers spec section 9, build steps 1 and 2, ending at the spec's stop rule. Steps 3-6 (ability primitives, the ford, lines and support roles, balance tools) get their own plans afterwards, because the playtests here will change them.
+**Scope:** This covers spec section 9, build steps 1 and 2, ending at the spec's first stop rule. Steps 3-7 (the recruit's week, ability primitives, the ford, lines and support roles, balance tools) get their own plans afterwards, because the playtests here will change them.
 
 ## Global Constraints
 
@@ -32,7 +32,7 @@
 2. The window loses focus while guard is held: guard is released, not stuck (Task 8).
 3. A hand-edited `tuning.ron` is malformed or has an impossible value: a readable error appears and the old values stay (Task 2, Task 9).
 4. Two bodies share the exact same position: they separate, with no invalid numbers (Task 3).
-5. The controlled fighter falls: the sandbox switches to watching, and restart restores control (Task 9).
+5. The controlled fighter falls: the sandbox switches to watching, and restart restores control (Task 9). From Task 12B, with allies standing, the player wakes as the nearest one and nothing held carries over.
 
 ## File Structure
 
@@ -119,7 +119,7 @@ docs/playtests/                playtest results
 
 | AttackTuning | windup | active | recovery | reach | arc_deg | guard_damage | health_damage | stamina | max_targets |
 |---|---|---|---|---|---|---|---|---|---|
-| quick | 14 | 3 | 16 | 1.6 | 70 | 25 | 20 | 12 | 1 |
+| quick | 14 | 3 | 16 | 1.6 | 70 | 25 | 25 | 12 | 1 |
 | heavy | 34 | 4 | 26 | 1.8 | 90 | 45 | 35 | 25 | 3 |
 
 - [ ] **Step 1: Write the failing tests**
@@ -246,14 +246,15 @@ impl Grid { pub fn build(fighters: &[Fighter], cell: f32) -> Grid; pub fn near(&
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-#[test] fn quick_attack_lands_after_its_windup()        // no Hurt before step 14; Hurt with amount 20.0 soon after
+#[test] fn quick_attack_lands_after_its_windup()        // no Hurt before step 14; Hurt with amount 25.0 soon after
 #[test] fn holding_turns_quick_into_heavy()             // Hurt amount 35.0, after step 34; 25 stamina spent in total
 #[test] fn quick_hits_one_heavy_hits_three()            // four enemies in the arc
 #[test] fn out_of_reach_or_behind_is_a_miss()
 #[test] fn allies_are_not_hit()
 #[test] fn one_swing_hurts_each_target_once()
 #[test] fn simultaneous_killing_blows_kill_both()       // both at 1 health: two Fell events, winner() is None
-#[test] fn recruit_cannot_stagger_a_champion()          // 20 of 400 health: no Staggered
+#[test] fn recruit_cannot_stagger_a_champion()          // 25 of 400 health: no Staggered
+#[test] fn champion_quick_fells_an_unguarded_recruit()  // level 9 v level 1: one quick, Hurt 100.0, then Fell
 #[test] fn equal_hit_interrupts_a_windup()
 #[test] fn no_stamina_no_attack()
 ```
@@ -283,7 +284,7 @@ impl Grid { pub fn build(fighters: &[Fighter], cell: f32) -> Grid; pub fn near(&
 #[test] fn equals_break_guard_in_four_quick_blows()     // 3 blocks: guard 25; 4th: GuardBroke
 #[test] fn champion_breaks_a_recruit_in_one()
 #[test] fn blows_from_behind_ignore_guard()
-#[test] fn broken_fighter_takes_double_and_cannot_act() // Hurt amount 40.0
+#[test] fn broken_fighter_takes_double_and_cannot_act() // Hurt amount 50.0
 #[test] fn guard_returns_to_half_after_breaking()
 #[test] fn guard_does_not_regenerate_while_raised()
 #[test] fn dodge_avoids_early_but_not_late()            // hit on dodge step 4: Dodged; on step 10: Hurt
@@ -316,13 +317,15 @@ impl Driver {
 
 **Behavior**
 - Intents are reconsidered every 6 steps, spread across steps by id. Commands are produced every step.
-- `ai_skill` (0 to 1) sets reaction delay from 24 steps down to 9, and the chance of a wrong choice from 40% down to 5%. The AI may only respond to a wind-up older than its reaction delay. It never reads the player's command.
-- It keeps just outside reach, punishes recovery and broken guard, blocks quick attacks, dodges or backs away from heavies, backs off when stamina is under 25%, and sometimes feints from skill 0.5 up.
+- `ai_skill` (0 to 1) sets reaction delay from 24 steps down to 15 (250 ms, about what a person can do), and the chance of a wrong choice from 40% down to 5%. The AI may only respond to a wind-up older than its reaction delay. It never reads the player's command.
+- A quick wind-up is 14 steps, so no AI can block one by reacting. It blocks quicks by expecting them: it raises guard when it is in the enemy's reach and the enemy is free to strike. Skill makes that guess better, not faster.
+- It keeps just outside reach, punishes recovery and broken guard, dodges or backs away from heavies, backs off when stamina is under 25%, and sometimes feints from skill 0.5 up.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-#[test] fn cannot_react_faster_than_its_delay()    // skill 1.0 shows no Block or Dodge intent within 8 steps of a wind-up
+#[test] fn cannot_react_faster_than_a_person()     // skill 1.0: for the first 14 steps of a wind-up, decide() gives the same Command as when the enemy, otherwise identical, is Ready
+#[test] fn sometimes_guards_before_a_quick_lands() // 100 seeds, skill 1.0 v an enemy that only uses quicks: at least one Blocked
 #[test] fn punishes_a_broken_guard()               // Strike or Punish within 30 steps
 #[test] fn backs_off_when_exhausted()
 #[test] fn possessed_fighter_obeys_only_the_player() // default Command: it never moves by itself
@@ -499,6 +502,74 @@ pub struct ViewPlugin;
 - [ ] **Step 4:** Run `cargo test --workspace --release`. Expected: PASS, including the earlier duel tests.
 - [ ] **Step 5: Commit** `feat: outnumbered fights`
 
+### Task 12A: The shove
+
+**Files:** Modify `tuning.rs`, `content/tuning.ron`, `command.rs`, `fighter.rs`, `bodies.rs`, `combat.rs`, `ai.rs`, `crates/sim/tests/balance.rs`, `crates/view/src/input.rs`, `figure.rs`, `overlay.rs`, `feel.rs`
+
+**Interfaces:**
+- Produces: `AttackKind::Shove`; `Command.shove_pressed: bool`; `RawInput.shove_down: bool` (F); `Fighter.pinned_left: u16`, `Fighter.pin_immune_left: u16`; `Event::Pinned { who, by }`; poses for shoving and for being pinned
+- Tuning, all starting guesses: `pin_steps` 30 (slider from 0, which switches pinning off), `pin_immune_steps` 90, and
+
+| AttackTuning | windup | active | recovery | reach | arc_deg | guard_damage | health_damage | stamina | max_targets |
+|---|---|---|---|---|---|---|---|---|---|
+| shove | 10 | 3 | 20 | 1.0 | 70 | 0 | 0 | 15 | 1 |
+
+**Rules**
+- A shove that connects pins the target for `pin_steps`: it cannot walk, turn or dodge. It can still attack and guard in the direction it faces. A wind-up already started continues.
+- It works from any side, through guard, and at any level difference. `stat_mult` does not change it. Dodging avoids it as it avoids a blow.
+- When a pin ends, the target cannot be pinned again for `pin_immune_steps`.
+- It is not a blow: no `Hurt`, `Blocked` or `Staggered`, and no block recoil. A hit that interrupts a wind-up interrupts a shove's too.
+- The AI shoves when an ally is placed to strike the target's side or back. Alone against one enemy it does not. Fighters in `HangBack` also commit when the target is pinned.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test] fn shove_pins_without_damage()              // Pinned; health and guard unchanged; target cannot walk, turn or dodge for 30 steps
+#[test] fn shove_pins_a_guarding_champion()         // level 1 on level 9
+#[test] fn pinned_fighter_can_still_strike_and_guard_forward()
+#[test] fn pinned_guard_does_not_cover_the_back()   // an ally's quick from behind: Hurt, no Blocked
+#[test] fn cannot_be_pinned_again_at_once()         // second shove 10 steps after the pin ends: no Pinned
+#[test] fn dodge_avoids_a_shove()
+#[test] fn ai_does_not_shove_alone()                // 100 seeds of `duel`: no Pinned
+#[test] fn shoving_helps_recruits()                 // champion-v-twenty, 400 seeds: recruits win more often than with pin_steps 0
+```
+
+- [ ] **Step 2:** Run `cargo test -p sim --release`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Task 12's tests must still pass, including the champion's results against 5 and 20. If they do not, report by how much and ask; do not adjust them quietly.
+- [ ] **Step 4:** Add the input, poses, pinned overlay and a dull thump for `Pinned`. A click shorter than a step still shoves, as in Task 8.
+- [ ] **Step 5:** Run `cargo test -p sim -p view --release`. Expected: PASS.
+- [ ] **Step 6: Commit** `feat: the shove`
+
+### Task 12B: Waking as an ally
+
+**Files:** Modify `apps/sandbox/src/session.rs`, `apps/sandbox/src/main.rs`, `crates/view/src/input.rs`, `crates/view/src/draw.rs`
+
+**Interfaces:**
+- Produces: `Session.wake_as_ally: bool` (on by default, with a panel switch)
+
+**Behavior**
+- When the controlled fighter falls, the camera stays on the body for 60 steps, then moves to the nearest standing ally and the player controls them. Equal distances go to the lowest id.
+- The ally is chosen when the 60 steps end, not when the player falls. Until then the AI controls everyone.
+- If no ally stands, or the switch is off, the sandbox watches, as in Task 9.
+- Anything held at the moment of death must be released and pressed again before it counts.
+- This only changes who is controlled, like Tab. It adds no rule to `sim`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test] fn falling_wakes_the_nearest_ally()             // after 60 steps, not before; same side
+#[test] fn an_ally_who_falls_while_waiting_is_skipped()
+#[test] fn falling_alone_still_watches()                // Task 9's fallen_player_becomes_a_watcher also still passes
+#[test] fn switch_off_watches_instead()
+#[test] fn held_buttons_do_not_carry_to_the_new_body()
+#[test] fn restart_returns_to_the_first_body()
+```
+
+- [ ] **Step 2:** Run `cargo test -p sandbox -p view`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Expected afterwards: PASS.
+- [ ] **Step 4: Check by hand.** Fall as a recruit in `champion-v-twenty`. Expected: a moment on your own body, then you are the next soldier and can tell which one.
+- [ ] **Step 5: Commit** `feat: wake as an ally when you fall`
+
 ### Task 13: Five hundred soldiers
 
 **Files:** Modify `scenario.rs`, `apps/batch/src/main.rs`, `crates/view/src/draw.rs`, `apps/sandbox/src/main.rs`
@@ -520,12 +591,12 @@ pub struct ViewPlugin;
 - [ ] **Step 1: The owner plays** `one-v-three`, `champion-v-twenty` (as the champion, then as a recruit), `champions` again, and `crowd-500`, answering:
   1. In 1 v 3, did moving well matter more than swinging well?
   2. Did plowing through recruits feel great, and could carelessness still kill you?
-  3. As a recruit facing the champion, was there anything useful to do?
-  4. Is the champion duel still interesting after plowing through a crowd?
+  3. As a recruit facing the champion, what did you do that helped, and did shoving matter?
+  4. When you fell and woke as someone else, what did you want to do next?
   5. In the big fight, could you find yourself and tell what was happening?
-- [ ] **Step 2: Apply the stop rule.** Continue only if the owner finds **both** duels and crowds fun. If not, tune and repeat, or revisit section 4 of the design together.
+- [ ] **Step 2: Apply the first stop rule.** Ask directly, after `champions`, whether the duel is still fun next to the crowd. Continue only if the owner finds **both** fun. If not, tune and repeat, or revisit section 4 of the design together.
 - [ ] **Step 3: Commit** `docs: crowd playtest results`
-- [ ] **Step 4: Write the next plan** (ability primitives, one relic, one new class) using what was learned.
+- [ ] **Step 4: Write the next plan** (the recruit's week, spec section 9) using what was learned. Relics and classes wait for its stop rule.
 
 ---
 
@@ -535,10 +606,13 @@ pub struct ViewPlugin;
 |---|---|
 | Scenarios: duel, 1 v 3, champion v 20, two champions, 500 | Tasks 7, 12, 13 |
 | Take control of anyone, watch, pause, slow, step, restart | Task 9 |
+| Wake as the nearest ally | Task 12B |
+| The shove (section 4) | Task 12A |
 | Live tuning, save, reload | Tasks 2, 9 |
 | Overlays: reach, guard, stamina, AI intent | Task 9 |
 | Batch fights and comparing two tunings | Task 7 |
-| Placing custom soldiers, relics, classes, gear, races, content reload | Next plan (build step 3) |
-| Ford, orders, nerve, terrain, vision | Later plan (build step 4) |
-| 40 v 40 and support roles | Later plan (build step 5) |
-| Replay files, role-swap balance check | Later plan (build step 6) |
+| Placing custom soldiers, relics, classes, gear, races, content reload | Later plan (build step 4) |
+| The recruit's week | Next plan (build step 3) |
+| Ford, orders, nerve, terrain, vision | Later plan (build step 5) |
+| 40 v 40 and support roles | Later plan (build step 6) |
+| Replay files, role-swap balance check | Later plan (build step 7) |
