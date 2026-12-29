@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/2026-12-29-warband-game-design.md`
 
-**Scope:** This covers spec section 9, build steps 1 and 2, ending at the spec's first stop rule. Steps 3-7 (First command, ability primitives, the ford, lines and support roles, balance tools) get their own plans afterwards, because the playtests here will change them.
+**Scope:** This covers spec section 9, build steps 1 and 2, ending at the spec's first stop rule. Steps 3-8 (the first three troops, First command, ability primitives, the ford, lines and support roles, balance tools) get their own plans afterwards, because the playtests here will change them.
 
 ## Global Constraints
 
@@ -596,7 +596,7 @@ pub struct ViewPlugin;
   5. In the big fight, could you find yourself and tell what was happening?
 - [ ] **Step 2: Apply the first stop rule.** Ask directly, after `champions`, whether the duel is still fun next to the crowd. Continue only if the owner finds **both** fun. If not, tune and repeat, or revisit section 4 of the design together.
 - [ ] **Step 3: Commit** `docs: crowd playtest results`
-- [ ] **Step 4: Write the next plan** (First command, spec section 9) using what was learned. Relics and classes wait for its stop rule.
+- [ ] **Step 4: Write the next plan** (the first three troops, `docs/specs/2026-12-29-basic-troops-design.md`) using what was learned. Relics and magic wait for First command's stop rule.
 
 ---
 
@@ -611,8 +611,9 @@ pub struct ViewPlugin;
 | Live tuning, save, reload | Tasks 2, 9 |
 | Overlays: reach, guard, stamina, AI intent | Task 9 |
 | Batch fights and comparing two tunings | Task 7 |
-| Placing custom soldiers, relics, classes, gear, races, content reload | Later plan (build step 4) |
-| First command | Next plan (build step 3) |
-| Ford, orders, nerve, terrain, vision | Later plan (build step 5) |
-| 40 v 40 and support roles | Later plan (build step 6) |
-| Replay files, role-swap balance check | Later plan (build step 7) |
+| Placing custom soldiers, relics, classes, gear, races, content reload | Later plan (build step 5) |
+| The first three troops | Next plan (build step 3) |
+| First command | Later plan (build step 4) |
+| Ford, orders, nerve, terrain, vision | Later plan (build step 6) |
+| 40 v 40 and support roles | Later plan (build step 7) |
+| Replay files, role-swap balance check | Later plan (build step 8) |

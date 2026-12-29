@@ -1,6 +1,6 @@
 # Warband game: design
 
-Status: approved 2026-12-29. Nothing is built yet.
+Status: approved 2026-12-29. Nothing is built yet. How shields, warriors, archers, clerics and mages work is in `2026-12-29-basic-troops-design.md`.
 
 Amended 2026-12-29 after a review of the core loop, approved by Mitchell: opponents react no faster than people, a champion's quick attack fells a recruit, everyone can shove, falling in the sandbox wakes you as a nearby ally, and a test of the career comes before relics and classes.
 
@@ -21,6 +21,7 @@ A single-player, top-down, 16-pixel warband simulator in a classic fantasy world
 - Every major system gives both a commander and a career soldier a decision. One that serves only one of them is redesigned or questioned. Diplomacy, which belongs to high command, is the one exception (my call).
 - Every soldier uses the same races, classes, skills and gear rules as the player.
 - Fighting is good both in a duel and in a crowd.
+- Basic troops do one classic job, so commanding them holds few surprises. Special troops and the player can be hybrids.
 - Support roles are useful and fun to play.
 - Most people are weak; a rare few are worth armies.
 
@@ -178,13 +179,15 @@ Every action has a wind-up, an active moment and a recovery. Wind-ups must be re
 | Q | Quick orders: hold, advance, fall back, follow me, attack that |
 | M | Officer's map |
 
-### Support roles
+### Troops and support roles
+The rank and file are five basic types: shield, warrior, archer, cleric and mage. `2026-12-29-basic-troops-design.md` defines them, along with arrows, spell shapes and friendly fire, and it wins where this table is less exact. Rogues and buffers are specialists, not basic troops.
+
 | Role | Active job | Countered by |
 |---|---|---|
-| Healer | Drag back and revive the fallen, restore guard nearby | Must stand close to danger |
-| Buffer | Time a rally before a charge or break | Weak alone |
+| Cleric | Get the fallen back up, a limited number of times | Must stand close to danger |
+| Buffer (specialist) | Time a rally before a charge or break | Weak alone |
 | Archer | Pick off exposed targets, suppress a line | Shields, bodies, cover |
-| Rogue | Slip around edges, strike people already fighting | Reserves, alert guards, light |
+| Rogue (specialist) | Slip around edges, strike people already fighting | Reserves, alert guards, light |
 | Mage | Break formations with slow, visible spells | Archers, rogues |
 
 - **Can archers snipe mages at the back?** Yes, with an angle. Flat shots are accurate but bodies and shields stop them. Arcing shots pass over the line but scatter. Height or a flank makes a snipe possible, and a casting mage glows.
@@ -324,26 +327,27 @@ Replace 10% of one side's points with a role and run hundreds of mirrored battle
 ### Build order
 1. **Duel:** movement, attack, guard, dodge, stamina, one capable AI, restart, live tuning, and a minimal no-graphics runner.
 2. **Outnumbered:** 1 v 3, champion v 20, the shove, waking as an ally, and an early 500-soldier speed check.
-3. **First command:** a small test of the loop and both careers, described below.
-4. **Ability primitives:** content files, reload, one relic and one new class as proof.
-5. **The ford:** squads, orders, nerve, terrain.
-6. **The lines:** 40 v 40 and all five support roles.
-7. **Balance tools:** full batch comparisons, replays, and the 500-soldier target.
+3. **The first three troops:** shield, warrior and archer, each countering the next, with arrows, friendly fire and a few basic orders. Tested as the basic troops design says.
+4. **First command:** a small test of the loop and both careers, described below.
+5. **Ability primitives:** content files, reload, and one relic, the cleric and the mage as proof.
+6. **The ford:** squads, orders, nerve, terrain.
+7. **The lines:** 40 v 40 with all five basic troops, and the specialists.
+8. **Balance tools:** full batch comparisons, replays, and the 500-soldier target.
 
 **Stop rules:**
 - Do not move past step 2 until the owner finds both the duel and the crowd fun.
-- Do not move past step 3 until the owner has played First command both ways: as a commander, and wants to take the force they built into the next battle; as a soldier, and wants the next job. Good combat alone does not prove this game.
+- Do not move past step 4 until the owner has played First command both ways: as a commander, and wants to take the force they built into the next battle; as a soldier, and wants the next job. Good combat alone does not prove this game.
 
 ### First command
-Steps 1 and 2 test only the fighting. This step tests the loop around it as cheaply as possible, before relics and classes are built on top.
+Steps 1 to 3 test only the fighting. This step tests the loop around it as cheaply as possible, before relics and classes are built on top.
 
 - Three linked battles, played twice: once leading a handful of troops, once as a soldier in the ranks.
 - At least one doubtful order, which can be obeyed, exceeded or refused, with consequences in the next battle.
 - A report after each battle: what you did, who saw it, what it changed.
-- A small muster after each report. The commander hires, outfits and upgrades on a tight budget. The soldier spends on their own gear and chooses between offers.
+- A small muster after each report. The commander hires, outfits and upgrades shields, warriors and archers on a tight budget. The soldier spends on their own gear and chooses between offers.
 - Whoever dies stays dead.
 
-It uses the fighting from steps 1 and 2 with the simplest orders that make it work. It has no relics, new classes, terrain, diplomacy or world. The rest is designed when it is planned.
+It uses the fighting from steps 1 to 3 with the simplest orders that make it work. It has no relics, clerics, mages, terrain, diplomacy or world. The rest is designed when it is planned.
 
 **The questions it answers:** as a commander, do you want to take the force you just built into the next battle? As a soldier, do you want the next job?
 
@@ -373,7 +377,7 @@ Each gets its own design and plan.
 | Bevy upgrades break things | Engine-free `sim`, pinned version |
 | Primitives become an over-general puzzle | Add one only when a real skill or relic needs it |
 | Points mispredict real fights | Correct them from batch results, including matchups |
-| The fighting is fun but the loop around it is not | First command tests it in step 3, before relics, classes and the world |
+| The fighting is fun but the loop around it is not | First command tests it in step 4, before relics, magic and the world |
 | A soldier's late game is the same battle with bigger numbers | Harder jobs and elite posts; the soldier's side is played in First command, not left for later |
 | Hiring and outfitting feels like other warband games | It happens inside a chain of command, where someone above can waste what you built |
 | Scope | The sandbox must earn each later stage |
