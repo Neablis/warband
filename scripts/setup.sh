@@ -70,7 +70,7 @@ rust() {
     if [ "$mode" = check ]; then lack "rustup, from https://rustup.rs"; return; fi
     local installer
     installer="$(mktemp)"
-    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o "$installer"
+    curl --proto '=https' --tlsv1.2 -sSf https://static.rust-lang.org/rustup/rustup-init.sh -o "$installer"
     sh "$installer" -y --default-toolchain none
     rm -f "$installer"
   fi

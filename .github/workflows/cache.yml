@@ -11,6 +11,9 @@ on:
       - Cargo.toml
       - "**/Cargo.toml"
       - rust-toolchain.toml
+      # The files in the cache key (rust-build/action.yml).
+      - .cargo/**
+      - scripts/setup.sh
       - .github/workflows/ci.yml
       - .github/workflows/cache.yml
       - .github/actions/**
@@ -35,4 +38,4 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/rust-build
         with:
-          skip-if-cached: "true"
+          deps-only: "true"

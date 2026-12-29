@@ -6,7 +6,7 @@
 //    the workflow from starting, and then `ci-ok` never reports.
 //      scripts  anything that is not prose
 //      rust     anything that is not prose or a plain process script
-//      deps     the lockfile, a manifest or deny.toml
+//      deps     the lockfile, a manifest, deny.toml or ci.yml, which holds `deny`
 //
 // 2. `verdict`: `ci-ok`, the one check to read, and the one to require if `main`
 //    is ever protected. It reads the jobs' results rather than the run's colour,
@@ -34,7 +34,7 @@ const PROSE = [/^docs\//, /^\.agents\//, /^\.claude\//, /^[^/]+\.md$/, /^\.githu
 // here: CI builds with them.
 const PLAIN_SCRIPT = /^scripts\/(?!ci-gate\.mjs$).*\.mjs$/;
 
-const DEPENDENCIES = /(^|\/)Cargo\.(toml|lock)$|^deny\.toml$/;
+const DEPENDENCIES = /(^|\/)Cargo\.(toml|lock)$|^deny\.toml$|^\.github\/workflows\/ci\.yml$/;
 
 // Which answer asks for which job. A job missing from here must always succeed.
 const ASKED_BY = { scripts: "scripts", sim: "rust", workspace: "rust", deny: "deps" };
@@ -45,8 +45,9 @@ export function isProse(path) {
 }
 
 /**
- * The markdown that Rust under `root` compiles in, as repo paths. Holds "*" when
- * an include's path is built by a macro and cannot be read here.
+ * The files that Rust under `root` compiles in, as repo paths. Holds "*" when
+ * an include's path is built by a macro and cannot be read here. Generated code
+ * in OUT_DIR is left out: it is not a file of the repo.
  */
 export function includedByRust(root) {
   const found = new Set();
@@ -65,9 +66,8 @@ export function includedByRust(root) {
         for (const call of source.matchAll(/\binclude(?:_str|_bytes)?!\s*[([{]\s*/g)) {
           const rest = source.slice(call.index + call[0].length);
           const literal = /^"([^"]*)"/.exec(rest)?.[1];
-          if (literal === undefined) {
-            if (rest.slice(0, 200).includes(".md")) found.add("*");
-          } else if (literal.endsWith(".md")) found.add(posix.join(dir, literal));
+          if (literal !== undefined) found.add(posix.join(dir, literal));
+          else if (!/^concat!\s*\(\s*env!\s*\(\s*"OUT_DIR"/.test(rest)) found.add("*");
         }
       }
     }
@@ -79,7 +79,7 @@ export function includedByRust(root) {
 
 /** What the changed `paths` need: `{ scripts, rust, deps }`. Anything unrecognised needs a build. */
 export function classify(paths, included = new Set()) {
-  const prose = (path) => isProse(path) && !included.has(path) && !(included.has("*") && path.endsWith(".md"));
+  const prose = (path) => isProse(path) && !included.has(path) && !included.has("*");
   const code = paths.filter((path) => !prose(path));
   return {
     scripts: code.length > 0,

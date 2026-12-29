@@ -15,7 +15,7 @@ likely to be skipped.**
 3. **Check it is not already covered:** `grep -rn "<function>" crates apps --include=*.rs`. Extend an
    existing test before adding one.
 4. **Fix the seed and the step count.** Never the clock. For "usually wins", run many seeds in
-   `--release` and assert a range; measure it first and set the range around what you saw.
+   `--profile sim-test` and assert a range; measure it first and set the range around what you saw.
 5. **Prove it can fail.** Break the code it protects: delete the guard, flip the comparison. Run it
    and read the message: it must fail for your reason, not because something panicked. Restore, run
    again, green. Put the edit and the real failure text in the report. If it passes with the code

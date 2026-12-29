@@ -13,7 +13,7 @@ description: Find the root cause of a failing GitHub Actions check in warband an
    thing as flaky: the same seed must give the same fight, so a test that fails sometimes has found
    a real defect.
 4. **Reproduce narrowly.** `scripts`: `node scripts/lint.mjs`, `node --test <file>`. `sim`:
-   `cargo test -p sim --release <test>`. `workspace`: `cargo clippy --profile ci -p <package>
+   `cargo test -p sim --profile sim-test <test>`. `workspace`: `cargo clippy --profile ci -p <package>
    --all-targets -- -D warnings`, `cargo test --profile ci -p <package> <test>`. `deny`: `cargo deny
    check advisories licenses sources`, if installed. Passes on the Mac and fails in CI: suspect a
    system library, a missing display or sound device, or floating-point differences between machines.

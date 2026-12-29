@@ -108,6 +108,7 @@ Mitchell amends a gate.
 | `node scripts/lint.mjs` | every check that needs no Rust |
 | `scripts/setup.sh [--check]` | get a machine ready, or say what is missing (`docs/guidelines/cloud.md`) |
 | `cargo clippy --profile ci -p <package> --all-targets -- -D warnings` | lint as CI does, with the quick build |
-| `cargo test --profile ci -p <package>` | test a package; `sim`'s run in `--release` in CI |
+| `cargo test --profile ci -p <package>` | test a package other than `sim` |
+| `cargo test --profile sim-test -p sim` | test `sim` as CI does |
 | `node scripts/milestone.mjs close <M>` | the gate-close edits, as a preview until `--confirm` |
 | `node scripts/session-metrics.mjs --milestone <transcript>` | the Spend block for a retro |

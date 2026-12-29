@@ -1,10 +1,10 @@
 # Builds what CI tests, on top of the cache. `ci.yml` and `cache.yml` both use
 # it, so the cache one saves is the cache the other looks for.
 name: rust-build
-description: Restore the Rust cache, build clippy and test artifacts, save on a miss
+description: Restore the Rust cache, build and save dependencies on a miss, build ours
 inputs:
-  skip-if-cached:
-    description: Build nothing when the cache matched exactly (warming the cache)
+  deps-only:
+    description: Stop once the cache is saved (warming the cache)
     default: "false"
 
 runs:
@@ -24,15 +24,28 @@ runs:
           ~/.cargo/registry
           ~/.cargo/git
           target
-        # `ci` is the cargo profile.
-        key: cargo-ci-${{ runner.os }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'apps/*/Cargo.toml') }}
+        # `ci` is the cargo profile. The hash covers what decides how the
+        # dependencies compile, this file and the workflows' env included.
+        # `cache.yml` lists the same files as its triggers.
+        key: cargo-ci-${{ runner.os }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'apps/*/Cargo.toml', '.cargo/**', 'scripts/setup.sh', '.github/actions/rust-build/action.yml', '.github/workflows/ci.yml', '.github/workflows/cache.yml') }}
         restore-keys: cargo-ci-${{ runner.os }}-rust${{ steps.rust.outputs.version }}-
-    - if: inputs.skip-if-cached != 'true' || steps.cache.outputs.cache-hit != 'true'
+    # A copy of the repo with every source emptied builds the dependencies and
+    # nothing of ours, so our lint or compile error cannot lose a cold build. Our
+    # stubs' output is removed: cargo must never take it for the real thing.
+    - if: steps.cache.outputs.cache-hit != 'true'
       run: |
-        cargo clippy --profile ci --workspace --all-targets -- -D warnings
+        set -euo pipefail
+        stub="$RUNNER_TEMP/deps-only"
+        rm -rf "$stub" && mkdir "$stub"
+        git archive HEAD | tar -x -C "$stub"
+        find "$stub/crates" "$stub/apps" -name '*.rs' | while read -r f; do echo 'fn main() {}' > "$f"; done
+        cd "$stub"
+        export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+        cargo clippy --profile ci --workspace --all-targets
         cargo test --profile ci --workspace --exclude sim --no-run
+        cargo clean --profile ci --workspace
       shell: bash
-    # Saved before any test runs, so a failing test does not cost the next build.
+    # Reached only when every dependency built, and never on an exact hit.
     - if: steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
@@ -41,3 +54,8 @@ runs:
           ~/.cargo/git
           target
         key: ${{ steps.cache.outputs.cache-primary-key }}
+    - if: inputs.deps-only != 'true'
+      run: |
+        cargo clippy --profile ci --workspace --all-targets -- -D warnings
+        cargo test --profile ci --workspace --exclude sim --no-run
+      shell: bash

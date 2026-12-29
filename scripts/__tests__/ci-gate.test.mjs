@@ -32,7 +32,7 @@ test("a change to the process scripts runs only the scripts job", () => {
 
 test("content, the workflow, the gate, the setup script and unknown paths run everything", () => {
   for (const path of ["content/tuning.ron", "content/README.md", "crates/sim/src/x.rs", "rust-toolchain.toml", "clippy.toml",
-    ".github/workflows/ci.yml", ".github/actions/rust-build/action.yml", ".github/dependabot.yml",
+    ".github/workflows/cache.yml", ".github/actions/rust-build/action.yml", ".github/dependabot.yml",
     "scripts/ci-gate.mjs", "scripts/setup.sh", "something/new.txt", ".gitignore"]) {
     assert.deepEqual(answers([path]), BUILD, path);
   }
@@ -48,25 +48,37 @@ test("the lockfile, a manifest or deny.toml also asks for the dependency check",
   }
 });
 
-test("markdown that Rust includes is code, wherever it lives", () => {
+function rustRoot(path, source) {
   const root = mkdtempSync(join(tmpdir(), "gate-"));
-  const write = (path, text) => {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  };
-  write("crates/sim/src/lib.rs", '#![doc = include_str!("../README.md")]\nconst A: &str = include_str!(\n    "../../../docs/rules.md",\n);\n');
-  const included = includedByRust(root);
-  assert.deepEqual([...included].sort(), ["crates/sim/README.md", "docs/rules.md"]);
-  assert.deepEqual(answers(["crates/sim/README.md"], included), BUILD);
-  assert.deepEqual(answers(["docs/rules.md"], included), BUILD);
-  assert.deepEqual(answers(["crates/view/README.md"], included), NOTHING);
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), source);
+  return root;
+}
+
+test("a file that Rust includes is code, wherever it lives and whatever it is called", () => {
+  const included = includedByRust(rustRoot("crates/sim/src/lib.rs",
+    '#![doc = include_str!("../README.md")]\nconst A: &str = include_str!(\n    "../../../docs/rules.md",\n);\n' +
+    'const B: &[u8] = include_bytes!("../../../docs/data/rules.ron");\n'));
+  assert.deepEqual([...included].sort(), ["crates/sim/README.md", "docs/data/rules.ron", "docs/rules.md"]);
+  for (const path of included) assert.deepEqual(answers([path], included), BUILD, path);
+  assert.deepEqual(answers(["crates/view/README.md", "docs/data/other.ron"], included), NOTHING);
 });
 
-test("an include whose path cannot be read makes all markdown code", () => {
-  const root = mkdtempSync(join(tmpdir(), "gate-"));
-  mkdirSync(join(root, "apps/a/src"), { recursive: true });
-  writeFileSync(join(root, "apps/a/src/main.rs"), 'const A: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md"));\n');
-  assert.deepEqual(answers(["docs/a.md"], includedByRust(root)), BUILD);
+test("an include whose path cannot be read makes all prose code", () => {
+  const included = includedByRust(rustRoot("apps/a/src/main.rs",
+    'const A: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/", "rules.ron"));\n'));
+  for (const path of ["docs/a.md", "docs/data/rules.ron", ".claude/x.json"]) {
+    assert.deepEqual(answers([path], included), BUILD, path);
+  }
+});
+
+test("an include of generated code cannot reach the prose", () => {
+  const included = includedByRust(rustRoot("apps/a/src/main.rs", 'include!(concat!(env!("OUT_DIR"), "/table.rs"));\n'));
+  assert.deepEqual(answers(["docs/a.md"], included), NOTHING);
+});
+
+test("a change to the workflow that holds the dependency check runs it", () => {
+  assert.deepEqual(answers([".github/workflows/ci.yml"]), { scripts: true, rust: true, deps: true });
 });
 
 test("passes when every job that was asked for succeeded", () => {

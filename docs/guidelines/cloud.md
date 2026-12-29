@@ -10,7 +10,8 @@ check it if a screen looks different.
 2. In the row under the message box, open the environment selector. Add an environment, or edit yours
    with its settings icon.
 3. **Network access:** leave the default, **Limited** with **Allow package managers** checked. Its
-   allowlist covers crates.io, rustup and Ubuntu's packages.
+   allowlist covers crates.io, Ubuntu's packages and `static.rust-lang.org`, where the script gets
+   rustup and the toolchain.
 4. **Setup script:** select **Choose file** and pick `scripts/setup.sh` from your copy of this repo
    (or paste its text). Save. Upload it again when the script changes.
 5. Pick this repo and branch, then send your prompt.
@@ -35,7 +36,7 @@ likely slower. A new session starts with nothing built, and GitHub's CI cache do
 
 To keep it short:
 
-- Name the package: `cargo test -p sim`.
+- Name the package: `cargo test -p sim --profile sim-test`.
 - For anything with Bevy, add `--profile ci`: `cargo clippy --profile ci -p view --all-targets`.
 - Run a long build in the background.
 - A commit that touches `crates/sim` or the root manifest makes a hook check the whole workspace,
