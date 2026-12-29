@@ -130,6 +130,21 @@ pub(crate) struct Sounds(Vec<(Sound, Handle<AudioSource>)>);
 #[derive(Component)]
 pub(crate) struct Playing(Sound);
 
+#[cfg(test)]
+impl Playing {
+    pub(crate) fn sound(&self) -> Sound {
+        self.0
+    }
+}
+
+#[cfg(test)]
+impl Sounds {
+    /// Every sound with nothing behind it, so a test needs no assets.
+    pub(crate) fn silent() -> Self {
+        Sounds(Sound::ALL.map(|s| (s, Handle::default())).to_vec())
+    }
+}
+
 pub(crate) fn setup(mut commands: Commands, mut assets: ResMut<Assets<AudioSource>>) {
     let sounds = Sound::ALL.map(|sound| {
         let bytes = synth(sound).into();

@@ -150,7 +150,7 @@ pub struct Shake {
 }
 
 impl Shake {
-    fn jolt(&mut self, metres: f32) {
+    pub(crate) fn jolt(&mut self, metres: f32) {
         self.metres = self.metres.max(metres);
     }
 
@@ -224,8 +224,113 @@ pub(crate) fn react(
 #[cfg(test)]
 mod tests {
     use sim::combat::Caught;
+    use sim::driver::Driver;
+    use sim::scenario::by_name;
+    use sim::tuning::Tuning;
+    use sim::world::World as Fight;
 
     use super::*;
+    use crate::ViewPlugin;
+    use crate::sound::{Playing, Sounds};
+
+    /// The plugin over a duel whose first fighter is the player's, with sounds
+    /// that can be started but hold nothing.
+    fn shown() -> Result<App, &'static str> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let fight = Fight::new(&scenario, Tuning::default(), 7);
+        let driver = Driver::new(&fight, 7);
+        let mut app = App::new();
+        app.add_plugins(ViewPlugin)
+            .insert_resource(SimState {
+                world: fight,
+                driver,
+                events: Vec::new(),
+            })
+            .insert_resource(Sounds::silent());
+        app.world_mut().resource_mut::<Impact>().player = Some(FighterId(0));
+        Ok(app)
+    }
+
+    /// One fixed tick on which the fight has moved on with these events.
+    fn tick(app: &mut App, events: Vec<Event>) {
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        sim.world.tick += 1;
+        sim.events = events;
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+
+    fn heard(app: &mut App) -> Vec<Sound> {
+        let mut playing = app.world_mut().query::<&Playing>();
+        playing.iter(app.world()).map(Playing::sound).collect()
+    }
+
+    fn hurt_player() -> Event {
+        Event::Hurt {
+            who: FighterId(0),
+            by: FighterId(1),
+            kind: AttackKind::Quick,
+            amount: 10.0,
+            caught: Caught::Open,
+        }
+    }
+
+    #[test]
+    fn a_hit_on_the_player_reaches_the_screen_and_speakers() -> Result<(), &'static str> {
+        let mut app = shown()?;
+        tick(&mut app, vec![hurt_player()]);
+        let world = app.world();
+        assert!(
+            world.resource::<Flashes>().shows(Flash::Hurt(FighterId(0))),
+            "nobody flashed"
+        );
+        assert_eq!(world.resource::<Impact>().pause_frames, 3, "no hit pause");
+        assert_ne!(
+            world.resource::<Shake>().offset(),
+            Vec2::ZERO,
+            "the view did not shake"
+        );
+        assert_eq!(heard(&mut app), [Sound::Thud], "no sound");
+        Ok(())
+    }
+
+    #[test]
+    fn pause_and_shake_can_be_switched_off() -> Result<(), &'static str> {
+        let mut app = shown()?;
+        app.insert_resource(FeelSettings {
+            pause: false,
+            shake: false,
+            ..FeelSettings::default()
+        });
+        tick(&mut app, vec![hurt_player()]);
+        let world = app.world();
+        assert_eq!(world.resource::<Impact>().pause_frames, 0, "paused anyway");
+        assert_eq!(
+            world.resource::<Shake>().offset(),
+            Vec2::ZERO,
+            "shook anyway"
+        );
+        assert_eq!(heard(&mut app), [Sound::Thud], "the sound went too");
+        Ok(())
+    }
+
+    #[test]
+    fn a_heavy_drawn_back_is_heard_only_from_near() -> Result<(), &'static str> {
+        let creak = Event::WindUpStarted {
+            who: FighterId(1),
+            kind: AttackKind::Heavy,
+        };
+        let cases: [(f32, &[Sound]); 2] = [(EARSHOT + 1.0, &[]), (EARSHOT - 1.0, &[Sound::Creak])];
+        for (metres, expected) in cases {
+            let mut app = shown()?;
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            let me = sim.world.fighters.first().ok_or("no player")?.pos;
+            let them = sim.world.fighters.get_mut(1).ok_or("no enemy")?;
+            them.pos = me + Vec2::new(metres, 0.0);
+            tick(&mut app, vec![creak]);
+            assert_eq!(heard(&mut app), expected, "at {metres} m");
+        }
+        Ok(())
+    }
 
     /// Every event with a fighter in it, done to `who` by `by`.
     fn every(who: FighterId, by: FighterId) -> [Event; 11] {
