@@ -76,10 +76,12 @@ pub(crate) fn move_fighters(
             | Stance::Guarding
             | Stance::WindUp { .. }
             | Stance::Recovery { .. }
+            | Stance::Dodging { .. } => f.facing = turn(f.facing, command.face, max_turn),
+            // A swing is committed, and the knocked cannot act.
+            Stance::Active { .. }
             | Stance::Staggered { .. }
-            | Stance::Dodging { .. }
-            | Stance::Broken { .. } => f.facing = turn(f.facing, command.face, max_turn),
-            Stance::Active { .. } | Stance::Down => {}
+            | Stance::Broken { .. }
+            | Stance::Down => {}
         }
         let mv = if command.mv.is_finite() {
             command.mv.clamp_length_max(1.0)

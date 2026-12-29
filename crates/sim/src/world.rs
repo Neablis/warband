@@ -6,6 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use glam::Vec2;
 
 use crate::bodies;
+use crate::combat::{self, Event};
 use crate::command::Command;
 use crate::fighter::{Fighter, FighterId, Side, Stance};
 use crate::power::stat_mult;
@@ -13,10 +14,6 @@ use crate::scenario::Scenario;
 use crate::tuning::Tuning;
 
 pub const STEPS_PER_SECOND: u16 = 60;
-
-/// Something that happened in a step. Nothing does until there are attacks.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event {}
 
 pub struct World {
     pub tuning: Tuning,
@@ -52,6 +49,9 @@ impl World {
                     since_stamina_use: u16::MAX,
                     guard_was_held: false,
                     remembered: None,
+                    struck: Vec::new(),
+                    slipped: Vec::new(),
+                    recoil: 0,
                 }
             })
             .collect();
@@ -68,25 +68,36 @@ impl World {
         for f in &mut self.fighters {
             f.prev_pos = f.pos;
         }
+        let mut events = Vec::new();
+        combat::advance_stances(&mut self.fighters, commands, &self.tuning, &mut events);
+        combat::apply_commands(&mut self.fighters, commands, &self.tuning, &mut events);
         bodies::move_fighters(&mut self.fighters, commands, &self.tuning);
         bodies::separate(&mut self.fighters, self.tuning.body_radius);
+        combat::resolve_hits(&mut self.fighters, &self.tuning, &mut events);
+        combat::regenerate(&mut self.fighters, &self.tuning);
         self.tick = self.tick.saturating_add(1);
-        Vec::new()
+        events
     }
 
     /// The side still standing once the other has no one. `None` while both
     /// stand, and when neither does.
     pub fn winner(&self) -> Option<Side> {
-        let stands = |side| {
-            self.fighters
-                .iter()
-                .any(|f| f.side == side && f.stance != Stance::Down)
-        };
-        match (stands(Side::Blue), stands(Side::Red)) {
+        match (self.stands(Side::Blue), self.stands(Side::Red)) {
             (true, false) => Some(Side::Blue),
             (false, true) => Some(Side::Red),
             (true, true) | (false, false) => None,
         }
+    }
+
+    /// True once either side, or both, has no one standing.
+    pub fn is_over(&self) -> bool {
+        !(self.stands(Side::Blue) && self.stands(Side::Red))
+    }
+
+    fn stands(&self, side: Side) -> bool {
+        self.fighters
+            .iter()
+            .any(|f| f.side == side && f.stance != Stance::Down)
     }
 
     /// Equal for two fights in the same state on the same build.
@@ -118,8 +129,12 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         since_stamina_use,
         guard_was_held,
         remembered,
+        struck,
+        slipped,
+        recoil,
     } = fighter;
     (id, side, level, remembered).hash(hasher);
+    (struck, slipped, recoil).hash(hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
     for number in [ai_skill, health, guard, stamina] {
         number.to_bits().hash(hasher);

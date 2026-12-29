@@ -197,8 +197,10 @@ fn the_fallen_do_not_collide() {
 fn a_side_with_no_one_standing_loses() {
     let mut w = duel_at(10.0);
     assert_eq!(w.winner(), None);
+    assert!(!w.is_over());
     w.fighters[1].stance = Stance::Down;
     assert_eq!(w.winner(), Some(Side::Blue));
+    assert!(w.is_over());
     w.fighters[0].stance = Stance::Down;
     assert_eq!(w.winner(), None);
 }
@@ -302,4 +304,7 @@ fn the_hash_sees_any_change() {
         changed(|w| w.fighters[1].stance = Stance::Recovery { left: 4 })
     );
     assert_ne!(changed(|w| w.tick += 1), base);
+    assert_ne!(changed(|w| w.fighters[1].struck.push(FighterId(0))), base);
+    assert_ne!(changed(|w| w.fighters[1].slipped.push(FighterId(0))), base);
+    assert_ne!(changed(|w| w.fighters[1].recoil = 8), base);
 }

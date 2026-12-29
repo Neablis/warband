@@ -86,4 +86,10 @@ pub struct Fighter {
     pub guard_was_held: bool,
     /// A press made just too early.
     pub remembered: Option<Remembered>,
+    /// Those the current swing has landed on, guard included.
+    pub struck: Vec<FighterId>,
+    /// Those who dodged the current swing.
+    pub slipped: Vec<FighterId>,
+    /// Steps a block has added to the current swing's recovery.
+    pub recoil: u16,
 }
