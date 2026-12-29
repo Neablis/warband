@@ -19,6 +19,18 @@ allowed as a way to reach the speed target.
 - 2026-12-29: when the player's soldier falls, they wake as the nearest standing ally. There are no
   squads yet, so "squadmate" means nearest ally until there are. It is a sandbox control, like Tab.
 
+## Carried from M1
+
+To settle when M2 is planned. Nothing here is decided.
+
+- Mitchell finds the `duel` opponent too sharp and quick to react to be an ordinary soldier: "good for a
+  even fight", but too much for a newcomer. A crowd of ordinary soldiers needs a weaker one.
+- Stamina did not feel like a limit when circling one enemy; Mitchell guessed it will matter even less
+  with more around.
+- In a crowd, fighters can be drawn in the wrong order (KI-20261229-a).
+- From M1's reviews: with two attackers on one guard, the AI may never counter from a block
+  (`crates/sim/src/ai.rs`, Task 12), and `nearest_enemy` is quadratic (0.96 ms a step at 500, Task 13).
+
 ## Proposed parts
 
 Confirmed when M2 is planned.

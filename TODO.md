@@ -9,8 +9,8 @@ Scope and gates are in each milestone's file. Unscheduled ideas are in `docs/can
 ## The sandbox: is fighting fun?
 
 - [x] **M0 A window that opens** → `docs/milestones/M0-a-window-that-opens.md`
-- [ ] **M1 The duel** → `docs/milestones/M1-the-duel.md` ← **current milestone**
-- [ ] **M2 The crowd** → `docs/milestones/M2-the-crowd.md`
+- [x] **M1 The duel** → `docs/milestones/M1-the-duel.md`
+- [ ] **M2 The crowd** → `docs/milestones/M2-the-crowd.md` ← **current milestone**
 
 **Stop rule 1:** nothing below starts until Mitchell finds both the duel and the crowd fun.
 

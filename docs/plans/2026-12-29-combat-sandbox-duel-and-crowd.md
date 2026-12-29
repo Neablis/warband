@@ -26,6 +26,25 @@
 - Bevy names below are from memory unless Task 1 confirms them by compiling. If one fails to compile, use docs.rs for 0.20.1 and keep this plan's own function names.
 - Sprites sharing a Z-level have no guaranteed draw order in Bevy 0.20, so every sprite gets an explicit Z.
 
+## M1's parts
+
+Planned 2026-12-29. Decisions and their reasons: `docs/milestones/M1-the-duel.md`. One stack; part 1 branches from `main`, each other part from the one below.
+
+| Part | Branch | Tasks | Needs from below |
+|---|---|---|---|
+| 1 Bodies in a world | `claude/m1-part1-bodies` | 2, 3 | `power` |
+| 2 Striking and guarding | `claude/m1-part2-combat` | 4, 5 | `World`, `Tuning`, `Stance`, `Command` |
+| 3 An opponent, and fights without graphics | `claude/m1-part3-opponent` | 6, 7 | the whole of combat |
+| 4 See it and control it | `claude/m1-part4-playable` | 8 | `Driver`, `Scenario`, `Event` |
+| 5 Sandbox tools | `claude/m1-part5-tools` | 9 | `Session`, `ViewPlugin` |
+| 6 Hits that feel right | `claude/m1-part6-feel` | 10 | `feel::reaction` |
+| 7 A log of each fight | `claude/m1-part7-fightlog` | 10A | `Session`, `InputLatch` |
+| 8 A controller | `claude/m1-part8-gamepad` | 10B | `InputLatch`, the fight log |
+
+- **Riskiest: part 2.** Every later number rests on it, so it gets the extra review.
+- **After part 4 is reviewed, Mitchell plays it.** Build part 5 meanwhile. Do not start part 6 until Mitchell has answered: a fix to a rule or a control goes on the lowest part it touches, then upward.
+- Commands and steps inside each task are for its builder. Where a task's commit steps would mix two themes, keep one logical change per commit.
+
 ## Review Focus
 
 1. A click shorter than one simulation step: the attack still happens (Task 8).
@@ -55,10 +74,12 @@ crates/sim/src/
   fight.rs                     run one or many fights to the end
 crates/view/src/
   lib.rs                       ViewPlugin, SimState resource
-  figure.rs                    paints layered 16-pixel figures
+  figure.rs                    paints layered 16-pixel figures, weapons and shields
   draw.rs                      sprites, interpolation, camera
   input.rs                     InputLatch
-  overlay.rs                   reach, bars, AI intent
+  bars.rs                      health, guard and stamina bars
+  report.rs                    the line that says why you fell
+  overlay.rs                   reach, arcs, AI intent
   feel.rs                      flash, hit pause, shake
   sound.rs                     synthesized sounds
 apps/sandbox/src/main.rs       window, panel, scenario picker
@@ -114,13 +135,15 @@ docs/playtests/                playtest results
 | dodge_speed / dodge_steps | 7.0 / 12 | broken_steps | 60 |
 | dodge_safe_steps | 8 | broken_damage_mult | 2.0 |
 | dodge_stamina | 20 | guard_after_break | 0.5 (fraction) |
-| stagger_steps | 12 | stagger_threshold | 0.10 (fraction of max health) |
-| block_recoil_steps | 8 | | |
+| stagger_steps | 12 | stagger_threshold | 0.20 (fraction of the target's maximum) |
+| turn_rate | 720 degrees per s | press_memory_steps | 10 |
 
-| AttackTuning | windup | active | recovery | reach | arc_deg | guard_damage | health_damage | stamina | max_targets |
-|---|---|---|---|---|---|---|---|---|---|
-| quick | 14 | 3 | 16 | 1.6 | 70 | 25 | 25 | 12 | 1 |
-| heavy | 34 | 4 | 26 | 1.8 | 90 | 45 | 35 | 25 | 3 |
+| AttackTuning | windup | active | recovery | reach | arc_deg | guard_damage | health_damage | stamina | max_targets | block_recoil | block_stagger |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| quick | 14 | 3 | 16 | 1.6 | 70 | 25 | 25 | 12 | 1 | 8 | 0 |
+| heavy | 42 | 4 | 26 | 1.8 | 90 | 60 | 50 | 25 | 3 | 0 | 24 |
+
+`block_recoil` is added to the attacker's recovery when the blow is blocked. `block_stagger` is how long the blocker is staggered.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -147,7 +170,7 @@ docs/playtests/                playtest results
 ```
 
 - [ ] **Step 2:** Run `cargo test -p sim tuning`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `from_ron` calls `validate`. `validate` rejects non-finite values and anything outside the field's range. Attack fields are named `quick.windup` and so on, and every number in both tables has a `Field`.
+- [ ] **Step 3: Implement.** `from_ron` calls `validate`. `validate` rejects non-finite values and anything outside the field's range, and a heavy wind-up that is not longer than the quick one. Step counts are whole numbers in `Tuning`; `set` rounds. Attack fields are named `quick.windup` and so on, and every number in both tables has a `Field`.
 - [ ] **Step 4:** Write `content/tuning.ron` from `Tuning::default().to_ron()`. Run the tests. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: tuning file with validation`
 
@@ -170,6 +193,7 @@ pub enum Stance {
     WindUp { kind: AttackKind, elapsed: u16 },
     Active { kind: AttackKind, left: u16 },
     Recovery { left: u16 },
+    Staggered { left: u16 },   // knocked out of step, by a clean hit or by blocking a heavy
     Dodging { dir: Vec2, left: u16 },
     Broken { left: u16 },
     Down,
@@ -180,7 +204,11 @@ pub struct Fighter {
     pub health: f32, pub guard: f32, pub stamina: f32,
     pub stance: Stance,
     pub since_guard_hit: u16, pub since_stamina_use: u16,
+    pub guard_was_held: bool,                     // last step's Command.guard, so a new press can be told from a hold
+    pub remembered: Option<Remembered>,           // a press made just too early
 }
+pub enum Press { Attack, Dodge }
+pub struct Remembered { pub press: Press, pub left: u16 }
 pub struct Command { pub mv: Vec2, pub face: Vec2, pub attack_pressed: bool, pub attack_held: bool, pub guard: bool, pub dodge_pressed: bool } // Default = do nothing
 pub struct Spawn { pub side: Side, pub level: u8, pub ai_skill: f32, pub pos: Vec2 }
 pub struct Scenario { pub name: String, pub spawns: Vec<Spawn>, pub player: Option<usize> }
@@ -194,6 +222,8 @@ impl Dice { pub fn new(seed: u64) -> Dice; pub fn chance(&mut self, p: f32) -> b
 impl Grid { pub fn build(fighters: &[Fighter], cell: f32) -> Grid; pub fn near(&self, pos: Vec2, radius: f32) -> impl Iterator<Item = FighterId>; } // ascending id
 ```
 
+A fighter turns toward `face` by at most `turn_rate` a step. A zero `face` keeps the facing, and an exact half turn always goes the same way.
+
 `Event` starts as an empty enum here and gains variants in Task 4. Maximum health and guard are the tuning value times `stat_mult(level)`.
 
 - [ ] **Step 1: Write the failing tests** (`duel_at(distance)` is a test helper: two level 1 fighters facing each other on the x axis)
@@ -206,6 +236,7 @@ impl Grid { pub fn build(fighters: &[Fighter], cell: f32) -> Grid; pub fn near(&
     assert!((w.fighters[0].pos.distance(start) - 3.0).abs() < 0.05);
 }
 #[test] fn diagonal_is_not_faster() { /* same as above with mv (1,1): distance 3.0 +- 0.05 */ }
+#[test] fn half_a_turn_takes_a_quarter_second() { /* face reversed: not there after 14 steps, there after 15 or 16 */ }
 #[test] fn bodies_do_not_overlap() {
     let mut w = duel_at(0.5);
     for _ in 0..30 { w.step(&none()); }
@@ -223,7 +254,7 @@ impl Grid { pub fn build(fighters: &[Fighter], cell: f32) -> Grid; pub fn near(&
 ```
 
 - [ ] **Step 2:** Run `cargo test -p sim`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Step order is fixed: advance stances, apply commands, move, separate bodies, resolve hits, regenerate, raise the tick. Separation pushes each overlapping pair apart equally; an exact overlap uses a direction derived from the two ids. Dead fighters do not collide. `state_hash` covers the bit patterns of every numeric field plus stance and tick.
+- [ ] **Step 3: Implement.** Step order is fixed: advance stances, apply commands, move, separate bodies, resolve hits, regenerate, raise the tick. Separation moves each body by the mean of its pushes away from those it overlaps, computed before any body moves, over 4 passes a step (equal pushes per pair kept packed crowds from ever settling); an exact overlap uses a direction derived from the two ids. Dead fighters do not collide. `state_hash` covers the bit patterns of every numeric field plus stance and tick.
 - [ ] **Step 4:** Run `cargo test -p sim`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: simulation world with movement and bodies`
 
@@ -232,31 +263,40 @@ impl Grid { pub fn build(fighters: &[Fighter], cell: f32) -> Grid; pub fn near(&
 **Files:** Create `crates/sim/src/combat.rs`; modify `world.rs`
 
 **Interfaces:**
-- Produces: `Event` variants `WindUpStarted { who, kind }`, `Swung { who, kind }`, `Hurt { who, by, amount }`, `Staggered { who }`, `Fell { who, by }`
+- Produces: `Event` variants `WindUpStarted { who, kind }`, `Swung { who, kind }`, `Hurt { who, by, kind, amount, caught }`, `Staggered { who }`, `Fell { who, by, kind, caught }`, `TooTired { who }`
+- Produces: `enum Caught { Open, FromBehind, WindingUp(AttackKind), Swinging, Recovering, Staggered, DodgingLate, GuardBroken }`: what the target was doing when the blow landed
 
 **Rules**
-- `attack_pressed` in `Ready` or `Guarding` starts a quick wind-up and pays its stamina. Without enough stamina, nothing happens.
-- If `attack_held` is still true when the quick wind-up ends, it continues as a heavy: pay the difference in stamina and finish at the heavy's wind-up length. If the difference can't be paid, it lands as a quick. This gives quick attacks no added delay.
+- `attack_pressed` in `Ready` or `Guarding` starts a quick wind-up and pays its stamina. Without enough stamina there is no attack, only `TooTired`.
+- An attack or dodge pressed when the fighter cannot act is remembered for `press_memory_steps` and happens on the first step they can. A later press replaces it. One refused for stamina is not remembered.
+- Attacking with guard held attacks: guard drops for the attack and comes back up after it.
+- If `attack_held` is still true when the quick wind-up ends, it continues as a heavy: pay the difference in stamina and finish at the heavy's wind-up length. If the difference can't be paid, it lands as a quick. This gives quick attacks no added delay. `WindUpStarted` is sent with `Quick` at the start and again with `Heavy` at that moment, which is the heavy's **tell**.
 - Facing is locked during `Active`. During wind-up the attacker moves at guard speed; during active and recovery they do not walk.
 - A swing hits standing enemies within reach (measured to the body edge) and arc, nearest first, up to `max_targets`, once per swing. Allies are never hit.
 - Damage is the tuning value times the attacker's `stat_mult`.
-- A health hit of at least `stagger_threshold` of maximum health interrupts a wind-up into `Recovery { left: stagger_steps }`.
+- A health hit of at least `stagger_threshold` of maximum health puts the target in `Staggered`, unable to act, whatever they were doing. It lasts `stagger_steps`, or until the end of time the target is already committed to if that is later (the rest of an active swing and its recovery, of a recovery, or of a stagger), so a hit never frees anyone early. A wind-up is not committed time, since guard can cancel it: a quick or heavy interrupted while winding up is lost and costs `stagger_steps`. `Broken` stays `Broken`.
+- When several blows fell someone in one step, `Fell` names the largest, then the lowest id.
 - All hits in a step are collected first and applied together, so list order gives no advantage.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn quick_attack_lands_after_its_windup()        // no Hurt before step 14; Hurt with amount 25.0 soon after
-#[test] fn holding_turns_quick_into_heavy()             // Hurt amount 35.0, after step 34; 25 stamina spent in total
+#[test] fn holding_turns_quick_into_heavy()             // Hurt amount 50.0, after step 42; WindUpStarted Quick at 0 and Heavy at 14; 25 stamina spent in total
 #[test] fn quick_hits_one_heavy_hits_three()            // four enemies in the arc
 #[test] fn out_of_reach_or_behind_is_a_miss()
 #[test] fn allies_are_not_hit()
 #[test] fn one_swing_hurts_each_target_once()
 #[test] fn simultaneous_killing_blows_kill_both()       // both at 1 health: two Fell events, winner() is None
-#[test] fn recruit_cannot_stagger_a_champion()          // 25 of 400 health: no Staggered
+#[test] fn recruit_cannot_stagger_a_champion()          // quick 25 and heavy 50 of 400 health: no Staggered
 #[test] fn champion_quick_fells_an_unguarded_recruit()  // level 9 v level 1: one quick, Hurt 100.0, then Fell
 #[test] fn equal_hit_interrupts_a_windup()
-#[test] fn no_stamina_no_attack()
+#[test] fn a_clean_hit_costs_the_target_their_turn()    // both free to act, one lands a quick; the other attacks as soon as they can: the first is out of recovery before it lands
+#[test] fn a_hit_never_frees_anyone_early()             // hit with 20 steps of recovery left: still not free after 12
+#[test] fn an_early_click_is_remembered()               // pressed 10 steps before recovery ends: attacks. 11 steps: does not
+#[test] fn attacking_with_guard_held_is_not_a_feint()   // guard held throughout: Swung, no Feinted, Guarding afterwards
+#[test] fn caught_names_what_the_target_was_doing()     // one case for each Caught that attacks alone can cause
+#[test] fn no_stamina_no_attack()                       // TooTired, no WindUpStarted
 ```
 
 - [ ] **Step 2:** Run `cargo test -p sim combat`. Expected: FAIL.
@@ -269,20 +309,26 @@ impl Grid { pub fn build(fighters: &[Fighter], cell: f32) -> Grid; pub fn near(&
 **Files:** Modify `crates/sim/src/combat.rs`
 
 **Interfaces:**
-- Produces: `Event` variants `Blocked { who, by, guard_lost }`, `GuardBroke { who, by }`, `Dodged { who, by }`, `Feinted { who }`
+- Produces: `Event` variants `Blocked { who, by, kind, guard_lost }`, `GuardBroke { who, by }`, `Dodged { who, by }`, `Feinted { who }`
 
 **Rules**
-- A hit from within the front `guard_arc_deg` of a `Guarding` fighter drains guard instead of health, and the attacker's recovery grows by `block_recoil_steps`.
-- At zero guard: `Broken` for `broken_steps`, unable to act, taking `broken_damage_mult` damage. Afterwards guard returns to `guard_after_break` of maximum.
+- A hit from within the front `guard_arc_deg` of a `Guarding` fighter drains guard instead of health, and the attacker's recovery grows by the attack's `block_recoil`.
+- If the attack has a `block_stagger` and the guard lost is at least `stagger_threshold` of maximum guard, the blocker is `Staggered` for that long. Guard is down while staggered. This is what makes a heavy beat a guard. A recruit's heavy takes too little of a champion's guard to do it.
+- At zero guard: `Broken` for `broken_steps` instead, with no recoil for the attacker. The broken fighter is unable to act, taking `broken_damage_mult` damage. Afterwards guard returns to `guard_after_break` of maximum.
 - Guard regenerates only when not `Guarding` or `Broken`, after its delay. Stamina regenerates after its delay, at half rate while `Guarding`.
-- Dodge moves in `mv` (or backwards if zero) and avoids hits during its first `dodge_safe_steps`.
-- Raising guard during any wind-up cancels it as a feint. Stamina already paid is lost.
+- Dodge moves in `mv` (or backwards if zero) and avoids hits during its first `dodge_safe_steps`. It starts only from `Ready` or `Guarding`. A swing avoided once is avoided for all its active steps. A dodge pressed too early is over before a heavy lands, so timing matters.
+- A new press of guard during any wind-up cancels it as a feint. Stamina already paid is lost. A feint also forgets any attack or dodge remembered from before it.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
 #[test] fn equals_break_guard_in_four_quick_blows()     // 3 blocks: guard 25; 4th: GuardBroke
 #[test] fn champion_breaks_a_recruit_in_one()
+#[test] fn equals_break_guard_in_two_heavies()          // guard 40, then GuardBroke
+#[test] fn blocked_quick_can_be_answered()              // the blocker's quick lands before the attacker can act
+#[test] fn blocked_heavy_cannot_be_answered()           // the blocker attacks as soon as they can: the attacker is free first
+#[test] fn recruits_heavy_does_not_rock_a_champion()    // level 1 on a guarding level 9: Blocked, still Guarding
+#[test] fn heavy_can_be_dodged_after_its_tell()         // pressed 22 steps after the tell: Dodged, and the rest of the swing misses too
 #[test] fn blows_from_behind_ignore_guard()
 #[test] fn broken_fighter_takes_double_and_cannot_act() // Hurt amount 50.0
 #[test] fn guard_returns_to_half_after_breaking()
@@ -308,6 +354,7 @@ impl Grid { pub fn build(fighters: &[Fighter], cell: f32) -> Grid; pub fn near(&
 pub enum Intent { Approach, Circle, BackOff, Block, Dodge, Strike, Punish, Feint, HangBack }
 pub struct Mind { pub intent: Intent, pub target: Option<FighterId>, /* private memory, dice */ }
 pub fn decide(world: &World, me: FighterId, mind: &mut Mind) -> Command;
+impl World { pub fn seen(&self, who: FighterId, steps_ago: u16) -> Option<&Seen>; } // the oldest kept if the fight is younger
 pub struct Driver { pub possessed: Option<FighterId>, pub minds: Vec<Mind> }
 impl Driver {
     pub fn new(world: &World, seed: u64) -> Driver;
@@ -316,15 +363,18 @@ impl Driver {
 ```
 
 **Behavior**
-- Intents are reconsidered every 6 steps, spread across steps by id. Commands are produced every step.
-- `ai_skill` (0 to 1) sets reaction delay from 24 steps down to 15 (250 ms, about what a person can do), and the chance of a wrong choice from 40% down to 5%. The AI may only respond to a wind-up older than its reaction delay. It never reads the player's command.
+- Intents are reconsidered every 6 steps, spread across steps by a roll from each fighter's own dice, so neither side gets the earlier turn. Commands are produced every step.
+- `ai_skill` (0 to 1) sets reaction delay from 24 steps down to 15 (250 ms, about what a person can do), and the chance of a wrong choice from 40% down to 5%.
+- **The delay covers everything the AI sees of others.** `World` keeps the last 25 steps of every fighter as `Seen { pos, vel, facing, stance }`. `decide` reads other fighters only through `World::seen`, as they were its delay ago, with their position carried forward by the velocity seen. So a heavy is known 15 steps after its tell at the earliest, and a late dodge can fool the AI. Its own state it knows at once. It never reads the player's command.
 - A quick wind-up is 14 steps, so no AI can block one by reacting. It blocks quicks by expecting them: it raises guard when it is in the enemy's reach and the enemy is free to strike. Skill makes that guess better, not faster.
-- It keeps just outside reach, punishes recovery and broken guard, dodges or backs away from heavies, backs off when stamina is under 25%, and sometimes feints from skill 0.5 up.
+- It keeps just outside reach, punishes recovery and broken guard, dodges or backs away from heavies, uses heavies on an enemy who keeps guarding, backs off when stamina is under 25%, and sometimes feints from skill 0.5 up.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-#[test] fn cannot_react_faster_than_a_person()     // skill 1.0: for the first 14 steps of a wind-up, decide() gives the same Command as when the enemy, otherwise identical, is Ready
+#[test] fn cannot_react_faster_than_a_person()     // skill 1.0, out of reach, two worlds alike until the enemy winds up in one: same Commands for the next 14 steps
+#[test] fn cannot_know_a_heavy_before_its_tell()   // the same, but both wind up and one becomes a heavy: same Commands until 15 steps after the tell
+#[test] fn breaks_a_guard_that_never_drops()       // skill 0.5 v an enemy that only guards: GuardBroke within 20 s in at least 90 of 100 seeds
 #[test] fn sometimes_guards_before_a_quick_lands() // 100 seeds, skill 1.0 v an enemy that only uses quicks: at least one Blocked
 #[test] fn punishes_a_broken_guard()               // Strike or Punish within 30 steps
 #[test] fn backs_off_when_exhausted()
@@ -352,7 +402,10 @@ impl Driver {
 #[test] fn mirrored_duel_is_fair()               // each side wins 43% to 57%
 #[test] fn better_duelist_usually_wins()         // skill 0.9 v 0.3: at least 75%
 #[test] fn duels_are_neither_instant_nor_a_slog() // median 6 to 40 seconds, for duel and champions
+#[test] fn no_single_habit_wins()                 // see below
 ```
+
+`no_single_habit_wins` uses four scripted fighters, kept in the test file, who send `Command`s and see others 15 steps late: **quicks** (only quick attacks), **heavies** (only heavy attacks), **waits** (holds guard, answers with a quick once it sees the enemy recovering or broken) and **breaks guard** (heavies while the enemy guards, quicks when it sees them broken, otherwise guards). All walk into reach. Starting distance varies with the seed. Expected, each at least 60% of fights that have a winner, with a winner in at least half: quicks beat heavies, waits beats quicks, breaks guard beats waits, and the AI at skill 0.5 beats quicks, heavies and waits. A rough model with no movement or dodging supports the first two. In it, breaking guard went from never winning to winning or drawing, depending on its timing, so the third is the one to watch. If they do not hold in the real rules, stop and report the measurements: the fix is a rule or a number, and that is Mitchell's.
 
 - [ ] **Step 2:** Run `cargo test -p sim --profile sim-test --test balance`. Expected: FAIL.
 - [ ] **Step 3: Implement,** then adjust AI behavior (not the assertions) until they pass. If tuning numbers must change, change the defaults and file together and list them in the commit message.
@@ -362,16 +415,22 @@ impl Driver {
 
 ### Task 8: See it and control it
 
-**Files:** Create `crates/view/src/{lib,figure,draw,input}.rs`; modify `apps/sandbox/src/main.rs`
+**Files:** Create `crates/view/src/{figure,draw,input,bars,feel,report}.rs`, `apps/sandbox/src/session.rs`; modify `crates/view/src/lib.rs`, `apps/sandbox/src/main.rs`, and the `Cargo.toml` files. Add Bevy's `bevy_audio` and `wav` features here, for Task 10, so Bevy is rebuilt once and not twice.
 
 **Interfaces:**
 - Consumes: `World`, `Driver`, `Command`, `Event`
 - Produces:
 
 ```rust
-pub enum Pose { Stand, Walk, WindUp, Swing, Recover, Guard, Dodge, Broken, Down }
+pub enum Pose { Stand, Walk, Lunge, Guard, Dodge, Staggered, Broken, Down }
 pub struct Look { pub side: Side, pub champion: bool }
-pub fn paint(look: Look, pose: Pose) -> Vec<u8>;   // 24x24 RGBA: 16-pixel figure plus room for weapon and outline
+pub fn body(look: Look, pose: Pose) -> Vec<u8>;    // 24x24 RGBA, always upright; mirrored when facing left
+pub fn weapon(look: Look, turn: u8, tip_flash: bool) -> Vec<u8>; // 64x64 RGBA, painted at one of 32 turns so its pixels stay square
+pub fn shield(look: Look) -> Vec<u8>;
+pub struct Hold { pub weapon_angle: f32, pub weapon_reach: f32, pub shield_out: f32, pub tip_flash: bool } // angle from facing; meters
+pub fn hold(stance: &Stance, tuning: &Tuning) -> Hold;
+pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction; // feel.rs; only `flash` for now
+pub fn fall_line(kind: AttackKind, caught: Caught) -> String;          // report.rs
 pub struct RawInput { pub mv: Vec2, pub aim: Vec2, pub attack_down: bool, pub guard_down: bool, pub dodge_down: bool, pub focused: bool, pub over_panel: bool }
 impl InputLatch {
     pub fn frame(&mut self, raw: RawInput);        // once per drawn frame
@@ -390,21 +449,29 @@ pub struct ViewPlugin;
 #[test] fn losing_focus_releases_everything()  // guard held, focused false: guard false, attack_held false
 #[test] fn clicks_on_the_panel_do_not_attack()
 #[test] fn poses_are_distinct()                // every pair of poses differs by at least 12 pixels
+#[test] fn a_heavy_looks_different_from_its_tell() // hold() at wind-up step 13 and 14: tip_flash off, then on; the weapon goes further back
+#[test] fn the_swing_reaches_as_far_as_it_hits()   // weapon_reach while Active equals the attack's reach
+#[test] fn fall_line_covers_every_cause()      // every kind and Caught gives a different, non-empty line
+// in session.rs
+#[test] fn restart_repeats_exactly()           // equal state_hash
+#[test] fn fallen_player_becomes_a_watcher()   // after_step: possessed is None
+#[test] fn restart_gives_control_back()
 ```
 
-- [ ] **Step 2:** Run `cargo test -p view`. Expected: FAIL.
-- [ ] **Step 3: Implement the latch and figures.** Figures use layers in this order: legs, body, arms, head, helmet, weapon, shield, outline. Use the approved mockup's 16-pixel figures as the reference (`docs/specs/assets/2026-12-29-art-style-mockup.html`, size 16). `WindUp` pulls the weapon visibly back and brightens its tip.
-- [ ] **Step 4:** Run `cargo test -p view`. Expected: PASS.
-- [ ] **Step 5: Connect it.** Simulation steps run on Bevy's fixed schedule at 60 per second. Positions are blended between `prev_pos` and `pos` for drawing. Sprite Z comes from vertical position. Draw at a whole-number scale (4x at first), 16 pixels to a meter. The camera follows the player, leaning a little toward the cursor. The ground is flat grass with tufts.
-- [ ] **Step 6: Check by hand.** Run `cargo run -p sandbox`. Expected: a duel starts. WASD moves, the mouse aims, left click attacks, holding it gives a heavy, right click guards, and space dodges.
+- [ ] **Step 2:** Run `cargo test -p view -p sandbox`. Expected: FAIL.
+- [ ] **Step 3: Implement the latch, figures, bars, fall line and session.** The reference for look and motion is `docs/specs/assets/2026-12-29-duel-mockup.html`, with figures from `2026-12-29-art-style-mockup.html`, size 16. Where the mockup's timing differs from this plan, the plan wins. The body stays upright. Weapon and shield are separate sprites that turn with the fighter's facing. A quick wind-up pulls the weapon back; a heavy's tell pulls it right back and flashes its tip.
+- [ ] **Step 4:** Run `cargo test -p view -p sandbox`. Expected: PASS.
+- [ ] **Step 5: Connect it.** Simulation steps run on Bevy's fixed schedule at 60 per second. Positions are blended between `prev_pos` and `pos` for drawing. Sprite Z comes from vertical position. Draw at a whole-number scale (4x at first), 16 pixels to a meter. The camera follows the player, leaning a little toward the cursor. The ground is flat grass with tufts. Three thin bars, health, guard and stamina, are always under each fighter. Whoever is hurt flashes white, a shield that blocks flashes yellow, and the stamina bar flashes on `TooTired`. When the player falls, the fall line and "R: fight again" show at the top.
+- [ ] **Step 6: Check by hand.** Run `cargo run -p sandbox`; `cargo run -p sandbox -- <scenario>` starts another. Expected: a duel starts. WASD moves, the mouse aims, left click attacks, holding it gives a heavy, right click guards, and space dodges. R restarts.
 - [ ] **Step 7: Commit** `feat: playable duel`
+- [ ] **Step 8: Mitchell plays it** once the part is reviewed, for about ten minutes, with the first half of `docs/playtests/01-duel.md`. Part 6 waits for the answers.
 
 ### Task 9: Sandbox tools
 
-**Files:** Create `apps/sandbox/src/session.rs`, `crates/view/src/overlay.rs`; modify `apps/sandbox/src/main.rs`
+**Files:** Create `crates/view/src/overlay.rs`; modify `apps/sandbox/src/session.rs`, `apps/sandbox/src/main.rs`, `crates/view/src/lib.rs`
 
 **Interfaces:**
-- Produces: `Session { scenario: Scenario, tuning: Tuning, seed: u64, speed: f32, paused: bool, message: Option<String> }` with `restart(&self) -> (World, Driver)`, `possess_next(&self, &World, &mut Driver)`, `after_step(&self, &World, &mut Driver)`, `reload_tuning(&mut self, text: &str)`, `steps_this_tick(&mut self) -> u32`
+- `restart` and `after_step` exist from Task 8. Produces the rest of: `Session { scenario: Scenario, tuning: Tuning, seed: u64, speed: f32, paused: bool, message: Option<String> }` with `restart(&self) -> (World, Driver)`, `possess_next(&self, &World, &mut Driver)`, `after_step(&self, &World, &mut Driver)`, `reload_tuning(&mut self, text: &str)`, `steps_this_tick(&mut self) -> u32`
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -416,9 +483,6 @@ pub struct ViewPlugin;
 - [ ] **Step 1: Write the failing tests** in `session.rs`
 
 ```rust
-#[test] fn restart_repeats_exactly()                    // equal state_hash
-#[test] fn fallen_player_becomes_a_watcher()            // after_step: possessed is None
-#[test] fn restart_gives_control_back()
 #[test] fn possess_next_skips_the_fallen_and_crosses_sides()
 #[test] fn bad_tuning_keeps_old_values_and_explains()   // tuning unchanged, message is Some
 #[test] fn quarter_speed_steps_once_in_four()
@@ -426,26 +490,27 @@ pub struct ViewPlugin;
 
 - [ ] **Step 2:** Run `cargo test -p sandbox`. Expected: FAIL.
 - [ ] **Step 3: Implement the session.** Expected afterwards: PASS.
-- [ ] **Step 4: Build the panel:** scenario list, seed, a slider for every `Tuning::fields()` entry grouped by prefix, and Save, Reload and Reset buttons for `content/tuning.ron`. Slider changes apply to the running fight immediately. `message` shows in red.
-- [ ] **Step 5: Build the overlays:** health, guard and stamina bars; attack reach and arc; guard arc; AI intent as text.
+- [ ] **Step 4: Build the panel:** scenario list, seed, a slider for every `Tuning::fields()` entry grouped by prefix, and Save, Reload and Reset buttons for `content/tuning.ron`. Slider changes apply to the running fight immediately, except `max_health`, which applies on restart (the panel says so). `message` shows in red.
+- [ ] **Step 5: Build the overlays:** attack reach and arc; guard arc; AI intent as text.
 - [ ] **Step 6: Check by hand.** Change `quick.windup`, save, restart the program. Expected: the value persists. Break the file by hand and press Reload. Expected: a red message, and the fight continues.
 - [ ] **Step 7: Commit** `feat: sandbox controls, tuning panel and overlays`
 
 ### Task 10: Make hits feel right
 
-**Files:** Create `crates/view/src/feel.rs`, `crates/view/src/sound.rs`
+**Files:** Create `crates/view/src/sound.rs`; modify `crates/view/src/feel.rs`, `crates/view/src/lib.rs`, `apps/sandbox/src/main.rs`
 
 **Interfaces:**
-- Produces: `feel::reaction(event: &Event, player: Option<FighterId>) -> Reaction { flash: Option<Flash>, pause_frames: u8, shake: f32, sound: Option<Sound> }`; `sound::synth(sound: Sound) -> Vec<u8>` (WAV bytes)
+- `reaction` and its flashes exist from Task 8. Produces the rest of: `feel::reaction(event: &Event, player: Option<FighterId>) -> Reaction { flash: Option<Flash>, pause_frames: u8, shake: f32, sound: Option<Sound> }`; `sound::synth(sound: Sound) -> Vec<u8>` (WAV bytes)
 
 | Event | Flash | Pause (frames) | Shake | Sound |
 |---|---|---|---|---|
-| WindUpStarted, heavy, near player | weapon tip, white | 0 | 0 | rising creak |
+| WindUpStarted, heavy, near player | none (the pose flashes the tip) | 0 | 0 | rising creak |
 | Hurt | target, white | 3 | 0.15 | thud |
 | Blocked | shield, yellow | 2 | 0.05 | clang |
 | GuardBroke | target, red | 6 | 0.35 | crack |
 | Fell | none | 5 | 0.2 | low thud |
 | Dodged | none | 0 | 0 | whoosh |
+| TooTired, player | stamina bar | 0 | 0 | none |
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -460,11 +525,24 @@ pub struct ViewPlugin;
 - [ ] **Step 4:** Run `cargo test --workspace`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: hit reactions and sound`
 
+### Task 10A: A log of each fight
+
+Approved 2026-12-29, after the first sitting: the owner could not tell whether quicks had turned into heavies.
+
+- Every fight the sandbox runs writes one file in `fight-logs/` (ignored by git): scenario, seed, tuning (and each mid-fight change, with its step), the player's `Command` for every step, and the events.
+- With the same build, the file replays to the same `state_hash`. A test records a fight and replays it.
+- A command prints a readable account of a log: each of the player's attacks with how long the button was held (in milliseconds and steps) and whether it became a quick or a heavy, each hit given and taken with what the target was doing, and how it ended.
+- A fight that is restarted or closed halfway still leaves its log. A log that cannot be written says so once and never stops the fight.
+
+### Task 10B: A controller
+
+Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at any time. The controller produces the same `Command` as the mouse: no new rule. The button layout is in the milestone file. A trigger press is a heavy however briefly it is pulled: the input side keeps `attack_held` up until the wind-up has passed the point where it becomes a heavy.
+
 ### Task 11: Duel playtest (owner)
 
-**Files:** Create `docs/playtests/01-duel.md`; modify `content/tuning.ron`, `crates/sim/src/tuning.rs`
+**Files:** Modify `docs/playtests/01-duel.md` (on part 0), `content/tuning.ron`, `crates/sim/src/tuning.rs`
 
-- [ ] **Step 1: Prepare the sheet** with these questions, for `duel`, `duel-master` and `champions`:
+- [ ] **Step 1: Bring the sheet up to date** with the build's sha and what the first try changed. Its questions, for `duel`, `duel-master` and `champions`:
   1. When you lost, did you know why?
   2. Could you see attacks coming in time to answer them?
   3. Did controls ever do something you didn't intend?
@@ -513,6 +591,8 @@ pub struct ViewPlugin;
 | AttackTuning | windup | active | recovery | reach | arc_deg | guard_damage | health_damage | stamina | max_targets |
 |---|---|---|---|---|---|---|---|---|---|
 | shove | 10 | 3 | 20 | 1.0 | 70 | 0 | 0 | 15 | 1 |
+
+Its `block_recoil` and `block_stagger` are 0.
 
 **Rules**
 - A shove that connects pins the target for `pin_steps`: it cannot walk, turn or dodge. It can still attack and guard in the direction it faces. A wind-up already started continues.
@@ -605,11 +685,11 @@ pub struct ViewPlugin;
 | Design section 9 item | Where |
 |---|---|
 | Scenarios: duel, 1 v 3, champion v 20, two champions, 500 | Tasks 7, 12, 13 |
-| Take control of anyone, watch, pause, slow, step, restart | Task 9 |
+| Take control of anyone, watch, pause, slow, step, restart | Tasks 8, 9 |
 | Wake as the nearest ally | Task 12B |
 | The shove (section 4) | Task 12A |
 | Live tuning, save, reload | Tasks 2, 9 |
-| Overlays: reach, guard, stamina, AI intent | Task 9 |
+| Overlays: reach, guard, stamina, AI intent | Tasks 8, 9 |
 | Batch fights and comparing two tunings | Task 7 |
 | Placing custom soldiers, relics, classes, gear, races, content reload | Later plan (build step 5) |
 | The first three troops | Next plan (build step 3) |
