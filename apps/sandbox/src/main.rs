@@ -16,7 +16,7 @@ use sim::combat::Event;
 use sim::fighter::Side;
 use sim::scenario::{Scenario, builtin, by_name};
 use sim::tuning::{Field, Tuning};
-use view::feel::Flashes;
+use view::feel::{FeelSettings, Flashes, Impact};
 use view::input::{InputLatch, PointerOverPanel};
 use view::overlay::Overlays;
 use view::report::fall_line;
@@ -185,6 +185,7 @@ fn step(
     mut latch: ResMut<InputLatch>,
     mut fallen: ResMut<FallLine>,
     mut blend: ResMut<Blend>,
+    mut impact: ResMut<Impact>,
 ) {
     let SimState {
         world,
@@ -196,9 +197,12 @@ fn step(
     if !waiting.0.runs() {
         return;
     }
+    game.0.hold_still(std::mem::take(&mut impact.pause_frames));
     for _ in 0..game.0.steps_this_tick() {
+        // A held fight takes no command, so a press waits for the next step.
         let command = latch.take();
         let playing = driver.possessed;
+        impact.player = playing;
         *events = driver.step(world, command);
         game.0.after_step(world, driver);
         for event in events.iter() {
@@ -233,6 +237,7 @@ enum Action {
     Save,
     Reload,
     Reset,
+    Feel(FeelSettings),
 }
 
 /// What an `Action` can change.
@@ -242,6 +247,8 @@ struct Stage<'w> {
     sim: ResMut<'w, SimState>,
     fallen: ResMut<'w, FallLine>,
     flashes: ResMut<'w, Flashes>,
+    impact: ResMut<'w, Impact>,
+    feel: ResMut<'w, FeelSettings>,
     waiting: ResMut<'w, Waiting>,
     latch: ResMut<'w, InputLatch>,
     overlays: ResMut<'w, Overlays>,
@@ -300,6 +307,7 @@ impl Stage<'_> {
                 session.set_tuning(Tuning::default());
                 self.retune();
             }
+            Action::Feel(feel) => *self.feel = feel,
         }
     }
 
@@ -312,6 +320,7 @@ impl Stage<'_> {
             events: Vec::new(),
         };
         *self.flashes = Flashes::default();
+        *self.impact = Impact::default();
         self.waiting.0.restart();
         self.changed_hands();
         self.reblend();
@@ -520,6 +529,15 @@ fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<
             actions.push(Action::Overlays);
         }
     });
+    let mut feel = *stage.feel;
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut feel.shake, "Shake");
+        ui.checkbox(&mut feel.pause, "Hit pause");
+        ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));
+    });
+    if feel != *stage.feel {
+        actions.push(Action::Feel(feel));
+    }
     ui.separator();
     ui.horizontal(|ui| {
         ui.strong("Tuning");
@@ -596,6 +614,8 @@ mod tests {
         .init_resource::<InputLatch>()
         .init_resource::<PointerOverPanel>()
         .init_resource::<Flashes>()
+        .init_resource::<Impact>()
+        .init_resource::<FeelSettings>()
         .init_resource::<Overlays>()
         .init_resource::<Blend>()
         .init_resource::<ButtonInput<KeyCode>>()
@@ -900,6 +920,109 @@ mod tests {
         );
         act(&mut app, Action::Restart)?;
         assert_eq!(health(&app), tuned.max_health, "the new fight ignored it");
+        Ok(())
+    }
+
+    /// As a hard blow in the last step would.
+    fn blow_lands(app: &mut App, frames: u8) {
+        app.world_mut().resource_mut::<Impact>().pause_frames = frames;
+    }
+
+    #[test]
+    fn a_hard_blow_holds_the_fight_and_keeps_the_press() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let before = frame(&mut app);
+        blow_lands(&mut app, 3);
+        let mut latch = app.world_mut().resource_mut::<InputLatch>();
+        latch.frame(RawInput {
+            focused: true,
+            ..RawInput::default()
+        });
+        for down in [true, false] {
+            latch.frame(RawInput {
+                dodge_down: down,
+                focused: true,
+                ..RawInput::default()
+            });
+        }
+        for held in 0..3 {
+            assert_eq!(frame(&mut app), before, "stepped on held frame {held}");
+        }
+        assert_eq!(frame(&mut app), before + 1, "the fight did not go on");
+        let world = &app.world().resource::<SimState>().world;
+        let dodged = world
+            .fighters
+            .first()
+            .is_some_and(|f| matches!(f.stance, sim::fighter::Stance::Dodging { .. }));
+        assert!(dodged, "a press made during the hold was lost");
+        Ok(())
+    }
+
+    #[test]
+    fn a_held_picture_stays_on_the_blow() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        act(&mut app, Action::Speed(0.25))?;
+        for _ in 0..4 {
+            frame(&mut app);
+        }
+        blow_lands(&mut app, 2);
+        let on_the_blow = Blend {
+            since: 1.0,
+            per_tick: 0.0,
+        };
+        let held = frame(&mut app);
+        // Held, and then slow motion has no step yet: neither goes back.
+        for tick in 0..3 {
+            assert_eq!(*app.world().resource::<Blend>(), on_the_blow, "tick {tick}");
+            frame(&mut app);
+        }
+        for _ in 0..4 {
+            frame(&mut app);
+        }
+        assert!(frame(&mut app) > held, "slow motion never went on");
+        assert_ne!(*app.world().resource::<Blend>(), on_the_blow);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hold_does_not_stop_a_step_asked_for() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        blow_lands(&mut app, 5);
+        frame(&mut app);
+        press(&mut app, KeyCode::KeyP);
+        let held = frame(&mut app);
+        press(&mut app, KeyCode::KeyN);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), held + 1, "the hold ate the step");
+        // A step by hand can land a blow, and the next N must not wait for it.
+        blow_lands(&mut app, 5);
+        press(&mut app, KeyCode::KeyN);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), held + 2, "a paused fight was held");
+        press(&mut app, KeyCode::KeyP);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), held + 3, "the old hold came back");
+        Ok(())
+    }
+
+    #[test]
+    fn the_fall_that_takes_control_is_still_the_players() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let me = sim.world.fighters.first_mut().ok_or("no fighters")?;
+        me.stance = sim::fighter::Stance::Down;
+        let id = me.id;
+        frame(&mut app);
+        assert_eq!(app.world().resource::<SimState>().driver.possessed, None);
+        assert_eq!(
+            app.world().resource::<Impact>().player,
+            Some(id),
+            "the player's own fall would not be felt"
+        );
         Ok(())
     }
 

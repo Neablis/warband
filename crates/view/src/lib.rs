@@ -15,6 +15,7 @@ pub mod figure;
 pub mod input;
 pub mod overlay;
 pub mod report;
+pub mod sound;
 
 /// The fight being shown. The program over this crate inserts and steps it.
 #[derive(Resource)]
@@ -94,16 +95,29 @@ impl Plugin for ViewPlugin {
             .init_resource::<input::InputLatch>()
             .init_resource::<input::PointerOverPanel>()
             .init_resource::<feel::Flashes>()
+            .init_resource::<feel::FeelSettings>()
+            .init_resource::<feel::Impact>()
+            .init_resource::<feel::Shake>()
+            .init_resource::<sound::Wanted>()
             .init_resource::<draw::Art>()
             .init_resource::<overlay::Overlays>()
             .init_resource::<Blend>()
             .init_resource::<Kept>()
-            .add_systems(Startup, draw::setup)
+            .add_systems(Startup, (draw::setup, sound::setup))
             .add_systems(
                 PreUpdate,
                 input::gather.in_set(Gathering).after(InputSystems),
             )
-            .add_systems(FixedUpdate, feel::react.after(Stepping).run_if(stepped))
+            .add_systems(
+                FixedUpdate,
+                (
+                    feel::settle.before(feel::react),
+                    (feel::react, sound::play)
+                        .chain()
+                        .after(Stepping)
+                        .run_if(stepped),
+                ),
+            )
             .add_systems(
                 Update,
                 (

@@ -11,7 +11,7 @@ use sim::fighter::{Fighter, FighterId, Side, Stance};
 use sim::world::World;
 
 use crate::SimState;
-use crate::feel::{Flash, Flashes};
+use crate::feel::{Flash, Flashes, Shake};
 use crate::figure::{self, Look, Pose, Rgb};
 
 /// Screen pixels to one pixel of art.
@@ -28,6 +28,8 @@ const CHAMPION: u8 = 9;
 const LEAN: f32 = 0.2;
 const LEAN_MOST: f32 = 32.0;
 const SWOOSH_DOTS: u8 = 7;
+/// Sparks thrown off a shield that blocks.
+const SPARKS: u8 = 8;
 
 /// World metres as art pixels, the unit everything is drawn in.
 pub(crate) fn to_pixels(metres: Vec2) -> Vec2 {
@@ -149,6 +151,7 @@ pub(crate) enum Part {
     Weapon,
     Shield,
     Swoosh(u8),
+    Spark(u8),
 }
 
 /// A sprite belonging to a fighter.
@@ -184,7 +187,8 @@ pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local
     for f in sim.world.fighters.iter().skip(*drawn) {
         let parts = [Part::Shadow, Part::Body, Part::Weapon, Part::Shield]
             .into_iter()
-            .chain((0..SWOOSH_DOTS).map(Part::Swoosh));
+            .chain((0..SWOOSH_DOTS).map(Part::Swoosh))
+            .chain((0..SPARKS).map(Part::Spark));
         for part in parts {
             // Plain shapes never change; the pictures are chosen every frame.
             let sprite = match part {
@@ -193,6 +197,9 @@ pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local
                 }
                 Part::Swoosh(_) => {
                     Sprite::from_color(Color::srgba(1.0, 1.0, 1.0, 0.6), Vec2::splat(2.0))
+                }
+                Part::Spark(_) => {
+                    Sprite::from_color(Color::srgb_u8(255, 240, 150), Vec2::splat(2.0))
                 }
                 Part::Body | Part::Weapon | Part::Shield => Sprite::default(),
             };
@@ -295,17 +302,20 @@ pub(crate) fn fighters(
                 shown = !down;
                 let flash = flashes.shows(Flash::Shield(f.id)).then_some([255, 224, 96]);
                 sprite.image = art.get(Picture::Shield(look, flash), &mut images);
-                // Seen from a little above, what is out in front is less far up the screen.
-                let out = f.facing * hold.shield_out * figure::PIXELS_PER_METRE;
-                let sag = if matches!(f.stance, Stance::Staggered { .. } | Stance::Broken { .. }) {
-                    5.0
-                } else {
-                    2.0
-                };
                 (
-                    snapped(hand + Vec2::new(out.x, out.y * 0.6 - sag)),
+                    snapped(hand + shield_from_hand(f, hold.shield_out)),
                     layer(at.y, f.id) + 0.0001 * behind,
                 )
+            }
+            Part::Spark(n) => {
+                let age = flashes.age(Flash::Shield(f.id));
+                shown = age.is_some() && !down;
+                // Flying out from the shield for as long as it is lit.
+                let out = 4.0 + f32::from(age.unwrap_or(0));
+                let way =
+                    Vec2::from_angle(f32::from(n) / f32::from(SPARKS) * std::f32::consts::TAU);
+                let shield = hand + shield_from_hand(f, hold.shield_out);
+                (snapped(shield + way * out), 400.0)
             }
             Part::Swoosh(dot) => {
                 shown = matches!(f.stance, Stance::Active { .. });
@@ -329,6 +339,18 @@ pub(crate) fn fighters(
             Visibility::Hidden
         };
     }
+}
+
+/// Where the shield is from the hand, in pixels.
+fn shield_from_hand(f: &Fighter, shield_out: f32) -> Vec2 {
+    // Seen from a little above, what is out in front is less far up the screen.
+    let out = f.facing * shield_out * figure::PIXELS_PER_METRE;
+    let sag = if matches!(f.stance, Stance::Staggered { .. } | Stance::Broken { .. }) {
+        5.0
+    } else {
+        2.0
+    };
+    Vec2::new(out.x, out.y * 0.6 - sag)
 }
 
 fn pose(stance: Stance, moving: bool, tick: u32) -> Pose {
@@ -365,9 +387,10 @@ pub(crate) fn camera(
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Ground>)>,
     mut grass: Query<(&Ground, &mut Transform)>,
-    mut focus: Local<Option<FighterId>>,
-    mut leaning: Local<Vec2>,
+    shake: Res<Shake>,
+    mut seen: Local<(Option<FighterId>, Vec2)>,
 ) {
+    let (focus, leaning) = &mut *seen;
     // A fallen player is still looked at, and one who never had control sees Blue.
     if sim.driver.possessed.is_some() {
         *focus = sim.driver.possessed;
@@ -382,7 +405,8 @@ pub(crate) fn camera(
         return;
     };
     *leaning = lean(window.cursor_position(), window.size(), *leaning);
-    let at = snapped(feet(f, time.overstep_fraction()) + Vec2::new(0.0, AIM_HEIGHT) + *leaning);
+    let over = feet(f, time.overstep_fraction()) + Vec2::new(0.0, AIM_HEIGHT);
+    let at = snapped(over + *leaning + to_pixels(shake.offset()));
     camera.translation = at.extend(camera.translation.z);
     let under = (at / TILE).round() * TILE;
     for (Ground(offset), mut transform) in &mut grass {

@@ -25,6 +25,10 @@ pub struct Session {
     carried: f32,
     /// One step has been asked for while paused.
     asked: bool,
+    /// Sixtieths of a second a hard blow still holds the fight for.
+    held_for: u8,
+    /// The fight was held and has not stepped since.
+    held: bool,
 }
 
 impl Session {
@@ -38,6 +42,8 @@ impl Session {
             message: None,
             carried: 0.0,
             asked: false,
+            held_for: 0,
+            held: false,
         }
     }
 
@@ -127,19 +133,32 @@ impl Session {
         if self.paused {
             return u32::from(std::mem::take(&mut self.asked));
         }
+        if self.held_for > 0 {
+            self.held_for -= 1;
+            self.held = true;
+            return 0;
+        }
         self.carried += self.speed;
         // Ten tenths do not add up to exactly one.
         if self.carried < 1.0 - 1e-4 {
             return 0;
         }
         self.carried = (self.carried - 1.0).max(0.0);
+        self.held = false;
         1
+    }
+
+    /// Holds the fight still for `frames` sixtieths of a second. It only puts
+    /// the next steps off, so the fight comes out the same.
+    pub fn hold_still(&mut self, frames: u8) {
+        self.held_for = self.held_for.max(frames);
     }
 
     /// Where the picture is between the last two steps: how much of a step had
     /// built up at this tick, and how much more each tick adds.
     pub fn blend(&self) -> (f32, f32) {
-        if self.paused {
+        // Held, the picture stays on the blow until the fight moves again.
+        if self.paused || self.held {
             (1.0, 0.0)
         } else {
             (self.carried, self.speed)
@@ -150,6 +169,7 @@ impl Session {
     pub fn toggle_pause(&mut self) {
         self.paused = !self.paused;
         self.asked = false;
+        self.let_go();
     }
 
     /// Asks for one step. Only a paused fight takes it.
@@ -171,6 +191,12 @@ impl Session {
     pub fn rewind(&mut self) {
         self.carried = 0.0;
         self.asked = false;
+        self.let_go();
+    }
+
+    fn let_go(&mut self) {
+        self.held_for = 0;
+        self.held = false;
     }
 }
 
