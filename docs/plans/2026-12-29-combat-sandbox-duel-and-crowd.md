@@ -6,7 +6,7 @@
 
 **Architecture:** All rules live in `sim`, a plain Rust library that advances in fixed steps and takes the same `Command` from players and AI. `view` is a shared Bevy layer that draws `sim` and gathers input. `sandbox` and `batch` are thin programs over them.
 
-**Tech Stack:** Rust stable (1.97.1 or newer), Bevy 0.20.1, bevy_egui 0.43.2, glam 0.34, serde 1, ron 0.12, rand_chacha 0.10, clap 4.6.
+**Tech Stack:** Rust stable (1.97.1 or newer), Bevy 0.20.1, bevy_egui 0.43.2, glam 0.33 (the version Bevy 0.20.1 uses, so `sim` and `view` share one vector type), serde 1, ron 0.12, rand_chacha 0.10, clap 4.6.
 
 **Spec:** `docs/specs/2026-12-29-warband-game-design.md`
 

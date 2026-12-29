@@ -9,7 +9,9 @@ One part, one branch in the stack, one **draft** PR. The branch is `claude/m<N>-
 hooks know a part by that name. The brief names the base.
 
 1. **Red first** (`write-a-test`). Write the test, run it, see it fail for the reason it names.
-2. **Implement** inside the part's file scope.
+2. **Implement** inside the part's file scope. A doc or comment that your change makes untrue is in
+   scope even when the brief does not list it, except STATUS, the milestone file and the plan: those
+   are part 0's, so report them.
 3. **Scoped checks**, and nothing more:
    - `cargo test -p <each package you changed>`. Balance tests run many fights: add `--release`.
    - A change to a public type or function in `sim` adds `cargo check --workspace --tests`.
@@ -23,8 +25,7 @@ hooks know a part by that name. The brief names the base.
    checks formatting and that the touched packages compile.
 4. **Self-check** `git diff origin/<base>...HEAD`: scope, invariants, comments.
 5. **Push, then open the PR as a draft** with `gh pr create --draft --base <base>`. Fill the
-   template; put `Part K of N`, the base and "lands through the top part's PR" at the top. Never
-   mark a part ready yourself.
+   template, including its `Part K of N` line. Never mark a part ready yourself.
 6. **Report** in the `phase-implementer` format. You are then closed.
 
 **A fix** is the same loop on the same branch, by a new agent from a brief. It goes on the lowest

@@ -16,6 +16,9 @@ because line N does Z" is.
 A PR or branch and its base (the part below it, or `main` for part 1). Review only that diff.
 Optionally the path of an earlier review's file, whose fixes you check.
 
+`docs/STATUS.md`, the milestone file and the plan are kept on part 0's PR. Check there before
+reporting one of them as stale.
+
 ## 1. Read
 
 The diff, each changed file in full where the diff hides the context, then what it answers to:
@@ -39,11 +42,15 @@ touches, and `docs/guidelines/testing.md` for any test.
 - **Conventions.** Comments that narrate instead of explaining why; a second way to do something
   that already has one.
 
+You may run tests and clippy for the changed packages, each named with `-p`, in a worktree that is
+already built. A hook refuses whole-workspace runs: those are CI's.
+
 ## 3. Report
 
 Write the full review with a shell heredoc to
 `$(git rev-parse --git-common-dir)/warband-reviews/pr-<n>-<short sha>.md` (`mkdir -p` first). It
-goes to whoever fixes the findings, so it must stand alone:
+goes to whoever fixes the findings, so it must stand alone. This file is required, whatever general
+advice you have against writing report files:
 
 - **Reviewed:** PR or branch, base, head sha, files read.
 - **Findings**, most severe first: blocker, major or minor; `file:line`; the failure scenario; the
