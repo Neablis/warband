@@ -1,6 +1,6 @@
 //! The whole fight, advanced one fixed step at a time.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use glam::Vec2;
@@ -15,7 +15,22 @@ use crate::tuning::Tuning;
 
 pub const STEPS_PER_SECOND: u16 = 60;
 
+/// Steps of each fighter's past that are kept: enough for the slowest reaction.
+const HISTORY: usize = 25;
+
+/// What can be seen of a fighter from outside.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seen {
+    pub pos: Vec2,
+    /// Metres per second over the step that ended here.
+    pub vel: Vec2,
+    pub facing: Vec2,
+    pub stance: Stance,
+}
+
 pub struct World {
+    /// Newest first: each entry is every fighter, in order, after one step.
+    history: VecDeque<Vec<Seen>>,
     pub tuning: Tuning,
     pub fighters: Vec<Fighter>,
     /// Steps taken so far.
@@ -55,12 +70,40 @@ impl World {
                 }
             })
             .collect();
-        World {
+        let mut world = World {
+            history: VecDeque::with_capacity(HISTORY),
             tuning,
             fighters,
             tick: 0,
             seed,
-        }
+        };
+        world.remember();
+        world
+    }
+
+    /// `who` as they were `steps_ago` steps ago, 0 being now. The oldest kept if
+    /// that is further back than the fight or the memory goes.
+    pub fn seen(&self, who: FighterId, steps_ago: u16) -> Option<&Seen> {
+        let back = usize::from(steps_ago).min(self.history.len().saturating_sub(1));
+        let index = usize::try_from(who.0).ok()?;
+        self.history.get(back)?.get(index)
+    }
+
+    fn remember(&mut self) {
+        // The oldest list is filled again, so a long fight allocates nothing.
+        let mut now = if self.history.len() >= HISTORY {
+            self.history.pop_back().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        now.clear();
+        now.extend(self.fighters.iter().map(|f| Seen {
+            pos: f.pos,
+            vel: (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND),
+            facing: f.facing,
+            stance: f.stance,
+        }));
+        self.history.push_front(now);
     }
 
     /// Advances one step. A fighter with no command does nothing.
@@ -76,6 +119,7 @@ impl World {
         combat::resolve_hits(&mut self.fighters, &self.tuning, &mut events);
         combat::regenerate(&mut self.fighters, &self.tuning);
         self.tick = self.tick.saturating_add(1);
+        self.remember();
         events
     }
 
@@ -105,6 +149,8 @@ impl World {
         // Naming every field means a new one does not compile until it is hashed or
         // left out on purpose. Tuning and seed are what a fight is given, not its state.
         let World {
+            // What the past looked like follows from the states hashed before.
+            history: _,
             tuning: _,
             fighters,
             tick,

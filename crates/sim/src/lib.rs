@@ -1,9 +1,11 @@
 //! Every combat rule, with no engine (ADR-002).
 
+pub mod ai;
 pub mod bodies;
 pub mod combat;
 pub mod command;
 pub mod dice;
+pub mod driver;
 pub mod fighter;
 pub mod power;
 pub mod scenario;
