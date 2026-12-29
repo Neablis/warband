@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/sim", "crates/view", "apps/sandbox", "apps/batch"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[workspace.dependencies]
+# The engine pins are exact and change only between milestones (ADR-001).
+bevy = { version = "=0.20.1", default-features = false, features = ["2d"] }
+bevy_egui = "=0.43.2"
+glam = "0.33"
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
+rand_chacha = "0.10"
+clap = { version = "4.6", features = ["derive"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Versions are declared ahead of the crates that will use them (the M1 tech stack).
+# Remove this allow once every workspace dependency above has a crate using it.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
