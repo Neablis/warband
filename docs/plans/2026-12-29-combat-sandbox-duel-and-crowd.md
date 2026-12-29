@@ -1,6 +1,6 @@
 # Combat Sandbox (Duel and Crowd) Implementation Plan
 
-> **For agentic workers:** Task 1 is M0, Tasks 2 to 11 are M1, Tasks 12 to 14, with 12A and 12B, are M2. Build them with the `build-a-milestone` skill; the milestone files in `docs/milestones/` group the tasks into parts. Where a step says `cargo test --workspace`, run only the packages you touched: CI runs the whole workspace once, on the milestone's top part. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** Task 1 is M0, Tasks 2 to 11 are M1, Tasks 11B to 14, with 12A and 12B, are M2. Build them with the `build-a-milestone` skill; the milestone files in `docs/milestones/` group the tasks into parts. Where a step says `cargo test --workspace`, run only the packages you touched: CI runs the whole workspace once, on the milestone's top part. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the first playable part of the permanent sandbox: a 1 v 1 duel, 1 v 3, champion v 20 recruits, and a 500-soldier speed check, all on one combat rule set.
 
@@ -44,6 +44,25 @@ Planned 2026-12-29. Decisions and their reasons: `docs/milestones/M1-the-duel.md
 - **Riskiest: part 2.** Every later number rests on it, so it gets the extra review.
 - **After part 4 is reviewed, Mitchell plays it.** Build part 5 meanwhile. Do not start part 6 until Mitchell has answered: a fix to a rule or a control goes on the lowest part it touches, then upward.
 - Commands and steps inside each task are for its builder. Where a task's commit steps would mix two themes, keep one logical change per commit.
+
+## M2's parts
+
+Planned 2026-12-29. Decisions and their reasons: `docs/milestones/M2-the-crowd.md`. One stack; part 1
+branches from `main`, each other part from the one below.
+
+| Part | Branch | Task | Needs from below |
+|---|---|---|---|
+| 1 An ordinary soldier | `claude/m2-part1-ordinary` | 11B | M1 |
+| 2 Outnumbered | `claude/m2-part2-outnumbered` | 12 | the ordinary soldier |
+| 3 The shove, rules | `claude/m2-part3-shove` | 12A, `sim` | the crowd scenarios |
+| 4 The shove, played | `claude/m2-part4-shove-view` | 12A, `view` and `sandbox` | `Command.shove_pressed`, the pin fields and events |
+| 5 Waking as an ally | `claude/m2-part5-waking` | 12B | the crowd scenarios |
+| 6 Five hundred soldiers | `claude/m2-part6-five-hundred` | 13 | all of it |
+
+- **Riskiest: part 2.** The champion's results may not land in range, so it gets the extra review.
+- Parts 1 and 2 come first so Mitchell can try the weaker opponent and the crowds early. The build does
+  not wait; a change they ask for goes on the lowest part it touches, then upward.
+- Where a task below says to commit, keep one logical change per commit.
 
 ## Review Focus
 
@@ -553,14 +572,41 @@ Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at 
 - [ ] **Step 4: Decide.** Continue when the owner says the duel is fun. Otherwise list what is wrong, change it, and repeat this task.
 - [ ] **Step 5: Commit** `docs: duel playtest results`
 
+### Task 11B: An ordinary soldier
+
+**Files:** Modify `crates/sim/src/ai.rs`, `scenario.rs`, `crates/sim/tests/ai.rs`, `balance.rs`, `apps/sandbox/src/session.rs` if a test there names `duel`
+
+**Interfaces:**
+- Produces: scenarios `duel` (Blue 0.5, Red **0.2**, both level 1) and `duel-veteran` (0.5 v 0.5, which is M1's `duel`). `duel-master` and `champions` unchanged. `ORDINARY_SKILL: f32 = 0.2` in `scenario.rs`, used by every later scenario for its recruits.
+
+**Behavior**
+- Below skill 0.5, two habits weaken, in proportion: raising guard in expectation of a quick, and taking an opening on a wind-up or recovery. At 0.2 each is taken about half as often as at 0.5.
+- At 0.5 and above nothing changes. The 250 ms floor still holds for every skill.
+- M1's balance tests that used `duel` use `duel-veteran`, with their assertions unchanged.
+
+- [ ] **Step 1: Write the failing tests**
+
+```rust
+#[test] fn veteran_usually_beats_an_ordinary_soldier() // balance: 0.5 v 0.2, 4000 fights: 0.5 wins at least 70% of all fights
+#[test] fn ordinary_duel_is_neither_instant_nor_a_slog() // median 6 to 40 seconds
+#[test] fn ordinary_guards_quicks_less_often()          // 100 seeds v an enemy that only uses quicks: Blocked count at 0.2 is at most 60% of that at 0.5
+#[test] fn ordinary_misses_more_windups()              // 100 seeds v an enemy that only uses heavies: hits landed on that wind-up at 0.2 are at most 60% of those at 0.5
+```
+
+- [ ] **Step 2:** Run `cargo test -p sim --profile sim-test`. Expected: FAIL.
+- [ ] **Step 3: Implement.** If 70% cannot be reached with these two habits alone, stop and report what was measured. Do not lower the number or change skill 0.5.
+- [ ] **Step 4:** Run `cargo test -p sim --profile sim-test`, then `-p sandbox`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat: an ordinary soldier`
+
 ### Task 12: Outnumbered
 
 **Files:** Modify `ai.rs`, `scenario.rs`, `crates/sim/tests/balance.rs`
 
 **Interfaces:**
-- Produces: scenarios `one-v-three` (all level 1, skill 0.5), `champion-v-twenty` (level 9 skill 0.8 v twenty level 1 skill 0.3), `still-v-three` (`one-v-three` with a lone fighter that only guards and turns; tests and batch only)
+- Produces: scenarios `one-v-three` (all level 1; the lone fighter skill 0.5, the three `ORDINARY_SKILL`), `champion-v-twenty` (level 9 skill 0.8 v twenty level 1 at `ORDINARY_SKILL`), `still-v-three` (`one-v-three` with a lone fighter that only guards and turns; tests and batch only)
 
 **Behavior**
+- A fighter with two attackers on its guard still counters from a block. Today each new blow restarts its wait, so it may never answer (M1's review).
 - Fighters prefer an open spot around a shared target, aiming for its sides and back.
 - **Fear, not turn-taking:** when a target has at least 4 times a fighter's points, that fighter uses `HangBack` just outside the target's heavy reach. They commit when the target is broken, recovering, under 25% stamina or facing away, or when at least 3 allies are also within 3 meters. This is a small stand-in until full nerve arrives with the ford.
 
@@ -573,6 +619,7 @@ Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at 
 #[test] fn champion_beats_a_few_but_can_lose()     // v 5 recruits: at least 90%; v 20: 20% to 80%
 #[test] fn recruits_hang_back_from_a_fresh_champion() // one recruit alone: HangBack
 #[test] fn equals_do_not_hang_back()
+#[test] fn counters_from_a_block_against_two()      // two attackers on one guard: the guard's owner starts an attack within 5 s
 ```
 
 - [ ] **Step 2:** Run `cargo test -p sim --profile sim-test`. Expected: FAIL.
@@ -585,7 +632,8 @@ Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at 
 **Files:** Modify `tuning.rs`, `content/tuning.ron`, `command.rs`, `fighter.rs`, `bodies.rs`, `combat.rs`, `ai.rs`, `crates/sim/tests/balance.rs`, `crates/view/src/input.rs`, `figure.rs`, `overlay.rs`, `feel.rs`
 
 **Interfaces:**
-- Produces: `AttackKind::Shove`; `Command.shove_pressed: bool`; `RawInput.shove_down: bool` (F); `Fighter.pinned_left: u16`, `Fighter.pin_immune_left: u16`; `Event::Pinned { who, by }`; poses for shoving and for being pinned
+- Produces: `AttackKind::Shove`; `Command.shove_pressed: bool`; `RawInput.shove_down: bool` (F) and `PadInput.shove_down: bool` (X, Bevy's `GamepadButton::West`); `Fighter.pinned_left: u16`, `Fighter.pin_immune_left: u16`; `Event::Pinned { who, by }`; `Event::ShoveResisted { who, by }` for a shove that connects while the target cannot be pinned again; poses for shoving and for being pinned
+- **Split:** `sim` files, `sim` tests and Steps 1 to 3 are part 3. `view` and `sandbox` files (with `apps/sandbox/src/log.rs`, `main.rs` and `sound.rs`) and Steps 4 and 5 are part 4. Part 3 makes only the edits to them that a new variant or field forces, so it compiles.
 - Tuning, all starting guesses: `pin_steps` 30 (slider from 0, which switches pinning off), `pin_immune_steps` 90, and
 
 | AttackTuning | windup | active | recovery | reach | arc_deg | guard_damage | health_damage | stamina | max_targets |
@@ -598,6 +646,8 @@ Its `block_recoil` and `block_stagger` are 0.
 - A shove that connects pins the target for `pin_steps`: it cannot walk, turn or dodge. It can still attack and guard in the direction it faces. A wind-up already started continues.
 - It works from any side, through guard, and at any level difference. `stat_mult` does not change it. Dodging avoids it as it avoids a blow.
 - When a pin ends, the target cannot be pinned again for `pin_immune_steps`.
+- A shove that connects with a target that cannot be pinned yet does nothing but report `ShoveResisted`.
+- A press is remembered for `press_memory_steps`, as an attack's is. Too little stamina flashes the bar.
 - It is not a blow: no `Hurt`, `Blocked` or `Staggered`, and no block recoil. A hit that interrupts a wind-up interrupts a shove's too.
 - The AI shoves when an ally is placed to strike the target's side or back. Alone against one enemy it does not. Fighters in `HangBack` also commit when the target is pinned.
 
@@ -608,7 +658,7 @@ Its `block_recoil` and `block_stagger` are 0.
 #[test] fn shove_pins_a_guarding_champion()         // level 1 on level 9
 #[test] fn pinned_fighter_can_still_strike_and_guard_forward()
 #[test] fn pinned_guard_does_not_cover_the_back()   // an ally's quick from behind: Hurt, no Blocked
-#[test] fn cannot_be_pinned_again_at_once()         // second shove 10 steps after the pin ends: no Pinned
+#[test] fn cannot_be_pinned_again_at_once()         // second shove 10 steps after the pin ends: no Pinned, one ShoveResisted
 #[test] fn dodge_avoids_a_shove()
 #[test] fn ai_does_not_shove_alone()                // 100 seeds of `duel`: no Pinned
 #[test] fn shoving_helps_recruits()                 // champion-v-twenty, 400 seeds: recruits win more often than with pin_steps 0
@@ -616,13 +666,13 @@ Its `block_recoil` and `block_stagger` are 0.
 
 - [ ] **Step 2:** Run `cargo test -p sim --profile sim-test`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Task 12's tests must still pass, including the champion's results against 5 and 20. If they do not, report by how much and ask; do not adjust them quietly.
-- [ ] **Step 4:** Add the input, poses, pinned overlay and a dull thump for `Pinned`. A click shorter than a step still shoves, as in Task 8.
+- [ ] **Step 4:** Add the input (F, and X on a controller), the poses, a yellow ring at the feet for as long as `pinned_left` is above zero, a grey puff on `ShoveResisted` and a dull thump for `Pinned`. The ring and puff are always drawn, not an overlay that can be switched off. A press shorter than a step still shoves, as in Task 8. Red first: `f_shoves`, `x_on_the_pad_shoves`, `a_short_press_still_shoves`, `resisted_shove_has_a_puff_and_no_thump`. The fight log records the shove button and both events.
 - [ ] **Step 5:** Run `cargo test -p sim -p view --profile sim-test`. Expected: PASS.
 - [ ] **Step 6: Commit** `feat: the shove`
 
 ### Task 12B: Waking as an ally
 
-**Files:** Modify `apps/sandbox/src/session.rs`, `apps/sandbox/src/main.rs`, `crates/view/src/input.rs`, `crates/view/src/draw.rs`
+**Files:** Modify `apps/sandbox/src/session.rs`, `apps/sandbox/src/main.rs`, `apps/sandbox/src/log.rs`, `crates/view/src/input.rs`, `crates/view/src/draw.rs`, `crates/view/src/figure.rs`
 
 **Interfaces:**
 - Produces: `Session.wake_as_ally: bool` (on by default, with a panel switch)
@@ -630,6 +680,8 @@ Its `block_recoil` and `block_stagger` are 0.
 **Behavior**
 - When the controlled fighter falls, the camera stays on the body for 60 steps, then moves to the nearest standing ally and the player controls them. Equal distances go to the lowest id.
 - The ally is chosen when the 60 steps end, not when the player falls. Until then the AI controls everyone.
+- A gold arrow with a dark outline is over the controlled soldier's head in every fight. Nobody has one while watching.
+- The view slides to the new body over 20 steps (a third of a second). It does not jump. Tab slides the same way.
 - If no ally stands, or the switch is off, the sandbox watches, as in Task 9.
 - Anything held at the moment of death must be released and pressed again before it counts.
 - This only changes who is controlled, like Tab. It adds no rule to `sim`.
@@ -643,6 +695,8 @@ Its `block_recoil` and `block_stagger` are 0.
 #[test] fn switch_off_watches_instead()
 #[test] fn held_buttons_do_not_carry_to_the_new_body()
 #[test] fn restart_returns_to_the_first_body()
+#[test] fn arrow_is_over_the_controlled_soldier_only()  // view: none while watching
+#[test] fn view_slides_to_a_new_body()                 // view: part way after 10 steps, there after 20
 ```
 
 - [ ] **Step 2:** Run `cargo test -p sandbox -p view`. Expected: FAIL.
@@ -652,15 +706,16 @@ Its `block_recoil` and `block_stagger` are 0.
 
 ### Task 13: Five hundred soldiers
 
-**Files:** Modify `scenario.rs`, `apps/batch/src/main.rs`, `crates/view/src/draw.rs`, `apps/sandbox/src/main.rs`
+**Files:** Modify `scenario.rs`, `ai.rs`, `bodies.rs`, `apps/batch/src/main.rs`, `crates/view/src/draw.rs`, `bars.rs`, `input.rs`, `apps/sandbox/src/main.rs`
 
 **Interfaces:**
-- Produces: scenario `crowd-500` (250 v 250, five ranks a side, levels 1 to 3, a level 9 champion on each side, player in the front rank); `batch --timing`
+- Produces: scenario `crowd-500` (250 v 250, five ranks a side, levels 1 to 3, soldiers at `ORDINARY_SKILL`, champions at 0.8, a level 9 champion on each side, player in the front rank); `batch --timing`
 
+- [ ] **Step 0: Fix KI-20261229-a,** red first: `lower_is_in_front_for_any_ids`, `layer(0.0, FighterId(0)) > layer(1.0, FighterId(499))`. Bars and the arrow follow the same order. Move the issue to `docs/known-issues/resolved/`.
 - [ ] **Step 1: Add `--timing`,** which prints mean, 99th percentile and worst step time in milliseconds over the first 60 seconds of a fight.
 - [ ] **Step 2:** Run `cargo run --release -p batch -- --scenario crowd-500 --timing`. Expected: 99th percentile at or under 8.3 ms.
-- [ ] **Step 3: If it is over,** profile first, then fix the largest cost. Allowed: reuse buffers, reduce grid queries, reconsider AI less often far from the player. Not allowed: different combat rules for distant soldiers. Results must still repeat exactly.
-- [ ] **Step 4: Add a frame-time readout** to the panel and mouse-wheel zoom at 2x, 3x and 4x. Run `cargo run --release -p sandbox` with `crowd-500`. Expected: a steady 60 frames per second while fighting is under way.
+- [ ] **Step 3: If it is over,** profile first, then fix the largest cost. `nearest_enemy` looks at every fighter for every fighter (0.96 ms a step at 500, measured in M1), so it is the first suspect. Allowed: reuse buffers, reduce grid queries, reconsider AI less often far from the player. Not allowed: different combat rules for distant soldiers. Results must still repeat exactly.
+- [ ] **Step 4: Add a frame-time readout** to the panel and zoom at 2x, 3x and 4x on the mouse wheel and the d-pad's up and down, red first: `zoom_stays_between_two_and_four`. Pixels stay square at every zoom. Run `cargo run --release -p sandbox` with `crowd-500`. Expected: a steady 60 frames per second while fighting is under way.
 - [ ] **Step 5: Record** the measurements in `docs/playtests/02-crowd.md`.
 - [ ] **Step 6: Commit** `feat: 500-soldier scenario and timing`
 
@@ -668,13 +723,13 @@ Its `block_recoil` and `block_stagger` are 0.
 
 **Files:** Modify `docs/playtests/02-crowd.md`
 
-- [ ] **Step 1: The owner plays** `one-v-three`, `champion-v-twenty` (as the champion, then as a recruit), `champions` again, and `crowd-500`, answering:
+- [ ] **Step 1: The owner plays** the sheet in `docs/playtests/02-crowd.md`: `duel`, `duel-veteran`, `one-v-three`, `champion-v-twenty` (as the champion, then as a recruit), `champions` again, and `crowd-500`, answering:
   1. In 1 v 3, did moving well matter more than swinging well?
   2. Did plowing through recruits feel great, and could carelessness still kill you?
   3. As a recruit facing the champion, what did you do that helped, and did shoving matter?
   4. When you fell and woke as someone else, what did you want to do next?
   5. In the big fight, could you find yourself and tell what was happening?
-- [ ] **Step 2: Apply the first stop rule.** Ask directly, after `champions`, whether the duel is still fun next to the crowd. Continue only if the owner finds **both** fun. If not, tune and repeat, or revisit section 4 of the design together.
+- [ ] **Step 2: Apply the first stop rule.** Ask directly, after the duels, whether the duel is still fun next to the crowd. Continue only if the owner finds **both** fun. If not, tune and repeat, or revisit section 4 of the design together.
 - [ ] **Step 3: Commit** `docs: crowd playtest results`
 - [ ] **Step 4: Write the next plan** (the first three troops, `docs/specs/2026-12-29-basic-troops-design.md`) using what was learned. Relics and magic wait for First command's stop rule.
 

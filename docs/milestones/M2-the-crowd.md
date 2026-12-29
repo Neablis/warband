@@ -19,35 +19,45 @@ allowed as a way to reach the speed target.
 - 2026-12-29: when the player's soldier falls, they wake as the nearest standing ally. There are no
   squads yet, so "squadmate" means nearest ally until there are. It is a sandbox control, like Tab.
 
-## Carried from M1
+Settled by Mitchell when M2 was planned, 2026-12-29:
 
-To settle when M2 is planned. Nothing here is decided.
+- **An ordinary soldier has worse habits, not only a lower number.** M1's opponent was "a bit too smart"
+  for an ordinary soldier. Turning its skill down barely helps: over 4000 AI duels, skill 0.5 beat skill
+  0.0 only 61 times in 100, and slowing skill 0.0 to 0.6 s reactions did not
+  widen it. So below skill 0.5 a fighter guards quicks less often and often misses the chance to
+  hit a wind-up. Skill 0.5 and up fights as it did. `duel` is now the ordinary soldier; M1's opponent
+  is `duel-veteran`. Recruits in the crowd are ordinary.
+- **Shove is X on the controller, F on the keyboard.**
+- **A shove that lands shows a yellow ring at the target's feet while pinned.** One tried on a fighter
+  who cannot be pinned again yet shows a grey puff and does nothing.
+- **A gold arrow is over your soldier in every fight.** When you fall with allies standing, the view
+  slides to the new body.
 
-- Mitchell finds the `duel` opponent too sharp and quick to react to be an ordinary soldier: "good for a
-  even fight", but too much for a newcomer. A crowd of ordinary soldiers needs a weaker one.
-- Stamina did not feel like a limit when circling one enemy; Mitchell guessed it will matter even less
-  with more around.
-- In a crowd, fighters can be drawn in the wrong order (KI-20261229-a).
-- From M1's reviews: with two attackers on one guard, the AI may never counter from a block
-  (`crates/sim/src/ai.rs`, Task 12), and `nearest_enemy` is quadratic (0.96 ms a step at 500, Task 13).
+Told to Mitchell with those, as defaults:
 
-## Proposed parts
+- Zoom is the mouse wheel and the controller's d-pad up and down.
+- Stamina is not changed before the crowd has been played.
 
-Confirmed when M2 is planned.
+## Parts
+
+One stack. Files, tests and numbers are in the plan.
 
 | Part | Plan tasks | When it is done |
 |---|---|---|
-| 1 Outnumbered | 12 | 1 v 3 and champion v 20 are playable |
-| 2 The shove | 12A | A recruit can pin a champion for others to strike |
-| 3 Waking as an ally | 12B | Falling in a crowd puts you in the next soldier |
-| 4 Five hundred soldiers | 13 | The big battle runs and is measured |
+| 1 An ordinary soldier | 11B | `duel` is beatable; `duel-veteran` is M1's opponent |
+| 2 Outnumbered | 12 | 1 v 3 and champion v 20 are playable. **Mitchell can play here** |
+| 3 The shove, rules | 12A | Tests only: a shove pins, and helps recruits |
+| 4 The shove, played | 12A | X or F shoves, and it can be seen and heard |
+| 5 Waking as an ally | 12B | Falling in a crowd puts you in the next soldier, with an arrow over you |
+| 6 Five hundred soldiers | 13 | The big battle runs, draws in the right order, zooms and is measured |
 
-Task 14 is Mitchell's playtest and the stop rule.
+Task 14 is Mitchell's playtest and the stop rule. Its sheet is `docs/playtests/02-crowd.md`.
 
 ## Exit gate
 
 - [ ] Standing still against three loses; moving well wins far more often (the plan's tests)
 - [ ] A level 9 champion beats five recruits reliably and can lose to twenty (the plan's tests), or the measured break-even is recorded and the points formula corrected with Mitchell
+- [ ] M1's opponent beats an ordinary soldier at least 70 times in 100 (the plan's test)
 - [ ] Recruits beat a champion more often with the shove than without it (the plan's test)
 - [ ] Falling with allies standing wakes the player as the nearest one, with no input carried over (the plan's tests)
 - [ ] 500 soldiers: 99% of simulation steps take 8.3 ms or less on an M1 Max, measured in `--release` with nothing else running
