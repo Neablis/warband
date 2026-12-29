@@ -24,3 +24,19 @@ Out: anything that moves or fights.
 - [ ] CI is green on the part's PR, with the time each job took written here
 - [ ] The commit hook was seen blocking a real compile error
 - [ ] The builder and the reviewer each finished a real run, and whatever was wrong with their instructions is fixed
+
+## Evidence gathered before the close
+
+For the session that ticks the boxes. All of it is for part 1 (PR 2); its head is `9bfd21c`.
+
+- **Window:** Mitchell ran `cargo run -p sandbox` on 2026-12-29: "Yes, i see a black window, with a
+  dropdown with one option, ready. No errors in terminal but one warning". The warning is bevy_egui
+  turning off bindless textures, which it does not support on Metal.
+- **Power curve:** three tests, each seen failing first. The edits and failure texts are in the PR body.
+- **No Bevy in `sim`:** with Bevy added on purpose, the wall script failed and `cargo tree` listed it.
+  Both were run on the Mac. In CI, the `sim` job passed on `9bfd21c`.
+- **CI:** run 52576384398. `changes` took 8 s, `scripts` 20 s, `sim` 8 s. `workspace` was still running
+  when this was written.
+- **Commit hook:** blocked a real `git commit` of a type error (E0308), and HEAD did not move.
+- **Builder and reviewer:** two builder runs and two reviews finished. The second review had no
+  findings. The instruction fixes are on this branch.
