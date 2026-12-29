@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use glam::Vec2;
+use serde::{Deserialize, Serialize};
 
 use crate::bodies::Grid;
 use crate::command::Command;
@@ -12,7 +13,7 @@ use crate::tuning::{AttackTuning, Tuning};
 use crate::world::STEPS_PER_SECOND;
 
 /// What a target was doing when a blow landed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Caught {
     /// Free to act, and hit from the front.
     Open,
@@ -27,7 +28,7 @@ pub enum Caught {
 }
 
 /// Something that happened in a step.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Event {
     WindUpStarted {
         who: FighterId,

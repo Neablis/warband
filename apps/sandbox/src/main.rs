@@ -1,8 +1,12 @@
 //! The permanent testing program: `cargo run -p sandbox -- [scenario]`.
+//!
+//! Every fight is written to `fight-logs/`; `cargo run -p sandbox -- log [file]`
+//! gives a readable account of one, by default the latest.
 
+mod log;
 mod session;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
 use bevy::ecs::system::SystemParam;
@@ -22,14 +26,20 @@ use view::overlay::Overlays;
 use view::report::fall_line;
 use view::{Blend, Gathering, SimState, Stepping, ViewPlugin};
 
+use log::{LogBook, Why};
 use session::{Gate, SPEEDS, Session};
 
 /// Where the numbers are, however the program is started.
 const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.ron");
+/// Where the fight logs go, however the program is started.
+const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 const SEED: u64 = 1;
 
 #[derive(Resource)]
 struct Game(Session);
+
+#[derive(Resource)]
+struct Logs(LogBook);
 
 /// The line shown once the person's fighter has fallen.
 #[derive(Resource, Default)]
@@ -65,7 +75,12 @@ const NOT_A_START: [KeyCode; 17] = [
 ];
 
 fn main() -> AppExit {
-    let session = match load(std::env::args().nth(1)) {
+    let mut args = std::env::args().skip(1);
+    let first = args.next();
+    if first.as_deref() == Some("log") {
+        return tell(args.next().map(PathBuf::from));
+    }
+    let session = match load(first) {
         Ok(session) => session,
         Err(message) => {
             eprintln!("{message}");
@@ -73,6 +88,8 @@ fn main() -> AppExit {
         }
     };
     let (world, driver) = session.restart();
+    let mut logs = LogBook::new(Some(PathBuf::from(LOGS)));
+    logs.begin(&session.scenario.name, session.seed, &world.tuning);
     App::new()
         .add_plugins(
             DefaultPlugins
@@ -93,8 +110,10 @@ fn main() -> AppExit {
             events: Vec::new(),
         })
         .insert_resource(Game(session))
+        .insert_resource(Logs(logs))
         .init_resource::<FallLine>()
         .add_plugins(fight)
+        .add_systems(Last, log_the_quit)
         .add_systems(
             PreUpdate,
             no_tab_focus
@@ -111,7 +130,10 @@ fn fight(app: &mut App) {
         .init_resource::<Typing>()
         .add_systems(
             PreUpdate,
-            typing_is_not_play.after(InputSystems).before(Gathering),
+            (typing_is_not_play, log_buttons)
+                .chain()
+                .after(InputSystems)
+                .before(Gathering),
         )
         .add_systems(
             RunFixedMainLoop,
@@ -130,6 +152,70 @@ fn load(scenario: Option<String>) -> Result<Session, String> {
     let text = std::fs::read_to_string(TUNING).map_err(|e| format!("{TUNING}: {e}"))?;
     let tuning = Tuning::from_ron(&text).map_err(|e| format!("{TUNING}: {e}"))?;
     Ok(Session::new(scenario, tuning, SEED))
+}
+
+/// Prints the account of one fight's log.
+fn tell(path: Option<PathBuf>) -> AppExit {
+    let account = match path {
+        Some(path) => log::read(&path),
+        None => log::latest(Path::new(LOGS)).and_then(|path| log::read(&path)),
+    };
+    match account {
+        Ok(account) => {
+            println!("{account}");
+            AppExit::Success
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            AppExit::error()
+        }
+    }
+}
+
+/// Writes down each press and release as the computer reports it, with its time.
+fn log_buttons(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time<Real>>,
+    sim: Res<SimState>,
+    over_panel: Res<PointerOverPanel>,
+    mut logs: ResMut<Logs>,
+) {
+    let changes = [
+        (
+            log::Button::Attack,
+            mouse.just_pressed(MouseButton::Left),
+            mouse.just_released(MouseButton::Left),
+            over_panel.0,
+        ),
+        (
+            log::Button::Guard,
+            mouse.just_pressed(MouseButton::Right),
+            mouse.just_released(MouseButton::Right),
+            over_panel.0,
+        ),
+        (
+            log::Button::Dodge,
+            keys.just_pressed(KeyCode::Space),
+            keys.just_released(KeyCode::Space),
+            false,
+        ),
+    ];
+    let ms = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+    for (button, pressed, released, over_panel) in changes {
+        // A tap within one frame is both, the press first.
+        for (happened, down) in [(pressed, true), (released, false)] {
+            if happened {
+                logs.0.button(ms, sim.world.tick, button, down, over_panel);
+            }
+        }
+    }
+}
+
+fn log_the_quit(mut exits: MessageReader<AppExit>, sim: Res<SimState>, mut logs: ResMut<Logs>) {
+    if exits.read().next().is_some() {
+        logs.0.end(&sim.world, Why::Quit);
+    }
 }
 
 fn typing_is_not_play(typing: Res<Typing>, mut keys: ResMut<ButtonInput<KeyCode>>) {
@@ -178,12 +264,19 @@ fn hold(
     }
 }
 
+/// What a step leaves to be read afterwards.
+#[derive(SystemParam)]
+struct Records<'w> {
+    fallen: ResMut<'w, FallLine>,
+    logs: ResMut<'w, Logs>,
+}
+
 fn step(
     waiting: Res<Waiting>,
     mut game: ResMut<Game>,
     mut sim: ResMut<SimState>,
     mut latch: ResMut<InputLatch>,
-    mut fallen: ResMut<FallLine>,
+    mut records: Records,
     mut blend: ResMut<Blend>,
     mut impact: ResMut<Impact>,
 ) {
@@ -204,6 +297,10 @@ fn step(
         let playing = driver.possessed;
         impact.player = playing;
         *events = driver.step(world, command);
+        records.logs.0.step(world, playing, command, events);
+        if let Some(complaint) = records.logs.0.take_complaint() {
+            game.0.message = Some(complaint);
+        }
         game.0.after_step(world, driver);
         for event in events.iter() {
             if let Event::Fell {
@@ -211,7 +308,7 @@ fn step(
             } = *event
                 && Some(who) == playing
             {
-                fallen.0 = Some(fall_line(kind, caught));
+                records.fallen.0 = Some(fall_line(kind, caught));
             }
         }
     }
@@ -253,6 +350,7 @@ struct Stage<'w> {
     latch: ResMut<'w, InputLatch>,
     overlays: ResMut<'w, Overlays>,
     blend: ResMut<'w, Blend>,
+    logs: ResMut<'w, Logs>,
 }
 
 impl Stage<'_> {
@@ -312,8 +410,13 @@ impl Stage<'_> {
     }
 
     fn start_again(&mut self) {
+        self.logs.0.end(&self.sim.world, Why::Restarted);
         self.game.0.rewind();
         let (world, driver) = self.game.0.restart();
+        let session = &self.game.0;
+        self.logs
+            .0
+            .begin(&session.scenario.name, session.seed, &world.tuning);
         *self.sim = SimState {
             world,
             driver,
@@ -610,6 +713,8 @@ mod tests {
             events: Vec::new(),
         })
         .insert_resource(Game(session))
+        .insert_resource(Logs(LogBook::new(None)))
+        .init_resource::<Time<Real>>()
         .init_resource::<FallLine>()
         .init_resource::<InputLatch>()
         .init_resource::<PointerOverPanel>()
@@ -1053,6 +1158,48 @@ mod tests {
             !blow(&mut app).attack_pressed,
             "the last fighter's click attacked"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_played_fight_leaves_a_log_that_replays() -> Result<(), String> {
+        let folder =
+            std::env::temp_dir().join(format!("warband-log-played-{}", std::process::id()));
+        if folder.exists() {
+            std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        }
+        let mut app = sandbox()?;
+        let mut logs = LogBook::new(Some(folder.clone()));
+        let session = &app.world().resource::<Game>().0;
+        logs.begin(&session.scenario.name, session.seed, &session.tuning);
+        app.insert_resource(Logs(logs));
+        frame(&mut app);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        for i in 0..120 {
+            frame(&mut app);
+            if i == 40 {
+                let tuned = Tuning {
+                    walk_speed: 5.5,
+                    ..app.world().resource::<Game>().0.tuning.clone()
+                };
+                act(&mut app, Action::Tune(tuned))?;
+                app.world_mut()
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .release(MouseButton::Left);
+            }
+        }
+        act(&mut app, Action::Restart)?;
+        let account = log::read(&log::latest(&folder)?)?;
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        for said in [
+            "replays exactly",
+            "the tuning was changed",
+            "Ended: restarted",
+        ] {
+            assert!(account.contains(said), "no `{said}` in:\n{account}");
+        }
         Ok(())
     }
 }
