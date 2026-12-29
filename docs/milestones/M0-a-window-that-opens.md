@@ -35,8 +35,9 @@ For the session that ticks the boxes. All of it is for part 1 (PR 2); its head i
 - **Power curve:** three tests, each seen failing first. The edits and failure texts are in the PR body.
 - **No Bevy in `sim`:** with Bevy added on purpose, the wall script failed and `cargo tree` listed it.
   Both were run on the Mac. In CI, the `sim` job passed on `9bfd21c`.
-- **CI:** run 52576384398. `changes` took 8 s, `scripts` 20 s, `sim` 8 s. `workspace` was still running
-  when this was written.
+- **CI:** run 52576384398. green on `9bfd21c`. `changes` took 8 s, `scripts` 20 s, `sim` 8 s,
+  `workspace` 34 min 5 s (lint 5 min 53 s, tests 27 min 6 s, saving the cache 51 s) and `ci-ok` 5 s.
+  That was with no cache. The job's limit is 40 minutes.
 - **Commit hook:** blocked a real `git commit` of a type error (E0308), and HEAD did not move.
 - **Builder and reviewer:** two builder runs and two reviews finished. The second review had no
   findings. The instruction fixes are on this branch.
