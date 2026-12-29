@@ -36,6 +36,31 @@ Quicks beat heavies, guard beats quicks, heavies beat guard, and a dodge beats a
 
 `duel`, `duel-master`, then `champions`.
 
+**Second sitting build:** `c0ed003` (the whole stack, PR 15). Pair the Xbox controller over
+Bluetooth first. It is already built:
+
+```bash
+cd /Users/mitchelldemarco/Claude/Projects/warband/.claude/worktrees/agent-ab159d16d3a0230fe && CARGO_TARGET_DIR=/Users/mitchelldemarco/Claude/Projects/warband/.claude/worktrees/agent-a1b2d7024866b3475/target ~/.cargo/bin/cargo run -p sandbox
+```
+
+Add `-- duel-master` or `-- champions` for the other fights. After a fight, this reads its log:
+
+```bash
+cd /Users/mitchelldemarco/Claude/Projects/warband/.claude/worktrees/agent-ab159d16d3a0230fe && CARGO_TARGET_DIR=/Users/mitchelldemarco/Claude/Projects/warband/.claude/worktrees/agent-a1b2d7024866b3475/target ~/.cargo/bin/cargo run -p sandbox -- log
+```
+
+| Controller | Action |
+|---|---|
+| Left stick | Move |
+| Right stick | Aim. Let go to face the nearest enemy |
+| RB | Quick attack |
+| RT | Heavy attack |
+| LB | Guard. Pressed during your own wind-up, it cancels it as a feint |
+| A | Dodge |
+| Menu | Fight again |
+
+Before the first real fight, pull RT once, then read the log: it should say `heavy button`.
+
 1. When you lost, did you know why?
 2. Could you see attacks coming in time to answer them?
 3. Did controls ever do something you didn't intend?
@@ -50,6 +75,6 @@ Quicks beat heavies, guard beats quicks, heavies beat guard, and a dodge beats a
 2. Heavies: "Yes, pretty telegraphed, but blocking could feel a little wierd, maybe getting controller controls wired up early would be good, i think it would feel better with a controller"
 3. Controls: "I felt a few times i tried to do a quick attack and was locked into a heavy, but i wasnt sure. Should we have more log auditing to review after fights so you can review my sessions easier?"
 
-Open from this sitting: a fight log to review sessions (not approved yet), controller support (not approved
-yet), whether quicks are turning into heavies (not reproduced), and stamina not feeling like a limit (no
-change asked for).
+Open from this sitting: whether quicks are turning into heavies (not reproduced), and stamina not feeling like a limit (no
+change asked for). The fight log and the controller were approved the same day and are in the second
+sitting's build.
