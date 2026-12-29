@@ -488,7 +488,7 @@ pub struct ViewPlugin;
 
 - [ ] **Step 2:** Run `cargo test -p sandbox`. Expected: FAIL.
 - [ ] **Step 3: Implement the session.** Expected afterwards: PASS.
-- [ ] **Step 4: Build the panel:** scenario list, seed, a slider for every `Tuning::fields()` entry grouped by prefix, and Save, Reload and Reset buttons for `content/tuning.ron`. Slider changes apply to the running fight immediately. `message` shows in red.
+- [ ] **Step 4: Build the panel:** scenario list, seed, a slider for every `Tuning::fields()` entry grouped by prefix, and Save, Reload and Reset buttons for `content/tuning.ron`. Slider changes apply to the running fight immediately, except `max_health`, which applies on restart (the panel says so). `message` shows in red.
 - [ ] **Step 5: Build the overlays:** attack reach and arc; guard arc; AI intent as text.
 - [ ] **Step 6: Check by hand.** Change `quick.windup`, save, restart the program. Expected: the value persists. Break the file by hand and press Reload. Expected: a red message, and the fight continues.
 - [ ] **Step 7: Commit** `feat: sandbox controls, tuning panel and overlays`
