@@ -319,48 +319,79 @@ fn ordinary_misses_more_windups() {
     );
 }
 
-/// Over 100 seeds, the share of a foe's heavies, thrown facing away, that an ordinary
-/// soldier ever means to strike while it can see them.
+/// Over `steps` steps a foe in reach presses for a heavy every `every` steps, facing
+/// away. Returns how many heavies an ordinary soldier saw through, and how many of
+/// those it meant to strike while it could see them.
+fn heavies_gone_for(seed: u64, every: u32, steps: u32) -> (u16, u16) {
+    let mut w = world(scenario::ORDINARY_SKILL, 1.5, seed);
+    let mut driver = Driver::new(&w, seed);
+    let (mut gone_for, mut seen_thrown) = (0u16, 0u16);
+    // Steps it has seen the present attack for, and whether it has meant to strike it.
+    let (mut for_steps, mut meant, mut was_winding) = (0u16, false, false);
+    for step in 0..steps {
+        refresh(&mut w);
+        w.fighters[1].pos = vec2(1.5, 0.0);
+        let seen = w.seen(FOE, 22).map(|seen| seen.stance);
+        let winding = matches!(seen, Some(Stance::WindUp { .. }));
+        let attacking =
+            winding || matches!(seen, Some(Stance::Active { .. } | Stance::Recovery { .. }));
+        play(&mut w, &mut driver, 1, |w| {
+            let mut command = facing_ai(
+                w,
+                Command {
+                    attack_pressed: step % every == 40 % every,
+                    attack_held: true,
+                    ..Command::default()
+                },
+            );
+            command.face = -command.face;
+            command
+        });
+        // Over when nothing is left to see, or when the next is chained onto it.
+        if for_steps > 0 && (!attacking || (winding && !was_winding)) {
+            seen_thrown += 1;
+            gone_for += u16::from(meant);
+            (for_steps, meant) = (0, false);
+        }
+        if attacking {
+            for_steps += 1;
+            // Until it has had time to think, it is still on its last choice.
+            meant |=
+                for_steps > 6 && matches!(driver.minds[0].intent, Intent::Strike | Intent::Punish);
+        }
+        was_winding = winding;
+    }
+    assert!(seen_thrown > 0, "seed {seed}: it never saw a heavy thrown");
+    (gone_for, seen_thrown)
+}
+
+/// Over 100 seeds, the share of spaced heavies it means to strike.
 fn share_of_heavies_gone_for() -> f32 {
     let (mut gone_for, mut seen_thrown) = (0u16, 0u16);
     for seed in 0..100 {
-        let mut w = world(scenario::ORDINARY_SKILL, 1.5, seed);
-        let mut driver = Driver::new(&w, seed);
-        // Steps it has seen the present attack for, and whether it has meant to strike it.
-        let (mut for_steps, mut meant) = (0u16, false);
-        for step in 0..900 {
-            refresh(&mut w);
-            w.fighters[1].pos = vec2(1.5, 0.0);
-            let attacking = matches!(
-                w.seen(FOE, 22).map(|seen| seen.stance),
-                Some(Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. })
-            );
-            play(&mut w, &mut driver, 1, |w| {
-                let mut command = facing_ai(
-                    w,
-                    Command {
-                        attack_pressed: step % BETWEEN_HEAVIES == 40,
-                        attack_held: true,
-                        ..Command::default()
-                    },
-                );
-                command.face = -command.face;
-                command
-            });
-            if attacking {
-                for_steps += 1;
-                // Until it has had time to think, it is still on its last choice.
-                meant |= for_steps > 6
-                    && matches!(driver.minds[0].intent, Intent::Strike | Intent::Punish);
-            } else if for_steps > 0 {
-                seen_thrown += 1;
-                gone_for += u16::from(meant);
-                (for_steps, meant) = (0, false);
-            }
-        }
+        let (gone, seen) = heavies_gone_for(seed, BETWEEN_HEAVIES, 900);
+        gone_for += gone;
+        seen_thrown += seen;
     }
-    assert!(seen_thrown > 0, "it never saw a heavy thrown");
     f32::from(gone_for) / f32::from(seen_thrown)
+}
+
+#[test]
+fn ordinary_weighs_the_opening_of_each_of_a_string_of_attacks() {
+    // Pressing this often, every heavy is chained from the recovery of the last.
+    let shares: Vec<f32> = (0..100)
+        .map(|seed| {
+            let (gone, seen) = heavies_gone_for(seed, 6, 1800);
+            f32::from(gone) / f32::from(seen)
+        })
+        .collect();
+    let least = shares.iter().copied().fold(1.0, f32::min);
+    let most = shares.iter().copied().fold(0.0, f32::max);
+    println!("meant to strike between {least} and {most} of a string of heavies");
+    assert!(
+        least >= 0.05 && most <= 0.95,
+        "meant to strike between {least} and {most} of a string of heavies"
+    );
 }
 
 #[test]
@@ -419,26 +450,47 @@ fn ordinary_weighs_each_of_a_string_of_attacks() {
     );
 }
 
-/// How far a foe who never moves is pushed from where it stood, over fifteen seconds.
-fn pushed(seed: u64) -> f32 {
+/// How far a foe who never moves of itself is pushed from where it stood, over fifteen
+/// seconds. `foe` says what else it does, told the step, and it does so facing away.
+fn pushed(seed: u64, foe: fn(u32) -> Command) -> f32 {
     let mut w = world(scenario::ORDINARY_SKILL, 1.5, seed);
     let mut driver = Driver::new(&w, seed);
     let stood = w.fighters[1].pos;
     let mut furthest = 0.0f32;
-    for _ in 0..900 {
+    for step in 0..900 {
         refresh(&mut w);
-        play(&mut w, &mut driver, 1, |w| facing_ai(w, Command::default()));
+        play(&mut w, &mut driver, 1, |w| {
+            let mut command = facing_ai(w, foe(step));
+            command.face = -command.face;
+            command
+        });
         furthest = furthest.max(w.fighters[1].pos.distance(stood));
     }
     furthest
 }
 
+fn spaced_heavies(step: u32) -> Command {
+    heavy_at_0(step % BETWEEN_HEAVIES)
+}
+
 #[test]
 fn ordinary_does_not_walk_a_still_foe_about() {
-    let furthest = (0..100).map(pushed).fold(0.0, f32::max);
+    let furthest = (0..100)
+        .map(|seed| pushed(seed, nothing))
+        .fold(0.0, f32::max);
     println!("pushed a still foe {furthest} m at most");
     // Measured 0.62; 10.7 when a dropped guard walked on into the foe.
     assert!(furthest <= 1.0, "pushed a still foe {furthest} m");
+
+    // A foe it never sees attack gives it no opening to miss, so this one does.
+    let furthest = (0..100)
+        .map(|seed| pushed(seed, spaced_heavies))
+        .fold(0.0, f32::max);
+    println!("pushed a foe who throws heavies {furthest} m at most");
+    assert!(
+        furthest <= 2.0,
+        "pushed a foe who throws heavies {furthest} m"
+    );
 }
 
 #[test]
