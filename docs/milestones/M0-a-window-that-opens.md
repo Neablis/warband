@@ -41,3 +41,72 @@ For the session that ticks the boxes. All of it is for part 1 (PR 2); its head i
 - **Commit hook:** blocked a real `git commit` of a type error (E0308), and HEAD did not move.
 - **Builder and reviewer:** two builder runs and two reviews finished. The second review had no
   findings. The instruction fixes are on this branch.
+
+## Spend
+<!-- session-metrics:milestone v1 -->
+
+9 agents, 161 API calls, 3.57M units. One call is one assistant `message.id`; units = input + 1.25 × cache write + 0.1 × cache read (output excluded, transcripts understate it).
+
+**By agent type**
+
+| Who | Agents | Calls | Avg context | Peak context | Units | Share |
+|---|---|---|---|---|---|---|
+| `orchestrator` | 1 | 59 | 223k | 289k | 1.59M | 44.5% |
+| `general-purpose` | 2 | 39 | 165k | 212k | 1.07M | 30.0% |
+| `part-reviewer` | 4 | 37 | 64k | 109k | 611k | 17.1% |
+| `phase-implementer` | 2 | 26 | 60k | 83k | 301k | 8.4% |
+
+**Costliest agents**
+
+| Agent (description) | Type | Calls | Avg context | Peak context | Units |
+|---|---|---|---|---|---|
+| Build CI, cloud, Rust safeguards PR | `general-purpose` | 26 | 176k | 212k | 702k |
+| Fix PR 4 review findings | `general-purpose` | 13 | 141k | 160k | 368k |
+| Build M0 part 1 | `phase-implementer` | 20 | 66k | 83k | 227k |
+| Review follow-up PR 4 | `part-reviewer` | 8 | 84k | 109k | 192k |
+| Review M0 part 1 | `part-reviewer` | 13 | 59k | 81k | 171k |
+| Re-review follow-up PR 4 | `part-reviewer` | 10 | 68k | 87k | 168k |
+| Re-review M0 part 1 | `part-reviewer` | 6 | 42k | 53k | 80k |
+| Fix M0 part 1 findings | `phase-implementer` | 6 | 42k | 50k | 74k |
+
+**Orchestrator turns, by what started them**
+
+| What started the turn | Turns | Units | Share of orchestrator | Idle |
+|---|---|---|---|---|
+| GitHub / trigger notification | 0 | 0 | 0.0% | 0 of 0 (0 units) |
+| Subagent report | 9 | 533k | 33.6% | – |
+| Subagent finished | 0 | 0 | 0.0% | – |
+| Harness | 2 | 0 | 0.0% | – |
+| Human | 13 | 1.04M | 65.4% | – |
+| Other (unrecognised frame) | 1 | 16k | 1.0% | – |
+
+Unrecognised frames, by opening tag: `<bash-input>` × 1. Add a row to `TURN_CLASSES`.
+
+**Follow-ups and cache re-writes**
+
+| Measure | Count | Tokens |
+|---|---|---|
+| `SendMessage` calls by the orchestrator | 0 | – |
+| Coordinator messages received mid-life, by 0 subagent(s) | 0 | – |
+| Full cache re-writes in subagents | 0 | 0 |
+| — directly after a coordinator message | 0 | 0 |
+
+**Guard hooks**
+
+| Hook | deny | note |
+|---|---|---|
+| `check-test-lane` | 2 | 0 |
+| `orchestrator-context-limit` | 0 | 9 |
+
+**Targets**
+
+| Target | Result | Measured |
+|---|---|---|
+| Orchestrator share of units < 15% | missed | 44.5% |
+| No phase-implementer averaging > 250k context | met | worst 66k |
+| GitHub wakes per merged part < 5 | met | 0 / 1 = 0.0 |
+| Dollars per 1k lines added < 20 | not measurable | needs --cost-usd and --lines-added |
+| Coordinator-message re-writes <= 2 | met | 0 |
+
+These figures cover two pieces of work: M0's part, and the CI, cloud and Rust safeguards PR (PR 4),
+which was the two `general-purpose` agents and two of the four reviews.

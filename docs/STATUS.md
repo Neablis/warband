@@ -11,13 +11,11 @@ last. The evidence is in the milestone file.
 
 ## Next action
 
-1. **Mitchell** merges PR 4 with "Create a merge commit": faster CI, a cloud setup script and the Rust
-   safeguards, approved on 2026-12-29. It is reviewed and its CI is green. With no cache, the Bevy job
-   took 5 min 26 s, against 34 min 5 s before it.
-   - The merge starts one more cold build, on `main`, which fills the cache every PR can read. Check that
-     it passed. The first Rust PR after it shows the time with a cache, which nobody has seen yet.
-   - Not tried yet: a real cloud session (`docs/guidelines/cloud.md`).
-2. A fresh session closes M0 on this branch, with evidence for each gate box. Mitchell merges it last.
+1. A fresh session closes M0 on this branch (PR 1), with evidence for each gate box. Mitchell merges it.
+2. Then plan M1, the duel. It is the first Rust PR to use the shared build cache, so record what its CI
+   run took. With no cache the Bevy job took 5 min 26 s (PR 4), against 34 min 5 s before that PR.
+
+Not tried yet: a real cloud session (`docs/guidelines/cloud.md`).
 
 ## Where the history went
 
