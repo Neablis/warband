@@ -1,0 +1,43 @@
+# Builds what CI tests, on top of the cache. `ci.yml` and `cache.yml` both use
+# it, so the cache one saves is the cache the other looks for.
+name: rust-build
+description: Restore the Rust cache, build clippy and test artifacts, save on a miss
+inputs:
+  skip-if-cached:
+    description: Build nothing when the cache matched exactly (warming the cache)
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - run: bash scripts/setup.sh --packages
+      shell: bash
+    - id: rust
+      run: |
+        rustup toolchain install --no-self-update
+        echo "version=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+      shell: bash
+    - id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        # `ci` is the cargo profile.
+        key: cargo-ci-${{ runner.os }}-rust${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml', 'apps/*/Cargo.toml') }}
+        restore-keys: cargo-ci-${{ runner.os }}-rust${{ steps.rust.outputs.version }}-
+    - if: inputs.skip-if-cached != 'true' || steps.cache.outputs.cache-hit != 'true'
+      run: |
+        cargo clippy --profile ci --workspace --all-targets -- -D warnings
+        cargo test --profile ci --workspace --exclude sim --no-run
+      shell: bash
+    # Saved before any test runs, so a failing test does not cost the next build.
+    - if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ steps.cache.outputs.cache-primary-key }}

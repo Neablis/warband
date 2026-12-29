@@ -23,6 +23,17 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# What CI compiles to check and test: nothing optimised, no debug info, so that
+# Bevy builds as fast as it can. `dev` stays as it is, for playing.
+[profile.ci]
+inherits = "dev"
+opt-level = 0
+debug = false
+
+# The inherited `dev` package override would still build dependencies at 3.
+[profile.ci.package."*"]
+opt-level = 0
+
 # Versions are declared ahead of the crates that will use them (the M1 tech stack).
 # Remove this allow once every workspace dependency above has a crate using it.
 [workspace.lints.cargo]
