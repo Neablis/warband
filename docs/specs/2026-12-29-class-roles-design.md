@@ -8,6 +8,25 @@ sandbox, then checked against this.
 
 Items marked **(my call)** were filled in by Claude and not chosen by Mitchell.
 
+## How to use this guide
+
+**When.** A session that plans, builds or reviews a class, a troop type, a skill or an ultimate reads it
+first. Rules everyone has, such as the shove, do not need it.
+
+**What else.** For shield, warrior, archer, cleric and mage, `2026-12-29-basic-troops-design.md` holds
+their actions, weaknesses, defaults and numbers. This guide holds what each is for. If they disagree,
+ask Mitchell.
+
+**Planning.** Copy the class's row from section 3 and its question into the plan. Set the target numbers
+for section 8 with Mitchell.
+
+**Inventing a skill.** Find it by playing in the sandbox, not on paper in advance. Before keeping it,
+answer the six questions of section 6 in the pull request.
+
+**Before calling a class done.** Section 8, checks 1 to 4. Ultimates come after all of them pass.
+
+If play shows the guide is wrong, ask Mitchell, then change it here and date the change.
+
 ## 1. Intent
 
 Every class should have moments when it is the best thing on the field, and a player who positions and
