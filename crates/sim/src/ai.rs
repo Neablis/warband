@@ -21,6 +21,12 @@ const RESTED: f32 = 0.5;
 /// mostly waits behind its guard for one, and a poor fighter waits less.
 const RASH_AT_NO_SKILL: f32 = 0.10;
 const RASH_AT_FULL_SKILL: f32 = 0.01;
+/// From this skill up a fighter always has a soldier's two habits: raising its guard
+/// before a blow comes, and taking the opening a wind-up or recovery gives.
+const TRAINED: f32 = 0.5;
+/// The share of the time it has each habit, at no skill. Between this and `TRAINED`
+/// the share rises evenly, and is a half at an ordinary soldier's 0.2.
+const HABIT_AT_NO_SKILL: f32 = 1.0 / 6.0;
 
 /// What the AI is trying to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +64,12 @@ pub struct Mind {
     guard_seen: u16,
     swing: Swing,
     resting: bool,
+    /// Whether the target was last seen winding up, swinging or recovering.
+    saw_attack: bool,
+    /// Whether it takes the opening of the attack it last saw.
+    takes_opening: bool,
+    /// Whether it guards against the target's next attack. `None` before the first.
+    expects_blow: Option<bool>,
     /// 1 or -1: which way round it circles.
     turn: f32,
     /// Which of every `THINK_EVERY` steps it rethinks on.
@@ -84,6 +96,9 @@ impl Mind {
             guard_seen: 0,
             swing: Swing::Quick,
             resting: false,
+            saw_attack: false,
+            takes_opening: true,
+            expects_blow: None,
             turn,
             think_phase: u32::from(think_phase),
         }
@@ -128,12 +143,34 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind) -> Command {
         mind.guard_seen.saturating_sub(1)
     };
 
+    let attacking = matches!(
+        enemy.stance,
+        Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
+    );
+    if skill < TRAINED {
+        weigh_habits(skill, attacking, mind);
+    }
+    mind.saw_attack = attacking;
+
     let spread = world.tick.wrapping_add(mind.think_phase);
     if !mind.has_thought || spread.is_multiple_of(u32::from(THINK_EVERY)) {
         mind.has_thought = true;
         mind.intent = think(world, own, &enemy, skill, mind);
     }
     act(world, own, &enemy, mind)
+}
+
+/// Decides, once for each attack it sees, whether an untrained fighter has each habit
+/// this time. Once for each, not each time it thinks, or thinking again soon would
+/// undo it. A trained fighter rolls nothing, so its dice fall as they always did.
+fn weigh_habits(skill: f32, attacking: bool, mind: &mut Mind) {
+    let share = HABIT_AT_NO_SKILL + (1.0 - HABIT_AT_NO_SKILL) * (skill / TRAINED);
+    if attacking && !mind.saw_attack {
+        mind.takes_opening = mind.dice.chance(share);
+    }
+    if mind.expects_blow.is_none() || (!attacking && mind.saw_attack) {
+        mind.expects_blow = Some(mind.dice.chance(share));
+    }
 }
 
 /// 24 steps at no skill down to 15, a quarter of a second, at full skill.
@@ -258,9 +295,9 @@ fn think(world: &World, own: &Fighter, enemy: &Enemy, skill: f32, mind: &mut Min
     };
 
     // A wrong choice: any of the ordinary ones.
-    if mind.dice.chance(0.40 - 0.35 * skill) {
+    let choice = if mind.dice.chance(0.40 - 0.35 * skill) {
         let other = mind.dice.range(0.0, 5.0);
-        return if other < 1.0 {
+        if other < 1.0 {
             Intent::Approach
         } else if other < 2.0 {
             Intent::Circle
@@ -270,12 +307,31 @@ fn think(world: &World, own: &Fighter, enemy: &Enemy, skill: f32, mind: &mut Min
             Intent::Block
         } else {
             Intent::Strike
-        };
+        }
+    } else if choice == Intent::Strike && skill >= TRAINED && mind.dice.chance(0.08) {
+        Intent::Feint
+    } else {
+        choice
+    };
+    without_habits(choice, mind)
+}
+
+/// `choice`, less the habits an untrained fighter is without just now.
+fn without_habits(choice: Intent, mind: &Mind) -> Intent {
+    let guards = mind.expects_blow != Some(false);
+    match choice {
+        // Lets the opening go by.
+        Intent::Strike | Intent::Punish if mind.saw_attack && !mind.takes_opening => {
+            if guards {
+                Intent::Block
+            } else {
+                Intent::Approach
+            }
+        }
+        // Stands in reach with its guard down.
+        Intent::Block if !guards => Intent::Approach,
+        _ => choice,
     }
-    if choice == Intent::Strike && skill >= 0.5 && mind.dice.chance(0.08) {
-        return Intent::Feint;
-    }
-    choice
 }
 
 /// The command that carries out the intent.

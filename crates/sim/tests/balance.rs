@@ -31,7 +31,7 @@ fn percent(wins: u32, fights: u32) -> f32 {
 
 #[test]
 fn mirrored_duel_is_fair() {
-    let duel = scenario::by_name("duel").unwrap();
+    let duel = scenario::by_name("duel-veteran").unwrap();
     let result = fight::run_many(&duel, &Tuning::default(), 1, MIRROR_FIGHTS);
     // Measured 1936 to 2050 (48.4% and 51.3%). Over ten blocks of 4000 seeds each
     // side won between 1936 and 2050.
@@ -45,7 +45,7 @@ fn mirrored_duel_is_fair() {
 
 #[test]
 fn better_duelist_usually_wins() {
-    let duel = scenario::by_name("duel").unwrap();
+    let duel = scenario::by_name("duel-veteran").unwrap();
     let result = many(&with_skills(duel, 0.9, 0.3));
     // Measured 313 of 400 (78%).
     assert!(percent(result.wins[0], FIGHTS) >= 75.0, "{result:?}");
@@ -53,14 +53,32 @@ fn better_duelist_usually_wins() {
 
 #[test]
 fn duels_are_neither_instant_nor_a_slog() {
-    // Measured medians: duel 8.6 seconds, champions 7.6.
-    for name in ["duel", "champions"] {
+    // Measured medians: duel-veteran 8.6 seconds, champions 7.6.
+    for name in ["duel-veteran", "champions"] {
         let result = many(&scenario::by_name(name).unwrap());
         assert!(
             (6.0..=40.0).contains(&result.median_seconds),
             "{name}: {result:?}"
         );
     }
+}
+
+#[test]
+fn veteran_usually_beats_an_ordinary_soldier() {
+    let duel = scenario::by_name("duel").unwrap();
+    let result = fight::run_many(&duel, &Tuning::default(), 1, MIRROR_FIGHTS);
+    println!("{result:?}");
+    // Of all fights, so a draw counts against the veteran. Measured 3216 of 4000
+    // (80%), with 774 lost and 10 drawn.
+    assert!(percent(result.wins[0], MIRROR_FIGHTS) >= 70.0, "{result:?}");
+}
+
+#[test]
+fn ordinary_duel_is_neither_instant_nor_a_slog() {
+    let result = many(&scenario::by_name("duel").unwrap());
+    println!("{result:?}");
+    // Measured median 7.4 seconds.
+    assert!((6.0..=40.0).contains(&result.median_seconds), "{result:?}");
 }
 
 /// How a fighter in `no_single_habit_wins` fights.

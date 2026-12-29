@@ -4,6 +4,9 @@ use glam::Vec2;
 
 use crate::fighter::Side;
 
+/// The skill of an ordinary soldier, who has the habits of one (see `ai`).
+pub const ORDINARY_SKILL: f32 = 0.2;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spawn {
     pub side: Side,
@@ -24,7 +27,8 @@ pub struct Scenario {
 /// The scenarios that can be asked for by name.
 pub fn builtin() -> Vec<Scenario> {
     vec![
-        duel("duel", 1, 0.5, 0.5),
+        duel("duel", 1, 0.5, ORDINARY_SKILL),
+        duel("duel-veteran", 1, 0.5, 0.5),
         duel("duel-master", 1, 0.5, 0.95),
         duel("champions", 9, 0.8, 0.8),
     ]

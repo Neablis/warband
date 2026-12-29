@@ -190,6 +190,131 @@ fn sometimes_guards_before_a_quick_lands() {
     assert!(blocked >= 90, "blocked a quick in {blocked} of 100 fights");
 }
 
+/// The foe's steps from one quick to the next.
+const BETWEEN_QUICKS: u32 = 70;
+
+/// Over 100 seeds, fifteen seconds each, the quicks a fighter of `skill` blocks from a
+/// foe who walks up to it and throws one every so often. The foe keeps its own time, or
+/// one that was hit more would be answered by fewer. Neither tires or wears down.
+fn quicks_blocked(skill: f32) -> u32 {
+    let mut blocked = 0;
+    for seed in 0..100 {
+        let mut w = world(skill, 4.0, seed);
+        let mut driver = Driver::new(&w, seed);
+        for step in 0..900 {
+            refresh(&mut w);
+            let events = play(&mut w, &mut driver, 1, |w| {
+                let apart = w.fighters[0].pos - w.fighters[1].pos;
+                let attack = step % BETWEEN_QUICKS == 40 && apart.length() < 1.85;
+                facing_ai(
+                    w,
+                    Command {
+                        mv: apart.normalize_or_zero(),
+                        attack_pressed: attack,
+                        ..Command::default()
+                    },
+                )
+            });
+            for event in events {
+                if matches!(
+                    event,
+                    Event::Blocked {
+                        who: AI,
+                        kind: AttackKind::Quick,
+                        ..
+                    }
+                ) {
+                    blocked += 1;
+                }
+            }
+        }
+    }
+    blocked
+}
+
+fn refresh(w: &mut World) {
+    for f in &mut w.fighters {
+        f.health = 100.0;
+        f.guard = 100.0;
+        f.stamina = 100.0;
+    }
+}
+
+/// Over 100 seeds, fifteen seconds each, a foe in reach throws a heavy every second or
+/// so facing away, so there is nothing to dodge. Returns the wind-ups that a fighter of
+/// `skill` hit with a blow it began while it could see them.
+fn windups_punished(skill: f32) -> u32 {
+    // The AI's reaction time at this skill, in steps.
+    let delay = if skill < 0.5 { 22 } else { 20 };
+    let mut punished = 0;
+    for seed in 0..100 {
+        let mut w = world(skill, 1.5, seed);
+        let mut driver = Driver::new(&w, seed);
+        let mut saw_it = false;
+        for step in 0..900 {
+            refresh(&mut w);
+            w.fighters[1].pos = vec2(1.5, 0.0);
+            let seen = w.seen(FOE, delay).map(|seen| seen.stance);
+            let winding = matches!(
+                w.fighters[1].stance,
+                Stance::WindUp {
+                    kind: AttackKind::Heavy,
+                    ..
+                }
+            );
+            let events = play(&mut w, &mut driver, 1, |w| {
+                let mut command = facing_ai(
+                    w,
+                    Command {
+                        attack_pressed: step % 70 == 40,
+                        attack_held: true,
+                        ..Command::default()
+                    },
+                );
+                command.face = -command.face;
+                command
+            });
+            for event in events {
+                match event {
+                    Event::WindUpStarted { who: AI, .. } => {
+                        saw_it = matches!(seen, Some(Stance::WindUp { .. }));
+                    }
+                    Event::Hurt { who: FOE, .. } if winding && saw_it => {
+                        punished += 1;
+                        saw_it = false;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    punished
+}
+
+#[test]
+fn ordinary_guards_quicks_less_often() {
+    let ordinary = quicks_blocked(scenario::ORDINARY_SKILL);
+    let veteran = quicks_blocked(0.5);
+    println!("blocked {ordinary} at ordinary skill, {veteran} at 0.5");
+    // Measured 376 and 805.
+    assert!(
+        veteran > 0 && ordinary * 100 <= veteran * 60,
+        "blocked {ordinary} quicks at ordinary skill, {veteran} at 0.5"
+    );
+}
+
+#[test]
+fn ordinary_misses_more_windups() {
+    let ordinary = windups_punished(scenario::ORDINARY_SKILL);
+    let veteran = windups_punished(0.5);
+    println!("punished {ordinary} wind-ups at ordinary skill, {veteran} at 0.5");
+    // Measured 22 and 64.
+    assert!(
+        veteran > 0 && ordinary * 100 <= veteran * 60,
+        "punished {ordinary} wind-ups at ordinary skill, {veteran} at 0.5"
+    );
+}
+
 #[test]
 fn punishes_a_broken_guard() {
     for seed in 0..100 {
