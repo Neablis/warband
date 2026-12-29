@@ -6,6 +6,8 @@ Amended 2026-12-29 after a review of the core loop, approved by Mitchell: oppone
 
 Amended again 2026-12-29, approved by Mitchell: what you do in battle drives reputation and promotion, the time between battles is for building a force rather than talking, commanding is the main road, staying a soldier is viable all game, and "First command" replaces the recruit's week.
 
+Amended a third time 2026-12-29, approved by Mitchell while planning the duel: a heavy attack beats a guard, a clean hit knocks its target out of step, and turning takes time.
+
 Items marked **(my call)** were filled in by Claude and not explicitly chosen. All numbers are starting values, to be tuned in the sandbox.
 
 ## 1. Intent
@@ -152,7 +154,7 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 
 | Situation | How the same rules play out |
 |---|---|
-| Equals dueling | Breaking guard takes about four clean blows, so timing, spacing, feints and stamina decide it |
+| Equals dueling | Breaking guard takes about four quick blows or two heavy ones, so timing, spacing, feints and stamina decide it |
 | Champion against recruits | One blow breaks a recruit's guard, and one quick blow fells a recruit who isn't guarding, so they plow through until tired or surrounded |
 | One against several equals | Guard covers only the front, so movement matters more than swordplay |
 | In a line | Neighbors cover your sides; you exploit openings others create, and make openings for them |
@@ -163,6 +165,10 @@ Enemies do not politely take turns. Low-nerve soldiers hang back because they ar
 
 ### Actions
 Every action has a wind-up, an active moment and a recovery. Wind-ups must be readable at 16 pixels through pose, flash and sound.
+
+**No single habit should win.** Quick attacks beat heavy ones by landing first. Guard beats quicks, because a blocked quick leaves its attacker open. A heavy beats guard: two break it, and blocking one rocks the blocker, so there is no free hit back. A dodge beats a heavy.
+
+A clean hit knocks its target out of step for a moment, so striking first is worth something. A blow too small for its target, like a recruit's on a champion, does not.
 
 **The shove** is how a weak soldier makes an opening for others. How it works is (my call): it does no damage. It pins the target for a moment: they can't walk, turn or dodge, though they can still strike and guard to the front. Alone it gains little, because the target still faces you. With a friend at the target's side or back, it gets past their guard. It works on a fighter of any level, guarding or not; a dodge avoids it, and someone just pinned can't be pinned again at once. Everyone has it, player and AI alike.
 

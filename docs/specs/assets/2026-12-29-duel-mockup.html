@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>The duel: look and timing</title>
+<style>:root{--text-secondary:#555;--fill-ghost-selected:#ddd;--border-stronger:#666}body{font:16px system-ui;max-width:680px;margin:2rem auto;padding:0 1rem}.sr-only{position:absolute;clip-path:inset(50%)}</style>
+<h2 class="sr-only">Mockup of the duel at real size and speed, with buttons that play five exchanges between you and an opponent.</h2>
+<div id="ex" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px"></div>
+<canvas id="cv" role="img" aria-label="Two 16 pixel fighters facing each other on grass, each with health, guard and stamina bars under their feet" style="display:block;width:100%;image-rendering:pixelated;border-radius:12px"></canvas>
+<p id="cap" aria-live="polite" aria-atomic="true" style="min-height:48px;margin:10px 0;font-size:14px;line-height:1.6;color:var(--text-secondary)">Pick an exchange. You are the red-haired fighter on the left.</p>
+<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px;color:var(--text-secondary)">
+<span>Speed</span><button data-sp="1" aria-pressed="true">Real</button><button data-sp="0.25" aria-pressed="false">Quarter</button>
+<span style="margin-left:12px">Zoom</span><button data-z="4" aria-pressed="true">4x</button><button data-z="6" aria-pressed="false">6x</button>
+</div>
+<style>button[aria-pressed="true"]{background:var(--fill-ghost-selected);border-color:var(--border-stronger)}</style>
+<script>
+(()=>{
+const cv=document.getElementById('cv'),g=cv.getContext('2d'),cap=document.getElementById('cap');
+let Z=4,speed=1,cur=null,t=0,last=0,raf=0;
+const dark='#18101c',steel='#d8e0e8',wood='#805028';
+const lerp=(a,b,p)=>a+(b-a)*Math.max(0,Math.min(1,p));
+const S={
+quick:{name:'Quick attack lands',len:75,say:'The quick wind-up is 0.23 s: too short to react to, so you have to expect it. The hit flashes you white and knocks you out of step for 0.2 s.',
+ f:t=>({B:atk(t,0,'q'),A:t>=14&&t<26?{s:'stun'}:{s:'ready'},flash:t>=14&&t<20?'A':0,a:[t<14?100:75,100,100],b:[100,100,88]})},
+heavy:{name:'Heavy into a guard',len:110,say:'Holding the button turns a quick into a heavy: the weapon goes right back and its tip flashes. Blocking it costs 60 of your 100 guard and rocks you, so there is no free answer.',
+ f:t=>({B:atk(t,0,'h'),A:t>=42&&t<66?{s:'stun'}:{s:'guard'},flash:t>=42&&t<50?'shieldA':0,a:[100,t<42?100:40,100],b:[100,100,75]})},
+dodge:{name:'Dodge a heavy, hit back',len:110,say:'From the flash you have about 0.47 s. Dodge late, and the heavy leaves them open for a quick.',
+ f:t=>({B:t>=66&&t<78?{s:'stun'}:atk(t,0,'h'),A:t<33?{s:'ready'}:t<45?{s:'dodge'}:atk(t,52,'q'),ay:lerp(0,-20,(t-33)/12),flash:t>=66&&t<72?'B':0,a:[100,100,t<33?100:t<52?80:68],b:[t<66?100:75,100,75]})},
+feint:{name:'Feint',len:100,say:'They start a heavy, you jump in with a quick, and they raise guard instead. Your blocked quick leaves you open, and they answer.',
+ f:t=>({B:t<24?atk(t,0,'h'):t<46?{s:'guard'}:atk(t,46,'q'),A:t>=60&&t<72?{s:'stun'}:atk(t,22,'q',8),flash:t>=36&&t<42?'shieldB':t>=60&&t<66?'A':0,a:[t<60?100:75,100,t<22?100:88],b:[100,t<36?100:75,t<46?88:76]})},
+lose:{name:'Losing, and why',len:150,say:'When you fall, one line says what felled you and what you were doing. R starts again at once.',
+ f:t=>({A:t>=26?{s:'down'}:atk(t,0,'h'),B:atk(t,12,'q'),flash:t>=26&&t<32?'A':0,a:[t<26?20:0,60,75],b:[45,80,t<12?70:58],line:t>=40})}
+};
+function atk(t,at,k,extra=0){const w=k==='q'?14:42,a=k==='q'?3:4,r=(k==='q'?16:26)+extra;t-=at;
+ if(t<0)return{s:'ready'};if(t<w)return{s:'wind',p:t/14,h:k==='h'&&t>=14,q:(t-14)/8,t};if(t<w+a)return{s:'act',p:(t-w+1)/a,k};if(t<w+a+r)return{s:'rec',p:(t-w-a)/r};return{s:'ready'}}
+function R(x,y,w,h,c){g.fillStyle=c;g.fillRect(Math.round(x),Math.round(y),w,h)}
+function body(x,y,foe,down,white){const o=document.createElement('canvas');o.width=o.height=20;const q=o.getContext('2d'),P=(a,b,w,h,c)=>{q.fillStyle=white?'#fff':c;q.fillRect(a+2,b+2,w,h)};
+ const skin=foe?'#609840':'#e8b088',cl=foe?'#a83028':'#3868c0';
+ P(5,13,2,3,'#201820');P(9,13,2,3,'#201820');P(4,8,8,6,cl);P(4,11,8,1,'#402818');P(3,9,1,3,skin);P(12,9,1,3,skin);P(5,2,6,6,skin);
+ if(foe){P(5,1,6,3,'#585048');P(4,3,8,1,'#3c3832');P(6,7,1,1,'#f8f8e8');P(9,7,1,1,'#f8f8e8')}else{P(5,1,6,2,'#b04820');P(5,3,1,2,'#b04820');P(10,3,1,2,'#b04820')}
+ P(foe?5:7,5,1,1,'#201820');P(foe?8:10,5,1,1,'#201820');
+ const im=q.getImageData(0,0,20,20),d=im.data,s=[];for(let i=0;i<400;i++)s[i]=d[i*4+3]>0;
+ for(let i=0;i<400;i++){const X=i%20;if(!s[i]&&((X&&s[i-1])||(X<19&&s[i+1])||s[i-20]||s[i+20])){d[i*4]=24;d[i*4+1]=16;d[i*4+2]=28;d[i*4+3]=255}}q.putImageData(im,0,0);
+ if(down){g.save();g.translate(Math.round(x),Math.round(y)-4);g.rotate(foe?Math.PI/2:-Math.PI/2);g.drawImage(o,-10,-10);g.restore()}else g.drawImage(o,Math.round(x)-10,Math.round(y)-18)}
+function line(x,y,a,n0,n1,c,fat){for(let i=n0;i<=n1;i++)R(x+Math.cos(a)*i-(fat?1:0),y+Math.sin(a)*i-(fat?1:0),fat?3:1,fat?3:1,c)}
+function arms(x,y,f,foe,sh){if(f.s==='down')return;const dir=foe?Math.PI:0,sg=foe?1:-1,cy=y-6;let o=.6,ln=17,tip=steel;
+ if(f.s==='wind'){o=f.h?lerp(1.9,2.7,f.q):lerp(.6,1.9,f.p);if(f.h&&Math.floor(f.t/4)%2===0)tip='#fff'}
+ if(f.s==='act'){o=lerp(1.2,-1,f.p);ln=22;g.fillStyle='rgba(255,255,255,.55)';for(let i=0;i<9;i++){const a=dir+sg*lerp(1.1,-.9,i/8);R(x+Math.cos(a)*23,cy+Math.sin(a)*23,2,2,'rgba(255,255,255,.6)')}}
+ if(f.s==='rec')o=lerp(-1,.6,f.p);if(f.s==='guard')o=1.5;if(f.s==='stun')o=2;
+ const a=dir+sg*o,wx=x+Math.cos(dir)*2;line(wx,cy,a,5,ln+1,dark,1);line(wx,cy,a,5,ln-5,wood);line(wx,cy,a,ln-5,ln,tip,f.h&&tip==='#fff');
+ const out=f.s==='guard'?9:5,sx=x+(foe?-out:out),sy=cy+(f.s==='stun'?5:2);R(sx-3,sy-4,6,8,dark);R(sx-2,sy-3,4,6,sh?'#ffe060':steel);if(!sh)R(sx-1,sy-2,2,4,foe?'#a83028':'#5890e8')}
+function bars(x,y,v){R(x-10,y+2,20,7,dark);[['#d84840'],['#e8c050'],['#60b850']].forEach((c,i)=>R(x-9,y+3+i*2,Math.round(18*v[i]/100),1,c[0]))}
+function draw(){const W=Math.round(680/Z),H=Math.round(272/Z);if(cv.width!==W){cv.width=W;cv.height=H}
+ R(0,0,W,H,'#588838');let s=42;const r=()=>(s=s*16807%2147483647)/2147483647;for(let i=0;i<60;i++)R(r()*W,r()*H,2,1,'#78a848');
+ const v=cur?S[cur].f(t):{A:{s:'ready'},B:{s:'ready'},a:[100,100,100],b:[100,100,100]};
+ const ax=W/2-13,bx=W/2+13,y=H/2+10,ay=y+(v.ay||0),fl=v.flash;
+ const one=(x,yy,f,foe,b,n)=>{g.fillStyle='rgba(16,12,28,.3)';g.fillRect(x-6,yy-1,12,3);body(x,yy,foe,f.s==='down',fl===n);arms(x,yy,f,foe,fl==='shield'+n);bars(x,yy,b)};
+ one(ax,ay,v.A,false,v.a,'A');one(bx,y,v.B,true,v.b,'B');
+ if(v.line){g.imageSmoothingEnabled=false;R(0,2,W,Z>4?13:17,'rgba(16,12,28,.8)');g.fillStyle='#f8f0e0';g.font=(Z>4?5:7)+'px monospace';g.textAlign='center';g.fillText('Felled by a quick, winding up a heavy',W/2,Z>4?8:9);g.fillText('R: fight again',W/2,Z>4?13:16);g.textAlign='start'}}
+function loop(n){const d=Math.min(50,n-last);last=n;t+=d*.06*speed;if(t>=S[cur].len){t=S[cur].len;draw();raf=0;return}draw();raf=requestAnimationFrame(loop)}
+function play(k){cur=k;t=0;cap.textContent=S[k].say;last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop)}
+for(const k in S){const b=document.createElement('button');b.textContent=S[k].name;b.onclick=()=>play(k);document.getElementById('ex').append(b)}
+const grp=(at,fn)=>document.querySelectorAll('['+at+']').forEach(b=>b.onclick=()=>{document.querySelectorAll('['+at+']').forEach(o=>o.setAttribute('aria-pressed',o===b));fn(+b.getAttribute(at));draw()});
+grp('data-sp',v=>speed=v);grp('data-z',v=>Z=v);draw();
+})();
+</script>
