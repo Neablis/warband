@@ -1,6 +1,7 @@
 //! Who wins, over many fights. Run with `--profile sim-test`.
 
 use glam::{Vec2, vec2};
+use sim::combat::Event;
 use sim::command::Command;
 use sim::dice::Dice;
 use sim::driver::Driver;
@@ -11,6 +12,8 @@ use sim::tuning::Tuning;
 use sim::world::World;
 
 const FIGHTS: u32 = 400;
+/// The fair split needs more: over 400 fights chance alone moves it by several points.
+const MIRROR_FIGHTS: u32 = 4000;
 
 fn with_skills(mut duel: Scenario, blue_skill: f32, red_skill: f32) -> Scenario {
     duel.spawns[0].ai_skill = blue_skill;
@@ -22,15 +25,21 @@ fn many(scenario: &Scenario) -> Summary {
     fight::run_many(scenario, &Tuning::default(), 1, FIGHTS)
 }
 
-fn percent(wins: u32) -> f32 {
-    100.0 * wins as f32 / FIGHTS as f32
+fn percent(wins: u32, fights: u32) -> f32 {
+    100.0 * wins as f32 / fights as f32
 }
 
 #[test]
 fn mirrored_duel_is_fair() {
-    let result = many(&scenario::by_name("duel").unwrap());
+    let duel = scenario::by_name("duel").unwrap();
+    let result = fight::run_many(&duel, &Tuning::default(), 1, MIRROR_FIGHTS);
+    // Measured 1936 to 2050 (48.4% and 51.3%). Over ten blocks of 4000 seeds each
+    // side won between 1936 and 2050.
     for wins in result.wins {
-        assert!((43.0..=57.0).contains(&percent(wins)), "{result:?}");
+        assert!(
+            (43.0..=57.0).contains(&percent(wins, MIRROR_FIGHTS)),
+            "{result:?}"
+        );
     }
 }
 
@@ -38,11 +47,13 @@ fn mirrored_duel_is_fair() {
 fn better_duelist_usually_wins() {
     let duel = scenario::by_name("duel").unwrap();
     let result = many(&with_skills(duel, 0.9, 0.3));
-    assert!(percent(result.wins[0]) >= 75.0, "{result:?}");
+    // Measured 313 of 400 (78%).
+    assert!(percent(result.wins[0], FIGHTS) >= 75.0, "{result:?}");
 }
 
 #[test]
 fn duels_are_neither_instant_nor_a_slog() {
+    // Measured medians: duel 8.6 seconds, champions 7.6.
     for name in ["duel", "champions"] {
         let result = many(&scenario::by_name(name).unwrap());
         assert!(
@@ -94,9 +105,11 @@ fn scripted(habit: Habit, w: &World, me: &Fighter, them: FighterId, heavy: &mut 
         },
         Habit::Ai => None,
     };
-    let range = match start {
-        Some(AttackKind::Heavy) => heavy_range,
-        _ => quick_range,
+    // A heavy is begun as a quick, so pressing without stamina for all of it would
+    // throw the quick.
+    let (range, cost) = match start {
+        Some(AttackKind::Heavy) => (heavy_range, t.heavy.stamina),
+        Some(AttackKind::Quick) | None => (quick_range, t.quick.stamina),
     };
     let mut command = Command {
         face,
@@ -111,6 +124,7 @@ fn scripted(habit: Habit, w: &World, me: &Fighter, them: FighterId, heavy: &mut 
     if let Some(kind) = start
         && free
         && distance <= range
+        && me.stamina >= cost
     {
         *heavy = kind == AttackKind::Heavy;
         command.attack_pressed = true;
@@ -120,8 +134,16 @@ fn scripted(habit: Habit, w: &World, me: &Fighter, them: FighterId, heavy: &mut 
     command
 }
 
+struct Bout {
+    /// 0 if `first` won, 1 if `second` did.
+    winner: Option<usize>,
+    /// Which fighter fought as `second`.
+    second: FighterId,
+    events: Vec<Event>,
+}
+
 /// One fight. The seed decides how far apart they start and which side is which.
-fn bout(first: Habit, second: Habit, seed: u64) -> Option<usize> {
+fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
     let apart = Dice::new(seed).range(2.0, 8.0);
     // The first habit is Blue in even fights and Red in odd ones.
     let swapped = seed % 2 == 1;
@@ -147,6 +169,7 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Option<usize> {
     let mut w = World::new(&scenario, Tuning::default(), seed);
     let mut driver = Driver::new(&w, seed);
     let mut heavy = [false, false];
+    let mut events = Vec::new();
     // At most one of the two is the AI, so the other is the possessed one. Two
     // scripts need both commands, so those are sent to the world directly.
     while !w.is_over() && w.tick < fight::MAX_STEPS {
@@ -157,30 +180,35 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Option<usize> {
         };
         match (command(0, 1, blue_heavy), command(1, 0, red_heavy)) {
             (Some(a), Some(b)) => {
-                w.step(&[(FighterId(0), a), (FighterId(1), b)].into());
+                events.extend(w.step(&[(FighterId(0), a), (FighterId(1), b)].into()));
             }
             (Some(player), None) => {
                 driver.possessed = Some(FighterId(0));
-                driver.step(&mut w, player);
+                events.extend(driver.step(&mut w, player));
             }
             (None, Some(player)) => {
                 driver.possessed = Some(FighterId(1));
-                driver.step(&mut w, player);
+                events.extend(driver.step(&mut w, player));
             }
             (None, None) => {
-                driver.step(&mut w, Command::default());
+                events.extend(driver.step(&mut w, Command::default()));
             }
         }
     }
-    let winner = w.winner()?;
-    Some(usize::from((winner == Side::Red) != swapped))
+    Bout {
+        winner: w
+            .winner()
+            .map(|side| usize::from((side == Side::Red) != swapped)),
+        second: FighterId(u32::from(!swapped)),
+        events,
+    }
 }
 
 /// `first`'s wins and `second`'s, over `FIGHTS` bouts.
 fn bouts(first: Habit, second: Habit) -> [u32; 2] {
     let mut wins = [0, 0];
     for seed in 1..=u64::from(FIGHTS) {
-        if let Some(who) = bout(first, second, seed) {
+        if let Some(who) = bout(first, second, seed).winner {
             wins[who] += 1;
         }
     }
@@ -188,8 +216,28 @@ fn bouts(first: Habit, second: Habit) -> [u32; 2] {
 }
 
 #[test]
+fn heavies_never_throw_a_quick() {
+    for first in [Habit::Waits, Habit::Ai] {
+        for seed in 1..=40 {
+            let fought = bout(first, Habit::Heavies, seed);
+            let quicks = fought
+                .events
+                .iter()
+                .filter(|e| {
+                    matches!(e, Event::Swung { who, kind: AttackKind::Quick } if *who == fought.second)
+                })
+                .count();
+            assert_eq!(quicks, 0, "{first:?}, seed {seed}");
+        }
+    }
+}
+
+#[test]
 fn no_single_habit_wins() {
     use Habit::{Ai, BreaksGuard, Heavies, Quicks, Waits};
+    // Measured wins to losses: 400 to 0 for each of the three between scripts, whose
+    // fights use no dice and so hardly differ; then, against the AI, Quicks 286 to
+    // 112, Heavies 314 to 84 and Waits 382 to 18.
     let mut report = String::new();
     let mut failed = false;
     for (better, worse) in [

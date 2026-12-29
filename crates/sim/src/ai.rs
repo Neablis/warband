@@ -9,7 +9,9 @@ use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
 use crate::world::{STEPS_PER_SECOND, World};
 
 /// Steps between one choice of intent and the next.
-const THINK_EVERY: u32 = 6;
+const THINK_EVERY: u16 = 6;
+/// Steps a blocked blow goes on looking like an opening, once it has been noticed.
+const COUNTER_WINDOW: u16 = 12;
 /// Steps of seeing a guard before it counts as one that will not drop.
 const GUARD_IS_HABIT: u16 = 30;
 /// Below this share of stamina it backs off, until it has recovered to `RESTED`.
@@ -31,7 +33,19 @@ pub enum Intent {
     Strike,
     Punish,
     Feint,
+    /// Stays just out of reach. Nothing chooses it yet: M2's recruits will, against
+    /// a champion.
     HangBack,
+}
+
+/// The attack the AI is throwing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Swing {
+    Quick,
+    /// Held past the tell.
+    Heavy,
+    /// Held past the tell, then cancelled.
+    Feint,
 }
 
 /// One fighter's AI: what it is doing and what it remembers.
@@ -42,13 +56,12 @@ pub struct Mind {
     has_thought: bool,
     /// Rises while the target is seen guarding and falls while it is not.
     guard_seen: u16,
-    /// The attack being thrown is to be held into a heavy.
-    heavy: bool,
-    /// The attack being thrown is to be cancelled after its tell.
-    feinting: bool,
+    swing: Swing,
     resting: bool,
     /// 1 or -1: which way round it circles.
     turn: f32,
+    /// Which of every `THINK_EVERY` steps it rethinks on.
+    think_phase: u32,
 }
 
 impl Mind {
@@ -57,16 +70,22 @@ impl Mind {
         let own = seed ^ (u64::from(who.0) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
         let mut dice = Dice::new(own);
         let turn = if dice.chance(0.5) { 1.0 } else { -1.0 };
+        // Rolled, not taken from the id: a fixed step per id would make one id wait
+        // longer than the other between seeing a thing and thinking about it.
+        let roll = dice.range(0.0, f32::from(THINK_EVERY));
+        let think_phase = (0..THINK_EVERY - 1)
+            .find(|&phase| roll < f32::from(phase + 1))
+            .unwrap_or(THINK_EVERY - 1);
         Mind {
             intent: Intent::Approach,
             target: None,
             dice,
             has_thought: false,
             guard_seen: 0,
-            heavy: false,
-            feinting: false,
+            swing: Swing::Quick,
             resting: false,
             turn,
+            think_phase: u32::from(think_phase),
         }
     }
 }
@@ -109,8 +128,8 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind) -> Command {
         mind.guard_seen.saturating_sub(1)
     };
 
-    let spread = world.tick.wrapping_add(me.0);
-    if !mind.has_thought || spread.is_multiple_of(THINK_EVERY) {
+    let spread = world.tick.wrapping_add(mind.think_phase);
+    if !mind.has_thought || spread.is_multiple_of(u32::from(THINK_EVERY)) {
         mind.has_thought = true;
         mind.intent = think(world, own, &enemy, skill, mind);
     }
@@ -216,8 +235,12 @@ fn think(world: &World, own: &Fighter, enemy: &Enemy, skill: f32, mind: &mut Min
         Intent::Dodge
     } else if enemy.busy > world.tuning.quick.windup {
         Intent::Punish
-    } else if own.since_guard_hit < 12 && !matches!(own.stance, Stance::Staggered { .. }) {
-        // It has just blocked something light, and feels that at once.
+    } else if (reaction_steps(skill)..reaction_steps(skill) + COUNTER_WINDOW)
+        .contains(&own.since_guard_hit)
+        && !matches!(own.stance, Stance::Staggered { .. })
+    {
+        // A blow stopped on its guard. That is the enemy's doing, so it is answered
+        // no sooner than anything else the enemy does.
         Intent::Strike
     } else if mind.guard_seen >= GUARD_IS_HABIT {
         Intent::Strike
@@ -271,9 +294,15 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind) -> Command 
     // Its own attack is under way. Guard stays as it was, since a new press would cancel it.
     if let Stance::WindUp { kind, elapsed } = own.stance {
         command.mv = close_in;
-        command.attack_held = mind.heavy;
+        command.attack_held = match mind.swing {
+            Swing::Quick => false,
+            Swing::Heavy | Swing::Feint => true,
+        };
         command.guard = own.guard_was_held;
-        if mind.feinting && kind == AttackKind::Heavy && elapsed > world.tuning.quick.windup {
+        if mind.swing == Swing::Feint
+            && kind == AttackKind::Heavy
+            && elapsed > world.tuning.quick.windup
+        {
             command.guard = !own.guard_was_held;
         }
         return command;
@@ -319,8 +348,11 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind) -> Command 
             if enemy.distance > range {
                 command.mv = toward;
             } else if free && own.stamina >= cost {
-                mind.heavy = heavy;
-                mind.feinting = feint;
+                mind.swing = match (feint, heavy) {
+                    (true, _) => Swing::Feint,
+                    (false, true) => Swing::Heavy,
+                    (false, false) => Swing::Quick,
+                };
                 command.attack_pressed = true;
                 command.attack_held = heavy;
                 command.guard = own.guard_was_held;
