@@ -78,3 +78,19 @@ Before the first real fight, pull RT once, then read the log: it should say `hea
 Open from this sitting: whether quicks are turning into heavies (not reproduced), and stamina not feeling like a limit (no
 change asked for). The fight log and the controller were approved the same day and are in the second
 sitting's build.
+
+### Second sitting, 2026-12-29, build `c0ed003`, Xbox controller
+
+"Controller felt good."
+
+1. Knew why: "the enemy felt more efficient than me, they were always there blocking my lights, and getting in hits when i wind up heavy. I think right now the enemy is a bit too smart for the average soldier, but it felt good for a even fight, for a newbie just starting, who might have stronger people to back them up, or when your more seasoned and your stats+stamina is better and you can outlast a bit better."
+2. Attacks in time: "Yes, but it was a bit too quick to re-act"
+3. Controls: "No, controller felt much better"
+4. What got used: "I think i forgot to guard, partly why i lost,"
+5. Another round: "yes, but lets get back to building, much to do and the sandbox is a testing ground"
+
+No number was changed with the sliders, so `content/tuning.ron` stands as built. Nothing was asked to
+change before the close. For later: the current opponent is too sharp to be the ordinary soldier.
+
+The fight logs (two duels, both lost) replay exactly. They show stamina running out under repeated
+quicks, two trigger pulls swinging as quicks for lack of stamina, and no guard at all.
