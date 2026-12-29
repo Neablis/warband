@@ -1,6 +1,9 @@
 //! Movement and bodies, through the same `Command`s players and AI send.
 
 use std::collections::BTreeMap;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use glam::{Vec2, vec2};
 use sim::bodies::Grid;
@@ -85,19 +88,72 @@ fn a_move_that_is_not_a_number_is_ignored() {
 
 #[test]
 fn stance_decides_speed() {
-    let mut guarding = duel_at(10.0);
-    guarding.fighters[0].stance = Stance::Guarding;
-    let command = Command {
-        guard: true,
-        ..walk(vec2(0.0, 1.0))
-    };
-    let moved = metres_in_a_second(&mut guarding, command);
-    assert!((moved - 1.5).abs() < 0.05, "guarding moved {moved}");
+    let forward = vec2(0.0, 1.0);
+    let dodge = vec2(1.0, 0.0);
+    let kind = AttackKind::Quick;
+    let stances = [
+        Stance::Ready,
+        Stance::Guarding,
+        Stance::WindUp { kind, elapsed: 0 },
+        Stance::Active { kind, left: 200 },
+        Stance::Recovery { left: 200 },
+        Stance::Staggered { left: 200 },
+        Stance::Dodging {
+            dir: dodge,
+            left: 200,
+        },
+        Stance::Broken { left: 200 },
+        Stance::Down,
+    ];
+    for stance in stances {
+        // Metres a second.
+        let velocity = match stance {
+            Stance::Ready => forward * 3.0,
+            Stance::Guarding | Stance::WindUp { .. } => forward * 1.5,
+            Stance::Dodging { .. } => dodge * 7.0,
+            Stance::Active { .. }
+            | Stance::Recovery { .. }
+            | Stance::Staggered { .. }
+            | Stance::Broken { .. }
+            | Stance::Down => Vec2::ZERO,
+        };
+        let mut w = duel_at(10.0);
+        w.fighters[0].stance = stance;
+        let command = Command {
+            guard: stance == Stance::Guarding,
+            ..walk(forward)
+        };
+        w.step(&only(0, command));
+        let moved = w.fighters[0].pos;
+        assert!(
+            moved.distance(velocity / 60.0) < 1e-5,
+            "{stance:?} moved {moved}"
+        );
+    }
+}
 
-    let mut recovering = duel_at(10.0);
-    recovering.fighters[0].stance = Stance::Recovery { left: 200 };
-    let moved = metres_in_a_second(&mut recovering, walk(vec2(0.0, 1.0)));
-    assert_eq!(moved, 0.0);
+#[test]
+fn a_step_counts_itself_and_remembers_where_everyone_was() {
+    let mut w = duel_at(10.0);
+    w.step(&only(0, walk(vec2(0.0, 1.0))));
+    let before = w.fighters[0].pos;
+    w.step(&only(0, walk(vec2(0.0, 1.0))));
+    assert_eq!(w.tick, 2);
+    assert_eq!(w.fighters[0].prev_pos, before);
+    assert_ne!(w.fighters[0].pos, before);
+}
+
+#[test]
+fn the_fallen_do_not_turn() {
+    let mut w = duel_at(10.0);
+    w.fighters[0].stance = Stance::Down;
+    let before = w.fighters[0].facing;
+    let up = Command {
+        face: vec2(0.0, 1.0),
+        ..Command::default()
+    };
+    w.step(&only(0, up));
+    assert_eq!(w.fighters[0].facing, before);
 }
 
 #[test]
@@ -183,6 +239,70 @@ fn identical_positions_separate_cleanly() {
 }
 
 #[test]
+fn a_crowd_walking_inward_comes_to_rest() {
+    // The champion and twenty recruits, all pressing toward one point.
+    let mut dice = Dice::new(11);
+    let spawns = (0..21)
+        .map(|_| {
+            let pos = vec2(dice.range(-3.0, 3.0), dice.range(-3.0, 3.0));
+            spawn(Side::Blue, 1, pos)
+        })
+        .collect();
+    let mut w = world_of(spawns);
+    for _ in 0..540 {
+        w.step(&converge(&w));
+    }
+    for step in 540..600 {
+        w.step(&converge(&w));
+        for f in &w.fighters {
+            // A walking step is 0.05 m.
+            let moved = f.pos.distance(f.prev_pos);
+            assert!(moved < 0.02, "step {step}: {:?} moved {moved}", f.id);
+            for other in w.fighters.iter().filter(|o| o.id > f.id) {
+                let apart = f.pos.distance(other.pos);
+                assert!(apart > 0.5, "step {step}: centres {apart} apart");
+            }
+        }
+    }
+}
+
+#[test]
+fn five_hundred_pressing_together_do_not_thrash() {
+    let mut dice = Dice::new(11);
+    let spawns = (0..500)
+        .map(|_| {
+            let pos = vec2(dice.range(-10.0, 10.0), dice.range(-10.0, 10.0));
+            spawn(Side::Blue, 1, pos)
+        })
+        .collect();
+    let mut w = world_of(spawns);
+    for _ in 0..540 {
+        w.step(&converge(&w));
+    }
+    for step in 540..600 {
+        w.step(&converge(&w));
+        for f in &w.fighters {
+            // A walking step.
+            let moved = f.pos.distance(f.prev_pos);
+            assert!(moved < 0.05, "step {step}: {:?} moved {moved}", f.id);
+        }
+    }
+}
+
+#[test]
+fn a_pile_on_one_spot_is_not_thrown_apart() {
+    let mut w = world_of(vec![spawn(Side::Blue, 1, Vec2::ZERO); 30]);
+    for _ in 0..60 {
+        w.step(&none());
+        for f in &w.fighters {
+            // Two body widths.
+            let moved = f.pos.distance(f.prev_pos);
+            assert!(moved < 1.4, "moved {moved}");
+        }
+    }
+}
+
+#[test]
 fn the_fallen_do_not_collide() {
     let mut w = duel_at(0.2);
     w.fighters[1].stance = Stance::Down;
@@ -248,7 +368,20 @@ fn grid_matches_brute_force() {
     assert!(found > 0);
 }
 
-/// Three hundred steps of everyone walking at, and turning toward, the middle.
+#[test]
+fn a_boundless_search_finds_everyone_promptly() {
+    let w = duel_at(10.0);
+    let grid = Grid::build(&w.fighters, 1.0);
+    let (done, answer) = mpsc::channel();
+    // On another thread, so that a search walking every square fails instead of hanging.
+    thread::spawn(move || {
+        let found = [1.0e9, f32::INFINITY].map(|radius| grid.near(Vec2::ZERO, radius).count());
+        done.send(found)
+    });
+    assert_eq!(answer.recv_timeout(Duration::from_secs(10)), Ok([2, 2]));
+}
+
+/// Thirty fighters, to be walked at and turned toward the middle.
 fn crowd() -> World {
     let mut dice = Dice::new(11);
     let spawns = (0..30)
@@ -297,6 +430,7 @@ fn the_hash_sees_any_change() {
         w.state_hash()
     };
     assert_ne!(changed(|w| w.fighters[1].pos.x += 0.001), base);
+    assert_ne!(changed(|w| w.fighters[1].pos.y += 0.001), base);
     assert_ne!(changed(|w| w.fighters[1].health -= 1.0), base);
     assert_ne!(changed(|w| w.fighters[1].stance = Stance::Guarding), base);
     assert_ne!(

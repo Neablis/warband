@@ -102,9 +102,17 @@ impl World {
 
     /// Equal for two fights in the same state on the same build.
     pub fn state_hash(&self) -> u64 {
+        // Naming every field means a new one does not compile until it is hashed or
+        // left out on purpose. Tuning and seed are what a fight is given, not its state.
+        let World {
+            tuning: _,
+            fighters,
+            tick,
+            seed: _,
+        } = self;
         let mut hasher = DefaultHasher::new();
-        self.tick.hash(&mut hasher);
-        for f in &self.fighters {
+        tick.hash(&mut hasher);
+        for f in fighters {
             hash_fighter(f, &mut hasher);
         }
         hasher.finish()

@@ -44,9 +44,20 @@ impl Grid {
         }
         let (min_x, min_y) = cell_of(pos - Vec2::splat(radius), self.cell);
         let (max_x, max_y) = cell_of(pos + Vec2::splat(radius), self.cell);
-        for x in min_x..=max_x {
-            for (_, bucket) in self.cells.range((x, min_y)..=(x, max_y)) {
-                found.extend(bucket.iter().filter(|(_, p)| p.distance(pos) <= radius));
+        let near = |bucket: &[(FighterId, Vec2)], found: &mut Vec<_>| {
+            found.extend(bucket.iter().filter(|(_, p)| p.distance(pos) <= radius));
+        };
+        let columns = i64::from(max_x) - i64::from(min_x);
+        // A huge radius spans billions of columns, nearly all empty. Ask every cell instead.
+        if usize::try_from(columns).is_ok_and(|columns| columns <= self.cells.len()) {
+            for x in min_x..=max_x {
+                for (_, bucket) in self.cells.range((x, min_y)..=(x, max_y)) {
+                    near(bucket, &mut found);
+                }
+            }
+        } else {
+            for bucket in self.cells.values() {
+                near(bucket, &mut found);
             }
         }
         found.sort_unstable_by_key(|(id, _)| *id);
@@ -121,8 +132,20 @@ fn turn(facing: Vec2, face: Vec2, max: f32) -> Vec2 {
     }
 }
 
-/// Pushes each overlapping pair apart, half each.
+/// Times a step that bodies are pushed apart. Once leaves a press of bodies deeply overlapped.
+const PASSES: u8 = 4;
+
+/// Pushes overlapping bodies apart.
 pub(crate) fn separate(fighters: &mut [Fighter], radius: f32) {
+    for _ in 0..PASSES {
+        push_apart(fighters, radius);
+    }
+}
+
+/// Moves everyone by the mean of what each neighbour asks of them, half the overlap each.
+/// The sum overshoots in a crowd and never dies down. A pair with different numbers of
+/// neighbours therefore does not move equally.
+fn push_apart(fighters: &mut [Fighter], radius: f32) {
     let apart = 2.0 * radius;
     let grid = Grid::build(fighters, apart);
     // Every push is worked out before any is made, so list order favours no one.
@@ -132,9 +155,11 @@ pub(crate) fn separate(fighters: &mut [Fighter], radius: f32) {
             if f.stance == Stance::Down {
                 return Vec2::ZERO;
             }
-            grid.within(f.pos, apart)
+            let (sum, count) = grid
+                .within(f.pos, apart)
                 .into_iter()
-                .filter(|&(other, _)| other != f.id)
+                // Those only touching ask nothing, and would water down the mean.
+                .filter(|&(other, pos)| other != f.id && f.pos.distance(pos) < apart)
                 .map(|(other, pos)| {
                     let gap = f.pos - pos;
                     let distance = gap.length();
@@ -145,7 +170,10 @@ pub(crate) fn separate(fighters: &mut [Fighter], radius: f32) {
                     };
                     away * (apart - distance) * 0.5
                 })
-                .sum()
+                .fold((Vec2::ZERO, 0.0), |(sum, count), push| {
+                    (sum + push, count + 1.0)
+                });
+            if count > 0.0 { sum / count } else { sum }
         })
         .collect();
     for (f, push) in fighters.iter_mut().zip(pushes) {
