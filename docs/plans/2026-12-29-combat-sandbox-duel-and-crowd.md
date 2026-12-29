@@ -354,7 +354,7 @@ impl Driver {
 #[test] fn duels_are_neither_instant_nor_a_slog() // median 6 to 40 seconds, for duel and champions
 ```
 
-- [ ] **Step 2:** Run `cargo test -p sim --release --test balance`. Expected: FAIL.
+- [ ] **Step 2:** Run `cargo test -p sim --profile sim-test --test balance`. Expected: FAIL.
 - [ ] **Step 3: Implement,** then adjust AI behavior (not the assertions) until they pass. If tuning numbers must change, change the defaults and file together and list them in the commit message.
 - [ ] **Step 4: Add the command:** `batch --scenario <name> --fights <n> --seed <n> [--tuning <path>] [--compare <path>]`. It prints wins, draws, median length and fights per second. `--compare` prints both tunings side by side. An unknown scenario lists the valid names and exits with code 2.
 - [ ] **Step 5:** Run `cargo run --release -p batch -- --scenario duel --fights 1000 --seed 1` twice. Expected: identical results apart from fights per second.
@@ -497,9 +497,9 @@ pub struct ViewPlugin;
 #[test] fn equals_do_not_hang_back()
 ```
 
-- [ ] **Step 2:** Run `cargo test -p sim --release`. Expected: FAIL.
+- [ ] **Step 2:** Run `cargo test -p sim --profile sim-test`. Expected: FAIL.
 - [ ] **Step 3: Implement.** If the v 20 result stays outside its range, record the measured break-even count and raise it with the owner: it means the points guess in the design needs correcting.
-- [ ] **Step 4:** Run `cargo test --workspace --release`. Expected: PASS, including the earlier duel tests.
+- [ ] **Step 4:** Run `cargo test -p sim --profile sim-test`. Expected: PASS, including the earlier duel tests.
 - [ ] **Step 5: Commit** `feat: outnumbered fights`
 
 ### Task 12A: The shove
@@ -534,10 +534,10 @@ pub struct ViewPlugin;
 #[test] fn shoving_helps_recruits()                 // champion-v-twenty, 400 seeds: recruits win more often than with pin_steps 0
 ```
 
-- [ ] **Step 2:** Run `cargo test -p sim --release`. Expected: FAIL.
+- [ ] **Step 2:** Run `cargo test -p sim --profile sim-test`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Task 12's tests must still pass, including the champion's results against 5 and 20. If they do not, report by how much and ask; do not adjust them quietly.
 - [ ] **Step 4:** Add the input, poses, pinned overlay and a dull thump for `Pinned`. A click shorter than a step still shoves, as in Task 8.
-- [ ] **Step 5:** Run `cargo test -p sim -p view --release`. Expected: PASS.
+- [ ] **Step 5:** Run `cargo test -p sim -p view --profile sim-test`. Expected: PASS.
 - [ ] **Step 6: Commit** `feat: the shove`
 
 ### Task 12B: Waking as an ally
