@@ -38,7 +38,10 @@ guards and quicks.
 Added after the first sitting, 2026-12-29:
 
 - **A log of each fight**, so a session can be replayed and reviewed.
-- **Controller support**, ahead of the second sitting.
+- **Controller support**, ahead of the second sitting. Mitchell plays on an Xbox controller.
+  Left stick moves, right stick aims, and with the right stick let go you face the nearest enemy.
+  Right bumper is a quick attack and right trigger is a heavy, each its own button. Left bumper guards,
+  the bottom face button (A) dodges, the Menu button fights again.
 
 Told to Mitchell with those, with no objection:
 

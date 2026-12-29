@@ -536,7 +536,7 @@ Approved 2026-12-29, after the first sitting: the owner could not tell whether q
 
 ### Task 10B: A controller
 
-Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at any time. The controller produces the same `Command` as the mouse: no new rule. The button layout is in the milestone file.
+Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at any time. The controller produces the same `Command` as the mouse: no new rule. The button layout is in the milestone file. A trigger press is a heavy however briefly it is pulled: the input side keeps `attack_held` up until the wind-up has passed the point where it becomes a heavy.
 
 ### Task 11: Duel playtest (owner)
 
