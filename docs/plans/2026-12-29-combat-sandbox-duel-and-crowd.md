@@ -272,7 +272,7 @@ A fighter turns toward `face` by at most `turn_rate` a step. A zero `face` keeps
 - Facing is locked during `Active`. During wind-up the attacker moves at guard speed; during active and recovery they do not walk.
 - A swing hits standing enemies within reach (measured to the body edge) and arc, nearest first, up to `max_targets`, once per swing. Allies are never hit.
 - Damage is the tuning value times the attacker's `stat_mult`.
-- A health hit of at least `stagger_threshold` of maximum health puts the target in `Staggered`, unable to act, whatever they were doing. It lasts `stagger_steps`, or until they would have been free anyway if that is later, so a hit never frees anyone early. `Broken` stays `Broken`.
+- A health hit of at least `stagger_threshold` of maximum health puts the target in `Staggered`, unable to act, whatever they were doing. It lasts `stagger_steps`, or until the end of time the target is already committed to if that is later (the rest of an active swing and its recovery, of a recovery, or of a stagger), so a hit never frees anyone early. A wind-up is not committed time, since guard can cancel it: a quick or heavy interrupted while winding up is lost and costs `stagger_steps`. `Broken` stays `Broken`.
 - When several blows fell someone in one step, `Fell` names the largest, then the lowest id.
 - All hits in a step are collected first and applied together, so list order gives no advantage.
 
