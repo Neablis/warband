@@ -94,3 +94,5 @@ change before the close. For later: the current opponent is too sharp to be the 
 
 The fight logs (two duels, both lost) replay exactly. They show stamina running out under repeated
 quicks, two trigger pulls swinging as quicks for lack of stamina, and no guard at all.
+
+Asked whether the duel is fun enough to close M1, the same day: "Yes, it's fun"
