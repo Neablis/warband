@@ -1,0 +1,16 @@
+# `cargo deny check advisories licenses sources`: known holes in a dependency, a
+# licence that limits what may ship, or a crate from somewhere unexpected.
+[graph]
+all-features = true
+
+[licenses]
+# Licences the build needs. A new one stops CI so that someone reads it.
+allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "ISC", "MIT-0", "Unicode-3.0", "Zlib"]
+# The four workspace packages are unpublished and carry no licence.
+private = { ignore = true }
+# Mitchell, 2026-12-29: egui's built-in font licences are accepted for this crate only.
+exceptions = [{ crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] }]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

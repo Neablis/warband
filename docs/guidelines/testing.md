@@ -7,7 +7,7 @@ A test is worth writing when it would catch a mistake nothing else would.
 | What could break | Layer | Runs |
 |---|---|---|
 | A formula, a rule, one step of a fight | unit test beside the code in `sim` | always |
-| Who usually wins, how long fights last | many seeds, in `crates/sim/tests/balance.rs`, `--release` | when rules or tuning change |
+| Who usually wins, how long fights last | many seeds, in `crates/sim/tests/balance.rs`, `--profile sim-test` | when rules or tuning change |
 | The same seed repeating exactly | compare the state hash of two runs | always |
 | Input, figures, reactions | unit test on the plain function in `view`, with no window | always |
 | 500 soldiers fast enough | `batch --timing`, alone on the machine | by hand, recorded in the playtest file |

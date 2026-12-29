@@ -1,0 +1,6 @@
+# A test that panics is a failing test, which is what it is for.
+# `crates/sim/clippy.toml` replaces this file for sim, so it repeats these.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true

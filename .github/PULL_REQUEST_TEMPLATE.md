@@ -1,6 +1,16 @@
 <!-- Keep the headings. A step you did not do is recorded as not done: an
      unticked box is a fine outcome, a silently skipped step is not. -->
 
+## In plain English
+
+<!-- Code PRs only; delete for prose. No Rust, no jargon. -->
+
+What changed in the game:
+
+What could go wrong:
+
+Which test proves it:
+
 ## What and why
 
 Milestone / part:

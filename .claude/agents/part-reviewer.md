@@ -34,6 +34,8 @@ touches, and `docs/guidelines/testing.md` for any test.
   with no visible warning, a result the player could not have seen coming.
 - **Speed.** For code that runs per soldier per step: allocation, a search over every other
   soldier, work repeated for soldiers nobody can see. Say what it costs at 500.
+- **Rust.** Mitchell cannot review it: hold it to `docs/guidelines/rust.md`, and question every new
+  `#[allow]` and dependency.
 - **Tests that assert nothing.** A test that would pass with the code under it broken. Say which
   edit would leave it green. A balance test with a range so wide that nothing could fail it.
 - **Conventions.** Comments that narrate instead of explaining why; a second way to do something
