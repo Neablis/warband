@@ -5,8 +5,9 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 
 ## Where the work is right now
 
-**M0 is current and not started.** The design is approved (2026-12-29) and the build plan for M0, M1
-and M2 is written. The repo holds the process, the docs and the checks, and no game code.
+**M0 is current and being built.** The design is approved (2026-12-29) and Mitchell approved this build
+the same day. `main` holds the process, the docs and the checks, and no game code. M0 is one part, on
+`claude/m0-part1-workspace`; this branch is part 0, prose only, and merges last.
 
 The process files were adapted from another of Mitchell's repos. Their script and hook tests pass, but
 nothing has been exercised on a real milestone yet: not the builder and reviewer agents, not CI on a
@@ -15,8 +16,10 @@ wrong with them.
 
 ## Next action
 
-1. **Mitchell:** install Rust from [rustup.rs](https://rustup.rs). It was not on this Mac on 2026-12-29.
-2. A fresh session builds M0 from `docs/plans/2026-12-29-combat-sandbox-duel-and-crowd.md`, Task 1.
+1. Finish part 1: build, review, fix, then one full CI run (Task 1 of
+   `docs/plans/2026-12-29-combat-sandbox-duel-and-crowd.md`).
+2. **Mitchell:** run `cargo run -p sandbox` on part 1's branch and say what opened.
+3. Close M0 on this branch, with evidence for each gate box.
 
 ## Where the history went
 

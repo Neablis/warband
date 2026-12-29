@@ -14,6 +14,7 @@ Out: anything that moves or fights.
 
 - 2026-12-29: Rust and Bevy, versions pinned exactly (ADR-001).
 - 2026-12-29: M0 goes through the whole process for one small part, to test the process itself.
+- 2026-12-29: Mitchell approved building it as planned: one part, two draft PRs.
 
 ## Exit gate
 
