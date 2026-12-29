@@ -1,6 +1,6 @@
 # Warband game: design
 
-Status: approved 2026-12-29. Nothing is built yet. How shields, warriors, archers, clerics and mages work is in `2026-12-29-basic-troops-design.md`.
+Status: approved 2026-12-29. Nothing is built yet. How the basic troops work is in `2026-12-29-basic-troops-design.md`. What each class is for is in `2026-12-29-class-roles-design.md`.
 
 Amended 2026-12-29 after a review of the core loop, approved by Mitchell: opponents react no faster than people, a champion's quick attack fells a recruit, everyone can shove, falling in the sandbox wakes you as a nearby ally, and a test of the career comes before relics and classes.
 
@@ -127,6 +127,7 @@ Points are a prediction of worth, not a stat. As a first guess, offense and dura
 - Each level needs much more use than the last. Easy opponents teach little.
 - Support actions earn growth when they matter: healing a real wound, or a rally that stops a rout.
 - Any person can enter any tree. Neighboring trees have synergies; the strongest skills need deep commitment.
+- **Each class has an ultimate,** unlocked at class level 9 and usable once per battle. It is that class's best moment made huge, everyone can see it coming, and enemies have them too.
 - Race sets natural stat growth. Any race can do anything, some with more difficulty.
 - **Practice stops near level 12.** Going further needs an extraordinary event: a pact, a relic, divine favor or slaying a legend. Anyone can have one, including your corporal or rival.
 
@@ -150,6 +151,7 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 - **Guard** absorbs blows from the front, drains when blocking, and recovers with a moment of safety. At zero it breaks, leaving the fighter open to a serious hit.
 - **Stamina** pays for attacks, dodges and skills. It is what eventually stops a hero.
 - **Nerve** decides whether a soldier holds, hesitates or runs. Friends, officers, losses and visible threats move it.
+- **Openings** are visible states anyone can use: a broken guard, someone pinned or facing the wrong way, a packed crowd. Peak moments come from using one well, never from a hidden bonus.
 
 | Situation | How the same rules play out |
 |---|---|
@@ -180,11 +182,11 @@ Every action has a wind-up, an active moment and a recovery. Wind-ups must be re
 | M | Officer's map |
 
 ### Troops and support roles
-The rank and file are five basic types: shield, warrior, archer, cleric and mage. `2026-12-29-basic-troops-design.md` defines them, along with arrows, spell shapes and friendly fire, and it wins where this table is less exact. Rogues and buffers are specialists, not basic troops.
+The rank and file are five basic types: shield, warrior, archer, cleric and mage. `2026-12-29-basic-troops-design.md` defines them, along with arrows, spell shapes and friendly fire, and it wins where this table is less exact. Skills are not fixed yet: they are found in the sandbox, guided by `2026-12-29-class-roles-design.md`. Rogues and buffers are specialists, not basic troops.
 
 | Role | Active job | Countered by |
 |---|---|---|
-| Cleric | Get the fallen back up, a limited number of times | Must stand close to danger |
+| Cleric | Buy the front time, bring the fallen out, heal behind the line | Must stand close to danger |
 | Buffer (specialist) | Time a rally before a charge or break | Weak alone |
 | Archer | Pick off exposed targets, suppress a line | Shields, bodies, cover |
 | Rogue (specialist) | Slip around edges, strike people already fighting | Reserves, alert guards, light |
@@ -333,6 +335,7 @@ Replace 10% of one side's points with a role and run hundreds of mirrored battle
 6. **The ford:** squads, orders, nerve, terrain.
 7. **The lines:** 40 v 40 with all five basic troops, and the specialists.
 8. **Balance tools:** full batch comparisons, replays, and the 500-soldier target.
+9. **Ultimates:** one per class, once every basic class is fun without one.
 
 **Stop rules:**
 - Do not move past step 2 until the owner finds both the duel and the crowd fun.

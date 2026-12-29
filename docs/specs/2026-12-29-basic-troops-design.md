@@ -1,7 +1,8 @@
 # Basic troops: design
 
 Status: approved by Mitchell, 2026-12-29. Nothing here is built. It adds to
-`2026-12-29-warband-game-design.md`; section 12 lists what it changed there.
+`2026-12-29-warband-game-design.md`; section 12 lists what it changed there. What each class is for, and how to
+judge a new skill, is in `2026-12-29-class-roles-design.md`.
 
 Items marked **(my call)** were filled in by Claude and not chosen by Mitchell. Every number is a
 starting value, to be tuned in the sandbox.
@@ -34,7 +35,7 @@ Races, gear quality, skill trees, cavalry, siege weapons, and the numbers for cl
 | **Shield** | Hold ground, stop arrows | Outlasts, rarely kills | The wall others work behind | Heavy blows, magic, being flanked |
 | **Warrior** | Break guards, kill | The best duelist | Breaks the line open | Arrows before contact, being surrounded |
 | **Archer** | Punish anyone exposed | Deadly at range, helpless up close | Wears down a charge, controls ground | Shields, anyone who reaches them |
-| **Cleric** | Keep people in the fight | Nearly harmless | Gets the fallen back up | Being targeted, too many falling at once |
+| **Cleric** | Keep people in the fight | Nearly harmless | Keeps the front up, brings the fallen out | Being targeted, too many falling at once |
 | **Mage** | Break up tight groups | One slow, dodgeable spell | Forces formations to spread or die | Arrows, fast attackers, spread-out troops |
 
 Rogues and buffers become **specialists**, not basic troops (my call). Sneaking is hard to command in
@@ -55,8 +56,8 @@ bulk, and rallying suits officers and banner bearers.
 | Shield | Stay in line, face the nearest threat, keep guard up while threatened. Does not chase |
 | Warrior | Attack the nearest enemy near the line, and prefer broken or pinned ones. Chases only a short way |
 | Archer | Stand still, shoot the most exposed enemy in range. Fall back behind friends when an enemy gets close |
-| Cleric | Stay behind the line, go to the nearest fallen friend who can be reached safely |
-| Mage | Stay behind the line, cast at the tightest enemy group that is clear of friends |
+| Cleric | Stay behind the line, help whoever is closest to falling and can be reached |
+| Mage | Stay behind the line, wait for enemies who can't get away, cast where no friend is at risk |
 
 An order changes where they go and whom they attack. It never turns one type into another.
 
@@ -120,9 +121,9 @@ For later, but settled now so that arrows are built in a way magic can share.
 - A mage glows while casting, and a hit that interrupts a wind-up interrupts the spell.
 - Helpful magic reaches only friends, so it has no friendly fire question.
 
-**Clerics do not pour health back.** Someone who falls stays down for a few seconds before they are
-lost. A cleric who reaches them gets them up, weakened, a limited number of times per battle. This
-keeps fights from lasting forever, and saves troops you paid for.
+**Clerics do not pour health back in the line.** There they buy time; real healing needs safety behind
+it. This keeps fights from lasting forever, and saves troops you paid for. The skills themselves are found
+in the sandbox, guided by `2026-12-29-class-roles-design.md`.
 
 ## 6. Special troops and the player
 

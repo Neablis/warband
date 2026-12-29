@@ -29,6 +29,8 @@ No milestone numbers until each is planned, because playing M1 and M2 will chang
 4. The ford: squads, orders, nerve, terrain
 5. The lines: 40 v 40 with all five basic troops, and support roles that are worth playing
 6. Balance tools: batch comparisons, role swaps, replays
-7. One war, both careers: one army, the full loop, to captain or as a soldier to the end
-8. The world: factions, towns, distant armies, every start
-9. Legends: near-gods, pacts, relics, continuing after death
+7. Ultimates: one per class, once every basic class is fun without one
+   (`docs/specs/2026-12-29-class-roles-design.md`)
+8. One war, both careers: one army, the full loop, to captain or as a soldier to the end
+9. The world: factions, towns, distant armies, every start
+10. Legends: near-gods, pacts, relics, continuing after death

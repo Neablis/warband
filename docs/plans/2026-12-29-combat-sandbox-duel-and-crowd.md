@@ -10,7 +10,7 @@
 
 **Spec:** `docs/specs/2026-12-29-warband-game-design.md`
 
-**Scope:** This covers spec section 9, build steps 1 and 2, ending at the spec's first stop rule. Steps 3-8 (the first three troops, First command, ability primitives, the ford, lines and support roles, balance tools) get their own plans afterwards, because the playtests here will change them.
+**Scope:** This covers spec section 9, build steps 1 and 2, ending at the spec's first stop rule. Steps 3-9 (the first three troops, First command, ability primitives, the ford, lines and support roles, balance tools, ultimates) get their own plans afterwards, because the playtests here will change them.
 
 ## Global Constraints
 
