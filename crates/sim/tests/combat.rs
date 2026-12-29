@@ -1,0 +1,1087 @@
+//! Blows, guard, dodge and stamina, through the same `Command`s players and AI send.
+//!
+//! A step is named by the tick it starts on, so a press on step 0 whose attack has
+//! a 14 step wind-up lands on step 14.
+
+use std::collections::BTreeMap;
+
+use glam::{Vec2, vec2};
+use sim::combat::{Caught, Event};
+use sim::command::Command;
+use sim::dice::Dice;
+use sim::fighter::{AttackKind, FighterId, Side, Stance};
+use sim::scenario::{Scenario, Spawn};
+use sim::tuning::Tuning;
+use sim::world::World;
+
+const A: FighterId = FighterId(0);
+const B: FighterId = FighterId(1);
+
+const IDLE: Command = Command {
+    mv: Vec2::ZERO,
+    face: Vec2::ZERO,
+    attack_pressed: false,
+    attack_held: false,
+    guard: false,
+    dodge_pressed: false,
+};
+/// Down and up again within the step.
+const CLICK: Command = Command {
+    attack_pressed: true,
+    ..IDLE
+};
+const HOLD: Command = Command {
+    attack_held: true,
+    ..IDLE
+};
+const GUARD: Command = Command {
+    guard: true,
+    ..IDLE
+};
+const DODGE: Command = Command {
+    dodge_pressed: true,
+    ..IDLE
+};
+
+fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
+    let spawns = fighters
+        .iter()
+        .map(|&(side, level, pos)| Spawn {
+            side,
+            level,
+            ai_skill: 0.5,
+            pos,
+        })
+        .collect();
+    let scenario = Scenario {
+        name: "test".to_owned(),
+        spawns,
+        player: None,
+    };
+    World::new(&scenario, Tuning::default(), 1)
+}
+
+/// Blue at the origin and Red along +x, facing each other.
+fn duel_of(blue: u8, red: u8, distance: f32) -> World {
+    world_of(&[
+        (Side::Blue, blue, Vec2::ZERO),
+        (Side::Red, red, vec2(distance, 0.0)),
+    ])
+}
+
+fn duel() -> World {
+    duel_of(1, 1, 1.2)
+}
+
+/// Runs `steps` steps, asking `script` for what `A` and `B` do on each.
+/// Returns every event with the step it happened on.
+fn play(
+    w: &mut World,
+    steps: u32,
+    script: impl Fn(u32) -> (Command, Command),
+) -> Vec<(u32, Event)> {
+    let mut seen = Vec::new();
+    for _ in 0..steps {
+        let step = w.tick;
+        let (a, b) = script(step);
+        let commands = BTreeMap::from([(A, a), (B, b)]);
+        seen.extend(w.step(&commands).into_iter().map(|e| (step, e)));
+    }
+    seen
+}
+
+/// A clicks on step 0, and `b` says what B does.
+fn a_clicks(w: &mut World, steps: u32, b: impl Fn(u32) -> Command) -> Vec<(u32, Event)> {
+    play(w, steps, |s| (if s == 0 { CLICK } else { IDLE }, b(s)))
+}
+
+/// A presses on step 0 and keeps holding, which makes a heavy.
+fn a_holds(w: &mut World, steps: u32, b: impl Fn(u32) -> Command) -> Vec<(u32, Event)> {
+    play(w, steps, |s| (if s == 0 { CLICK } else { HOLD }, b(s)))
+}
+
+/// Step, who, by whom, amount and what they were caught doing.
+fn hurts(events: &[(u32, Event)]) -> Vec<(u32, FighterId, FighterId, f32, Caught)> {
+    events
+        .iter()
+        .filter_map(|&(step, e)| match e {
+            Event::Hurt {
+                who,
+                by,
+                amount,
+                caught,
+                ..
+            } => Some((step, who, by, amount, caught)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn steps_of(events: &[(u32, Event)], wanted: impl Fn(&Event) -> bool) -> Vec<u32> {
+    events
+        .iter()
+        .filter(|(_, e)| wanted(e))
+        .map(|&(step, _)| step)
+        .collect()
+}
+
+fn swings(events: &[(u32, Event)], by: FighterId) -> Vec<u32> {
+    steps_of(
+        events,
+        |e| matches!(e, Event::Swung { who, .. } if *who == by),
+    )
+}
+
+fn windups(events: &[(u32, Event)], by: FighterId) -> Vec<(u32, AttackKind)> {
+    events
+        .iter()
+        .filter_map(|&(step, e)| match e {
+            Event::WindUpStarted { who, kind } if who == by => Some((step, kind)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn staggers(events: &[(u32, Event)]) -> Vec<u32> {
+    steps_of(events, |e| matches!(e, Event::Staggered { .. }))
+}
+
+#[test]
+fn quick_attack_lands_after_its_windup() {
+    let mut w = duel();
+    let events = a_clicks(&mut w, 40, |_| IDLE);
+    assert_eq!(swings(&events, A), [14]);
+    assert_eq!(hurts(&events), [(14, B, A, 25.0, Caught::Open)]);
+    assert_eq!(w.fighters[1].health, 75.0);
+}
+
+#[test]
+fn holding_turns_quick_into_heavy() {
+    let mut w = duel();
+    let events = a_holds(&mut w, 43, |_| IDLE);
+    assert_eq!(
+        windups(&events, A),
+        [(0, AttackKind::Quick), (14, AttackKind::Heavy)]
+    );
+    assert_eq!(hurts(&events), [(42, B, A, 50.0, Caught::Open)]);
+    // Regeneration has not started, so this is the whole price.
+    assert_eq!(w.fighters[0].stamina, 75.0);
+}
+
+#[test]
+fn a_heavy_that_cannot_be_paid_for_lands_as_a_quick() {
+    let mut w = duel();
+    w.fighters[0].stamina = 20.0;
+    let events = a_holds(&mut w, 30, |_| IDLE);
+    assert_eq!(windups(&events, A), [(0, AttackKind::Quick)]);
+    assert_eq!(hurts(&events), [(14, B, A, 25.0, Caught::Open)]);
+    assert_eq!(w.fighters[0].stamina, 8.0);
+}
+
+#[test]
+fn quick_hits_one_heavy_hits_three() {
+    // All four are in both arcs and both reaches. The farthest has the lowest id.
+    let four = || {
+        world_of(&[
+            (Side::Blue, 1, Vec2::ZERO),
+            (Side::Red, 1, vec2(1.9, 0.0)),
+            (Side::Red, 1, vec2(1.1, 0.0)),
+            (Side::Red, 1, vec2(1.2, 0.75)),
+            (Side::Red, 1, vec2(1.2, -0.75)),
+        ])
+    };
+    let struck =
+        |events: &[(u32, Event)]| -> Vec<u32> { hurts(events).iter().map(|h| h.1.0).collect() };
+    let quick = a_clicks(&mut four(), 60, |_| IDLE);
+    assert_eq!(struck(&quick), [2]);
+    let heavy = a_holds(&mut four(), 80, |_| IDLE);
+    assert_eq!(struck(&heavy), [2, 3, 4]);
+}
+
+#[test]
+fn out_of_reach_or_behind_is_a_miss() {
+    // Reach is 1.6 to the edge of a body 0.35 across the middle, and the arc 35 degrees a side.
+    let hit_at = |pos: Vec2| {
+        let mut w = world_of(&[(Side::Blue, 1, Vec2::ZERO), (Side::Red, 1, pos)]);
+        let events = a_clicks(&mut w, 30, |_| IDLE);
+        assert_eq!(swings(&events, A), [14]);
+        !hurts(&events).is_empty()
+    };
+    assert!(hit_at(vec2(1.9, 0.0)), "body edge in reach");
+    assert!(!hit_at(vec2(2.0, 0.0)), "out of reach");
+    assert!(!hit_at(vec2(-1.2, 0.0)), "behind");
+    assert!(hit_at(Vec2::from_angle(30f32.to_radians()) * 1.2), "in arc");
+    assert!(
+        !hit_at(Vec2::from_angle(40f32.to_radians()) * 1.2),
+        "outside arc"
+    );
+}
+
+#[test]
+fn allies_are_not_hit() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Blue, 1, vec2(1.0, 0.0)),
+        (Side::Red, 1, vec2(1.9, 0.0)),
+    ]);
+    let events = a_clicks(&mut w, 30, |_| IDLE);
+    let struck: Vec<u32> = hurts(&events).iter().map(|h| h.1.0).collect();
+    assert_eq!(struck, [2]);
+}
+
+#[test]
+fn one_swing_hurts_each_target_once() {
+    let quick = a_clicks(&mut duel(), 40, |_| IDLE);
+    assert_eq!(hurts(&quick).len(), 1);
+    let heavy = a_holds(&mut duel(), 60, |_| IDLE);
+    assert_eq!(hurts(&heavy).len(), 1);
+}
+
+#[test]
+fn simultaneous_killing_blows_kill_both() {
+    let mut w = duel();
+    w.fighters[0].health = 1.0;
+    w.fighters[1].health = 1.0;
+    assert!(!w.is_over());
+    let events = play(&mut w, 15, |s| {
+        let c = if s == 0 { CLICK } else { IDLE };
+        (c, c)
+    });
+    let fell = steps_of(&events, |e| matches!(e, Event::Fell { .. }));
+    assert_eq!(fell, [14, 14]);
+    assert_eq!(w.winner(), None);
+    assert!(w.is_over());
+    assert!(
+        w.fighters
+            .iter()
+            .all(|f| f.stance == Stance::Down && f.health == 0.0)
+    );
+}
+
+#[test]
+fn fell_names_the_largest_blow_then_the_lowest_id() {
+    // Both Blues reach the Red on the same step; `levels` decides how hard.
+    let felled_by = |levels: (u8, u8)| {
+        let mut w = world_of(&[
+            (Side::Blue, levels.0, vec2(0.0, 0.4)),
+            (Side::Blue, levels.1, vec2(0.0, -0.4)),
+            (Side::Red, 1, vec2(1.2, 0.0)),
+        ]);
+        w.fighters[2].health = 1.0;
+        let events = play(&mut w, 15, |s| {
+            let c = if s == 0 { CLICK } else { IDLE };
+            (c, c)
+        });
+        let by: Vec<FighterId> = events
+            .iter()
+            .filter_map(|(_, e)| match e {
+                Event::Fell { by, .. } => Some(*by),
+                _ => None,
+            })
+            .collect();
+        by
+    };
+    assert_eq!(felled_by((1, 1)), [A]);
+    assert_eq!(felled_by((1, 3)), [B]);
+}
+
+#[test]
+fn recruit_cannot_stagger_a_champion() {
+    let quick = a_clicks(&mut duel_of(1, 9, 1.2), 30, |_| IDLE);
+    assert_eq!(hurts(&quick), [(14, B, A, 25.0, Caught::Open)]);
+    assert!(staggers(&quick).is_empty());
+    let heavy = a_holds(&mut duel_of(1, 9, 1.2), 50, |_| IDLE);
+    assert_eq!(hurts(&heavy), [(42, B, A, 50.0, Caught::Open)]);
+    assert!(staggers(&heavy).is_empty());
+}
+
+#[test]
+fn champion_quick_fells_an_unguarded_recruit() {
+    let mut w = duel_of(9, 1, 1.2);
+    let events = a_clicks(&mut w, 30, |_| IDLE);
+    assert_eq!(hurts(&events), [(14, B, A, 100.0, Caught::Open)]);
+    let fell = steps_of(
+        &events,
+        |e| matches!(e, Event::Fell { who, .. } if *who == B),
+    );
+    assert_eq!(fell, [14]);
+    assert_eq!(w.winner(), Some(Side::Blue));
+}
+
+#[test]
+fn equal_hit_interrupts_a_windup() {
+    let mut w = duel();
+    let events = a_clicks(&mut w, 15, |s| if s == 5 { CLICK } else { IDLE });
+    assert_eq!(staggers(&events), [14]);
+    assert_eq!(w.fighters[1].stance, Stance::Staggered { left: 12 });
+    let later = a_clicks(&mut w, 40, |_| IDLE);
+    assert!(swings(&later, B).is_empty());
+    assert_eq!(w.fighters[0].health, 100.0);
+}
+
+#[test]
+fn a_clean_hit_costs_the_target_their_turn() {
+    let mut w = duel();
+    let mut events = a_clicks(&mut w, 33, |s| if s > 14 { CLICK } else { IDLE });
+    assert_eq!(w.fighters[0].stance, Stance::Recovery { left: 1 });
+    events.extend(a_clicks(&mut w, 1, |_| CLICK));
+    assert_eq!(w.fighters[0].stance, Stance::Ready, "A is free on step 33");
+    events.extend(a_clicks(&mut w, 10, |_| IDLE));
+    let answered: Vec<u32> = hurts(&events)
+        .iter()
+        .filter(|h| h.1 == A)
+        .map(|h| h.0)
+        .collect();
+    // Free on step 26, and a quick takes 14.
+    assert_eq!(answered, [40]);
+}
+
+#[test]
+fn a_hit_never_frees_anyone_early() {
+    // One step of each passes before the blow lands.
+    for (stance, left) in [
+        (Stance::Recovery { left: 21 }, 20),
+        (Stance::Staggered { left: 21 }, 20),
+        // The rest of the swing, then its recovery: 3 + 26.
+        (
+            Stance::Active {
+                kind: AttackKind::Heavy,
+                left: 4,
+            },
+            29,
+        ),
+    ] {
+        let mut w = duel();
+        a_clicks(&mut w, 14, |_| IDLE);
+        w.fighters[1].stance = stance;
+        a_clicks(&mut w, 1, |_| IDLE);
+        assert_eq!(
+            w.fighters[1].stance,
+            Stance::Staggered { left },
+            "{stance:?}"
+        );
+    }
+}
+
+#[test]
+fn a_heavy_interrupted_in_its_windup_is_lost() {
+    let mut w = duel();
+    // B holds a heavy from step 0. A's quick lands on step 19, well before B's would.
+    let script = |s: u32| {
+        let a = if s == 5 { CLICK } else { IDLE };
+        let b = if s == 0 { CLICK } else { HOLD };
+        (a, b)
+    };
+    let mut events = play(&mut w, 31, script);
+    assert_eq!(staggers(&events), [19]);
+    assert_eq!(w.fighters[1].stance, Stance::Staggered { left: 1 });
+    events.extend(play(&mut w, 1, |_| (IDLE, IDLE)));
+    assert_eq!(w.fighters[1].stance, Stance::Ready, "free 12 steps on");
+    events.extend(play(&mut w, 60, |_| (IDLE, IDLE)));
+    assert!(swings(&events, B).is_empty());
+}
+
+#[test]
+fn a_feint_forgets_an_earlier_press() {
+    let guard_from_11 = |s: u32, early: Command| match s {
+        0 => CLICK,
+        6 => early,
+        11.. => GUARD,
+        _ => IDLE,
+    };
+    for early in [CLICK, DODGE] {
+        let mut w = duel_of(1, 1, 5.0);
+        let events = play(&mut w, 40, |s| (guard_from_11(s, early), IDLE));
+        assert_eq!(windups(&events, A), [(0, AttackKind::Quick)], "{early:?}");
+        assert_eq!(w.fighters[0].stance, Stance::Guarding, "{early:?}");
+    }
+    // A click on the feint's own step is newer than the wind-up, so it counts.
+    let mut w = duel_of(1, 1, 5.0);
+    let events = play(&mut w, 12, |s| {
+        let a = if s == 11 {
+            Command {
+                guard: true,
+                ..CLICK
+            }
+        } else {
+            guard_from_11(s, IDLE)
+        };
+        (a, IDLE)
+    });
+    assert_eq!(
+        windups(&events, A),
+        [(0, AttackKind::Quick), (11, AttackKind::Quick)]
+    );
+}
+
+#[test]
+fn a_blocked_swing_hit_on_the_same_step_is_staggered_alike_in_either_order() {
+    // X's quick is blocked by Y on the step Z's quick hits X.
+    for (x, y) in [(0, 1), (1, 0)] {
+        let mut spawns = [(Side::Blue, 1, Vec2::ZERO); 3];
+        spawns[y] = (Side::Red, 1, vec2(1.2, 0.0));
+        spawns[2] = (Side::Red, 1, vec2(0.0, 1.2));
+        let mut w = world_of(&spawns);
+        w.fighters[x].facing = Vec2::X;
+        w.fighters[y].facing = -Vec2::X;
+        w.fighters[2].facing = -Vec2::Y;
+        let id = |i: usize| w.fighters[i].id;
+        let commands = [(id(x), CLICK), (id(y), GUARD), (id(2), CLICK)];
+        let mut events = Vec::new();
+        for step in 0..15 {
+            let now = commands.map(|(who, c)| {
+                let later = if c.guard { GUARD } else { IDLE };
+                (who, if step == 0 { c } else { later })
+            });
+            events.extend(w.step(&BTreeMap::from(now)));
+        }
+        assert!(events.iter().any(|e| matches!(e, Event::Blocked { .. })));
+        // 3 of the swing, 16 of recovery and 8 of recoil.
+        assert_eq!(
+            w.fighters[x].stance,
+            Stance::Staggered { left: 27 },
+            "X {x}"
+        );
+    }
+}
+
+#[test]
+fn a_dodged_attacker_can_hit_with_the_next_swing() {
+    let mut w = duel_of(1, 1, 1.0);
+    let first = a_clicks(&mut w, 40, |s| if s == 12 { DODGE } else { IDLE });
+    assert!(hurts(&first).is_empty());
+    // The dodge carried B out of reach.
+    w.fighters[1].pos = vec2(1.0, 0.0);
+    let second = play(&mut w, 20, |s| (if s == 40 { CLICK } else { IDLE }, IDLE));
+    assert_eq!(hurts(&second), [(54, B, A, 25.0, Caught::Open)]);
+}
+
+#[test]
+fn recoil_ends_with_the_swing_it_slowed() {
+    let mut w = duel();
+    a_clicks(&mut w, 60, |_| GUARD);
+    w.fighters[1].pos = vec2(8.0, 0.0);
+    // A miss from step 60 leaves A free on step 93, as if nothing had been blocked.
+    play(&mut w, 33, |s| (if s == 60 { CLICK } else { IDLE }, IDLE));
+    assert_eq!(w.fighters[0].stance, Stance::Recovery { left: 1 });
+    play(&mut w, 1, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[0].stance, Stance::Ready);
+}
+
+#[test]
+fn two_blockers_of_one_swing_give_one_recoil() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.5)),
+        (Side::Red, 1, vec2(1.2, -0.5)),
+    ]);
+    // No shipped attack both reaches two and recoils.
+    w.tuning.quick.max_targets = 2;
+    let mut events = Vec::new();
+    for step in 0..15 {
+        let attack = if step == 0 { CLICK } else { IDLE };
+        let commands = BTreeMap::from([(A, attack), (B, GUARD), (FighterId(2), GUARD)]);
+        events.extend(w.step(&commands));
+    }
+    let blocked = events.iter().filter(|e| matches!(e, Event::Blocked { .. }));
+    assert_eq!(blocked.count(), 2);
+    assert_eq!(w.fighters[0].recoil, 8);
+}
+
+#[test]
+fn two_blows_in_one_step_both_hurt() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, vec2(0.0, 0.4)),
+        (Side::Blue, 1, vec2(0.0, -0.4)),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+    ]);
+    for step in 0..15 {
+        let attack = if step == 0 { CLICK } else { IDLE };
+        w.step(&BTreeMap::from([(A, attack), (B, attack)]));
+    }
+    assert_eq!(w.fighters[2].health, 50.0);
+}
+
+#[test]
+fn of_two_equally_near_the_lower_id_is_struck() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.5)),
+        (Side::Red, 1, vec2(1.2, -0.5)),
+    ]);
+    let events = a_clicks(&mut w, 15, |_| IDLE);
+    let struck: Vec<u32> = hurts(&events).iter().map(|h| h.1.0).collect();
+    assert_eq!(struck, [1]);
+}
+
+#[test]
+fn dodge_wins_over_attack_on_one_step() {
+    let both = Command {
+        attack_pressed: true,
+        ..DODGE
+    };
+    let mut w = duel_of(1, 1, 5.0);
+    let events = play(&mut w, 1, |_| (both, IDLE));
+    assert!(windups(&events, A).is_empty());
+    assert!(matches!(w.fighters[0].stance, Stance::Dodging { .. }));
+}
+
+#[test]
+fn a_remembered_press_refused_for_stamina_is_not_tried_again() {
+    let mut w = duel_of(1, 1, 5.0);
+    w.fighters[0].stance = Stance::Recovery { left: 5 };
+    w.fighters[0].stamina = 0.0;
+    w.fighters[0].since_stamina_use = 0;
+    let events = a_clicks(&mut w, 20, |_| IDLE);
+    assert_eq!(events, [(4, Event::TooTired { who: A })]);
+}
+
+#[test]
+fn the_broken_recover_stamina_only_and_the_fallen_nothing() {
+    let mut w = duel_of(1, 1, 10.0);
+    for f in &mut w.fighters {
+        f.stamina = 10.0;
+        f.guard = 50.0;
+    }
+    w.fighters[0].stance = Stance::Broken { left: 200 };
+    w.fighters[1].stance = Stance::Down;
+    play(&mut w, 100, |_| (IDLE, IDLE));
+    // 18 a second, over 100 steps.
+    assert!((w.fighters[0].stamina - 40.0).abs() < 0.01);
+    assert_eq!(w.fighters[0].guard, 50.0);
+    assert_eq!((w.fighters[1].stamina, w.fighters[1].guard), (10.0, 50.0));
+}
+
+#[test]
+fn the_knocked_cannot_turn() {
+    for stance in [Stance::Staggered { left: 30 }, Stance::Broken { left: 30 }] {
+        let mut w = duel();
+        w.fighters[1].stance = stance;
+        let before = w.fighters[1].facing;
+        let turn = Command {
+            face: vec2(0.0, 1.0),
+            ..IDLE
+        };
+        play(&mut w, 20, |_| (IDLE, turn));
+        assert_eq!(w.fighters[1].facing, before, "{stance:?}");
+    }
+}
+
+#[test]
+fn an_early_click_is_remembered() {
+    // A's quick leaves A free again on step 33.
+    let second_windup = |press: u32| {
+        let mut w = duel_of(1, 1, 5.0);
+        let events = play(&mut w, 60, |s| {
+            let a = if s == 0 || s == press { CLICK } else { IDLE };
+            (a, IDLE)
+        });
+        windups(&events, A)
+            .iter()
+            .skip(1)
+            .map(|w| w.0)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(second_windup(23), [33]);
+    assert!(second_windup(22).is_empty());
+}
+
+#[test]
+fn a_later_press_replaces_the_remembered_one() {
+    let mut w = duel_of(1, 1, 5.0);
+    let events = play(&mut w, 40, |s| {
+        let a = match s {
+            0 | 25 => CLICK,
+            28 => DODGE,
+            _ => IDLE,
+        };
+        (a, IDLE)
+    });
+    assert_eq!(windups(&events, A).len(), 1);
+    assert!(matches!(w.fighters[0].stance, Stance::Dodging { .. }));
+}
+
+#[test]
+fn attacking_with_guard_held_is_not_a_feint() {
+    let mut w = duel();
+    let events = play(&mut w, 60, |s| {
+        let a = if s == 5 {
+            Command {
+                guard: true,
+                ..CLICK
+            }
+        } else {
+            GUARD
+        };
+        (a, IDLE)
+    });
+    assert_eq!(swings(&events, A), [19]);
+    assert!(steps_of(&events, |e| matches!(e, Event::Feinted { .. })).is_empty());
+    assert_eq!(w.fighters[0].stance, Stance::Guarding);
+}
+
+#[test]
+fn caught_names_what_the_target_was_doing() {
+    // A's quick lands on step 14; `set` arranges B first, and `b` commands it.
+    let caught = |set: fn(&mut World), b: fn(u32) -> Command| {
+        let mut w = duel();
+        set(&mut w);
+        let events = a_clicks(&mut w, 15, b);
+        hurts(&events)
+            .iter()
+            .filter(|h| h.1 == B)
+            .map(|h| h.4)
+            .collect::<Vec<_>>()
+    };
+    let nothing: fn(u32) -> Command = |_| IDLE;
+    let still: fn(&mut World) = |_| {};
+    let turned: fn(&mut World) = |w| w.fighters[1].facing = Vec2::X;
+    assert_eq!(caught(still, nothing), [Caught::Open]);
+    assert_eq!(caught(turned, nothing), [Caught::FromBehind]);
+    assert_eq!(
+        caught(still, |s| if s == 5 { CLICK } else { IDLE }),
+        [Caught::WindingUp(AttackKind::Quick)]
+    );
+    assert_eq!(
+        caught(
+            |w| w.fighters[1].stance = Stance::WindUp {
+                kind: AttackKind::Heavy,
+                elapsed: 14
+            },
+            nothing
+        ),
+        [Caught::WindingUp(AttackKind::Heavy)]
+    );
+    assert_eq!(
+        caught(still, |s| if s == 0 { CLICK } else { IDLE }),
+        [Caught::Swinging]
+    );
+    assert_eq!(
+        caught(
+            |w| w.fighters[1].stance = Stance::Recovery { left: 60 },
+            nothing
+        ),
+        [Caught::Recovering]
+    );
+    assert_eq!(
+        caught(
+            |w| w.fighters[1].stance = Stance::Staggered { left: 60 },
+            nothing
+        ),
+        [Caught::Staggered]
+    );
+    // What they were doing says more than where the blow came from.
+    assert_eq!(
+        caught(
+            |w| {
+                w.fighters[1].facing = Vec2::X;
+                w.fighters[1].stance = Stance::Recovery { left: 60 };
+            },
+            nothing
+        ),
+        [Caught::Recovering]
+    );
+}
+
+#[test]
+fn no_stamina_no_attack() {
+    for press in [CLICK, DODGE] {
+        let mut w = duel();
+        w.fighters[0].stamina = 11.0;
+        let events = play(&mut w, 3, |s| (if s == 0 { press } else { IDLE }, IDLE));
+        assert_eq!(events, [(0, Event::TooTired { who: A })], "{press:?}");
+        assert_eq!(w.fighters[0].stance, Stance::Ready);
+    }
+}
+
+#[test]
+fn equals_break_guard_in_four_quick_blows() {
+    let mut w = duel();
+    let script = |s: u32| (if s % 60 == 0 { CLICK } else { IDLE }, GUARD);
+    let three = play(&mut w, 180, script);
+    assert_eq!(
+        steps_of(
+            &three,
+            |e| matches!(e, Event::Blocked { guard_lost, .. } if (guard_lost - 25.0).abs() < 1e-4)
+        ),
+        [14, 74, 134]
+    );
+    assert!(hurts(&three).is_empty());
+    assert_eq!(w.fighters[1].guard, 25.0);
+    let fourth = play(&mut w, 20, script);
+    assert_eq!(
+        steps_of(&fourth, |e| matches!(e, Event::GuardBroke { .. })),
+        [194]
+    );
+    assert!(matches!(w.fighters[1].stance, Stance::Broken { .. }));
+}
+
+#[test]
+fn champion_breaks_a_recruit_in_one() {
+    let mut w = duel_of(9, 1, 1.2);
+    let events = a_clicks(&mut w, 15, |_| GUARD);
+    assert_eq!(
+        steps_of(&events, |e| matches!(e, Event::GuardBroke { .. })),
+        [14]
+    );
+    assert!(hurts(&events).is_empty());
+    assert_eq!(w.fighters[1].guard, 0.0);
+}
+
+#[test]
+fn equals_break_guard_in_two_heavies() {
+    let mut w = duel();
+    let script = |s: u32| (if s % 90 == 0 { CLICK } else { HOLD }, GUARD);
+    let first = play(&mut w, 90, script);
+    assert_eq!(
+        steps_of(&first, |e| matches!(e, Event::Blocked { .. })),
+        [42]
+    );
+    assert_eq!(staggers(&first), [42]);
+    assert_eq!(w.fighters[1].guard, 40.0);
+    // Up to the step the second lands.
+    let second = play(&mut w, 43, script);
+    assert_eq!(
+        steps_of(&second, |e| matches!(e, Event::GuardBroke { .. })),
+        [132]
+    );
+    assert!(staggers(&second).is_empty());
+    assert_eq!(w.fighters[1].stance, Stance::Broken { left: 60 });
+}
+
+#[test]
+fn two_blows_in_one_step_break_a_guard_without_recoil() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, vec2(0.0, 0.4)),
+        (Side::Blue, 1, vec2(0.0, -0.4)),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+    ]);
+    w.fighters[2].guard = 40.0;
+    let mut events = Vec::new();
+    for step in 0..15 {
+        let attack = if step == 0 { CLICK } else { IDLE };
+        let commands = BTreeMap::from([(A, attack), (B, attack), (FighterId(2), GUARD)]);
+        events.extend(w.step(&commands));
+    }
+    let blows: Vec<&Event> = events
+        .iter()
+        .filter(|e| matches!(e, Event::Blocked { .. } | Event::GuardBroke { .. }))
+        .collect();
+    assert_eq!(
+        blows,
+        [
+            &Event::GuardBroke {
+                who: FighterId(2),
+                by: A
+            },
+            &Event::Blocked {
+                who: FighterId(2),
+                by: B,
+                kind: AttackKind::Quick,
+                guard_lost: 25.0
+            }
+        ]
+    );
+    assert_eq!((w.fighters[0].recoil, w.fighters[1].recoil), (0, 0));
+}
+
+#[test]
+fn blocked_quick_can_be_answered() {
+    // Unanswered, A is free on step 41: 8 steps later than after a miss.
+    let mut alone = duel();
+    a_clicks(&mut alone, 41, |_| GUARD);
+    assert_eq!(alone.fighters[0].stance, Stance::Recovery { left: 1 });
+    a_clicks(&mut alone, 1, |_| GUARD);
+    assert_eq!(alone.fighters[0].stance, Stance::Ready);
+
+    let events = a_clicks(&mut duel(), 41, |s| {
+        if s > 14 {
+            Command {
+                guard: true,
+                ..CLICK
+            }
+        } else {
+            GUARD
+        }
+    });
+    let answered: Vec<u32> = hurts(&events).iter().map(|h| h.0).collect();
+    assert_eq!(answered, [29]);
+}
+
+#[test]
+fn blocked_heavy_cannot_be_answered() {
+    let mut w = duel();
+    // B presses on every step, so attacks as soon as it can.
+    let b = |s: u32| {
+        if s > 42 {
+            Command {
+                guard: true,
+                ..CLICK
+            }
+        } else {
+            GUARD
+        }
+    };
+    let mut events = a_holds(&mut w, 72, b);
+    events.extend(play(&mut w, 1, |s| (IDLE, b(s))));
+    assert_eq!(w.fighters[0].stance, Stance::Ready, "A is free on step 72");
+    events.extend(play(&mut w, 10, |s| (IDLE, b(s))));
+    assert_eq!(windups(&events, B).first(), Some(&(66, AttackKind::Quick)));
+    let answered: Vec<u32> = hurts(&events).iter().map(|h| h.0).collect();
+    assert_eq!(answered, [80]);
+}
+
+#[test]
+fn recruits_heavy_does_not_rock_a_champion() {
+    let mut w = duel_of(1, 9, 1.2);
+    let events = a_holds(&mut w, 43, |_| GUARD);
+    assert_eq!(
+        steps_of(&events, |e| matches!(e, Event::Blocked { .. })),
+        [42]
+    );
+    assert!(staggers(&events).is_empty());
+    assert_eq!(w.fighters[1].stance, Stance::Guarding);
+}
+
+#[test]
+fn heavy_can_be_dodged_after_its_tell() {
+    let mut w = duel_of(1, 1, 1.0);
+    // The tell is on step 14.
+    let events = a_holds(&mut w, 80, |s| if s == 36 { DODGE } else { IDLE });
+    assert_eq!(
+        steps_of(
+            &events,
+            |e| matches!(e, Event::Dodged { who, by } if *who == B && *by == A)
+        ),
+        [42]
+    );
+    assert!(hurts(&events).is_empty());
+}
+
+#[test]
+fn a_swing_goes_on_past_a_dodger() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.0, 0.0)),
+        (Side::Red, 1, vec2(1.3, 0.65)),
+    ]);
+    let events = a_clicks(&mut w, 30, |s| if s == 12 { DODGE } else { IDLE });
+    assert_eq!(
+        steps_of(
+            &events,
+            |e| matches!(e, Event::Dodged { who, .. } if *who == B)
+        ),
+        [14]
+    );
+    let struck: Vec<(u32, u32)> = hurts(&events).iter().map(|h| (h.0, h.1.0)).collect();
+    assert_eq!(struck, [(14, 2)]);
+}
+
+#[test]
+fn blows_from_behind_ignore_guard() {
+    // Away, and side on: both outside the 60 degrees a side that guard covers.
+    for facing in [Vec2::X, Vec2::Y] {
+        let mut w = duel();
+        w.fighters[1].facing = facing;
+        let events = a_clicks(&mut w, 15, |_| GUARD);
+        assert_eq!(
+            hurts(&events),
+            [(14, B, A, 25.0, Caught::FromBehind)],
+            "{facing}"
+        );
+        assert_eq!(w.fighters[1].guard, 100.0);
+    }
+    let mut w = duel();
+    w.fighters[1].facing = Vec2::from_angle(130f32.to_radians());
+    let events = a_clicks(&mut w, 15, |_| GUARD);
+    assert!(hurts(&events).is_empty(), "50 degrees off is in front");
+}
+
+#[test]
+fn broken_fighter_takes_double_and_cannot_act() {
+    let mut w = duel();
+    w.fighters[1].stance = Stance::Broken { left: 60 };
+    let events = a_clicks(&mut w, 30, |s| match s % 3 {
+        0 => CLICK,
+        1 => DODGE,
+        _ => GUARD,
+    });
+    assert_eq!(hurts(&events), [(14, B, A, 50.0, Caught::GuardBroken)]);
+    assert!(windups(&events, B).is_empty());
+    assert_eq!(w.fighters[1].stance, Stance::Broken { left: 30 });
+}
+
+#[test]
+fn guard_returns_to_half_after_breaking() {
+    for (level, half) in [(1, 50.0), (9, 200.0)] {
+        let mut w = duel_of(1, level, 1.2);
+        w.fighters[1].guard = 25.0;
+        a_clicks(&mut w, 74, |_| GUARD);
+        assert_eq!(w.fighters[1].stance, Stance::Broken { left: 1 });
+        assert_eq!(w.fighters[1].guard, 0.0);
+        a_clicks(&mut w, 1, |_| GUARD);
+        assert_eq!(w.fighters[1].stance, Stance::Guarding);
+        assert!((w.fighters[1].guard - half).abs() < 0.01, "level {level}");
+    }
+}
+
+#[test]
+fn guard_does_not_regenerate_while_raised() {
+    let mut w = duel_of(1, 1, 10.0);
+    w.fighters[1].guard = 50.0;
+    play(&mut w, 60, |_| (IDLE, GUARD));
+    assert_eq!(w.fighters[1].guard, 50.0);
+    play(&mut w, 60, |_| (IDLE, IDLE));
+    assert!(
+        (w.fighters[1].guard - 70.0).abs() < 0.01,
+        "{}",
+        w.fighters[1].guard
+    );
+}
+
+#[test]
+fn guard_and_stamina_wait_before_returning() {
+    let mut w = duel();
+    // Blocked on step 14, and 12 stamina paid on step 0.
+    a_clicks(&mut w, 15, |_| GUARD);
+    play(&mut w, 15, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[0].stamina, 88.0, "30 steps have not passed");
+    play(&mut w, 1, |_| (IDLE, IDLE));
+    assert!(w.fighters[0].stamina > 88.0);
+    play(&mut w, 43, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[1].guard, 75.0, "60 steps have not passed");
+    play(&mut w, 1, |_| (IDLE, IDLE));
+    assert!(w.fighters[1].guard > 75.0);
+}
+
+#[test]
+fn stamina_returns_at_half_rate_while_guarding() {
+    let mut w = duel_of(1, 1, 10.0);
+    for f in &mut w.fighters {
+        f.stamina = 10.0;
+    }
+    play(&mut w, 100, |_| (IDLE, GUARD));
+    // 18 a second, over 100 steps.
+    assert!((w.fighters[0].stamina - 40.0).abs() < 0.01);
+    assert!((w.fighters[1].stamina - 25.0).abs() < 0.01);
+}
+
+#[test]
+fn dodge_avoids_early_but_not_late() {
+    // The blow lands on step 14, which is the `nth` step of the dodge.
+    for (nth, avoided) in [(4, true), (8, true), (9, false), (10, false)] {
+        let mut w = duel_of(1, 1, 0.7);
+        let events = a_clicks(&mut w, 15, |s| if s == 15 - nth { DODGE } else { IDLE });
+        let dodged = steps_of(&events, |e| matches!(e, Event::Dodged { .. }));
+        let caught: Vec<Caught> = hurts(&events).iter().map(|h| h.4).collect();
+        if avoided {
+            assert_eq!((dodged, caught), (vec![14], vec![]), "step {nth}");
+        } else {
+            assert_eq!(
+                (dodged, caught),
+                (vec![], vec![Caught::DodgingLate]),
+                "step {nth}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dodge_goes_where_it_is_steered_or_backwards() {
+    let moved = |mv: Vec2| {
+        let mut w = duel_of(1, 1, 10.0);
+        let dodge = Command { mv, ..DODGE };
+        play(&mut w, 30, |s| (if s == 0 { dodge } else { IDLE }, IDLE));
+        assert_eq!(w.fighters[0].stance, Stance::Ready);
+        w.fighters[0].pos
+    };
+    // 12 steps at 7 metres a second.
+    assert!(moved(Vec2::ZERO).distance(vec2(-1.4, 0.0)) < 1e-4);
+    assert!(moved(vec2(0.0, 0.5)).distance(vec2(0.0, 1.4)) < 1e-4);
+}
+
+#[test]
+fn guard_cancels_a_heavy_as_a_feint() {
+    let mut w = duel();
+    let events = play(&mut w, 90, |s| {
+        let a = match s {
+            0 => CLICK,
+            1..20 => HOLD,
+            _ => Command {
+                guard: true,
+                ..HOLD
+            },
+        };
+        (a, IDLE)
+    });
+    assert_eq!(
+        steps_of(
+            &events,
+            |e| matches!(e, Event::Feinted { who } if *who == A)
+        ),
+        [20]
+    );
+    assert!(swings(&events, A).is_empty());
+    assert_eq!(w.fighters[0].stance, Stance::Guarding);
+    // 75 after the price, then 0.15 a step while guarding from step 44.
+    assert!(
+        (w.fighters[0].stamina - 81.9).abs() < 0.01,
+        "{}",
+        w.fighters[0].stamina
+    );
+}
+
+#[test]
+fn stamina_never_goes_negative() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+        (Side::Blue, 3, vec2(0.0, 1.0)),
+        (Side::Red, 9, vec2(1.2, 1.0)),
+    ]);
+    let mut dice = Dice::new(5);
+    let mut tired = 0;
+    for step in 0..2000 {
+        let mut commands = BTreeMap::new();
+        for f in &w.fighters {
+            let command = Command {
+                mv: vec2(dice.range(-1.0, 1.0), dice.range(-1.0, 1.0)),
+                face: vec2(1.2 - 2.0 * f.pos.x, -f.pos.y),
+                attack_pressed: dice.chance(0.2),
+                attack_held: dice.chance(0.8),
+                guard: dice.chance(0.3),
+                dodge_pressed: dice.chance(0.05),
+            };
+            commands.insert(f.id, command);
+        }
+        let events = w.step(&commands);
+        tired += events
+            .iter()
+            .filter(|e| matches!(e, Event::TooTired { .. }))
+            .count();
+        for f in &mut w.fighters {
+            let mult = sim::power::stat_mult(f.level);
+            assert!(
+                (0.0..=100.0).contains(&f.stamina),
+                "step {step}: {}",
+                f.stamina
+            );
+            assert!(
+                (0.0..=100.0 * mult).contains(&f.guard),
+                "step {step}: {}",
+                f.guard
+            );
+            assert!(
+                (0.0..=100.0 * mult).contains(&f.health),
+                "step {step}: {}",
+                f.health
+            );
+            // Keep everyone alive, so the whole run is fought.
+            if f.stance == Stance::Down {
+                f.stance = Stance::Ready;
+                f.health = 100.0 * mult;
+            }
+        }
+    }
+    assert!(tired > 0, "nobody ever ran short");
+}

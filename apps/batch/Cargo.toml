@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+clap = { workspace = true }
+sim = { path = "../../crates/sim" }
 
 [lints]
 workspace = true

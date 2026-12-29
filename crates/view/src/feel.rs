@@ -1,0 +1,422 @@
+//! How a step's events look and feel: who flashes, how long the fight seems to
+//! stop, how the view shakes and what is heard. Nothing here changes the fight.
+
+use bevy::prelude::*;
+use sim::combat::Event;
+use sim::fighter::{AttackKind, FighterId};
+
+use crate::SimState;
+use crate::sound::{Sound, Wanted};
+
+/// Metres within which a heavy being drawn back is heard.
+const EARSHOT: f32 = 6.0;
+
+/// Something that lights up for a moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flash {
+    /// The one hurt, white.
+    Hurt(FighterId),
+    /// The one whose guard broke, red.
+    Broke(FighterId),
+    /// The shield that blocked, yellow.
+    Shield(FighterId),
+    /// The stamina bar of one too tired to act.
+    Stamina(FighterId),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Reaction {
+    pub flash: Option<Flash>,
+    /// Sixtieths of a second for which the fight stands still on screen.
+    pub pause_frames: u8,
+    /// Metres the view jolts.
+    pub shake: f32,
+    pub sound: Option<Sound>,
+}
+
+/// How an event is shown. `player` is who the person controls: only what they
+/// do, or have done to them, stops the picture or shakes it.
+pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction {
+    let mine = |who: FighterId, by: FighterId| player == Some(who) || player == Some(by);
+    let felt = |involved: bool, pause_frames: u8, shake: f32| {
+        if involved {
+            (pause_frames, shake)
+        } else {
+            (0, 0.0)
+        }
+    };
+    let (flash, (pause_frames, shake), sound) = match *event {
+        Event::WindUpStarted { kind, .. } => {
+            let creak = (kind == AttackKind::Heavy).then_some(Sound::Creak);
+            (None, (0, 0.0), creak)
+        }
+        Event::Hurt { who, by, .. } => (
+            Some(Flash::Hurt(who)),
+            felt(mine(who, by), 3, 0.15),
+            Some(Sound::Thud),
+        ),
+        Event::Blocked { who, by, .. } => (
+            Some(Flash::Shield(who)),
+            felt(mine(who, by), 2, 0.05),
+            Some(Sound::Clang),
+        ),
+        Event::GuardBroke { who, by } => (
+            Some(Flash::Broke(who)),
+            felt(mine(who, by), 6, 0.35),
+            Some(Sound::Crack),
+        ),
+        Event::Fell { who, by, .. } => (None, felt(mine(who, by), 5, 0.2), Some(Sound::Fall)),
+        Event::Dodged { .. } => (None, (0, 0.0), Some(Sound::Whoosh)),
+        Event::TooTired { who } => (
+            (player == Some(who)).then_some(Flash::Stamina(who)),
+            (0, 0.0),
+            None,
+        ),
+        Event::Swung { .. } | Event::Staggered { .. } | Event::Feinted { .. } => {
+            (None, (0, 0.0), None)
+        }
+    };
+    Reaction {
+        flash,
+        pause_frames,
+        shake,
+        sound,
+    }
+}
+
+/// Steps each flash lasts.
+fn length(flash: Flash) -> u8 {
+    match flash {
+        Flash::Hurt(_) => 7,
+        Flash::Shield(_) => 12,
+        Flash::Broke(_) => 12,
+        Flash::Stamina(_) => 20,
+    }
+}
+
+/// The flashes still showing, with the steps each has left.
+#[derive(Resource, Default)]
+pub struct Flashes(Vec<(Flash, u8)>);
+
+impl Flashes {
+    pub fn shows(&self, flash: Flash) -> bool {
+        self.age(flash).is_some()
+    }
+
+    /// Steps since a flash that is still showing began.
+    pub(crate) fn age(&self, flash: Flash) -> Option<u8> {
+        self.0
+            .iter()
+            .find(|(f, _)| *f == flash)
+            .map(|(_, left)| length(flash).saturating_sub(*left))
+    }
+}
+
+/// What the person has switched on.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct FeelSettings {
+    pub shake: bool,
+    pub pause: bool,
+    /// From 0, silent, to 1.
+    pub volume: f32,
+}
+
+impl Default for FeelSettings {
+    fn default() -> Self {
+        FeelSettings {
+            shake: true,
+            pause: true,
+            volume: 0.6,
+        }
+    }
+}
+
+/// What passes between this and the program that steps the fight.
+#[derive(Resource, Default)]
+pub struct Impact {
+    /// Set by the program: who was controlled during the latest step. Whoever
+    /// fell in it is no longer controlled, and it must still be felt.
+    pub player: Option<FighterId>,
+    /// The sixtieths of a second the program should hold the fight for. It
+    /// takes them.
+    pub pause_frames: u8,
+}
+
+/// The jolt the view still has in it.
+#[derive(Resource, Default)]
+pub struct Shake {
+    metres: f32,
+    beat: u8,
+}
+
+impl Shake {
+    pub(crate) fn jolt(&mut self, metres: f32) {
+        self.metres = self.metres.max(metres);
+    }
+
+    /// How far the view is from where it would be.
+    pub(crate) fn offset(&self) -> Vec2 {
+        const WAYS: [Vec2; 4] = [
+            Vec2::new(1.0, 0.4),
+            Vec2::new(-0.9, -0.5),
+            Vec2::new(0.4, -1.0),
+            Vec2::new(-0.6, 0.9),
+        ];
+        let way = WAYS.get(usize::from(self.beat % 4)).copied();
+        way.unwrap_or_default() * self.metres
+    }
+
+    fn settle(&mut self) {
+        self.beat = self.beat.wrapping_add(1);
+        self.metres *= 0.8;
+        if self.metres < 0.01 {
+            self.metres = 0.0;
+        }
+    }
+}
+
+/// Every tick, so the view comes to rest while the fight is held still.
+pub(crate) fn settle(mut shake: ResMut<Shake>) {
+    shake.settle();
+}
+
+/// Ages the flashes by a step and starts this step's.
+pub(crate) fn react(
+    sim: Res<SimState>,
+    settings: Res<FeelSettings>,
+    mut flashes: ResMut<Flashes>,
+    mut impact: ResMut<Impact>,
+    mut shake: ResMut<Shake>,
+    mut wanted: ResMut<Wanted>,
+) {
+    flashes.0.retain_mut(|(_, left)| {
+        *left = left.saturating_sub(1);
+        *left > 0
+    });
+    let player = impact.player;
+    let place = |id: FighterId| crate::draw::fighter(&sim.world, id).map(|f| f.pos);
+    for event in &sim.events {
+        let shown = reaction(event, player);
+        if let Some(flash) = shown.flash {
+            flashes.0.retain(|(f, _)| *f != flash);
+            flashes.0.push((flash, length(flash)));
+        }
+        if settings.pause {
+            impact.pause_frames = impact.pause_frames.max(shown.pause_frames);
+        }
+        if settings.shake {
+            shake.jolt(shown.shake);
+        }
+        // A creak from across the field is not a warning.
+        let far = match *event {
+            Event::WindUpStarted { who, .. } => player
+                .and_then(place)
+                .zip(place(who))
+                .is_some_and(|(me, them)| me.distance(them) > EARSHOT),
+            _ => false,
+        };
+        if let Some(sound) = shown.sound.filter(|_| !far) {
+            wanted.0.push(sound);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sim::combat::Caught;
+    use sim::driver::Driver;
+    use sim::scenario::by_name;
+    use sim::tuning::Tuning;
+    use sim::world::World as Fight;
+
+    use super::*;
+    use crate::ViewPlugin;
+    use crate::sound::{Playing, Sounds};
+
+    /// The plugin over a duel whose first fighter is the player's, with sounds
+    /// that can be started but hold nothing.
+    fn shown() -> Result<App, &'static str> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let fight = Fight::new(&scenario, Tuning::default(), 7);
+        let driver = Driver::new(&fight, 7);
+        let mut app = App::new();
+        app.add_plugins(ViewPlugin)
+            .insert_resource(SimState {
+                world: fight,
+                driver,
+                events: Vec::new(),
+            })
+            .insert_resource(Sounds::silent());
+        app.world_mut().resource_mut::<Impact>().player = Some(FighterId(0));
+        Ok(app)
+    }
+
+    /// One fixed tick on which the fight has moved on with these events.
+    fn tick(app: &mut App, events: Vec<Event>) {
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        sim.world.tick += 1;
+        sim.events = events;
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+
+    fn heard(app: &mut App) -> Vec<Sound> {
+        let mut playing = app.world_mut().query::<&Playing>();
+        playing.iter(app.world()).map(Playing::sound).collect()
+    }
+
+    fn hurt_player() -> Event {
+        Event::Hurt {
+            who: FighterId(0),
+            by: FighterId(1),
+            kind: AttackKind::Quick,
+            amount: 10.0,
+            caught: Caught::Open,
+        }
+    }
+
+    #[test]
+    fn a_hit_on_the_player_reaches_the_screen_and_speakers() -> Result<(), &'static str> {
+        let mut app = shown()?;
+        tick(&mut app, vec![hurt_player()]);
+        let world = app.world();
+        assert!(
+            world.resource::<Flashes>().shows(Flash::Hurt(FighterId(0))),
+            "nobody flashed"
+        );
+        assert_eq!(world.resource::<Impact>().pause_frames, 3, "no hit pause");
+        assert_ne!(
+            world.resource::<Shake>().offset(),
+            Vec2::ZERO,
+            "the view did not shake"
+        );
+        assert_eq!(heard(&mut app), [Sound::Thud], "no sound");
+        Ok(())
+    }
+
+    #[test]
+    fn pause_and_shake_can_be_switched_off() -> Result<(), &'static str> {
+        let mut app = shown()?;
+        app.insert_resource(FeelSettings {
+            pause: false,
+            shake: false,
+            ..FeelSettings::default()
+        });
+        tick(&mut app, vec![hurt_player()]);
+        let world = app.world();
+        assert_eq!(world.resource::<Impact>().pause_frames, 0, "paused anyway");
+        assert_eq!(
+            world.resource::<Shake>().offset(),
+            Vec2::ZERO,
+            "shook anyway"
+        );
+        assert_eq!(heard(&mut app), [Sound::Thud], "the sound went too");
+        Ok(())
+    }
+
+    #[test]
+    fn a_heavy_drawn_back_is_heard_only_from_near() -> Result<(), &'static str> {
+        let creak = Event::WindUpStarted {
+            who: FighterId(1),
+            kind: AttackKind::Heavy,
+        };
+        let cases: [(f32, &[Sound]); 2] = [(EARSHOT + 1.0, &[]), (EARSHOT - 1.0, &[Sound::Creak])];
+        for (metres, expected) in cases {
+            let mut app = shown()?;
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            let me = sim.world.fighters.first().ok_or("no player")?.pos;
+            let them = sim.world.fighters.get_mut(1).ok_or("no enemy")?;
+            them.pos = me + Vec2::new(metres, 0.0);
+            tick(&mut app, vec![creak]);
+            assert_eq!(heard(&mut app), expected, "at {metres} m");
+        }
+        Ok(())
+    }
+
+    /// Every event with a fighter in it, done to `who` by `by`.
+    fn every(who: FighterId, by: FighterId) -> [Event; 11] {
+        let kind = AttackKind::Heavy;
+        let caught = Caught::Open;
+        let amount = 10.0;
+        [
+            Event::WindUpStarted { who, kind },
+            Event::Swung { who, kind },
+            Event::Hurt {
+                who,
+                by,
+                kind,
+                amount,
+                caught,
+            },
+            Event::Staggered { who },
+            Event::Fell {
+                who,
+                by,
+                kind,
+                caught,
+            },
+            Event::TooTired { who },
+            Event::Blocked {
+                who,
+                by,
+                kind,
+                guard_lost: amount,
+            },
+            Event::GuardBroke { who, by },
+            Event::Dodged { who, by },
+            Event::Feinted { who },
+            Event::WindUpStarted {
+                who,
+                kind: AttackKind::Quick,
+            },
+        ]
+    }
+
+    #[test]
+    fn guard_break_is_the_strongest_reaction() {
+        let (me, them) = (FighterId(0), FighterId(1));
+        for (who, by) in [(me, them), (them, me)] {
+            let broke = reaction(&Event::GuardBroke { who, by }, Some(me));
+            for event in every(who, by) {
+                if matches!(event, Event::GuardBroke { .. }) {
+                    continue;
+                }
+                let other = reaction(&event, Some(me));
+                assert!(
+                    broke.pause_frames > other.pause_frames,
+                    "{event:?} holds as long as a guard break"
+                );
+                assert!(
+                    broke.shake > other.shake,
+                    "{event:?} shakes as much as a guard break"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn events_not_involving_the_player_never_pause_or_shake() {
+        for player in [Some(FighterId(2)), None] {
+            for event in every(FighterId(0), FighterId(1)) {
+                let shown = reaction(&event, player);
+                assert_eq!(shown.pause_frames, 0, "{event:?} paused for {player:?}");
+                assert_eq!(shown.shake, 0.0, "{event:?} shook for {player:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_shows_and_sounds() {
+        let (who, by) = (FighterId(0), FighterId(1));
+        let blocked = Event::Blocked {
+            who,
+            by,
+            kind: AttackKind::Quick,
+            guard_lost: 10.0,
+        };
+        let shown = reaction(&blocked, Some(who));
+        assert_eq!(shown.flash, Some(Flash::Shield(who)));
+        assert_eq!(shown.sound, Some(Sound::Clang));
+        assert_eq!(shown.pause_frames, 2);
+        assert_eq!(shown.shake, 0.05);
+    }
+}

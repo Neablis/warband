@@ -1,0 +1,595 @@
+//! Attacks, guard, dodge and stamina.
+
+use std::collections::BTreeMap;
+
+use glam::Vec2;
+use serde::{Deserialize, Serialize};
+
+use crate::bodies::Grid;
+use crate::command::Command;
+use crate::fighter::{AttackKind, Fighter, FighterId, Press, Remembered, Stance};
+use crate::power::stat_mult;
+use crate::tuning::{AttackTuning, Tuning};
+use crate::world::STEPS_PER_SECOND;
+
+/// What a target was doing when a blow landed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Caught {
+    /// Free to act, and hit from the front.
+    Open,
+    /// Free to act, and hit from outside the arc a guard covers.
+    FromBehind,
+    WindingUp(AttackKind),
+    Swinging,
+    Recovering,
+    Staggered,
+    DodgingLate,
+    GuardBroken,
+}
+
+/// Something that happened in a step.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Event {
+    WindUpStarted {
+        who: FighterId,
+        kind: AttackKind,
+    },
+    Swung {
+        who: FighterId,
+        kind: AttackKind,
+    },
+    Hurt {
+        who: FighterId,
+        by: FighterId,
+        kind: AttackKind,
+        amount: f32,
+        caught: Caught,
+    },
+    Staggered {
+        who: FighterId,
+    },
+    Fell {
+        who: FighterId,
+        by: FighterId,
+        kind: AttackKind,
+        caught: Caught,
+    },
+    TooTired {
+        who: FighterId,
+    },
+    Blocked {
+        who: FighterId,
+        by: FighterId,
+        kind: AttackKind,
+        guard_lost: f32,
+    },
+    GuardBroke {
+        who: FighterId,
+        by: FighterId,
+    },
+    Dodged {
+        who: FighterId,
+        by: FighterId,
+    },
+    Feinted {
+        who: FighterId,
+    },
+}
+
+/// A blow on its way, worked out before any blow of the step has had an effect.
+struct Blow {
+    /// Indices into the fighters.
+    by: usize,
+    on: usize,
+    kind: AttackKind,
+    force: Force,
+}
+
+#[derive(Clone, Copy)]
+enum Force {
+    Guard(f32),
+    Health { amount: f32, caught: Caught },
+}
+
+/// Moves every timed stance on by a step.
+pub(crate) fn advance_stances(
+    fighters: &mut [Fighter],
+    commands: &BTreeMap<FighterId, Command>,
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+) {
+    for f in fighters {
+        match f.stance {
+            Stance::Ready | Stance::Guarding | Stance::Down => {}
+            Stance::WindUp { kind, elapsed } => {
+                let held = commands.get(&f.id).is_some_and(|c| c.attack_held);
+                wind_up(f, kind, elapsed.saturating_add(1), held, tuning, events);
+            }
+            Stance::Active { kind, left } => {
+                f.stance = match left.saturating_sub(1) {
+                    0 => recovery(attack(tuning, kind).recovery.saturating_add(f.recoil)),
+                    left => Stance::Active { kind, left },
+                };
+            }
+            Stance::Recovery { left } => f.stance = recovery(left.saturating_sub(1)),
+            Stance::Staggered { left } => {
+                f.stance = match left.saturating_sub(1) {
+                    0 => Stance::Ready,
+                    left => Stance::Staggered { left },
+                };
+            }
+            Stance::Dodging { dir, left } => {
+                f.stance = match left.saturating_sub(1) {
+                    0 => Stance::Ready,
+                    left => Stance::Dodging { dir, left },
+                };
+            }
+            Stance::Broken { left } => match left.saturating_sub(1) {
+                0 => {
+                    f.stance = Stance::Ready;
+                    f.guard = max_guard(f, tuning) * tuning.guard_after_break;
+                }
+                left => f.stance = Stance::Broken { left },
+            },
+        }
+    }
+}
+
+/// Carries a wind-up to `elapsed` steps: on to a heavy, into the swing, or neither.
+fn wind_up(
+    f: &mut Fighter,
+    mut kind: AttackKind,
+    elapsed: u16,
+    held: bool,
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+) {
+    // Holding on at the end of a quick's wind-up makes it a heavy, so a quick is never delayed.
+    if kind == AttackKind::Quick && elapsed == tuning.quick.windup && held {
+        let difference = (tuning.heavy.stamina - tuning.quick.stamina).max(0.0);
+        if f.stamina >= difference {
+            pay(f, difference);
+            kind = AttackKind::Heavy;
+            events.push(Event::WindUpStarted { who: f.id, kind });
+        }
+    }
+    let numbers = attack(tuning, kind);
+    if elapsed < numbers.windup {
+        f.stance = Stance::WindUp { kind, elapsed };
+    } else {
+        f.stance = Stance::Active {
+            kind,
+            left: numbers.active,
+        };
+        f.struck.clear();
+        f.slipped.clear();
+        f.recoil = 0;
+        events.push(Event::Swung { who: f.id, kind });
+    }
+}
+
+/// Starts what each fighter's command asks for, where they are free to.
+pub(crate) fn apply_commands(
+    fighters: &mut [Fighter],
+    commands: &BTreeMap<FighterId, Command>,
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+) {
+    for f in fighters {
+        let command = commands.get(&f.id).copied().unwrap_or_default();
+        let new_guard = command.guard && !f.guard_was_held;
+        f.guard_was_held = command.guard;
+        if f.stance == Stance::Down {
+            f.remembered = None;
+            continue;
+        }
+        if new_guard && matches!(f.stance, Stance::WindUp { .. }) {
+            f.stance = Stance::Guarding;
+            // The guard is newer than anything pressed during the wind-up.
+            f.remembered = None;
+            events.push(Event::Feinted { who: f.id });
+        }
+        // Both on one step: the dodge, which is the safer mistake.
+        let pressed = if command.dodge_pressed {
+            Some(Press::Dodge)
+        } else if command.attack_pressed {
+            Some(Press::Attack)
+        } else {
+            None
+        };
+        if matches!(f.stance, Stance::Ready | Stance::Guarding) {
+            let remembered = f.remembered.take().map(|r| r.press);
+            match pressed.or(remembered) {
+                Some(Press::Attack) => start_attack(f, tuning, events),
+                Some(Press::Dodge) => start_dodge(f, command.mv, tuning, events),
+                None => {}
+            }
+            if matches!(f.stance, Stance::Ready | Stance::Guarding) {
+                f.stance = if command.guard {
+                    Stance::Guarding
+                } else {
+                    Stance::Ready
+                };
+            }
+        } else if let Some(press) = pressed {
+            let left = tuning.press_memory_steps;
+            f.remembered = (left > 0).then_some(Remembered { press, left });
+        } else {
+            f.remembered = f.remembered.and_then(|r| {
+                let left = r.left.saturating_sub(1);
+                (left > 0).then_some(Remembered { left, ..r })
+            });
+        }
+    }
+}
+
+fn start_attack(f: &mut Fighter, tuning: &Tuning, events: &mut Vec<Event>) {
+    let kind = AttackKind::Quick;
+    if f.stamina < tuning.quick.stamina {
+        events.push(Event::TooTired { who: f.id });
+        return;
+    }
+    pay(f, tuning.quick.stamina);
+    f.stance = Stance::WindUp { kind, elapsed: 0 };
+    events.push(Event::WindUpStarted { who: f.id, kind });
+}
+
+fn start_dodge(f: &mut Fighter, mv: Vec2, tuning: &Tuning, events: &mut Vec<Event>) {
+    if f.stamina < tuning.dodge_stamina {
+        events.push(Event::TooTired { who: f.id });
+        return;
+    }
+    pay(f, tuning.dodge_stamina);
+    f.stance = Stance::Dodging {
+        dir: mv.try_normalize().unwrap_or(-f.facing),
+        left: tuning.dodge_steps,
+    };
+}
+
+fn pay(f: &mut Fighter, stamina: f32) {
+    f.stamina -= stamina;
+    f.since_stamina_use = 0;
+}
+
+/// Lands every swing's blows. All are worked out first and applied together, so
+/// that the order of the list favours no one.
+pub(crate) fn resolve_hits(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Event>) {
+    let mut blows = collect_blows(fighters, tuning, events);
+    // Stable, so each target's blows stay in the order of their attackers' ids.
+    blows.sort_by_key(|blow| blow.on);
+    // Every recoil is in before anyone is staggered, since a stagger counts it.
+    for on_one in blows.chunk_by(|a, b| a.on == b.on) {
+        apply_to_guard(fighters, on_one, tuning, events);
+    }
+    for on_one in blows.chunk_by(|a, b| a.on == b.on) {
+        apply_to_body(fighters, on_one, tuning, events);
+    }
+}
+
+/// The blows of this step. Notes on each attacker who their swing has now reached.
+fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Event>) -> Vec<Blow> {
+    let mut blows = Vec::new();
+    if !fighters
+        .iter()
+        .any(|f| matches!(f.stance, Stance::Active { .. }))
+    {
+        return blows;
+    }
+    let longest = tuning.quick.reach.max(tuning.heavy.reach) + tuning.body_radius;
+    let grid = Grid::build(fighters, longest);
+    for by in 0..fighters.len() {
+        let Some(attacker) = fighters.get(by) else {
+            continue;
+        };
+        let Stance::Active { kind, .. } = attacker.stance else {
+            continue;
+        };
+        let numbers = attack(tuning, kind);
+        let mut room = usize::from(numbers.max_targets).saturating_sub(attacker.struck.len());
+        let mut targets: Vec<(f32, usize, &Fighter)> = grid
+            .near(attacker.pos, numbers.reach + tuning.body_radius)
+            .filter_map(|id| {
+                let on = usize::try_from(id.0).ok()?;
+                let target = fighters.get(on)?;
+                let fresh = !attacker.struck.contains(&id) && !attacker.slipped.contains(&id);
+                let reached = target.side != attacker.side
+                    && within_arc(attacker, target.pos, numbers.arc_deg);
+                (fresh && reached).then(|| (attacker.pos.distance(target.pos), on, target))
+            })
+            .collect();
+        // Nearest first. The sort is stable and ids arrive ascending, which breaks ties.
+        targets.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut struck, mut slipped) = (Vec::new(), Vec::new());
+        for (_, on, target) in targets {
+            if room == 0 {
+                break;
+            }
+            if dodged(target, tuning) {
+                slipped.push(target.id);
+                events.push(Event::Dodged {
+                    who: target.id,
+                    by: attacker.id,
+                });
+                continue;
+            }
+            room -= 1;
+            struck.push(target.id);
+            blows.push(Blow {
+                by,
+                on,
+                kind,
+                force: force(attacker, target, numbers, tuning),
+            });
+        }
+        if let Some(attacker) = fighters.get_mut(by) {
+            attacker.struck.append(&mut struck);
+            attacker.slipped.append(&mut slipped);
+        }
+    }
+    blows
+}
+
+/// What a blow does to this target: drains the guard, or hurts.
+fn force(attacker: &Fighter, target: &Fighter, numbers: &AttackTuning, tuning: &Tuning) -> Force {
+    let mult = stat_mult(attacker.level);
+    let in_front = within_arc(target, attacker.pos, tuning.guard_arc_deg);
+    if target.stance == Stance::Guarding && in_front {
+        return Force::Guard(numbers.guard_damage * mult);
+    }
+    let caught = match target.stance {
+        Stance::WindUp { kind, .. } => Caught::WindingUp(kind),
+        Stance::Active { .. } => Caught::Swinging,
+        Stance::Recovery { .. } => Caught::Recovering,
+        Stance::Staggered { .. } => Caught::Staggered,
+        Stance::Dodging { .. } => Caught::DodgingLate,
+        Stance::Broken { .. } => Caught::GuardBroken,
+        Stance::Ready | Stance::Guarding | Stance::Down if in_front => Caught::Open,
+        Stance::Ready | Stance::Guarding | Stance::Down => Caught::FromBehind,
+    };
+    let broken = match target.stance {
+        Stance::Broken { .. } => tuning.broken_damage_mult,
+        Stance::Ready
+        | Stance::Guarding
+        | Stance::WindUp { .. }
+        | Stance::Active { .. }
+        | Stance::Recovery { .. }
+        | Stance::Staggered { .. }
+        | Stance::Dodging { .. }
+        | Stance::Down => 1.0,
+    };
+    Force::Health {
+        amount: numbers.health_damage * mult * broken,
+        caught,
+    }
+}
+
+/// Drains one target's guard, and gives recoil to those whose blows it held.
+fn apply_to_guard(
+    fighters: &mut [Fighter],
+    blows: &[Blow],
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+) {
+    let guarded = || {
+        blows.iter().filter_map(|b| match b.force {
+            Force::Guard(lost) => Some((b, lost)),
+            Force::Health { .. } => None,
+        })
+    };
+    let total: f32 = guarded().map(|(_, lost)| lost).sum();
+    let Some(breaker) = largest(guarded()) else {
+        return;
+    };
+    let Some(target) = fighters.get_mut(breaker.on) else {
+        return;
+    };
+    let who = target.id;
+    let broke = total >= target.guard;
+    target.guard = (target.guard - total).max(0.0);
+    target.since_guard_hit = 0;
+    for (blow, guard_lost) in guarded() {
+        let Some(attacker) = fighters.get_mut(blow.by) else {
+            continue;
+        };
+        let by = attacker.id;
+        if broke && blow.by == breaker.by {
+            events.push(Event::GuardBroke { who, by });
+        } else {
+            events.push(Event::Blocked {
+                who,
+                by,
+                kind: blow.kind,
+                guard_lost,
+            });
+        }
+        // A guard that gives way holds no one's weapon.
+        if !broke {
+            attacker.recoil = attacker.recoil.max(attack(tuning, blow.kind).block_recoil);
+        }
+    }
+}
+
+/// Takes one target's health, and decides what stance the step's blows leave them in.
+fn apply_to_body(
+    fighters: &mut [Fighter],
+    blows: &[Blow],
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+) {
+    let Some(on) = blows.first().map(|b| b.on) else {
+        return;
+    };
+    let Some(target) = fighters.get(on) else {
+        return;
+    };
+    let who = target.id;
+    let committed = committed_steps(target, tuning);
+    let heavy_hit = max_health(target, tuning) * tuning.stagger_threshold;
+    let heavy_block = max_guard(target, tuning) * tuning.stagger_threshold;
+    // Pass one has already drained the guard, so an empty one here broke this step.
+    let mut broke = false;
+    let mut knocked = 0;
+    let mut damage = 0.0;
+    let mut hurts = Vec::new();
+    for blow in blows {
+        match blow.force {
+            Force::Guard(lost) => {
+                broke |= target.guard <= 0.0;
+                let stagger = attack(tuning, blow.kind).block_stagger;
+                if stagger > 0 && lost >= heavy_block {
+                    knocked = knocked.max(stagger.max(committed));
+                }
+            }
+            Force::Health { amount, caught } => {
+                damage += amount;
+                if amount >= heavy_hit {
+                    knocked = knocked.max(tuning.stagger_steps.max(committed));
+                }
+                let Some(by) = fighters.get(blow.by).map(|f| f.id) else {
+                    continue;
+                };
+                events.push(Event::Hurt {
+                    who,
+                    by,
+                    kind: blow.kind,
+                    amount,
+                    caught,
+                });
+                hurts.push(((blow, by, caught), amount));
+            }
+        }
+    }
+    let felled_by = largest(hurts.into_iter());
+    let Some(target) = fighters.get_mut(on) else {
+        return;
+    };
+    target.health = (target.health - damage).max(0.0);
+    if let Some(&(blow, by, caught)) = felled_by.as_ref()
+        && target.health <= 0.0
+    {
+        target.stance = Stance::Down;
+        target.remembered = None;
+        events.push(Event::Fell {
+            who,
+            by,
+            kind: blow.kind,
+            caught,
+        });
+    } else if broke {
+        target.stance = Stance::Broken {
+            left: tuning.broken_steps,
+        };
+    } else if knocked > 0 && !matches!(target.stance, Stance::Broken { .. }) {
+        target.stance = Stance::Staggered { left: knocked };
+        events.push(Event::Staggered { who });
+    }
+}
+
+/// The one with the most damage. Of equals the first, which has the lowest id.
+fn largest<T>(blows: impl Iterator<Item = (T, f32)>) -> Option<T> {
+    blows
+        .reduce(|best, next| {
+            if next.1.total_cmp(&best.1).is_gt() {
+                next
+            } else {
+                best
+            }
+        })
+        .map(|(blow, _)| blow)
+}
+
+/// Returns guard and stamina to those who have gone long enough without using them.
+pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning) {
+    let seconds = 1.0 / f32::from(STEPS_PER_SECOND);
+    for f in fighters {
+        let (guard_rate, stamina_rate) = match f.stance {
+            Stance::Guarding => (0.0, 0.5),
+            Stance::Broken { .. } => (0.0, 1.0),
+            Stance::Down => (0.0, 0.0),
+            Stance::Ready
+            | Stance::WindUp { .. }
+            | Stance::Active { .. }
+            | Stance::Recovery { .. }
+            | Stance::Staggered { .. }
+            | Stance::Dodging { .. } => (1.0, 1.0),
+        };
+        if guard_rate > 0.0 && f.since_guard_hit >= tuning.guard_regen_delay {
+            let gain = tuning.guard_regen * guard_rate * seconds;
+            f.guard = (f.guard + gain).min(max_guard(f, tuning));
+        }
+        if stamina_rate > 0.0 && f.since_stamina_use >= tuning.stamina_regen_delay {
+            let gain = tuning.stamina_regen * stamina_rate * seconds;
+            f.stamina = (f.stamina + gain).min(tuning.max_stamina);
+        }
+        f.since_guard_hit = f.since_guard_hit.saturating_add(1);
+        f.since_stamina_use = f.since_stamina_use.saturating_add(1);
+    }
+}
+
+fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
+    match kind {
+        AttackKind::Quick => &tuning.quick,
+        AttackKind::Heavy => &tuning.heavy,
+    }
+}
+
+fn recovery(left: u16) -> Stance {
+    if left == 0 {
+        Stance::Ready
+    } else {
+        Stance::Recovery { left }
+    }
+}
+
+fn max_health(f: &Fighter, tuning: &Tuning) -> f32 {
+    tuning.max_health * stat_mult(f.level)
+}
+
+fn max_guard(f: &Fighter, tuning: &Tuning) -> f32 {
+    tuning.max_guard * stat_mult(f.level)
+}
+
+/// Steps of what `f` cannot take back. A stagger never ends before these would have.
+fn committed_steps(f: &Fighter, tuning: &Tuning) -> u16 {
+    match f.stance {
+        // A wind-up is not committed, since guard can cancel it: a hit loses the attack.
+        // A broken fighter stays broken whatever hits them.
+        Stance::Ready
+        | Stance::Guarding
+        | Stance::WindUp { .. }
+        | Stance::Dodging { .. }
+        | Stance::Broken { .. }
+        | Stance::Down => 0,
+        Stance::Active { kind, left } => left
+            .saturating_add(attack(tuning, kind).recovery)
+            .saturating_add(f.recoil),
+        Stance::Recovery { left } | Stance::Staggered { left } => left,
+    }
+}
+
+/// Whether `point` lies within the arc of `arc_deg` degrees centred on `f`'s facing.
+fn within_arc(f: &Fighter, point: Vec2, arc_deg: f32) -> bool {
+    // Someone on the very same spot is in front.
+    let Some(toward) = (point - f.pos).try_normalize() else {
+        return true;
+    };
+    let angle = f.facing.perp_dot(toward).atan2(f.facing.dot(toward)).abs();
+    angle <= arc_deg.to_radians() * 0.5 + 1e-4
+}
+
+/// Whether `f` is in the part of a dodge that avoids blows.
+fn dodged(f: &Fighter, tuning: &Tuning) -> bool {
+    match f.stance {
+        Stance::Dodging { left, .. } => {
+            tuning.dodge_steps.saturating_sub(left) < tuning.dodge_safe_steps
+        }
+        Stance::Ready
+        | Stance::Guarding
+        | Stance::WindUp { .. }
+        | Stance::Active { .. }
+        | Stance::Recovery { .. }
+        | Stance::Staggered { .. }
+        | Stance::Broken { .. }
+        | Stance::Down => false,
+    }
+}

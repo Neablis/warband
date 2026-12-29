@@ -1,4 +1,5 @@
 /target
+/fight-logs/
 .DS_Store
 .superpowers/
 .claude/worktrees/

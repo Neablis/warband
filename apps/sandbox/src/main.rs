@@ -1,9 +1,101 @@
-//! The permanent testing program.
+//! The permanent testing program: `cargo run -p sandbox -- [scenario]`.
+//!
+//! Every fight is written to `fight-logs/`; `cargo run -p sandbox -- log [file]`
+//! gives a readable account of one, by default the latest.
 
+mod log;
+mod session;
+
+use std::path::{Path, PathBuf};
+
+use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
+use bevy::ecs::system::SystemParam;
+use bevy::input::InputSystems;
 use bevy::prelude::*;
-use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
+use bevy::window::PrimaryWindow;
+use bevy_egui::{
+    EguiContexts, EguiInput, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, egui,
+};
+use sim::combat::Event;
+use sim::fighter::Side;
+use sim::scenario::{Scenario, builtin, by_name};
+use sim::tuning::{Field, Tuning};
+use view::feel::{FeelSettings, Flashes, Impact};
+use view::input::{InputLatch, PointerOverPanel};
+use view::overlay::Overlays;
+use view::report::fall_line;
+use view::{Blend, Gathering, SimState, Stepping, ViewPlugin};
 
-fn main() {
+use log::{LogBook, Why};
+use session::{Gate, SPEEDS, Session};
+
+/// Where the numbers are, however the program is started.
+const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.ron");
+/// Where the fight logs go, however the program is started.
+const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
+const SEED: u64 = 1;
+/// What is shown while the fight is held for a controller that dropped out.
+const PAD_LOST: &str = "The controller disconnected. A button or key goes on with the fight.";
+
+#[derive(Resource)]
+struct Game(Session);
+
+#[derive(Resource)]
+struct Logs(LogBook);
+
+/// The line shown once the person's fighter has fallen.
+#[derive(Resource, Default)]
+struct FallLine(Option<String>);
+
+#[derive(Resource, Default)]
+struct Waiting(Gate);
+
+/// A panel is being typed in, so the keys are its and not the fight's.
+#[derive(Resource, Default)]
+struct Typing(bool);
+
+/// Keys that belong to the computer, such as those of Cmd-Tab, and the
+/// sandbox's own, which do their one job and do not start the fight.
+const NOT_A_START: [KeyCode; 17] = [
+    KeyCode::KeyR,
+    KeyCode::KeyT,
+    KeyCode::KeyP,
+    KeyCode::KeyN,
+    KeyCode::KeyV,
+    KeyCode::KeyO,
+    KeyCode::Minus,
+    KeyCode::Equal,
+    KeyCode::Tab,
+    KeyCode::SuperLeft,
+    KeyCode::SuperRight,
+    KeyCode::AltLeft,
+    KeyCode::AltRight,
+    KeyCode::ControlLeft,
+    KeyCode::ControlRight,
+    KeyCode::ShiftLeft,
+    KeyCode::ShiftRight,
+];
+
+/// The controller's own buttons that do not start the fight: Menu, which fights
+/// again, and the Xbox button, which is the computer's.
+const PAD_NOT_A_START: [GamepadButton; 2] = [GamepadButton::Start, GamepadButton::Mode];
+
+fn main() -> AppExit {
+    let mut args = std::env::args().skip(1);
+    let first = args.next();
+    if first.as_deref() == Some("log") {
+        return tell(args.next().map(PathBuf::from));
+    }
+    let session = match load(first) {
+        Ok(session) => session,
+        Err(message) => {
+            eprintln!("{message}");
+            return AppExit::error();
+        }
+    };
+    let (world, driver) = session.restart();
+    let mut logs = LogBook::new(Some(PathBuf::from(LOGS)));
+    logs.begin(&session.scenario.name, session.seed, &world.tuning);
     App::new()
         .add_plugins(
             DefaultPlugins
@@ -17,19 +109,1502 @@ fn main() {
                 })
                 .set(ImagePlugin::default_nearest()),
         )
-        .add_plugins(EguiPlugin::default())
-        .add_systems(Startup, spawn_camera)
+        .add_plugins((EguiPlugin::default(), ViewPlugin))
+        .insert_resource(SimState {
+            world,
+            driver,
+            events: Vec::new(),
+        })
+        .insert_resource(Game(session))
+        .insert_resource(Logs(logs))
+        .init_resource::<FallLine>()
+        .add_plugins(fight)
+        .add_systems(
+            PreUpdate,
+            no_tab_focus
+                .after(EguiPreUpdateSet::ProcessInput)
+                .before(EguiPreUpdateSet::BeginPass),
+        )
         .add_systems(EguiPrimaryContextPass, panel)
-        .run();
+        .run()
 }
 
-fn spawn_camera(mut commands: Commands) {
-    commands.spawn(Camera2d);
+/// The systems that run the fight.
+fn fight(app: &mut App) {
+    app.init_resource::<Waiting>()
+        .init_resource::<Typing>()
+        .add_systems(
+            PreUpdate,
+            (typing_is_not_play, log_buttons, pad_lost)
+                .chain()
+                .after(InputSystems)
+                .before(Gathering),
+        )
+        .add_systems(
+            RunFixedMainLoop,
+            hold.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+        )
+        .add_systems(Update, hotkeys)
+        .add_systems(FixedUpdate, step.in_set(Stepping))
+        .add_systems(Last, log_the_quit);
 }
 
-fn panel(mut contexts: EguiContexts) -> Result {
-    egui::Window::new("Sandbox").show(contexts.ctx_mut()?, |ui| {
-        ui.label("ready");
+fn load(scenario: Option<String>) -> Result<Session, String> {
+    let name = scenario.unwrap_or_else(|| "duel".to_owned());
+    let scenario = by_name(&name).ok_or_else(|| {
+        let names: Vec<String> = builtin().into_iter().map(|s| s.name).collect();
+        format!("no scenario `{name}`; there are: {}", names.join(", "))
+    })?;
+    let text = std::fs::read_to_string(TUNING).map_err(|e| format!("{TUNING}: {e}"))?;
+    let tuning = Tuning::from_ron(&text).map_err(|e| format!("{TUNING}: {e}"))?;
+    Ok(Session::new(scenario, tuning, SEED))
+}
+
+/// Prints the account of one fight's log.
+fn tell(path: Option<PathBuf>) -> AppExit {
+    let account = match path {
+        Some(path) => log::read(&path),
+        None => log::latest(Path::new(LOGS)).and_then(|path| log::read(&path)),
+    };
+    match account {
+        Ok(account) => {
+            println!("{account}");
+            AppExit::Success
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            AppExit::error()
+        }
+    }
+}
+
+/// Writes down each press and release as the computer reports it, with its time.
+fn log_buttons(
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
+    time: Res<Time<Real>>,
+    sim: Res<SimState>,
+    over_panel: Res<PointerOverPanel>,
+    mut logs: ResMut<Logs>,
+) {
+    let desk = |button, pressed, released, over_panel| {
+        (button, log::Device::Desk, pressed, released, over_panel)
+    };
+    let pad = |button, on: GamepadButton| {
+        let pressed = pads.iter().any(|p| p.just_pressed(on));
+        let released = pads.iter().any(|p| p.just_released(on));
+        (button, log::Device::Pad, pressed, released, false)
+    };
+    let changes = [
+        desk(
+            log::Button::Attack,
+            mouse.just_pressed(MouseButton::Left),
+            mouse.just_released(MouseButton::Left),
+            over_panel.0,
+        ),
+        desk(
+            log::Button::Guard,
+            mouse.just_pressed(MouseButton::Right),
+            mouse.just_released(MouseButton::Right),
+            over_panel.0,
+        ),
+        desk(
+            log::Button::Dodge,
+            keys.just_pressed(KeyCode::Space),
+            keys.just_released(KeyCode::Space),
+            false,
+        ),
+        pad(log::Button::Attack, GamepadButton::RightTrigger),
+        pad(log::Button::Heavy, GamepadButton::RightTrigger2),
+        pad(log::Button::Guard, GamepadButton::LeftTrigger),
+        pad(log::Button::Dodge, GamepadButton::South),
+    ];
+    let ms = since_start(&time);
+    for (button, device, pressed, released, over_panel) in changes {
+        // A tap within one frame is both, the press first.
+        for (happened, down) in [(pressed, true), (released, false)] {
+            if happened {
+                let step = sim.world.tick;
+                logs.0.button(ms, step, button, device, down, over_panel);
+            }
+        }
+    }
+}
+
+/// Since the program started.
+fn since_start(time: &Time<Real>) -> u64 {
+    u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Holds the fight when the controller in use drops out, and writes that down:
+/// its buttons read as let go, so the fighter would stand there unguarded.
+fn pad_lost(
+    mut removed: RemovedComponents<Gamepad>,
+    time: Res<Time<Real>>,
+    sim: Res<SimState>,
+    mut game: ResMut<Game>,
+    mut waiting: ResMut<Waiting>,
+    mut latch: ResMut<InputLatch>,
+    mut logs: ResMut<Logs>,
+) {
+    // Read them all even when nothing is done, so none is found again later.
+    if removed.read().count() == 0 || !latch.on_pad() {
+        return;
+    }
+    latch.swallow();
+    waiting.0.restart();
+    game.0.message = Some(PAD_LOST.to_owned());
+    logs.0.pad_lost(since_start(&time), sim.world.tick);
+}
+
+fn log_the_quit(mut exits: MessageReader<AppExit>, sim: Res<SimState>, mut logs: ResMut<Logs>) {
+    if exits.read().next().is_some() {
+        logs.0.end(&sim.world, Why::Quit);
+    }
+}
+
+fn typing_is_not_play(typing: Res<Typing>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+    if typing.0 {
+        keys.reset_all();
+    }
+}
+
+/// Tab changes fighter. Left to egui it would also walk the focus through the
+/// panel, where Space presses whatever has it.
+fn no_tab_focus(mut inputs: Query<&mut EguiInput>) {
+    for mut input in &mut inputs {
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    ..
+                }
+            )
+        });
+    }
+}
+
+/// Starts the fight on the first press and stops it while the window is away.
+fn hold(
+    (keys, mouse, pads): (
+        Res<ButtonInput<KeyCode>>,
+        Res<ButtonInput<MouseButton>>,
+        Query<&Gamepad>,
+    ),
+    window: Single<&Window, With<PrimaryWindow>>,
+    over_panel: Res<PointerOverPanel>,
+    mut waiting: ResMut<Waiting>,
+    mut latch: ResMut<InputLatch>,
+    mut time: ResMut<Time<Virtual>>,
+    mut game: ResMut<Game>,
+) {
+    let key = keys.get_just_pressed().any(|k| !NOT_A_START.contains(k));
+    let click = !over_panel.0 && mouse.get_just_pressed().next().is_some();
+    let button = pads
+        .iter()
+        .any(|p| p.get_just_pressed().any(|b| !PAD_NOT_A_START.contains(b)));
+    if waiting.0.frame(window.focused, key || click || button) {
+        // Starting is all that the first press does.
+        latch.swallow();
+        game.0.message.take_if(|said| said == PAD_LOST);
+    }
+    // Stopping the clock also stops flashes, and the blend between steps.
+    if waiting.0.runs() {
+        time.unpause();
+    } else {
+        time.pause();
+    }
+}
+
+/// What a step leaves to be read afterwards.
+#[derive(SystemParam)]
+struct Records<'w> {
+    fallen: ResMut<'w, FallLine>,
+    logs: ResMut<'w, Logs>,
+}
+
+fn step(
+    waiting: Res<Waiting>,
+    mut game: ResMut<Game>,
+    mut sim: ResMut<SimState>,
+    mut latch: ResMut<InputLatch>,
+    mut records: Records,
+    mut blend: ResMut<Blend>,
+    mut impact: ResMut<Impact>,
+) {
+    let SimState {
+        world,
+        driver,
+        events,
+    } = &mut *sim;
+    events.clear();
+    // The clock stops a frame late, so a step can still come due.
+    if !waiting.0.runs() {
+        return;
+    }
+    game.0.hold_still(std::mem::take(&mut impact.pause_frames));
+    for _ in 0..game.0.steps_this_tick() {
+        // A held fight takes no command, so a press waits for the next step.
+        let command = latch.take();
+        let playing = driver.possessed;
+        impact.player = playing;
+        *events = driver.step(world, command);
+        latch.settle(playing.and_then(|you| world.fighters.iter().find(|f| f.id == you)));
+        records.logs.0.step(world, playing, command, events);
+        if let Some(complaint) = records.logs.0.take_complaint() {
+            game.0.message = Some(complaint);
+        }
+        game.0.after_step(world, driver);
+        for event in events.iter() {
+            if let Event::Fell {
+                who, kind, caught, ..
+            } = *event
+                && Some(who) == playing
+            {
+                records.fallen.0 = Some(fall_line(kind, caught));
+            }
+        }
+    }
+    let (since, per_tick) = game.0.blend();
+    *blend = Blend { since, per_tick };
+}
+
+/// Everything the keys and the panel can ask for.
+enum Action {
+    Restart,
+    NewSeed,
+    Seed(u64),
+    Scenario(Scenario),
+    Pause,
+    Step,
+    Slower,
+    Faster,
+    Speed(f32),
+    NextFighter,
+    Watch,
+    Overlays,
+    Tune(Tuning),
+    Save,
+    Reload,
+    Reset,
+    Feel(FeelSettings),
+}
+
+/// What an `Action` can change.
+#[derive(SystemParam)]
+struct Stage<'w> {
+    game: ResMut<'w, Game>,
+    sim: ResMut<'w, SimState>,
+    fallen: ResMut<'w, FallLine>,
+    flashes: ResMut<'w, Flashes>,
+    impact: ResMut<'w, Impact>,
+    feel: ResMut<'w, FeelSettings>,
+    waiting: ResMut<'w, Waiting>,
+    latch: ResMut<'w, InputLatch>,
+    overlays: ResMut<'w, Overlays>,
+    blend: ResMut<'w, Blend>,
+    logs: ResMut<'w, Logs>,
+}
+
+impl Stage<'_> {
+    fn act(&mut self, action: Action) {
+        let session = &mut self.game.0;
+        match action {
+            Action::Restart => self.start_again(),
+            Action::NewSeed => {
+                session.seed = session.seed.wrapping_add(1);
+                self.start_again();
+            }
+            Action::Seed(seed) => {
+                session.seed = seed;
+                self.start_again();
+            }
+            Action::Scenario(scenario) => {
+                session.scenario = scenario;
+                self.start_again();
+            }
+            Action::Pause => {
+                session.toggle_pause();
+                // A click made while paused was not a blow for later.
+                if !session.paused {
+                    self.latch.swallow();
+                }
+                self.reblend();
+            }
+            Action::Step => session.step_once(),
+            Action::Slower => session.slower(),
+            Action::Faster => session.faster(),
+            Action::Speed(speed) => session.speed = speed,
+            Action::NextFighter => {
+                let sim = &mut *self.sim;
+                session.possess_next(&sim.world, &mut sim.driver);
+                self.changed_hands();
+            }
+            Action::Watch => {
+                self.sim.driver.possessed = None;
+                self.changed_hands();
+            }
+            Action::Overlays => self.overlays.0 = !self.overlays.0,
+            Action::Tune(tuning) => {
+                session.set_tuning(tuning);
+                self.retune();
+            }
+            Action::Save => session.save_tuning(Path::new(TUNING)),
+            Action::Reload => {
+                session.reload_file(Path::new(TUNING));
+                self.retune();
+            }
+            Action::Reset => {
+                session.set_tuning(Tuning::default());
+                self.retune();
+            }
+            Action::Feel(feel) => *self.feel = feel,
+        }
+    }
+
+    fn start_again(&mut self) {
+        self.logs.0.end(&self.sim.world, Why::Restarted);
+        self.game.0.rewind();
+        let (world, driver) = self.game.0.restart();
+        let session = &self.game.0;
+        self.logs
+            .0
+            .begin(&session.scenario.name, session.seed, &world.tuning);
+        *self.sim = SimState {
+            world,
+            driver,
+            events: Vec::new(),
+        };
+        *self.flashes = Flashes::default();
+        *self.impact = Impact::default();
+        self.waiting.0.restart();
+        self.changed_hands();
+        self.reblend();
+    }
+
+    /// What was held, or said about the last fighter, is not the next one's.
+    fn changed_hands(&mut self) {
+        self.fallen.0 = None;
+        self.latch.swallow();
+    }
+
+    /// The fight under way takes the numbers at once, all but maximum health:
+    /// health is given at the start, so a new maximum would only redraw every
+    /// bar as if its owner had been hurt or healed.
+    fn retune(&mut self) {
+        let tuning = &mut self.sim.world.tuning;
+        let max_health = tuning.max_health;
+        *tuning = Tuning {
+            max_health,
+            ..self.game.0.tuning.clone()
+        };
+    }
+
+    fn reblend(&mut self) {
+        let (since, per_tick) = self.game.0.blend();
+        *self.blend = Blend { since, per_tick };
+    }
+}
+
+fn hotkeys(
+    keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut stage: Stage,
+) {
+    // Unlike the keys, a controller is heard with the window away.
+    if window.focused && pads.iter().any(|p| p.just_pressed(GamepadButton::Start)) {
+        stage.act(Action::Restart);
+    }
+    for &key in keys.get_just_pressed() {
+        let action = match key {
+            KeyCode::KeyR => Action::Restart,
+            KeyCode::KeyT => Action::NewSeed,
+            KeyCode::KeyP => Action::Pause,
+            KeyCode::KeyN => Action::Step,
+            KeyCode::Minus => Action::Slower,
+            KeyCode::Equal => Action::Faster,
+            KeyCode::Tab => Action::NextFighter,
+            KeyCode::KeyV => Action::Watch,
+            KeyCode::KeyO => Action::Overlays,
+            _ => continue,
+        };
+        stage.act(action);
+    }
+}
+
+const CONTROLS: [(&str, &str); 13] = [
+    ("W A S D", "move"),
+    ("Mouse", "aim"),
+    ("Left click", "quick attack; hold for a heavy"),
+    ("Right click", "guard; during your wind-up, feint"),
+    ("Space", "dodge"),
+    ("R", "fight again"),
+    ("T", "fight again with a new seed"),
+    ("P", "pause"),
+    ("N", "one step while paused"),
+    ("- / =", "slower / faster"),
+    ("Tab", "control the next fighter"),
+    ("V", "watch only"),
+    ("O", "overlays"),
+];
+
+const PAD_CONTROLS: [(&str, &str); 7] = [
+    ("Left stick", "move"),
+    ("Right stick", "aim; let go to face the enemy"),
+    ("RB", "quick attack"),
+    ("RT", "heavy attack"),
+    ("LB", "guard; during your wind-up, feint"),
+    ("A", "dodge"),
+    ("Menu", "fight again"),
+];
+
+fn panel(
+    mut contexts: EguiContexts,
+    mut stage: Stage,
+    mut over_panel: ResMut<PointerOverPanel>,
+    mut typing: ResMut<Typing>,
+) -> Result {
+    let context = contexts.ctx_mut()?;
+    egui::Window::new("Controls")
+        .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
+        .resizable(false)
+        .show(context, |ui| {
+            let grid = |ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]| {
+                egui::Grid::new(id).show(ui, |ui| {
+                    for &(input, does) in rows {
+                        ui.strong(input);
+                        ui.label(does);
+                        ui.end_row();
+                    }
+                });
+            };
+            grid(ui, "controls", &CONTROLS);
+            ui.separator();
+            ui.strong("Xbox controller");
+            grid(ui, "pad controls", &PAD_CONTROLS);
+        });
+    let mut actions = Vec::new();
+    egui::Window::new("Sandbox")
+        .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
+        .resizable(false)
+        .show(context, |ui| {
+            if let Some(message) = &stage.game.0.message {
+                ui.colored_label(egui::Color32::RED, message);
+            }
+            let most = ui.ctx().content_rect().height() - 60.0 - ui.min_rect().height();
+            egui::ScrollArea::vertical()
+                .max_height(most.max(100.0))
+                .show(ui, |ui| tools(ui, &stage.game.0, &stage, &mut actions));
+        });
+    let sim = &stage.sim;
+    let winner = sim.world.winner().filter(|_| stage.fallen.0.is_none());
+    let won = winner.map(|side| {
+        let ours = sim
+            .world
+            .fighters
+            .iter()
+            .any(|f| Some(f.id) == sim.driver.possessed && f.side == side);
+        match side {
+            _ if ours => "You won",
+            Side::Blue => "Blue won",
+            Side::Red => "Red won",
+        }
     });
+    let headline = stage.fallen.0.as_deref().or(won);
+    if let Some(headline) = headline {
+        egui::Area::new(egui::Id::new("outcome"))
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
+            .interactable(false)
+            .show(context, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        let white = egui::Color32::WHITE;
+                        ui.label(egui::RichText::new(headline).size(24.0).color(white));
+                        ui.label(egui::RichText::new("R or Menu: fight again").color(white));
+                    });
+                });
+            });
+    }
+    let waiting = &stage.waiting;
+    let notice = if waiting.0.waiting() && stage.game.0.message.as_deref() == Some(PAD_LOST) {
+        Some(PAD_LOST)
+    } else if waiting.0.waiting() {
+        Some(
+            "Press a key, a click or a controller button to start. That press only starts the fight.",
+        )
+    } else if waiting.0.paused() {
+        Some("Paused while the window is not in front")
+    } else if stage.game.0.paused {
+        Some("Paused. N: one step. P: go on")
+    } else {
+        None
+    };
+    if let Some(notice) = notice {
+        egui::Area::new(egui::Id::new("notice"))
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -60.0])
+            .interactable(false)
+            .show(context, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    let white = egui::Color32::WHITE;
+                    ui.label(egui::RichText::new(notice).size(20.0).color(white));
+                });
+            });
+    }
+    over_panel.0 = pointer_is_the_panels(context);
+    typing.0 = context.text_edit_focused();
+    for action in actions {
+        stage.act(action);
+    }
     Ok(())
+}
+
+/// Whether a click made now belongs to a panel. `egui_wants_pointer_input` will
+/// not do: it is false over a panel while the fight holds another button.
+fn pointer_is_the_panels(context: &egui::Context) -> bool {
+    context.is_pointer_over_egui() || context.egui_is_using_pointer()
+}
+
+/// The tools panel. It only says what was asked for; `Stage::act` does it.
+fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<Action>) {
+    ui.strong("Scenario");
+    for scenario in builtin() {
+        let chosen = scenario.name == session.scenario.name;
+        if ui.selectable_label(chosen, &scenario.name).clicked() {
+            actions.push(Action::Scenario(scenario));
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.label("Seed");
+        let mut seed = session.seed;
+        if ui.add(egui::DragValue::new(&mut seed)).changed() {
+            actions.push(Action::Seed(seed));
+        }
+        if ui.button("Restart").clicked() {
+            actions.push(Action::Restart);
+        }
+        if ui.button("New seed").clicked() {
+            actions.push(Action::NewSeed);
+        }
+    });
+    ui.horizontal(|ui| {
+        let pause = if session.paused { "Go on" } else { "Pause" };
+        if ui.button(pause).clicked() {
+            actions.push(Action::Pause);
+        }
+        if ui.button("Step").clicked() {
+            actions.push(Action::Step);
+        }
+        for speed in SPEEDS {
+            let chosen = (speed - session.speed).abs() < f32::EPSILON;
+            if ui.selectable_label(chosen, format!("{speed}x")).clicked() {
+                actions.push(Action::Speed(speed));
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui.button("Next fighter").clicked() {
+            actions.push(Action::NextFighter);
+        }
+        if ui.button("Watch").clicked() {
+            actions.push(Action::Watch);
+        }
+        let mut shown = stage.overlays.0;
+        if ui.checkbox(&mut shown, "Overlays").changed() {
+            actions.push(Action::Overlays);
+        }
+    });
+    let mut feel = *stage.feel;
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut feel.shake, "Shake");
+        ui.checkbox(&mut feel.pause, "Hit pause");
+        ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));
+    });
+    if feel != *stage.feel {
+        actions.push(Action::Feel(feel));
+    }
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.strong("Tuning");
+        if ui.button("Save").clicked() {
+            actions.push(Action::Save);
+        }
+        if ui.button("Reload").clicked() {
+            actions.push(Action::Reload);
+        }
+        if ui.button("Reset").clicked() {
+            actions.push(Action::Reset);
+        }
+    });
+    let mut tuning = session.tuning.clone();
+    let mut changed = false;
+    for (prefix, fields) in groups() {
+        egui::CollapsingHeader::new(prefix)
+            .default_open(prefix == "quick")
+            .show(ui, |ui| {
+                for field in fields {
+                    let mut value = (field.get)(&tuning);
+                    let slider = egui::Slider::new(&mut value, field.min..=field.max);
+                    let name = field.name.rsplit('.').next().unwrap_or(field.name);
+                    if ui.add(slider.text(name)).changed() {
+                        (field.set)(&mut tuning, value);
+                        changed = true;
+                    }
+                }
+                if prefix == "general" {
+                    ui.label("max_health applies on restart");
+                }
+            });
+    }
+    if changed {
+        actions.push(Action::Tune(tuning));
+    }
+}
+
+/// Every tuning number, under the part of its name before the dot.
+fn groups() -> Vec<(&'static str, Vec<&'static Field>)> {
+    let mut groups: Vec<(&str, Vec<&Field>)> = Vec::new();
+    for field in Tuning::fields() {
+        let prefix = field
+            .name
+            .split_once('.')
+            .map_or("general", |(head, _)| head);
+        match groups.iter_mut().find(|(name, _)| *name == prefix) {
+            Some((_, fields)) => fields.push(field),
+            None => groups.push((prefix, vec![field])),
+        }
+    }
+    groups
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::schedule::ScheduleLabel;
+    use view::input::{RawInput, RawPad};
+
+    use super::*;
+
+    /// The sandbox's fight systems, with no window on screen.
+    fn sandbox() -> Result<App, String> {
+        let session = load(None)?;
+        let (world, driver) = session.restart();
+        let mut app = App::new();
+        app.insert_resource(SimState {
+            world,
+            driver,
+            events: Vec::new(),
+        })
+        .insert_resource(Game(session))
+        .insert_resource(Logs(LogBook::new(None)))
+        .init_resource::<Time<Real>>()
+        .init_resource::<FallLine>()
+        .init_resource::<InputLatch>()
+        .init_resource::<PointerOverPanel>()
+        .init_resource::<Flashes>()
+        .init_resource::<Impact>()
+        .init_resource::<FeelSettings>()
+        .init_resource::<Overlays>()
+        .init_resource::<Blend>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Time<Virtual>>()
+        .add_plugins(fight);
+        app.world_mut().spawn((Window::default(), PrimaryWindow));
+        Ok(app)
+    }
+
+    /// One drawn frame, in the order Bevy runs its parts, with one step due.
+    fn frame(app: &mut App) -> u32 {
+        let world = app.world_mut();
+        for schedule in [
+            PreUpdate.intern(),
+            RunFixedMainLoop.intern(),
+            FixedUpdate.intern(),
+            Update.intern(),
+        ] {
+            world.run_schedule(schedule);
+        }
+        world.resource_mut::<ButtonInput<KeyCode>>().clear();
+        world.resource_mut::<ButtonInput<MouseButton>>().clear();
+        let mut pads = world.query::<&mut Gamepad>();
+        for mut pad in pads.iter_mut(world) {
+            pad.digital_mut().clear();
+        }
+        world.resource::<SimState>().world.tick
+    }
+
+    fn press(app: &mut App, key: KeyCode) {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(key);
+        keys.press(key);
+    }
+
+    fn focus(app: &mut App, focused: bool) -> Result<(), String> {
+        let world = app.world_mut();
+        let mut window = world.query::<&mut Window>();
+        window.single_mut(world).map_err(|e| e.to_string())?.focused = focused;
+        Ok(())
+    }
+
+    #[test]
+    fn the_fight_waits_for_a_press() -> Result<(), String> {
+        let mut app = sandbox()?;
+        for _ in 0..5 {
+            assert_eq!(frame(&mut app), 0, "the fight stepped before any press");
+        }
+        press(&mut app, KeyCode::KeyW);
+        frame(&mut app);
+        assert!(frame(&mut app) > 0, "a press did not start the fight");
+        Ok(())
+    }
+
+    fn pad_press(app: &mut App, button: GamepadButton) {
+        let world = app.world_mut();
+        let mut pads = world.query::<&mut Gamepad>();
+        for mut pad in pads.iter_mut(world) {
+            pad.digital_mut().release(button);
+            pad.digital_mut().press(button);
+        }
+    }
+
+    #[test]
+    fn a_controller_button_starts_the_fight_and_menu_restarts_it() -> Result<(), String> {
+        let mut app = sandbox()?;
+        app.world_mut().spawn(Gamepad::default());
+        frame(&mut app);
+        pad_press(&mut app, GamepadButton::Mode);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "the Xbox button started the fight");
+        pad_press(&mut app, GamepadButton::RightTrigger2);
+        frame(&mut app);
+        assert!(frame(&mut app) > 0, "the trigger did not start the fight");
+        let world = &app.world().resource::<SimState>().world;
+        assert!(
+            world
+                .fighters
+                .first()
+                .is_some_and(|f| f.stance == sim::fighter::Stance::Ready),
+            "the starting pull attacked"
+        );
+        focus(&mut app, false)?;
+        frame(&mut app);
+        let before = frame(&mut app);
+        pad_press(&mut app, GamepadButton::Start);
+        assert_eq!(
+            frame(&mut app),
+            before,
+            "Menu was heard with the window away"
+        );
+        focus(&mut app, true)?;
+        frame(&mut app);
+        pad_press(&mut app, GamepadButton::Start);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "Menu did not fight again");
+        Ok(())
+    }
+
+    #[test]
+    fn a_pulled_trigger_becomes_a_heavy_in_the_running_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let mut latch = app.world_mut().resource_mut::<InputLatch>();
+        for heavy_down in [true, false] {
+            latch.frame(RawInput {
+                focused: true,
+                pad: RawPad {
+                    heavy_down,
+                    ..RawPad::default()
+                },
+                ..RawInput::default()
+            });
+        }
+        for _ in 0..20 {
+            frame(&mut app);
+        }
+        let world = &app.world().resource::<SimState>().world;
+        let stance = world.fighters.first().map(|f| f.stance);
+        assert!(
+            matches!(
+                stance,
+                Some(sim::fighter::Stance::WindUp {
+                    kind: sim::fighter::AttackKind::Heavy,
+                    ..
+                })
+            ),
+            "{stance:?}"
+        );
+        assert!(
+            !app.world_mut()
+                .resource_mut::<InputLatch>()
+                .take()
+                .attack_held,
+            "the step did not let the trigger go"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn restart_waits_for_a_press_again() -> Result<(), String> {
+        let mut app = sandbox()?;
+        frame(&mut app);
+        press(&mut app, KeyCode::KeyW);
+        frame(&mut app);
+        press(&mut app, KeyCode::KeyR);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "R did not leave the fight waiting");
+        Ok(())
+    }
+
+    #[test]
+    fn the_starting_press_does_not_attack() -> Result<(), String> {
+        let mut app = sandbox()?;
+        frame(&mut app);
+        app.world_mut()
+            .resource_mut::<InputLatch>()
+            .frame(RawInput {
+                attack_down: true,
+                focused: true,
+                ..RawInput::default()
+            });
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.world_mut().run_schedule(RunFixedMainLoop);
+        let command = app.world_mut().resource_mut::<InputLatch>().take();
+        assert!(
+            !command.attack_held,
+            "the starting click is still an attack"
+        );
+        assert!(!command.attack_pressed);
+        Ok(())
+    }
+
+    #[test]
+    fn the_fight_pauses_without_focus() -> Result<(), String> {
+        let mut app = sandbox()?;
+        frame(&mut app);
+        press(&mut app, KeyCode::KeyW);
+        frame(&mut app);
+        let before = frame(&mut app);
+        focus(&mut app, false)?;
+        assert_eq!(frame(&mut app), before, "the fight stepped unfocused");
+        focus(&mut app, true)?;
+        assert!(frame(&mut app) > before, "the fight stayed paused");
+        Ok(())
+    }
+
+    fn start(app: &mut App) {
+        frame(app);
+        press(app, KeyCode::KeyW);
+        frame(app);
+    }
+
+    #[test]
+    fn pause_holds_the_fight_and_step_moves_it_once() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        press(&mut app, KeyCode::KeyP);
+        let held = frame(&mut app);
+        assert_eq!(frame(&mut app), held, "P did not stop the fight");
+        press(&mut app, KeyCode::KeyN);
+        // The key is read after this frame's step, and the step comes in the next.
+        frame(&mut app);
+        assert_eq!(frame(&mut app), held + 1, "N did not step once");
+        assert_eq!(frame(&mut app), held + 1, "N stepped again");
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_key_does_not_start_the_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        frame(&mut app);
+        for key in [KeyCode::KeyP, KeyCode::KeyO, KeyCode::Tab, KeyCode::KeyP] {
+            press(&mut app, key);
+            frame(&mut app);
+            assert_eq!(frame(&mut app), 0, "{key:?} started the fight");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn typing_in_a_panel_does_not_reach_the_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        app.world_mut().resource_mut::<Typing>().0 = true;
+        frame(&mut app);
+        press(&mut app, KeyCode::KeyW);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "a typed key started the fight");
+        press(&mut app, KeyCode::KeyP);
+        frame(&mut app);
+        assert!(
+            !app.world().resource::<Game>().0.paused,
+            "a typed P paused the fight"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tab_never_reaches_the_panel() -> Result<(), String> {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let input = EguiInput(egui::RawInput {
+            events: vec![key(egui::Key::Tab), key(egui::Key::Enter)],
+            ..egui::RawInput::default()
+        });
+        let panel = world.spawn(input).id();
+        world
+            .run_system_once(no_tab_focus)
+            .map_err(|e| e.to_string())?;
+        let left = world.get::<EguiInput>(panel).ok_or("no input")?;
+        assert_eq!(left.events, [key(egui::Key::Enter)], "Tab got through");
+        Ok(())
+    }
+
+    /// One pass of the panels, run as bevy_egui runs `panel`: a window, and a
+    /// notice that passes clicks through. Says whose a click would be.
+    fn pass(context: &egui::Context, events: Vec<egui::Event>) -> bool {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut panels = false;
+        let mut output = context.run_ui(input, |ui| {
+            egui::Window::new("panel")
+                .fixed_pos([900.0, 100.0])
+                .show(ui.ctx(), |ui| {
+                    ui.label("Restart");
+                });
+            egui::Area::new(egui::Id::new("notice"))
+                .fixed_pos([100.0, 600.0])
+                .interactable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Paused");
+                });
+            panels = pointer_is_the_panels(ui.ctx());
+        });
+        // There is no renderer here to take the textures.
+        output.textures_delta.clear();
+        panels
+    }
+
+    fn right_button(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn a_panel_click_with_a_button_held_does_not_reach_the_fight() {
+        let context = egui::Context::default();
+        let field = egui::pos2(400.0, 300.0);
+        let panel = egui::pos2(915.0, 115.0);
+        let notice = egui::pos2(105.0, 605.0);
+        pass(&context, vec![]);
+        // Guard held from the fight, then the cursor, which aims, goes to the panel.
+        let held = vec![egui::Event::PointerMoved(field), right_button(field)];
+        assert!(!pass(&context, held), "the field is a panel");
+        let over_notice = pass(&context, vec![egui::Event::PointerMoved(notice)]);
+        assert!(!over_notice, "a notice took the click");
+        let over_panel = pass(&context, vec![egui::Event::PointerMoved(panel)]);
+        let mut latch = InputLatch::default();
+        let guarding = RawInput {
+            guard_down: true,
+            focused: true,
+            ..RawInput::default()
+        };
+        latch.frame(guarding);
+        latch.frame(RawInput {
+            attack_down: true,
+            over_panel,
+            ..guarding
+        });
+        let command = latch.take();
+        assert!(!command.attack_pressed, "a panel click attacked");
+        assert!(command.guard, "the guard from the fight was dropped");
+    }
+
+    fn act(app: &mut App, action: Action) -> Result<(), String> {
+        use bevy::ecs::system::RunSystemOnce;
+        app.world_mut()
+            .run_system_once_with(
+                |In(action): In<Action>, mut stage: Stage| stage.act(action),
+                action,
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn walk_speed(app: &App) -> f32 {
+        app.world().resource::<SimState>().world.tuning.walk_speed
+    }
+
+    #[test]
+    fn panel_tuning_reaches_the_running_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let shipped = app.world().resource::<Game>().0.tuning.clone();
+        let tuned = Tuning {
+            walk_speed: 5.5,
+            ..shipped.clone()
+        };
+        act(&mut app, Action::Tune(tuned.clone()))?;
+        assert_eq!(walk_speed(&app), 5.5, "a slider did not reach the fight");
+        act(&mut app, Action::Reload)?;
+        assert_eq!(
+            walk_speed(&app),
+            shipped.walk_speed,
+            "Reload did not reach the fight"
+        );
+        act(&mut app, Action::Tune(tuned))?;
+        act(&mut app, Action::Reset)?;
+        assert_eq!(
+            walk_speed(&app),
+            Tuning::default().walk_speed,
+            "Reset did not reach the fight"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn maximum_health_waits_for_a_restart() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let shipped = app.world().resource::<Game>().0.tuning.clone();
+        let tuned = Tuning {
+            max_health: shipped.max_health + 200.0,
+            ..shipped.clone()
+        };
+        let health = |app: &App| app.world().resource::<SimState>().world.tuning.max_health;
+        act(&mut app, Action::Tune(tuned.clone()))?;
+        assert_eq!(
+            health(&app),
+            shipped.max_health,
+            "the fight under way lost part of its health bars"
+        );
+        act(&mut app, Action::Restart)?;
+        assert_eq!(health(&app), tuned.max_health, "the new fight ignored it");
+        Ok(())
+    }
+
+    /// As a hard blow in the last step would.
+    fn blow_lands(app: &mut App, frames: u8) {
+        app.world_mut().resource_mut::<Impact>().pause_frames = frames;
+    }
+
+    #[test]
+    fn a_hard_blow_holds_the_fight_and_keeps_the_press() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let before = frame(&mut app);
+        blow_lands(&mut app, 3);
+        let mut latch = app.world_mut().resource_mut::<InputLatch>();
+        latch.frame(RawInput {
+            focused: true,
+            ..RawInput::default()
+        });
+        for down in [true, false] {
+            latch.frame(RawInput {
+                dodge_down: down,
+                focused: true,
+                ..RawInput::default()
+            });
+        }
+        for held in 0..3 {
+            assert_eq!(frame(&mut app), before, "stepped on held frame {held}");
+        }
+        assert_eq!(frame(&mut app), before + 1, "the fight did not go on");
+        let world = &app.world().resource::<SimState>().world;
+        let dodged = world
+            .fighters
+            .first()
+            .is_some_and(|f| matches!(f.stance, sim::fighter::Stance::Dodging { .. }));
+        assert!(dodged, "a press made during the hold was lost");
+        Ok(())
+    }
+
+    #[test]
+    fn a_held_picture_stays_on_the_blow() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        act(&mut app, Action::Speed(0.25))?;
+        for _ in 0..4 {
+            frame(&mut app);
+        }
+        blow_lands(&mut app, 2);
+        let on_the_blow = Blend {
+            since: 1.0,
+            per_tick: 0.0,
+        };
+        let held = frame(&mut app);
+        // Held, and then slow motion has no step yet: neither goes back.
+        for tick in 0..3 {
+            assert_eq!(*app.world().resource::<Blend>(), on_the_blow, "tick {tick}");
+            frame(&mut app);
+        }
+        for _ in 0..4 {
+            frame(&mut app);
+        }
+        assert!(frame(&mut app) > held, "slow motion never went on");
+        assert_ne!(*app.world().resource::<Blend>(), on_the_blow);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hold_does_not_stop_a_step_asked_for() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        blow_lands(&mut app, 5);
+        frame(&mut app);
+        press(&mut app, KeyCode::KeyP);
+        let held = frame(&mut app);
+        press(&mut app, KeyCode::KeyN);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), held + 1, "the hold ate the step");
+        // A step by hand can land a blow, and the next N must not wait for it.
+        blow_lands(&mut app, 5);
+        press(&mut app, KeyCode::KeyN);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), held + 2, "a paused fight was held");
+        press(&mut app, KeyCode::KeyP);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), held + 3, "the old hold came back");
+        Ok(())
+    }
+
+    #[test]
+    fn the_fall_that_takes_control_is_still_the_players() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let me = sim.world.fighters.first_mut().ok_or("no fighters")?;
+        me.stance = sim::fighter::Stance::Down;
+        let id = me.id;
+        frame(&mut app);
+        assert_eq!(app.world().resource::<SimState>().driver.possessed, None);
+        assert_eq!(
+            app.world().resource::<Impact>().player,
+            Some(id),
+            "the player's own fall would not be felt"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_press_made_while_paused_or_as_another_is_not_a_blow() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let click = |app: &mut App| {
+            let mut latch = app.world_mut().resource_mut::<InputLatch>();
+            latch.frame(RawInput {
+                focused: true,
+                ..RawInput::default()
+            });
+            latch.frame(RawInput {
+                attack_down: true,
+                focused: true,
+                ..RawInput::default()
+            });
+        };
+        let blow = |app: &mut App| app.world_mut().resource_mut::<InputLatch>().take();
+        act(&mut app, Action::Pause)?;
+        click(&mut app);
+        act(&mut app, Action::Pause)?;
+        assert!(!blow(&mut app).attack_pressed, "a paused click attacked");
+        click(&mut app);
+        act(&mut app, Action::NextFighter)?;
+        assert!(
+            !blow(&mut app).attack_pressed,
+            "the last fighter's click attacked"
+        );
+        Ok(())
+    }
+
+    /// A sandbox that writes its fights into an empty folder of the test's own.
+    fn logged(test: &str) -> Result<(App, PathBuf), String> {
+        let folder =
+            std::env::temp_dir().join(format!("warband-log-{test}-{}", std::process::id()));
+        if folder.exists() {
+            std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        }
+        let mut app = sandbox()?;
+        let mut logs = LogBook::new(Some(folder.clone()));
+        let session = &app.world().resource::<Game>().0;
+        logs.begin(&session.scenario.name, session.seed, &session.tuning);
+        app.insert_resource(Logs(logs));
+        Ok((app, folder))
+    }
+
+    fn account_in(folder: &Path) -> Result<String, String> {
+        let account = log::read(&log::latest(folder)?)?;
+        std::fs::remove_dir_all(folder).map_err(|e| e.to_string())?;
+        Ok(account)
+    }
+
+    /// A frame, a sixtieth of a second after the last.
+    fn timed_frame(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(16));
+        frame(app);
+    }
+
+    /// The left button, as the computer reports it and as the fight gathers it.
+    fn left_button(app: &mut App, down: bool) {
+        let world = app.world_mut();
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        if down {
+            mouse.press(MouseButton::Left);
+        } else {
+            mouse.release(MouseButton::Left);
+        }
+        world.resource_mut::<InputLatch>().frame(RawInput {
+            attack_down: down,
+            focused: true,
+            ..RawInput::default()
+        });
+    }
+
+    #[test]
+    fn a_click_is_logged_with_its_time_and_steps() -> Result<(), String> {
+        let (mut app, folder) = logged("click")?;
+        start(&mut app);
+        timed_frame(&mut app);
+        left_button(&mut app, true);
+        for _ in 0..8 {
+            timed_frame(&mut app);
+        }
+        left_button(&mut app, false);
+        for _ in 0..30 {
+            timed_frame(&mut app);
+        }
+        let account = account_in(&folder)?;
+        assert!(
+            account.contains("attack: button held 128 ms (8 steps) -> quick"),
+            "{account}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn closing_the_sandbox_ends_the_log() -> Result<(), String> {
+        let (mut app, folder) = logged("quit")?;
+        start(&mut app);
+        frame(&mut app);
+        app.world_mut().write_message(AppExit::Success);
+        app.world_mut().run_schedule(Last);
+        let account = account_in(&folder)?;
+        assert!(
+            account.contains("Ended: the sandbox was closed"),
+            "{account}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_played_fight_leaves_a_log_that_replays() -> Result<(), String> {
+        let (mut app, folder) = logged("played")?;
+        frame(&mut app);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        for i in 0..120 {
+            frame(&mut app);
+            if i == 40 {
+                let tuned = Tuning {
+                    walk_speed: 5.5,
+                    ..app.world().resource::<Game>().0.tuning.clone()
+                };
+                act(&mut app, Action::Tune(tuned))?;
+                app.world_mut()
+                    .resource_mut::<ButtonInput<MouseButton>>()
+                    .release(MouseButton::Left);
+            }
+        }
+        act(&mut app, Action::Restart)?;
+        let account = account_in(&folder)?;
+        for said in [
+            "replays exactly",
+            "the tuning was changed",
+            "Ended: restarted",
+        ] {
+            assert!(account.contains(said), "no `{said}` in:\n{account}");
+        }
+        Ok(())
+    }
+
+    /// The controller's fighting buttons as the computer reports them and as the
+    /// fight gathers them.
+    fn pad_holds(app: &mut App, pad: RawPad) {
+        let world = app.world_mut();
+        let mut pads = world.query::<&mut Gamepad>();
+        for mut on in pads.iter_mut(world) {
+            for (button, down) in [
+                (GamepadButton::RightTrigger, pad.quick_down),
+                (GamepadButton::RightTrigger2, pad.heavy_down),
+                (GamepadButton::LeftTrigger, pad.guard_down),
+                (GamepadButton::South, pad.dodge_down),
+            ] {
+                if down {
+                    on.digital_mut().press(button);
+                } else {
+                    on.digital_mut().release(button);
+                }
+            }
+        }
+        world.resource_mut::<InputLatch>().frame(RawInput {
+            focused: true,
+            pad,
+            ..RawInput::default()
+        });
+    }
+
+    const RB: RawPad = RawPad {
+        quick_down: true,
+        heavy_down: false,
+        guard_down: false,
+        dodge_down: false,
+    };
+    const RT: RawPad = RawPad {
+        quick_down: false,
+        heavy_down: true,
+        ..RB
+    };
+
+    /// One frame with `pad` down, and then `after` frames with nothing.
+    fn pad_taps(app: &mut App, pad: RawPad, after: u32) {
+        pad_holds(app, pad);
+        timed_frame(app);
+        pad_holds(app, RawPad::default());
+        for _ in 0..after {
+            timed_frame(app);
+        }
+    }
+
+    fn with_a_pad(test: &str) -> Result<(App, PathBuf, Entity), String> {
+        let (mut app, folder) = logged(test)?;
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        start(&mut app);
+        Ok((app, folder, pad))
+    }
+
+    fn assert_says(account: &str, lines: &[&str]) {
+        for line in lines {
+            assert!(account.contains(line), "no `{line}` in:\n{account}");
+        }
+    }
+
+    #[test]
+    fn the_controller_is_logged_as_it_was_pressed() -> Result<(), String> {
+        let (mut app, folder, _) = with_a_pad("pad")?;
+        pad_taps(&mut app, RT, 5);
+        pad_taps(&mut app, RB, 100);
+        let guard_and_dodge = RawPad {
+            guard_down: true,
+            dodge_down: true,
+            ..RawPad::default()
+        };
+        pad_taps(&mut app, guard_and_dodge, 5);
+        let path = log::latest(&folder)?;
+        let written = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        for button in ["Heavy", "Attack", "Guard", "Dodge"] {
+            let line = format!("button:{button},device:Pad,down:true");
+            assert!(written.contains(&line), "no `{line}` in:\n{written}");
+        }
+        assert_says(
+            &account_in(&folder)?,
+            &[
+                "attack: heavy button (right trigger) held 16 ms -> HEAVY, swung\n",
+                "press: quick button (right bumper) held 16 ms -> started nothing, you were busy",
+            ],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_trigger_and_bumper_on_one_step_are_told_as_one_heavy() -> Result<(), String> {
+        let (mut app, folder, _) = with_a_pad("together")?;
+        pad_holds(&mut app, RT);
+        // A drawn frame with no step in it, so the bumper is logged after.
+        app.world_mut().run_schedule(PreUpdate);
+        let world = app.world_mut();
+        for mut pad in world.query::<&mut Gamepad>().iter_mut(world) {
+            pad.digital_mut().clear();
+        }
+        let both = RawPad {
+            quick_down: true,
+            ..RT
+        };
+        pad_taps(&mut app, both, 100);
+        assert_says(
+            &account_in(&folder)?,
+            &[
+                "attack: heavy button (right trigger) held 32 ms -> HEAVY, swung\n",
+                "press: quick button (right bumper) -> no attack of its own",
+            ],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_bumper_after_a_waiting_trigger_is_told_as_folded_into_it() -> Result<(), String> {
+        let (mut app, folder, _) = with_a_pad("waiting")?;
+        // A quick, then both asked for late in its 33 steps.
+        pad_taps(&mut app, RB, 26);
+        pad_taps(&mut app, RT, 2);
+        pad_taps(&mut app, RB, 100);
+        assert_says(
+            &account_in(&folder)?,
+            &[
+                "attack: heavy button (right trigger) held 16 ms, pressed",
+                "-> HEAVY, swung\n",
+                "press: quick button (right bumper) held 16 ms -> no attack of its own: the \
+                 heavy button's attack was already waiting",
+            ],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn losing_the_controller_in_use_holds_the_fight_and_is_logged() -> Result<(), String> {
+        let (mut app, folder, pad) = with_a_pad("lost")?;
+        pad_taps(&mut app, RB, 3);
+        app.world_mut().entity_mut(pad).remove::<Gamepad>();
+        let held = frame(&mut app);
+        assert_eq!(frame(&mut app), held, "the fight went on without the pad");
+        let said = app.world().resource::<Game>().0.message.clone();
+        assert_eq!(said.as_deref(), Some(PAD_LOST));
+        press(&mut app, KeyCode::KeyW);
+        frame(&mut app);
+        assert!(frame(&mut app) > held, "a press did not go on");
+        assert_eq!(app.world().resource::<Game>().0.message, None);
+        assert_says(&account_in(&folder)?, &["the controller disconnected"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_spare_controller_dropping_out_does_not_stop_a_mouse_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        start(&mut app);
+        let before = frame(&mut app);
+        app.world_mut().entity_mut(pad).remove::<Gamepad>();
+        frame(&mut app);
+        assert!(frame(&mut app) > before, "the fight was held");
+        Ok(())
+    }
 }

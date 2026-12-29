@@ -1,0 +1,443 @@
+//! Sprites for the ground and the fighters, blended between steps, and the camera.
+
+use std::collections::HashMap;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::ScalingMode;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::window::PrimaryWindow;
+use sim::fighter::{Fighter, FighterId, Side, Stance};
+use sim::world::World;
+
+use crate::SimState;
+use crate::feel::{Flash, Flashes, Shake};
+use crate::figure::{self, Look, Pose, Rgb};
+
+/// Screen pixels to one pixel of art.
+const ZOOM: f32 = 4.0;
+/// Art pixels above the feet that weapons, shields and aim are centred on.
+pub(crate) const AIM_HEIGHT: f32 = 6.0;
+/// Side of one square of grass.
+const TILE: f32 = 128.0;
+/// Squares of grass each way from the middle one.
+const TILES: i8 = 3;
+/// A fighter of this level or higher is drawn as a champion.
+const CHAMPION: u8 = 9;
+/// How far the camera leans towards the cursor, and no further than `LEAN_MOST` pixels.
+const LEAN: f32 = 0.2;
+const LEAN_MOST: f32 = 32.0;
+const SWOOSH_DOTS: u8 = 7;
+/// Sparks thrown off a shield that blocks.
+const SPARKS: u8 = 8;
+
+/// World metres as art pixels, the unit everything is drawn in.
+pub(crate) fn to_pixels(metres: Vec2) -> Vec2 {
+    metres * figure::PIXELS_PER_METRE
+}
+
+/// Where to draw something: on a screen pixel, so that no art pixel is smeared.
+pub(crate) fn snapped(pixels: Vec2) -> Vec2 {
+    (pixels * ZOOM).round() / ZOOM
+}
+
+/// Nearer the bottom of the screen is in front.
+fn depth(feet: f32) -> f32 {
+    -feet * 0.001
+}
+
+/// The depth of one fighter's picture, so that no two fighters share one.
+pub(crate) fn layer(feet: f32, who: FighterId) -> f32 {
+    depth(feet) + f32::from(u16::try_from(who.0).unwrap_or(u16::MAX)) * 2e-5
+}
+
+/// The fighter with this id, which is also its place in the list.
+pub(crate) fn fighter(world: &World, id: FighterId) -> Option<&Fighter> {
+    let index = usize::try_from(id.0).ok()?;
+    world.fighters.get(index).filter(|f| f.id == id)
+}
+
+/// Where `f` stands, `alpha` of the way from the last step to this one.
+pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
+    snapped(to_pixels(f.prev_pos.lerp(f.pos, alpha)))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Picture {
+    Body(Look, Pose, Option<Rgb>),
+    Weapon(Look, u8, bool),
+    Shield(Look, Option<Rgb>),
+    Grass,
+}
+
+/// Every picture painted so far.
+#[derive(Resource, Default)]
+pub(crate) struct Art(HashMap<Picture, Handle<Image>>);
+
+impl Art {
+    fn get(&mut self, picture: Picture, images: &mut Assets<Image>) -> Handle<Image> {
+        self.0
+            .entry(picture)
+            .or_insert_with(|| images.add(paint(picture)))
+            .clone()
+    }
+}
+
+fn paint(picture: Picture) -> Image {
+    let (width, height, data) = match picture {
+        Picture::Body(look, pose, flash) => {
+            let mut data = figure::body(look, pose);
+            if let Some(colour) = flash {
+                figure::tint(&mut data, colour);
+            }
+            (figure::BODY_SIZE, figure::BODY_SIZE, data)
+        }
+        Picture::Weapon(look, turn, flash) => (
+            figure::WEAPON_SIZE,
+            figure::WEAPON_SIZE,
+            figure::weapon(look, turn, flash),
+        ),
+        Picture::Shield(look, flash) => {
+            let mut data = figure::shield(look);
+            if let Some(colour) = flash {
+                figure::tint(&mut data, colour);
+            }
+            (figure::SHIELD_WIDTH, figure::SHIELD_HEIGHT, data)
+        }
+        Picture::Grass => (TILE as u32, TILE as u32, grass()),
+    };
+    Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
+/// Flat grass with tufts, the same every time.
+fn grass() -> Vec<u8> {
+    let side = TILE as usize;
+    let mut data = [88, 136, 56, 255].repeat(side * side);
+    let mut state: usize = 42;
+    let mut roll = |below: usize| {
+        state = (state * 16807) % 2_147_483_647;
+        state % below
+    };
+    for _ in 0..90 {
+        let (x, y) = (roll(side - 2), roll(side - 1) + 1);
+        // Two blades and the pixel above one of them.
+        for index in [y * side + x, y * side + x + 1, (y - 1) * side + x] {
+            if let Some(pixel) = data.as_chunks_mut::<4>().0.get_mut(index) {
+                *pixel = [120, 168, 72, 255];
+            }
+        }
+    }
+    data
+}
+
+/// A square of grass, by its place from the one under the camera.
+#[derive(Component)]
+pub(crate) struct Ground(Vec2);
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    Shadow,
+    Body,
+    Weapon,
+    Shield,
+    Swoosh(u8),
+    Spark(u8),
+}
+
+/// A sprite belonging to a fighter.
+#[derive(Component)]
+pub(crate) struct Piece {
+    who: FighterId,
+    part: Part,
+}
+
+pub(crate) fn setup(
+    mut commands: Commands,
+    mut art: ResMut<Art>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let mut projection = OrthographicProjection::default_2d();
+    projection.scaling_mode = ScalingMode::WindowSize;
+    projection.scale = 1.0 / ZOOM;
+    commands.spawn((Camera2d, Projection::Orthographic(projection)));
+    let grass = art.get(Picture::Grass, &mut images);
+    for x in -TILES..=TILES {
+        for y in -TILES..=TILES {
+            commands.spawn((
+                Ground(Vec2::new(f32::from(x), f32::from(y)) * TILE),
+                Sprite::from_image(grass.clone()),
+                Transform::from_xyz(0.0, 0.0, -900.0),
+            ));
+        }
+    }
+}
+
+/// Gives sprites to any fighter without them. `drawn` counts those that have them.
+pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local<usize>) {
+    for f in sim.world.fighters.iter().skip(*drawn) {
+        let parts = [Part::Shadow, Part::Body, Part::Weapon, Part::Shield]
+            .into_iter()
+            .chain((0..SWOOSH_DOTS).map(Part::Swoosh))
+            .chain((0..SPARKS).map(Part::Spark));
+        for part in parts {
+            // Plain shapes never change; the pictures are chosen every frame.
+            let sprite = match part {
+                Part::Shadow => {
+                    Sprite::from_color(Color::srgba(0.06, 0.05, 0.11, 0.3), Vec2::new(12.0, 3.0))
+                }
+                Part::Swoosh(_) => {
+                    Sprite::from_color(Color::srgba(1.0, 1.0, 1.0, 0.6), Vec2::splat(2.0))
+                }
+                Part::Spark(_) => {
+                    Sprite::from_color(Color::srgb_u8(255, 240, 150), Vec2::splat(2.0))
+                }
+                Part::Body | Part::Weapon | Part::Shield => Sprite::default(),
+            };
+            commands.spawn((
+                Piece { who: f.id, part },
+                sprite,
+                Transform::default(),
+                Visibility::Hidden,
+            ));
+        }
+        crate::bars::spawn(&mut commands, f.id);
+    }
+    *drawn = (*drawn).max(sim.world.fighters.len());
+}
+
+/// The angle of the facing, and which way up the figure holds things.
+fn facing(f: &Fighter) -> (f32, f32) {
+    let side = if f.facing.x >= 0.0 { 1.0 } else { -1.0 };
+    (f.facing.y.atan2(f.facing.x), side)
+}
+
+/// The direction of the weapon's picture nearest to `angle`, and its number.
+fn turn_of(angle: f32) -> (u8, Vec2) {
+    let turns = f32::from(figure::WEAPON_TURNS);
+    let turn = (angle / std::f32::consts::TAU * turns)
+        .round()
+        .rem_euclid(turns);
+    // Between 0 and 31, so the cast keeps it.
+    let index = turn as u8;
+    (
+        index,
+        Vec2::from_angle(turn / turns * std::f32::consts::TAU),
+    )
+}
+
+pub(crate) fn fighters(
+    sim: Res<SimState>,
+    time: Res<Time<Fixed>>,
+    flashes: Res<Flashes>,
+    mut art: ResMut<Art>,
+    mut images: ResMut<Assets<Image>>,
+    mut pieces: Query<(&Piece, &mut Sprite, &mut Transform, &mut Visibility)>,
+) {
+    let alpha = time.overstep_fraction();
+    let tuning = &sim.world.tuning;
+    for (piece, mut sprite, mut transform, mut visibility) in &mut pieces {
+        let Some(f) = fighter(&sim.world, piece.who) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        let down = f.stance == Stance::Down;
+        // Almost every spark is out of sight, so none of it is worked out.
+        if matches!(piece.part, Part::Spark(_)) && (down || !flashes.shows(Flash::Shield(f.id))) {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
+        let look = Look {
+            side: f.side,
+            champion: f.level >= CHAMPION,
+        };
+        let at = feet(f, alpha);
+        let hand = at + Vec2::new(0.0, AIM_HEIGHT);
+        let hold = figure::hold(&f.stance, tuning);
+        let (angle, up) = facing(f);
+        // Held things go behind a body that faces away.
+        let behind = if f.facing.y > 0.5 { -1.0 } else { 1.0 };
+        let mut shown = true;
+        let (position, z) = match piece.part {
+            Part::Shadow => (at, -500.0),
+            Part::Body => {
+                let moving = f.prev_pos.distance_squared(f.pos) > 1e-6;
+                let pose = pose(f.stance, moving, sim.world.tick);
+                let flash = if flashes.shows(Flash::Broke(f.id)) {
+                    Some([232, 72, 56])
+                } else if flashes.shows(Flash::Hurt(f.id)) {
+                    Some([255, 255, 255])
+                } else {
+                    None
+                };
+                sprite.image = art.get(Picture::Body(look, pose, flash), &mut images);
+                sprite.flip_x = up < 0.0;
+                (
+                    at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE),
+                    layer(at.y, f.id),
+                )
+            }
+            Part::Weapon => {
+                shown = !down;
+                let (turn, direction) = turn_of(angle + up * hold.weapon_angle);
+                sprite.image = art.get(Picture::Weapon(look, turn, hold.tip_flash), &mut images);
+                // Placed so that the painted tip is exactly the reach away.
+                let out = hold.weapon_reach * figure::PIXELS_PER_METRE - figure::WEAPON_TIP;
+                // Raised over the shoulder, it must not cover the face.
+                let back = if hold.weapon_angle.abs() > 1.2 {
+                    -1.0
+                } else {
+                    behind
+                };
+                (
+                    snapped(hand + direction * out),
+                    layer(at.y, f.id) + 0.0002 * back,
+                )
+            }
+            Part::Shield => {
+                shown = !down;
+                let flash = flashes.shows(Flash::Shield(f.id)).then_some([255, 224, 96]);
+                sprite.image = art.get(Picture::Shield(look, flash), &mut images);
+                (
+                    snapped(hand + shield_from_hand(f, hold.shield_out)),
+                    layer(at.y, f.id) + 0.0001 * behind,
+                )
+            }
+            Part::Spark(n) => {
+                // Flying out from the shield for as long as it is lit.
+                let age = flashes.age(Flash::Shield(f.id));
+                let out = 4.0 + f32::from(age.unwrap_or(0));
+                let way =
+                    Vec2::from_angle(f32::from(n) / f32::from(SPARKS) * std::f32::consts::TAU);
+                let shield = hand + shield_from_hand(f, hold.shield_out);
+                (snapped(shield + way * out), 400.0)
+            }
+            Part::Swoosh(dot) => {
+                shown = matches!(f.stance, Stance::Active { .. });
+                let across = f32::from(dot) / f32::from(SWOOSH_DOTS - 1) - 0.5;
+                let arc = match f.stance {
+                    Stance::Active {
+                        kind: sim::fighter::AttackKind::Heavy,
+                        ..
+                    } => tuning.heavy.arc_deg,
+                    _ => tuning.quick.arc_deg,
+                };
+                let direction = Vec2::from_angle(angle + across * arc.to_radians());
+                let out = hold.weapon_reach * figure::PIXELS_PER_METRE;
+                (snapped(hand + direction * out), 400.0)
+            }
+        };
+        transform.translation = position.extend(z);
+        *visibility = if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+/// Where the shield is from the hand, in pixels.
+fn shield_from_hand(f: &Fighter, shield_out: f32) -> Vec2 {
+    // Seen from a little above, what is out in front is less far up the screen.
+    let out = f.facing * shield_out * figure::PIXELS_PER_METRE;
+    let sag = if matches!(f.stance, Stance::Staggered { .. } | Stance::Broken { .. }) {
+        5.0
+    } else {
+        2.0
+    };
+    Vec2::new(out.x, out.y * 0.6 - sag)
+}
+
+fn pose(stance: Stance, moving: bool, tick: u32) -> Pose {
+    match stance {
+        // Every eighth of a second or so, the other foot.
+        Stance::Ready | Stance::WindUp { .. } if moving && (tick / 8).is_multiple_of(2) => {
+            Pose::Walk
+        }
+        Stance::Ready | Stance::WindUp { .. } | Stance::Recovery { .. } => Pose::Stand,
+        Stance::Active { .. } => Pose::Lunge,
+        Stance::Guarding => Pose::Guard,
+        Stance::Dodging { .. } => Pose::Dodge,
+        Stance::Staggered { .. } => Pose::Staggered,
+        Stance::Broken { .. } => Pose::Broken,
+        Stance::Down => Pose::Down,
+    }
+}
+
+/// How far the view leans from the fighter. With the cursor outside the window
+/// it stays where it was.
+fn lean(cursor: Option<Vec2>, window: Vec2, last: Vec2) -> Vec2 {
+    cursor.map_or(last, |cursor| {
+        let from_middle = cursor - window / 2.0;
+        // The window counts downwards and the world upwards.
+        (Vec2::new(from_middle.x, -from_middle.y) / ZOOM * LEAN).clamp_length_max(LEAN_MOST)
+    })
+}
+
+/// Follows the person's fighter, leaning a little towards the cursor, and keeps
+/// the grass under the view.
+pub(crate) fn camera(
+    sim: Res<SimState>,
+    time: Res<Time<Fixed>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut camera: Single<&mut Transform, (With<Camera2d>, Without<Ground>)>,
+    mut grass: Query<(&Ground, &mut Transform)>,
+    shake: Res<Shake>,
+    mut seen: Local<(Option<FighterId>, Vec2)>,
+) {
+    let (focus, leaning) = &mut *seen;
+    // A fallen player is still looked at, and one who never had control sees Blue.
+    if sim.driver.possessed.is_some() {
+        *focus = sim.driver.possessed;
+    }
+    let followed = sim
+        .world
+        .fighters
+        .iter()
+        .find(|f| Some(f.id) == *focus)
+        .or_else(|| sim.world.fighters.iter().find(|f| f.side == Side::Blue));
+    let Some(f) = followed else {
+        return;
+    };
+    *leaning = lean(window.cursor_position(), window.size(), *leaning);
+    let over = feet(f, time.overstep_fraction()) + Vec2::new(0.0, AIM_HEIGHT);
+    let at = snapped(over + *leaning + to_pixels(shake.offset()));
+    camera.translation = at.extend(camera.translation.z);
+    let under = (at / TILE).round() * TILE;
+    for (Ground(offset), mut transform) in &mut grass {
+        transform.translation = (under + *offset).extend(transform.translation.z);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_holds_when_the_cursor_leaves() {
+        let window = Vec2::new(1280.0, 720.0);
+        let leaning = lean(Some(Vec2::new(1280.0, 360.0)), window, Vec2::ZERO);
+        assert!(leaning.x > 0.0, "no lean towards the cursor");
+        assert_eq!(lean(None, window, leaning), leaning, "the view jumped");
+    }
+
+    #[test]
+    fn level_fighters_have_their_own_depth() {
+        let (a, b) = (FighterId(0), FighterId(1));
+        assert!(
+            layer(12.25, a) < layer(12.25, b),
+            "two bodies share a depth"
+        );
+        // Still nearer the bottom in front, whoever it is.
+        assert!(layer(0.0, a) > layer(1.0, b));
+    }
+}

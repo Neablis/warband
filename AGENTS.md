@@ -34,7 +34,7 @@ scripts/          setup.sh, and process tools and checks in plain Node with no p
 docs/             design, decisions, milestones, plans, playtests, known issues
 ```
 
-`content/` and `apps/game/` are still to come.
+`apps/game/` is still to come.
 
 ## How work happens
 
