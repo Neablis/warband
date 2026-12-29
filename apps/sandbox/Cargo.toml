@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 bevy.workspace = true
 bevy_egui.workspace = true
+sim = { path = "../../crates/sim" }
+view = { path = "../../crates/view" }
 
 [lints]
 workspace = true
