@@ -208,7 +208,11 @@ static FIELDS: &[Field] = &[
 impl Tuning {
     /// Reads and validates a tuning file's text. The error says what is wrong.
     pub fn from_ron(text: &str) -> Result<Tuning, String> {
-        let tuning: Tuning = ron::from_str(text).map_err(|e| format!("tuning: {e}"))?;
+        // RON gives a line and column; the line itself says which number is wrong.
+        let tuning: Tuning = ron::from_str(text).map_err(|e| {
+            let line = text.lines().nth(e.span.start.line.saturating_sub(1));
+            format!("tuning: {e}, in line `{}`", line.unwrap_or_default().trim())
+        })?;
         tuning.validate()?;
         Ok(tuning)
     }
@@ -223,7 +227,8 @@ impl Tuning {
         ron::ser::to_string_pretty(self, layout).expect("tuning serializes")
     }
 
-    /// Refuses a value outside its field's range, or a heavy no slower than a quick.
+    /// Refuses a value outside its field's range, a heavy no slower or cheaper than a quick,
+    /// or an action costing more stamina than anyone has.
     pub fn validate(&self) -> Result<(), String> {
         for field in FIELDS {
             let value = (field.get)(self);
@@ -240,6 +245,25 @@ impl Tuning {
                 "tuning: heavy.windup is {}, but must be longer than quick.windup ({})",
                 self.heavy.windup, self.quick.windup
             ));
+        }
+        // A quick held into a heavy pays the difference, which must not be a refund.
+        if self.heavy.stamina < self.quick.stamina {
+            return Err(format!(
+                "tuning: heavy.stamina is {}, but must be at least quick.stamina ({})",
+                self.heavy.stamina, self.quick.stamina
+            ));
+        }
+        for (name, cost) in [
+            ("quick.stamina", self.quick.stamina),
+            ("heavy.stamina", self.heavy.stamina),
+            ("dodge_stamina", self.dodge_stamina),
+        ] {
+            if cost > self.max_stamina {
+                return Err(format!(
+                    "tuning: {name} is {cost}, but must be at most max_stamina ({})",
+                    self.max_stamina
+                ));
+            }
         }
         Ok(())
     }
@@ -318,6 +342,45 @@ mod tests {
         let mut t = Tuning::default();
         t.heavy.windup = t.quick.windup;
         assert!(t.validate().unwrap_err().contains("heavy.windup"));
+    }
+
+    #[test]
+    fn a_heavy_cheaper_than_a_quick_is_refused() {
+        let mut t = Tuning::default();
+        t.heavy.stamina = t.quick.stamina - 1.0;
+        assert!(t.validate().unwrap_err().contains("heavy.stamina"));
+    }
+
+    #[test]
+    fn a_cost_no_one_can_pay_is_refused() {
+        let max = Tuning::default().max_stamina;
+        for name in ["quick.stamina", "heavy.stamina", "dodge_stamina"] {
+            let mut t = Tuning {
+                max_stamina: max / 2.0,
+                ..Tuning::default()
+            };
+            let field = Tuning::fields().iter().find(|f| f.name == name).unwrap();
+            (field.set)(&mut t, max);
+            // A heavy may not be cheaper than a quick, which is another refusal.
+            if name == "quick.stamina" {
+                t.heavy.stamina = max;
+            }
+            let error = t.validate().unwrap_err();
+            assert!(error.contains(name), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_value_of_the_wrong_kind_names_the_field() {
+        for bad in ["-1", "1.5", "70000"] {
+            let text = Tuning::default().to_ron().replacen(
+                "dodge_steps: 12",
+                &format!("dodge_steps: {bad}"),
+                1,
+            );
+            let error = Tuning::from_ron(&text).unwrap_err();
+            assert!(error.contains("dodge_steps"), "{bad}: {error}");
+        }
     }
 
     #[test]
