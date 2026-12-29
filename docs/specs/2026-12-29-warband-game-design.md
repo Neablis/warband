@@ -2,6 +2,8 @@
 
 Status: approved 2026-12-29. Nothing is built yet.
 
+Amended 2026-12-29 after a review of the core loop, approved by Mitchell: opponents react no faster than people, a champion's quick attack fells a recruit, everyone can shove, falling in the sandbox wakes you as a nearby ally, and the recruit's week comes before relics and classes.
+
 Items marked **(my call)** were filled in by Claude and not explicitly chosen. All numbers are starting values, to be tuned in the sandbox.
 
 ## 1. Intent
@@ -108,14 +110,18 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 | Situation | How the same rules play out |
 |---|---|
 | Equals dueling | Breaking guard takes about four clean blows, so timing, spacing, feints and stamina decide it |
-| Champion against recruits | About one blow breaks a recruit's guard, so they plow through until tired or surrounded |
+| Champion against recruits | One blow breaks a recruit's guard, and one quick blow fells a recruit who isn't guarding, so they plow through until tired or surrounded |
 | One against several equals | Guard covers only the front, so movement matters more than swordplay |
 | In a line | Neighbors cover your sides; you exploit openings others create, and make openings for them |
+
+**Better fighters choose better; they do not have faster reflexes than a person.** No AI answers something it sees in under 250 ms. Quick attacks land sooner than that, so everyone, player or AI, must expect them rather than react to them. Skill shows in spacing, timing, baiting and fewer mistakes.
 
 Enemies do not politely take turns. Low-nerve soldiers hang back because they are afraid, so a frightening fighter really does get more room.
 
 ### Actions
 Every action has a wind-up, an active moment and a recovery. Wind-ups must be readable at 16 pixels through pose, flash and sound.
+
+**The shove** is how a weak soldier makes an opening for others. How it works is (my call): it does no damage. It pins the target for a moment: they can't walk, turn or dodge, though they can still strike and guard to the front. Alone it gains little, because the target still faces you. With a friend at the target's side or back, it gets past their guard. It works on a fighter of any level, guarding or not; a dodge avoids it, and someone just pinned can't be pinned again at once. Everyone has it, player and AI alike.
 
 ### Controls (my call)
 | Input | Action |
@@ -124,6 +130,7 @@ Every action has a wind-up, an active moment and a recovery. Wind-ups must be re
 | Left click, hold | Quick attack, heavy attack |
 | Right click | Raise guard; cancels a heavy wind-up as a feint |
 | Space | Dodge step |
+| F | Shove |
 | 1-4 | Skills |
 | Q | Quick orders: hold, advance, fall back, follow me, attack that |
 | M | Officer's map |
@@ -248,6 +255,7 @@ Promotion changes a label. No code is copied or rewritten.
 ### What it does
 - Pick a scenario, or place any soldiers by race, class, level and gear.
 - Take control of any soldier on either side, or watch.
+- When your soldier falls, wake as the nearest standing ally (my call: there are no squads yet), or watch if there is none. This is an early test of Legacy's promise that the story goes on in someone else; it can be switched off.
 - Pause, slow down, step forward, and restart with the same seed.
 - Change numbers live, and save good values back to the content files.
 - Reload edited content without restarting.
@@ -272,13 +280,28 @@ Replace 10% of one side's points with a role and run hundreds of mirrored battle
 
 ### Build order
 1. **Duel:** movement, attack, guard, dodge, stamina, one capable AI, restart, live tuning, and a minimal no-graphics runner.
-2. **Outnumbered:** 1 v 3, champion v 20, and an early 500-soldier speed check.
-3. **Ability primitives:** content files, reload, one relic and one new class as proof.
-4. **The ford:** squads, orders, nerve, terrain.
-5. **The lines:** 40 v 40 and all five support roles.
-6. **Balance tools:** full batch comparisons, replays, and the 500-soldier target.
+2. **Outnumbered:** 1 v 3, champion v 20, the shove, waking as an ally, and an early 500-soldier speed check.
+3. **The recruit's week:** a small test of the heart of the game, described below.
+4. **Ability primitives:** content files, reload, one relic and one new class as proof.
+5. **The ford:** squads, orders, nerve, terrain.
+6. **The lines:** 40 v 40 and all five support roles.
+7. **Balance tools:** full batch comparisons, replays, and the 500-soldier target.
 
-**Stop rule:** do not move past step 2 until the owner finds both the duel and the crowd fun.
+**Stop rules:**
+- Do not move past step 2 until the owner finds both the duel and the crowd fun.
+- Do not move past step 3 until the owner plays the recruit's week and wants to know what happens to its people next. Good combat alone does not prove this game.
+
+### The recruit's week
+The heart of the game is a soldier's life in a chain of command, and steps 1 and 2 test only the fighting. This step tests the rest as cheaply as possible, before relics and classes are built on top of it.
+
+- The player is a recruit in one squad of six named people, the player included (my call).
+- Three linked battles. Whoever dies stays dead, and what people saw is remembered.
+- A campfire after each battle, where it comes out who saw what, who died and who owes whom.
+- One vacant post. Someone gets it, and it may not be the player.
+
+It uses the fighting from steps 1 and 2 with the simplest orders that make it work. It has no planner days, relics, new classes, terrain or world. The rest is designed when it is planned.
+
+**The question it answers:** do you want to know what happens to these people next?
 
 ### Performance target (my call)
 500 live soldiers at 60 frames per second on the owner's M1 Max, with the simulation using at most half of each frame. A minimum supported computer is chosen later.
@@ -306,6 +329,7 @@ Each gets its own design and plan.
 | Bevy upgrades break things | Engine-free `sim`, pinned version |
 | Primitives become an over-general puzzle | Add one only when a real skill or relic needs it |
 | Points mispredict real fights | Correct them from batch results, including matchups |
+| The fighting is fun but a soldier's life is not | The recruit's week tests it in step 3, before relics, classes and the world |
 | Scope | The sandbox must earn each later stage |
 
 ## 12. Left to the builder
