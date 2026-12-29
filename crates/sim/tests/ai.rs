@@ -241,8 +241,12 @@ fn refresh(w: &mut World) {
     }
 }
 
-/// Over 100 seeds, fifteen seconds each, a foe in reach throws a heavy every second or
-/// so facing away, so there is nothing to dodge. Returns the wind-ups that a fighter of
+/// The foe's steps from one heavy to the next: longer than a heavy takes, or the next
+/// would be chained from the recovery of the last.
+const BETWEEN_HEAVIES: u32 = 100;
+
+/// Over 100 seeds, fifteen seconds each, a foe in reach throws a heavy every so often
+/// facing away, so there is nothing to dodge. Returns the wind-ups that a fighter of
 /// `skill` hit with a blow it began while it could see them.
 fn windups_punished(skill: f32) -> u32 {
     // The AI's reaction time at this skill, in steps.
@@ -267,7 +271,7 @@ fn windups_punished(skill: f32) -> u32 {
                 let mut command = facing_ai(
                     w,
                     Command {
-                        attack_pressed: step % 70 == 40,
+                        attack_pressed: step % BETWEEN_HEAVIES == 40,
                         attack_held: true,
                         ..Command::default()
                     },
@@ -297,7 +301,7 @@ fn ordinary_guards_quicks_less_often() {
     let ordinary = quicks_blocked(scenario::ORDINARY_SKILL);
     let veteran = quicks_blocked(0.5);
     println!("blocked {ordinary} at ordinary skill, {veteran} at 0.5");
-    // Measured 376 and 805.
+    // Measured 377 and 805.
     assert!(
         veteran > 0 && ordinary * 100 <= veteran * 60,
         "blocked {ordinary} quicks at ordinary skill, {veteran} at 0.5"
@@ -309,11 +313,133 @@ fn ordinary_misses_more_windups() {
     let ordinary = windups_punished(scenario::ORDINARY_SKILL);
     let veteran = windups_punished(0.5);
     println!("punished {ordinary} wind-ups at ordinary skill, {veteran} at 0.5");
-    // Measured 22 and 64.
+    // Measured 32 and 64.
     assert!(
         veteran > 0 && ordinary * 100 <= veteran * 60,
         "punished {ordinary} wind-ups at ordinary skill, {veteran} at 0.5"
     );
+}
+
+/// Over 100 seeds, the share of a foe's heavies, thrown facing away, that an ordinary
+/// soldier ever means to strike while it can see them.
+fn share_of_heavies_gone_for() -> f32 {
+    let (mut gone_for, mut seen_thrown) = (0u16, 0u16);
+    for seed in 0..100 {
+        let mut w = world(scenario::ORDINARY_SKILL, 1.5, seed);
+        let mut driver = Driver::new(&w, seed);
+        // Steps it has seen the present attack for, and whether it has meant to strike it.
+        let (mut for_steps, mut meant) = (0u16, false);
+        for step in 0..900 {
+            refresh(&mut w);
+            w.fighters[1].pos = vec2(1.5, 0.0);
+            let attacking = matches!(
+                w.seen(FOE, 22).map(|seen| seen.stance),
+                Some(Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. })
+            );
+            play(&mut w, &mut driver, 1, |w| {
+                let mut command = facing_ai(
+                    w,
+                    Command {
+                        attack_pressed: step % BETWEEN_HEAVIES == 40,
+                        attack_held: true,
+                        ..Command::default()
+                    },
+                );
+                command.face = -command.face;
+                command
+            });
+            if attacking {
+                for_steps += 1;
+                // Until it has had time to think, it is still on its last choice.
+                meant |= for_steps > 6
+                    && matches!(driver.minds[0].intent, Intent::Strike | Intent::Punish);
+            } else if for_steps > 0 {
+                seen_thrown += 1;
+                gone_for += u16::from(meant);
+                (for_steps, meant) = (0, false);
+            }
+        }
+    }
+    assert!(seen_thrown > 0, "it never saw a heavy thrown");
+    f32::from(gone_for) / f32::from(seen_thrown)
+}
+
+#[test]
+fn ordinary_decides_once_about_each_opening() {
+    let share = share_of_heavies_gone_for();
+    println!("meant to strike {share} of the heavies");
+    // It has the habit half the time. Deciding afresh as it goes would give it many
+    // chances at each heavy, and it would go for more. Measured 0.42; 0.61 deciding
+    // every step.
+    assert!(
+        (0.3..=0.52).contains(&share),
+        "meant to strike {share} of the heavies"
+    );
+}
+
+/// Over fifteen seconds, the share of the quicks of a foe who never stops pressing that
+/// an ordinary soldier blocks. Each quick is chained from the recovery of the last.
+fn share_blocked_of_a_masher(seed: u64) -> f32 {
+    let mut w = world(scenario::ORDINARY_SKILL, 1.5, seed);
+    let mut driver = Driver::new(&w, seed);
+    let (mut blocked, mut swung) = (0u16, 0u16);
+    for step in 0..900 {
+        refresh(&mut w);
+        let events = play(&mut w, &mut driver, 1, |w| {
+            facing_ai(
+                w,
+                Command {
+                    attack_pressed: step % 6 == 0,
+                    ..Command::default()
+                },
+            )
+        });
+        for event in events {
+            match event {
+                Event::Swung { who: FOE, .. } => swung += 1,
+                Event::Blocked { who: AI, .. } => blocked += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(swung > 0, "seed {seed}: the foe never swung");
+    f32::from(blocked) / f32::from(swung)
+}
+
+#[test]
+fn ordinary_weighs_each_of_a_string_of_attacks() {
+    let shares: Vec<f32> = (0..100).map(share_blocked_of_a_masher).collect();
+    let least = shares.iter().copied().fold(1.0, f32::min);
+    let most = shares.iter().copied().fold(0.0, f32::max);
+    println!("blocked between {least} and {most} of a masher's quicks");
+    // A habit rolled once for the whole string leaves some fights with none blocked
+    // and others with all of them (0 and 1). Measured 0.2 and 0.75.
+    assert!(
+        least >= 0.05 && most <= 0.8,
+        "blocked between {least} and {most} of a masher's quicks"
+    );
+}
+
+/// How far a foe who never moves is pushed from where it stood, over fifteen seconds.
+fn pushed(seed: u64) -> f32 {
+    let mut w = world(scenario::ORDINARY_SKILL, 1.5, seed);
+    let mut driver = Driver::new(&w, seed);
+    let stood = w.fighters[1].pos;
+    let mut furthest = 0.0f32;
+    for _ in 0..900 {
+        refresh(&mut w);
+        play(&mut w, &mut driver, 1, |w| facing_ai(w, Command::default()));
+        furthest = furthest.max(w.fighters[1].pos.distance(stood));
+    }
+    furthest
+}
+
+#[test]
+fn ordinary_does_not_walk_a_still_foe_about() {
+    let furthest = (0..100).map(pushed).fold(0.0, f32::max);
+    println!("pushed a still foe {furthest} m at most");
+    // Measured 0.62; 10.7 when a dropped guard walked on into the foe.
+    assert!(furthest <= 1.0, "pushed a still foe {furthest} m");
 }
 
 #[test]

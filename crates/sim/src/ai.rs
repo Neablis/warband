@@ -79,9 +79,12 @@ pub struct Mind {
     resting: bool,
     /// Whether the target was last seen winding up, swinging or recovering.
     saw_attack: bool,
+    /// Whether it was last seen recovering, so that a wind-up next is a new attack.
+    saw_recovery: bool,
     /// Whether it takes the opening of the attack it last saw.
     takes_opening: bool,
-    /// Whether it guards against the target's next attack. `None` before the first.
+    /// Whether it guards just now. Rolled again as each attack ends, so it holds for the
+    /// next one. `None` for a trained fighter, which always does.
     expects_blow: Option<bool>,
     /// The step of the blow on its guard that it means to answer. Later blows do not
     /// move it until its chance has passed, or a second attacker would forever
@@ -114,6 +117,7 @@ impl Mind {
             swing: Swing::Quick,
             resting: false,
             saw_attack: false,
+            saw_recovery: false,
             takes_opening: true,
             expects_blow: None,
             blocked_at: None,
@@ -182,14 +186,9 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind) -> Command {
         mind.guard_seen.saturating_sub(1)
     };
 
-    let attacking = matches!(
-        enemy.stance,
-        Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
-    );
     if skill < TRAINED {
-        weigh_habits(skill, attacking, mind);
+        weigh_habits(skill, enemy.stance, mind);
     }
-    mind.saw_attack = attacking;
     let around = around(world, own, &enemy, reaction_steps(skill), mind.turn);
 
     let spread = world.tick.wrapping_add(mind.think_phase);
@@ -273,14 +272,25 @@ fn opening(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &
 /// Decides, once for each attack it sees, whether an untrained fighter has each habit
 /// this time. Once for each, not each time it thinks, or thinking again soon would
 /// undo it. A trained fighter rolls nothing, so its dice fall as they always did.
-fn weigh_habits(skill: f32, attacking: bool, mind: &mut Mind) {
+fn weigh_habits(skill: f32, seen: Stance, mind: &mut Mind) {
     let share = HABIT_AT_NO_SKILL + (1.0 - HABIT_AT_NO_SKILL) * (skill / TRAINED);
-    if attacking && !mind.saw_attack {
+    let attacking = matches!(
+        seen,
+        Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
+    );
+    // A press remembered through a recovery starts the next wind-up on the step the
+    // recovery ends, with nothing to see between them.
+    let chained = mind.saw_recovery && matches!(seen, Stance::WindUp { .. });
+    let began = attacking && (!mind.saw_attack || chained);
+    let ended = mind.saw_attack && (!attacking || chained);
+    if began {
         mind.takes_opening = mind.dice.chance(share);
     }
-    if mind.expects_blow.is_none() || (!attacking && mind.saw_attack) {
+    if mind.expects_blow.is_none() || ended {
         mind.expects_blow = Some(mind.dice.chance(share));
     }
+    mind.saw_attack = attacking;
+    mind.saw_recovery = matches!(seen, Stance::Recovery { .. });
 }
 
 /// 24 steps at no skill down to 15, a quarter of a second, at full skill.
@@ -438,25 +448,11 @@ fn think(
     } else {
         choice
     };
-    without_habits(choice, mind)
-}
-
-/// `choice`, less the habits an untrained fighter is without just now.
-fn without_habits(choice: Intent, mind: &Mind) -> Intent {
-    let guards = mind.expects_blow != Some(false);
-    match choice {
-        // Lets the opening go by.
-        Intent::Strike | Intent::Punish if mind.saw_attack && !mind.takes_opening => {
-            if guards {
-                Intent::Block
-            } else {
-                Intent::Approach
-            }
-        }
-        // Stands in reach with its guard down.
-        Intent::Block if !guards => Intent::Approach,
-        _ => choice,
+    // Lets the opening of an attack it fails to take go by.
+    if mind.saw_attack && !mind.takes_opening && matches!(choice, Intent::Strike | Intent::Punish) {
+        return Intent::Block;
     }
+    choice
 }
 
 /// The command that carries out the intent.
@@ -504,7 +500,8 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             command.guard = enemy.distance <= danger_range(world) && enemy.busy == 0;
         }
         Intent::Block => {
-            command.guard = true;
+            // Without the habit it closes in and waits there with its guard down.
+            command.guard = mind.expects_blow != Some(false);
             command.mv = close_in;
         }
         Intent::Dodge => {

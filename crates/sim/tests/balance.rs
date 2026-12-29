@@ -47,7 +47,7 @@ fn mirrored_duel_is_fair() {
 fn better_duelist_usually_wins() {
     let duel = scenario::by_name("duel-veteran").unwrap();
     let result = many(&with_skills(duel, 0.9, 0.3));
-    // Measured 313 of 400 (78%).
+    // Measured 363 of 400 (91%); at 0.3 it is without its habits some of the time.
     assert!(percent(result.wins[0], FIGHTS) >= 75.0, "{result:?}");
 }
 
@@ -68,8 +68,8 @@ fn veteran_usually_beats_an_ordinary_soldier() {
     let duel = scenario::by_name("duel").unwrap();
     let result = fight::run_many(&duel, &Tuning::default(), 1, MIRROR_FIGHTS);
     println!("{result:?}");
-    // Of all fights, so a draw counts against the veteran. Measured 3216 of 4000
-    // (80%), with 774 lost and 10 drawn.
+    // Of all fights, so a draw counts against the veteran. Measured 3231 of 4000
+    // (81%), with 762 lost and 7 drawn.
     assert!(percent(result.wins[0], MIRROR_FIGHTS) >= 70.0, "{result:?}");
 }
 
@@ -77,7 +77,7 @@ fn veteran_usually_beats_an_ordinary_soldier() {
 fn ordinary_duel_is_neither_instant_nor_a_slog() {
     let result = many(&scenario::by_name("duel").unwrap());
     println!("{result:?}");
-    // Measured median 7.4 seconds.
+    // Measured median 7.5 seconds.
     assert!((6.0..=40.0).contains(&result.median_seconds), "{result:?}");
 }
 
@@ -102,7 +102,7 @@ fn moving_beats_standing_still() {
 }
 
 #[test]
-#[ignore = "KI-20261229-h: the champion wins 307 of 400 against 5 and none against 20"]
+#[ignore = "KI-20261229-h: the champion wins 300 of 400 against 5 and none against 20"]
 fn champion_beats_a_few_but_can_lose() {
     let few = many(&scenario::champion_against("champion-v-five", 5));
     let twenty = many(&scenario::by_name("champion-v-twenty").unwrap());
