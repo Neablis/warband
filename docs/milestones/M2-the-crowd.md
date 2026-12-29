@@ -33,6 +33,13 @@ Settled by Mitchell when M2 was planned, 2026-12-29:
 - **A gold arrow is over your soldier in every fight.** When you fall with allies standing, the view
   slides to the new body.
 
+Settled by Mitchell during the build, 2026-12-29:
+
+- **The 70-in-100 gate box stays** ("keep the 70-in-100 box").
+- **Mashing quick may beat an ordinary soldier.** With the planned habits it wins 367 fights of 400.
+  No strength of the two habits both stopped that and kept the veteran winning 70 in 100. M1's rule
+  that no single habit wins is not applied to the ordinary soldier; it still holds for `duel-veteran`.
+
 Told to Mitchell with those, as defaults:
 
 - Zoom is the mouse wheel and the controller's d-pad up and down.
