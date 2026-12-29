@@ -1,8 +1,8 @@
 # Warband: operating manual
 
-A single-player, top-down, 16-pixel warband simulator. The heart of it is being an ordinary soldier
-inside a living chain of command. Mitchell owns the design, the merges and the word "fun". Agents
-plan, build, review and report.
+A single-player, top-down, 16-pixel warband simulator. The heart of it is a living chain of
+command, where what you do in battle decides who you become, as a commander or a career soldier.
+Mitchell owns the design, the merges and the word "fun". Agents plan, build, review and report.
 
 ## Invariants
 

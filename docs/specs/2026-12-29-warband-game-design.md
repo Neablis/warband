@@ -2,7 +2,9 @@
 
 Status: approved 2026-12-29. Nothing is built yet.
 
-Amended 2026-12-29 after a review of the core loop, approved by Mitchell: opponents react no faster than people, a champion's quick attack fells a recruit, everyone can shove, falling in the sandbox wakes you as a nearby ally, and the recruit's week comes before relics and classes.
+Amended 2026-12-29 after a review of the core loop, approved by Mitchell: opponents react no faster than people, a champion's quick attack fells a recruit, everyone can shove, falling in the sandbox wakes you as a nearby ally, and a test of the career comes before relics and classes.
+
+Amended again 2026-12-29, approved by Mitchell: what you do in battle drives reputation and promotion, the time between battles is for building a force rather than talking, commanding is the main road, staying a soldier is viable all game, and "First command" replaces the recruit's week.
 
 Items marked **(my call)** were filled in by Claude and not explicitly chosen. All numbers are starting values, to be tuned in the sandbox.
 
@@ -10,36 +12,77 @@ Items marked **(my call)** were filled in by Claude and not explicitly chosen. A
 
 A single-player, top-down, 16-pixel warband simulator in a classic fantasy world that runs with or without the player.
 
-**The heart of the game is being an ordinary soldier inside a living chain of command.** Taking orders is as valid a way to play as giving them. Other systems exist to make that career matter, and stay simpler.
+**The heart of the game is a living chain of command, where what you do in battle decides who you become.** Commanding is the main road: you choose, outfit, upgrade and lead troops, while someone above you gives the orders. Staying a soldier is also a full career, viable for the whole game. Other systems exist to make those careers matter, and stay simpler.
 
 ### Goals
-- A soldier's life is fun by itself, not a tutorial before owning a warband.
+- Battlefield choices, not conversations, define who you are and how the story goes.
+- Building a force is a main pleasure: the right troops, gear and upgrades.
+- A soldier's career is fun by itself, not a tutorial before owning a warband.
+- Every major system gives both a commander and a career soldier a decision. One that serves only one of them is redesigned or questioned. Diplomacy, which belongs to high command, is the one exception (my call).
 - Every soldier uses the same races, classes, skills and gear rules as the player.
 - Fighting is good both in a duel and in a crowd.
 - Support roles are useful and fun to play.
 - Most people are weak; a rare few are worth armies.
 
 ### Not in scope for now (my call)
-Multiplayer, browser and mobile versions, and deep town-running or trade.
+Multiplayer, browser and mobile versions, deep town-running or trade, and socializing as an activity (campfire talks, reassuring troops, friendship meters).
 
 ### What would make it a failure, even if it works
 - Duels are good but crowds are noise, or crowds are good but duels are dull.
 - The player wins battles alone at low level, so the army is decoration.
 - Officers' skill only matters while the player is watching.
+- Refusing a bad order is always right, or always wrong, so it is not a choice.
+- One career is always richer, safer or faster than the other.
 
 ## 2. The player's life
+
+### The loop
+1. **Orders:** you are told your job, and you can see the ground.
+2. **Battle:** you fight, and choose whether to obey, exceed or refuse.
+3. **Report:** one quick screen of what you did, who saw it and what it changed.
+4. **Muster:** spend limited money and choose what comes next.
+5. **The next battle,** shaped by your reputation and your choices.
 
 ### Battles
 - Real-time control of one body, at every rank.
 - Orders can be disobeyed. The cost is social (trust, reputation, discipline), not a "mission failed" screen.
 - The player's local fight matters even when the wider battle is lost.
-- Promotion depends on who saw you, what they think of you, and which posts are vacant.
+- Promotion depends on who saw you, what they think of you, and which posts are vacant. It is an offer: turning it down is not punished, and one can be accepted later.
+
+### Deeds and reputation
+Reputation comes from what you do in battle and who saw it.
+
+| You | It can win you | It can cost you |
+|---|---|---|
+| Trust the unit beside you and hold | Their loyalty, and a line that holds | Being flanked if they break |
+| Go beyond orders for something heroic | Fame, loot, promotion | Dead troops, a gap you left, an angry commander |
+| Refuse a bad order | Living troops who will follow you | Pay, rank or gear, or a charge of cowardice |
+| Obey a bad order | Your commander's favor | Troops you spent money and battles building |
+
+- **Audiences judge separately.** Your troops, your commander and the enemy can read the same act differently.
+- **A doubtful order is not always a bad one.** Sometimes the commander knows something you don't, and you find out afterward.
+- **Troops earn traits by what they do in battle,** such as a recruit who held a gap becoming steadfast (my call). Personality shows in how they fight.
 
 ### Between battles
-- Routine days are planned on a screen: duties, training, friendships, gear, trouble.
+- **The muster** is where a commander hires, outfits, upgrades and assigns troops, with too little money for everything. Losing troops hurts because you built them.
+- Conversation is never an activity of its own. What people think shows in the report, in who will serve with you, and in how they fight.
+- **Diplomacy** arrives only at high command.
 - Key moments (ambush, summons, a fight on watch) are played on foot in the battle view.
 - Pay, loot shares and rations flow through the chain of command.
 - A soldier can finish a contract, buy their way out, or desert and be hunted.
+
+### Two careers, one set of systems
+
+| System | As a commander | As a career soldier |
+|---|---|---|
+| Hiring | You pick troops | Commanders bid for you, and you choose whom to serve |
+| Outfitting | You equip a force on a budget | You put everything into one body and one style |
+| Upgrades | Better troops and unit roles | Mastery and elite posts, such as champion, banner bearer, bodyguard or scout (my call) |
+| Orders | You give them, and answer to those above you | You get harder jobs: kill their champion, hold the bridge |
+| Defying orders | You save or spend your troops | Nearby soldiers may follow your lead, even without rank |
+| Reputation | Better recruits and bigger commands | Better offers, enemy fear, and allies who hold because you are there |
+
+A famous soldier changes a battle by steadying allies, frightening enemies and opening gaps, not by winning it alone. You can move between the careers in either direction (my call).
 
 ### Command
 - **Level** is what you can do. **Rank** is who listens to you. They are independent.
@@ -281,7 +324,7 @@ Replace 10% of one side's points with a role and run hundreds of mirrored battle
 ### Build order
 1. **Duel:** movement, attack, guard, dodge, stamina, one capable AI, restart, live tuning, and a minimal no-graphics runner.
 2. **Outnumbered:** 1 v 3, champion v 20, the shove, waking as an ally, and an early 500-soldier speed check.
-3. **The recruit's week:** a small test of the heart of the game, described below.
+3. **First command:** a small test of the loop and both careers, described below.
 4. **Ability primitives:** content files, reload, one relic and one new class as proof.
 5. **The ford:** squads, orders, nerve, terrain.
 6. **The lines:** 40 v 40 and all five support roles.
@@ -289,19 +332,20 @@ Replace 10% of one side's points with a role and run hundreds of mirrored battle
 
 **Stop rules:**
 - Do not move past step 2 until the owner finds both the duel and the crowd fun.
-- Do not move past step 3 until the owner plays the recruit's week and wants to know what happens to its people next. Good combat alone does not prove this game.
+- Do not move past step 3 until the owner has played First command both ways: as a commander, and wants to take the force they built into the next battle; as a soldier, and wants the next job. Good combat alone does not prove this game.
 
-### The recruit's week
-The heart of the game is a soldier's life in a chain of command, and steps 1 and 2 test only the fighting. This step tests the rest as cheaply as possible, before relics and classes are built on top of it.
+### First command
+Steps 1 and 2 test only the fighting. This step tests the loop around it as cheaply as possible, before relics and classes are built on top.
 
-- The player is a recruit in one squad of six named people, the player included (my call).
-- Three linked battles. Whoever dies stays dead, and what people saw is remembered.
-- A campfire after each battle, where it comes out who saw what, who died and who owes whom.
-- One vacant post. Someone gets it, and it may not be the player.
+- Three linked battles, played twice: once leading a handful of troops, once as a soldier in the ranks.
+- At least one doubtful order, which can be obeyed, exceeded or refused, with consequences in the next battle.
+- A report after each battle: what you did, who saw it, what it changed.
+- A small muster after each report. The commander hires, outfits and upgrades on a tight budget. The soldier spends on their own gear and chooses between offers.
+- Whoever dies stays dead.
 
-It uses the fighting from steps 1 and 2 with the simplest orders that make it work. It has no planner days, relics, new classes, terrain or world. The rest is designed when it is planned.
+It uses the fighting from steps 1 and 2 with the simplest orders that make it work. It has no relics, new classes, terrain, diplomacy or world. The rest is designed when it is planned.
 
-**The question it answers:** do you want to know what happens to these people next?
+**The questions it answers:** as a commander, do you want to take the force you just built into the next battle? As a soldier, do you want the next job?
 
 ### Performance target (my call)
 500 live soldiers at 60 frames per second on the owner's M1 Max, with the simulation using at most half of each frame. A minimum supported computer is chosen later.
@@ -314,7 +358,7 @@ It uses the fighting from steps 1 and 2 with the simplest orders that make it wo
 
 ## 10. After the sandbox
 
-1. **One career:** one army, one war, planner days, promotion to captain, one handmade region.
+1. **One war, both careers:** one army, one handmade region, the full loop, with promotion to captain or a soldier's career to the end of it.
 2. **The world:** generated per career (my call), with factions, towns, distant armies and all starts.
 3. **Legends:** near-gods, pacts, relics, and continuing after death.
 
@@ -329,7 +373,9 @@ Each gets its own design and plan.
 | Bevy upgrades break things | Engine-free `sim`, pinned version |
 | Primitives become an over-general puzzle | Add one only when a real skill or relic needs it |
 | Points mispredict real fights | Correct them from batch results, including matchups |
-| The fighting is fun but a soldier's life is not | The recruit's week tests it in step 3, before relics, classes and the world |
+| The fighting is fun but the loop around it is not | First command tests it in step 3, before relics, classes and the world |
+| A soldier's late game is the same battle with bigger numbers | Harder jobs and elite posts; the soldier's side is played in First command, not left for later |
+| Hiring and outfitting feels like other warband games | It happens inside a chain of command, where someone above can waste what you built |
 | Scope | The sandbox must earn each later stage |
 
 ## 12. Left to the builder
