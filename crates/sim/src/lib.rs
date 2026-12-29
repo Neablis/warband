@@ -6,6 +6,7 @@ pub mod combat;
 pub mod command;
 pub mod dice;
 pub mod driver;
+pub mod fight;
 pub mod fighter;
 pub mod power;
 pub mod scenario;
