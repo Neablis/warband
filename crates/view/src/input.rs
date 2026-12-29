@@ -137,8 +137,8 @@ pub(crate) fn gather(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     sim: Option<Res<SimState>>,
-    over_panel: Res<PointerOverPanel>,
-    shake: Res<Shake>,
+    // What was last drawn over the fight and to the view of it.
+    (over_panel, shake): (Res<PointerOverPanel>, Res<Shake>),
     mut latch: ResMut<InputLatch>,
 ) {
     let axis = |plus: KeyCode, minus: KeyCode| {
@@ -265,8 +265,9 @@ mod tests {
             physical_size: UVec2::new(1280, 720),
             scale_factor: 1.0,
         });
+        // 320 by 180 art pixels in view, as at four screen pixels to one.
         camera.computed.clip_from_view =
-            Mat4::orthographic_rh(-160.0, 160.0, -90.0, 90.0, -1000.0, 1000.0);
+            Mat4::from_scale(Vec3::new(1.0 / 160.0, 1.0 / 90.0, 0.001));
         *transform = GlobalTransform::from_translation(drawn);
         read(&mut world)?;
         Ok(world.resource_mut::<InputLatch>().take().face)
