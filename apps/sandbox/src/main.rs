@@ -670,7 +670,8 @@ fn pointer_is_the_panels(context: &egui::Context) -> bool {
 /// The tools panel. It only says what was asked for; `Stage::act` does it.
 fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<Action>) {
     ui.strong("Scenario");
-    for scenario in builtin() {
+    // One with no one to control is for tests and `batch`.
+    for scenario in builtin().into_iter().filter(|s| s.player.is_some()) {
         let chosen = scenario.name == session.scenario.name;
         if ui.selectable_label(chosen, &scenario.name).clicked() {
             actions.push(Action::Scenario(scenario));

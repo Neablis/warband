@@ -20,6 +20,7 @@ fn spawn(side: Side, level: u8, pos: Vec2) -> Spawn {
         level,
         ai_skill: 0.5,
         pos,
+        stands: false,
     }
 }
 

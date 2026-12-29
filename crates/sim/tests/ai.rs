@@ -24,6 +24,7 @@ fn world(skill: f32, distance: f32, seed: u64) -> World {
         level: 1,
         ai_skill,
         pos: vec2(x, 0.0),
+        stands: false,
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -628,4 +629,238 @@ fn duel_always_ends() {
             result.steps
         );
     }
+}
+
+/// The degrees of the circle round `centre` that `points` are spread over.
+fn span(centre: Vec2, points: &[Vec2]) -> f32 {
+    let mut bearings: Vec<f32> = points
+        .iter()
+        .map(|&p| (p - centre).to_angle().to_degrees())
+        .collect();
+    bearings.sort_by(f32::total_cmp);
+    let wrap = bearings.first().map_or(0.0, |first| first + 360.0);
+    let mut gap: f32 = 0.0;
+    let mut previous = None;
+    for bearing in bearings.into_iter().chain([wrap]) {
+        if let Some(previous) = previous {
+            gap = gap.max(bearing - previous);
+        }
+        previous = Some(bearing);
+    }
+    360.0 - gap
+}
+
+#[test]
+fn three_equals_surround() {
+    let scenario = scenario::by_name("still-v-three").unwrap();
+    let surrounded = (0..100)
+        .filter(|&seed| {
+            let mut w = World::new(&scenario, Tuning::default(), seed);
+            let mut driver = Driver::new(&w, seed);
+            (0..300).any(|_| {
+                // Kept up, so that there is someone to surround for all five seconds.
+                w.fighters[0].health = 100.0;
+                w.fighters[0].guard = 100.0;
+                driver.step(&mut w, Command::default());
+                let target = w.fighters[0].pos;
+                let near: Vec<Vec2> = w.fighters[1..]
+                    .iter()
+                    .filter(|f| f.stance != Stance::Down && f.pos.distance(target) < 3.0)
+                    .map(|f| f.pos)
+                    .collect();
+                w.fighters[0].stance != Stance::Down
+                    && near.len() == 3
+                    && span(target, &near) > 180.0
+            })
+        })
+        .count();
+    println!("surrounded in {surrounded} of 100 fights");
+    assert!(surrounded >= 90, "surrounded in {surrounded} of 100 fights");
+}
+
+/// A fighter of each level, `distance` apart. The first stands its ground.
+fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
+    let spawn = |side, level, x, stands| Spawn {
+        side,
+        level,
+        ai_skill: scenario::ORDINARY_SKILL,
+        pos: vec2(x, 0.0),
+        stands,
+    };
+    let scenario = Scenario {
+        name: "test".to_owned(),
+        spawns: vec![
+            spawn(Side::Blue, standing, 0.0, true),
+            spawn(Side::Red, moving, distance, false),
+        ],
+        player: None,
+    };
+    World::new(&scenario, Tuning::default(), seed)
+}
+
+#[test]
+fn recruits_hang_back_from_a_fresh_champion() {
+    let tuning = Tuning::default();
+    let heavy_reaches = tuning.heavy.reach + tuning.body_radius;
+    // Level 5 is worth just four recruits, and level 9 sixteen.
+    for level in [5, 9] {
+        for seed in 0..100 {
+            let mut w = match_up(level, 1, 6.0, seed);
+            let mut driver = Driver::new(&w, seed);
+            for step in 0..600 {
+                driver.step(&mut w, Command::default());
+                assert_eq!(
+                    driver.minds[1].intent,
+                    Intent::HangBack,
+                    "level {level}, seed {seed}, step {step}"
+                );
+                let apart = w.fighters[0].pos.distance(w.fighters[1].pos);
+                assert!(
+                    apart > heavy_reaches,
+                    "level {level}, seed {seed}, step {step}: {apart} m away"
+                );
+            }
+            // Near enough to pounce, not fled.
+            let apart = w.fighters[0].pos.distance(w.fighters[1].pos);
+            assert!(apart < 4.0, "level {level}, seed {seed}: {apart} m away");
+        }
+    }
+}
+
+#[test]
+fn equals_do_not_hang_back() {
+    // Level 4 is worth less than three recruits, so a recruit still has a go.
+    for (theirs, own) in [(1, 1), (9, 9), (4, 1)] {
+        for seed in 0..100 {
+            let mut w = match_up(theirs, own, 6.0, seed);
+            let mut driver = Driver::new(&w, seed);
+            for step in 0..300 {
+                driver.step(&mut w, Command::default());
+                assert_ne!(
+                    driver.minds[1].intent,
+                    Intent::HangBack,
+                    "level {own} against {theirs}, seed {seed}, step {step}"
+                );
+            }
+        }
+    }
+}
+
+/// What gives a recruit its chance at a champion.
+#[derive(Clone, Copy, Debug)]
+enum Opening {
+    Broken,
+    Recovering,
+    Tired,
+    BackTurned,
+    ThreeAllies,
+}
+
+#[test]
+fn recruits_commit_on_an_opening() {
+    use Opening::{BackTurned, Broken, Recovering, ThreeAllies, Tired};
+    for opening in [Broken, Recovering, Tired, BackTurned, ThreeAllies] {
+        for seed in 0..20 {
+            // Trained, so that it never lets an opening go by.
+            let spawn = |side, level, pos, stands| Spawn {
+                side,
+                level,
+                ai_skill: 0.5,
+                pos,
+                stands,
+            };
+            let mut spawns = vec![
+                spawn(Side::Blue, 9, Vec2::ZERO, true),
+                spawn(Side::Red, 1, vec2(2.6, 0.0), false),
+            ];
+            if matches!(opening, ThreeAllies) {
+                // Within three metres of the champion, on the far side of it.
+                for y in [-1.0, 0.0, 1.0] {
+                    spawns.push(spawn(Side::Red, 1, vec2(-2.6, y), true));
+                }
+            }
+            let scenario = Scenario {
+                name: "test".to_owned(),
+                spawns,
+                player: None,
+            };
+            let mut w = World::new(&scenario, Tuning::default(), seed);
+            let mut driver = Driver::new(&w, seed);
+            // The champion is held as the opening has it, for long enough to be seen.
+            let committed = (0..90).any(|_| {
+                let toward = w.fighters[1].pos - w.fighters[0].pos;
+                let champion = &mut w.fighters[0];
+                // It would turn to whoever is nearest, showing this one its back.
+                champion.facing = toward.normalize_or_zero();
+                match opening {
+                    Broken => champion.stance = Stance::Broken { left: 60 },
+                    Recovering => champion.stance = Stance::Recovery { left: 60 },
+                    Tired => champion.stamina = 10.0,
+                    BackTurned => champion.facing = -champion.facing,
+                    ThreeAllies => {}
+                }
+                driver.step(&mut w, Command::default());
+                matches!(driver.minds[1].intent, Intent::Strike | Intent::Punish)
+            });
+            assert!(committed, "{opening:?}, seed {seed}: never went for it");
+        }
+    }
+}
+
+/// Two in front of the AI land a quick on its guard by turns, every 14 steps, which is
+/// sooner than it can react to any one of them.
+#[test]
+fn counters_from_a_block_against_two() {
+    let answered = (0..100)
+        .filter(|&seed| {
+            let spawn = |side, pos, stands| Spawn {
+                side,
+                level: 1,
+                ai_skill: 1.0,
+                pos,
+                stands,
+            };
+            let beside = [vec2(1.3, 0.6), vec2(1.3, -0.6)];
+            let scenario = Scenario {
+                name: "test".to_owned(),
+                spawns: vec![
+                    spawn(Side::Blue, Vec2::ZERO, false),
+                    spawn(Side::Red, beside[0], true),
+                    spawn(Side::Red, beside[1], true),
+                ],
+                player: None,
+            };
+            let mut w = World::new(&scenario, Tuning::default(), seed);
+            let mut driver = Driver::new(&w, seed);
+            let mut blocked = None;
+            (0u32..360).any(|step| {
+                refresh(&mut w);
+                w.fighters[0].pos = Vec2::ZERO;
+                for (i, pos) in [(1, beside[0]), (2, beside[1])] {
+                    w.fighters[i].pos = pos;
+                }
+                if step % 14 == 0 {
+                    let foe = &mut w.fighters[1 + (step / 14 % 2) as usize];
+                    foe.stance = Stance::Active {
+                        kind: AttackKind::Quick,
+                        left: 3,
+                    };
+                    foe.struck.clear();
+                }
+                let events = driver.step(&mut w, Command::default());
+                if events
+                    .iter()
+                    .any(|e| matches!(e, Event::Blocked { who: AI, .. }))
+                {
+                    blocked.get_or_insert(step);
+                }
+                blocked.is_some_and(|first| step <= first + 300)
+                    && events
+                        .iter()
+                        .any(|e| matches!(e, Event::WindUpStarted { who: AI, .. }))
+            })
+        })
+        .count();
+    println!("answered in {answered} of 100 fights");
+    assert!(answered >= 95, "answered in {answered} of 100 fights");
 }

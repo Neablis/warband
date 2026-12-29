@@ -70,6 +70,8 @@ pub struct Fighter {
     pub level: u8,
     /// 0 to 1.
     pub ai_skill: f32,
+    /// Its AI only turns to face and holds its guard up.
+    pub stands: bool,
     pub pos: Vec2,
     /// Where `pos` was a step ago, for blending between steps when drawing.
     pub prev_pos: Vec2,

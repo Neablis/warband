@@ -81,6 +81,39 @@ fn ordinary_duel_is_neither_instant_nor_a_slog() {
     assert!((6.0..=40.0).contains(&result.median_seconds), "{result:?}");
 }
 
+#[test]
+fn standing_still_against_three_loses() {
+    let result = many(&scenario::by_name("still-v-three").unwrap());
+    println!("{result:?}");
+    // Measured 0 of 400. It never strikes, so this guards against its being let to.
+    assert!(percent(result.wins[0], FIGHTS) < 3.0, "{result:?}");
+}
+
+#[test]
+#[ignore = "KI-20261229-g: the lone fighter wins 0 of 400 whether it moves or not"]
+fn moving_beats_standing_still() {
+    let still = many(&scenario::by_name("still-v-three").unwrap()).wins[0];
+    let moving = many(&scenario::by_name("one-v-three").unwrap()).wins[0];
+    println!("moving won {moving}, standing still {still}");
+    assert!(
+        moving > 0 && moving >= 3 * still,
+        "moving won {moving}, standing still {still}"
+    );
+}
+
+#[test]
+#[ignore = "KI-20261229-h: the champion wins 307 of 400 against 5 and none against 20"]
+fn champion_beats_a_few_but_can_lose() {
+    let few = many(&scenario::champion_against("champion-v-five", 5));
+    let twenty = many(&scenario::by_name("champion-v-twenty").unwrap());
+    println!("v 5: {few:?}\nv 20: {twenty:?}");
+    assert!(percent(few.wins[0], FIGHTS) >= 90.0, "v 5: {few:?}");
+    assert!(
+        (20.0..=80.0).contains(&percent(twenty.wins[0], FIGHTS)),
+        "v 20: {twenty:?}"
+    );
+}
+
 /// How a fighter in `no_single_habit_wins` fights.
 #[derive(Clone, Copy, Debug)]
 enum Habit {
@@ -175,6 +208,7 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         level: 1,
         ai_skill: 0.5,
         pos: vec2(x, 0.0),
+        stands: false,
     };
     let scenario = Scenario {
         name: "bout".to_owned(),

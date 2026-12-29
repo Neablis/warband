@@ -1,11 +1,14 @@
 //! The opponent. It sends the same `Command` a player does, and knows others only as
 //! they were its reaction time ago.
 
+use std::f32::consts::PI;
+
 use glam::Vec2;
 
 use crate::command::Command;
 use crate::dice::Dice;
 use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
+use crate::power::points;
 use crate::world::{STEPS_PER_SECOND, World};
 
 /// Steps between one choice of intent and the next.
@@ -27,6 +30,17 @@ const TRAINED: f32 = 0.5;
 /// The share of the time it has each habit, at no skill. Between this and `TRAINED`
 /// the share rises evenly, and is a half at an ordinary soldier's 0.2.
 const HABIT_AT_NO_SKILL: f32 = 1.0 / 6.0;
+/// A target worth this many times a fighter is feared: the fighter waits out of its
+/// reach for an opening.
+const FEARED: f32 = 4.0;
+/// Allies this close to a feared target give a fighter the nerve to go in, once there
+/// are `ENOUGH_ALLIES` of them.
+const CROWD: f32 = 3.0;
+const ENOUGH_ALLIES: u32 = 3;
+/// Allies this close to the target are sharing it, and are stepped round.
+const SHARED: f32 = 8.0;
+/// How hard the wish for the target's back pulls, against an ally's push of up to 1.
+const BEHIND: f32 = 0.5;
 
 /// What the AI is trying to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,8 +53,7 @@ pub enum Intent {
     Strike,
     Punish,
     Feint,
-    /// Stays just out of reach. Nothing chooses it yet: M2's recruits will, against
-    /// a champion.
+    /// Stays just out of reach of a much stronger enemy, waiting for an opening.
     HangBack,
 }
 
@@ -70,6 +83,10 @@ pub struct Mind {
     takes_opening: bool,
     /// Whether it guards against the target's next attack. `None` before the first.
     expects_blow: Option<bool>,
+    /// The step of the blow on its guard that it means to answer. Later blows do not
+    /// move it until its chance has passed, or a second attacker would forever
+    /// restart the wait.
+    blocked_at: Option<u32>,
     /// 1 or -1: which way round it circles.
     turn: f32,
     /// Which of every `THINK_EVERY` steps it rethinks on.
@@ -99,6 +116,7 @@ impl Mind {
             saw_attack: false,
             takes_opening: true,
             expects_blow: None,
+            blocked_at: None,
             turn,
             think_phase: u32::from(think_phase),
         }
@@ -113,11 +131,23 @@ struct Enemy {
     /// Where they were seen, carried forward at the speed they were seen moving.
     pos: Vec2,
     facing: Vec2,
+    stamina: f32,
+    level: u8,
     distance: f32,
     /// Steps it expects them to be unable to act.
     busy: u16,
     /// Steps until a heavy it saw coming lands.
     heavy_in: Option<u16>,
+}
+
+/// The allies who share an enemy, as far as one fighter knows.
+struct Around {
+    /// Those within `CROWD` of the enemy.
+    allies: u32,
+    /// Which way to step round the enemy, from -1 to 1, counter-clockwise being
+    /// positive: away from the allies within `SHARED` of it and toward its back. 0
+    /// with none.
+    step: f32,
 }
 
 /// What `me` does this step.
@@ -137,6 +167,15 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind) -> Command {
         return Command::default();
     };
     mind.target = Some(enemy.id);
+    if own.stands {
+        mind.intent = Intent::Block;
+        return Command {
+            face: enemy.pos - own.pos,
+            guard: true,
+            ..Command::default()
+        };
+    }
+    note_block(world.tick, own, reaction_steps(skill), mind);
     mind.guard_seen = if enemy.stance == Stance::Guarding {
         mind.guard_seen.saturating_add(1).min(2 * GUARD_IS_HABIT)
     } else {
@@ -151,13 +190,84 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind) -> Command {
         weigh_habits(skill, attacking, mind);
     }
     mind.saw_attack = attacking;
+    let around = around(world, own, &enemy, reaction_steps(skill), mind.turn);
 
     let spread = world.tick.wrapping_add(mind.think_phase);
     if !mind.has_thought || spread.is_multiple_of(u32::from(THINK_EVERY)) {
         mind.has_thought = true;
-        mind.intent = think(world, own, &enemy, skill, mind);
+        mind.intent = think(world, own, &enemy, &around, skill, mind);
     }
-    act(world, own, &enemy, mind)
+    act(world, own, &enemy, &around, mind)
+}
+
+/// Takes up the latest blow on the guard, unless an earlier one is still to be answered.
+fn note_block(tick: u32, own: &Fighter, reaction: u16, mind: &mut Mind) {
+    if own.since_guard_hit == u16::MAX {
+        return;
+    }
+    let chance = u32::from(reaction + COUNTER_WINDOW);
+    if mind
+        .blocked_at
+        .is_none_or(|at| tick.saturating_sub(at) >= chance)
+    {
+        mind.blocked_at = Some(tick.saturating_sub(u32::from(own.since_guard_hit)));
+    }
+}
+
+/// One pass over everyone, with no search of its own for each ally.
+fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) -> Around {
+    let mine = own.pos - enemy.pos;
+    // How far round from `from` it stands, pushing on that way: hardest when level
+    // with it, and not at all from the far side.
+    let away_from = |from: Vec2| {
+        let angle = from.angle_to(mine);
+        let way = if angle.abs() > 1e-3 {
+            angle.signum()
+        } else {
+            turn
+        };
+        way * (1.0 - angle.abs() / PI)
+    };
+    let mut allies = 0;
+    let mut step = 0.0;
+    let mut shared = false;
+    for f in &world.fighters {
+        if f.side != own.side || f.id == own.id {
+            continue;
+        }
+        let Some(seen) = world.seen(f.id, delay) else {
+            continue;
+        };
+        let apart = seen.pos.distance_squared(enemy.pos);
+        if seen.stance == Stance::Down || apart > SHARED * SHARED {
+            continue;
+        }
+        shared = true;
+        allies += u32::from(apart <= CROWD * CROWD);
+        step += away_from(seen.pos - enemy.pos);
+    }
+    if shared {
+        step += BEHIND * away_from(enemy.facing);
+    }
+    Around {
+        allies,
+        step: step.clamp(-1.0, 1.0),
+    }
+}
+
+/// Whether the enemy is so much stronger that `own` keeps clear of it.
+fn feared(own: &Fighter, enemy: &Enemy) -> bool {
+    points(enemy.level) >= FEARED * points(own.level)
+}
+
+/// Whether even a feared enemy can be gone at.
+fn opening(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &Mind) -> bool {
+    matches!(enemy.stance, Stance::Broken { .. })
+        // One who is letting this attack's opening go by stays back.
+        || (matches!(enemy.stance, Stance::Recovery { .. }) && mind.takes_opening)
+        || enemy.stamina < EXHAUSTED * world.tuning.max_stamina
+        || enemy.facing.dot(own.pos - enemy.pos) < 0.0
+        || around.allies >= ENOUGH_ALLIES
 }
 
 /// Decides, once for each attack it sees, whether an untrained fighter has each habit
@@ -198,6 +308,8 @@ fn nearest_enemy(world: &World, own: &Fighter, delay: u16) -> Option<Enemy> {
                 stance: seen.stance,
                 pos,
                 facing: seen.facing,
+                stamina: seen.stamina,
+                level: f.level,
                 distance: own.pos.distance(pos),
                 busy: busy_for(world, seen.stance).saturating_sub(delay),
                 heavy_in: heavy_lands_in(world, seen.stance, delay),
@@ -255,7 +367,14 @@ fn danger_range(world: &World) -> f32 {
     world.tuning.heavy.reach + world.tuning.body_radius + 0.2
 }
 
-fn think(world: &World, own: &Fighter, enemy: &Enemy, skill: f32, mind: &mut Mind) -> Intent {
+fn think(
+    world: &World,
+    own: &Fighter,
+    enemy: &Enemy,
+    around: &Around,
+    skill: f32,
+    mind: &mut Mind,
+) -> Intent {
     let stamina = own.stamina / world.tuning.max_stamina;
     if stamina < EXHAUSTED {
         mind.resting = true;
@@ -270,11 +389,17 @@ fn think(world: &World, own: &Fighter, enemy: &Enemy, skill: f32, mind: &mut Min
         && enemy.facing.dot(own.pos - enemy.pos) > 0.0
     {
         Intent::Dodge
+    } else if feared(own, enemy) && !opening(world, own, enemy, around, mind) {
+        // Fear is not a choice to get wrong.
+        return Intent::HangBack;
     } else if enemy.busy > world.tuning.quick.windup {
         Intent::Punish
-    } else if (reaction_steps(skill)..reaction_steps(skill) + COUNTER_WINDOW)
-        .contains(&own.since_guard_hit)
-        && !matches!(own.stance, Stance::Staggered { .. })
+    } else if feared(own, enemy) {
+        Intent::Strike
+    } else if mind.blocked_at.is_some_and(|at| {
+        let reaction = u32::from(reaction_steps(skill));
+        (reaction..reaction + u32::from(COUNTER_WINDOW)).contains(&world.tick.saturating_sub(at))
+    }) && !matches!(own.stance, Stance::Staggered { .. })
     {
         // A blow stopped on its guard. That is the enemy's doing, so it is answered
         // no sooner than anything else the enemy does.
@@ -335,17 +460,19 @@ fn without_habits(choice: Intent, mind: &Mind) -> Intent {
 }
 
 /// The command that carries out the intent.
-fn act(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind) -> Command {
+fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut Mind) -> Command {
     let face = enemy.pos - own.pos;
     let toward = face.normalize_or_zero();
     let mut command = Command {
         face,
         ..Command::default()
     };
+    // Counter-clockwise round the enemy, toward the open side.
+    let round = -toward.perp() * around.step;
     let close_in = if enemy.distance > quick_range(world) {
-        toward
+        toward + round
     } else {
-        Vec2::ZERO
+        round
     };
     // Its own attack is under way. Guard stays as it was, since a new press would cancel it.
     if let Stance::WindUp { kind, elapsed } = own.stance {
@@ -365,7 +492,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind) -> Command 
     }
     let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
     match mind.intent {
-        Intent::Approach => command.mv = toward,
+        Intent::Approach => command.mv = toward + round,
         Intent::Circle => {
             let drift = (enemy.distance - danger_range(world)).clamp(-1.0, 1.0);
             command.mv = toward.perp() * mind.turn + toward * drift;
@@ -388,9 +515,16 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind) -> Command 
             command.dodge_pressed = free && in_time;
         }
         Intent::HangBack => {
-            if enemy.distance < danger_range(world) + 1.5 {
-                command.mv = -toward;
+            command.mv = round;
+            if enemy.distance < danger_range(world) + 0.2 {
+                command.mv -= toward;
+            } else if enemy.distance > danger_range(world) + 0.8 {
+                command.mv += toward;
             }
+            // If it is come at, it guards as it goes.
+            command.guard = enemy.distance <= danger_range(world)
+                && enemy.busy == 0
+                && mind.expects_blow != Some(false);
         }
         Intent::Strike | Intent::Punish | Intent::Feint => {
             let feint = mind.intent == Intent::Feint;
@@ -402,7 +536,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind) -> Command 
                 (quick_range(world), world.tuning.quick.stamina)
             };
             if enemy.distance > range {
-                command.mv = toward;
+                command.mv = toward + round;
             } else if free && own.stamina >= cost {
                 mind.swing = match (feint, heavy) {
                     (true, _) => Swing::Feint,

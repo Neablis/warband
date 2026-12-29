@@ -51,6 +51,7 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
             level,
             ai_skill: 0.5,
             pos,
+            stands: false,
         })
         .collect();
     let scenario = Scenario {

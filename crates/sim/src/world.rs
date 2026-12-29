@@ -26,6 +26,7 @@ pub struct Seen {
     pub vel: Vec2,
     pub facing: Vec2,
     pub stance: Stance,
+    pub stamina: f32,
 }
 
 pub struct World {
@@ -50,6 +51,7 @@ impl World {
                     side: spawn.side,
                     level: spawn.level,
                     ai_skill: spawn.ai_skill,
+                    stands: spawn.stands,
                     pos: spawn.pos,
                     prev_pos: spawn.pos,
                     facing: match spawn.side {
@@ -102,6 +104,7 @@ impl World {
             vel: (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND),
             facing: f.facing,
             stance: f.stance,
+            stamina: f.stamina,
         }));
         self.history.push_front(now);
     }
@@ -172,6 +175,8 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         side,
         level,
         ai_skill,
+        // Like the tuning, what a fighter is given, and nothing changes it.
+        stands: _,
         pos,
         prev_pos,
         facing,
