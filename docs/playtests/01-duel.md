@@ -44,4 +44,12 @@ Quicks beat heavies, guard beats quicks, heavies beat guard, and a dodge beats a
 
 ## Answers
 
-None yet.
+### First sitting, 2026-12-29, build `1ee8a0e`
+
+1. Knew why: "I believe so, i got countered with quick hits when winding up. Stamina never felt like a real resource since i could just spam and circle but that strategy didnt really pay off usually and i dont think will be as relevent when theres more people around"
+2. Heavies: "Yes, pretty telegraphed, but blocking could feel a little wierd, maybe getting controller controls wired up early would be good, i think it would feel better with a controller"
+3. Controls: "I felt a few times i tried to do a quick attack and was locked into a heavy, but i wasnt sure. Should we have more log auditing to review after fights so you can review my sessions easier?"
+
+Open from this sitting: a fight log to review sessions (not approved yet), controller support (not approved
+yet), whether quicks are turning into heavies (not reproduced), and stamina not feeling like a limit (no
+change asked for).
