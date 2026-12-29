@@ -5,18 +5,16 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 
 ## Where the work is right now
 
-**M1, the duel, is planned and not started.** Mitchell settled its decisions on 2026-12-29: they are in
-`docs/milestones/M1-the-duel.md`, its six parts are in the plan, and both are on part 0, the draft PR that
-merges last. M0 is closed. M0's gate, retro and spend are in
-`docs/milestones/M0-a-window-that-opens.md`. Its code is on `main` (merge `2394208`), and the close merges
-with PR 1.
+**M1, the duel, is closed.** Mitchell played it twice and says it is fun. Its gate, retro and spend are
+in `docs/milestones/M1-the-duel.md`; six minor defects are in `docs/known-issues/open/`. The code is
+PR 15 and the close is PR 6: merge PR 15 first with "Create a merge commit", then PR 6, then close the
+drafts (PRs 7, 8, 10 to 14) with a line naming the merge commit.
 
 ## Next action
 
-1. Build M1 in its own session, once Mitchell approves the build: "Build M1 with the build-a-milestone
-   skill". Mitchell plays after part 4, before part 6 starts.
-2. M1's first Rust PR is the first to use the shared build cache, so record what its CI run took. With no
-   cache the Bevy job took 5 min 26 s (PR 4), against 34 min 5 s before that PR.
+1. Plan M2, the crowd, in its own session, once M1's PRs are merged and closed: "Plan M2 with the
+   plan-a-milestone skill". Start from "Carried from M1" in `docs/milestones/M2-the-crowd.md`. Its tasks
+   are 12 to 14 of the plan in `docs/plans/`. Nothing is built before Mitchell approves it.
 
 Not tried yet: a real cloud session (`docs/guidelines/cloud.md`).
 

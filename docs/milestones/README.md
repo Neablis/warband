@@ -30,4 +30,4 @@ the current milestone by the last line of this file, so keep both as they are.
 
 All of it lands in part 0, in one go.
 
-Current milestone: M1 — The duel
+Current milestone: M2 — The crowd
