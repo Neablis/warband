@@ -250,6 +250,12 @@ pub(crate) fn fighters(
             *visibility = Visibility::Hidden;
             continue;
         };
+        let down = f.stance == Stance::Down;
+        // Almost every spark is out of sight, so none of it is worked out.
+        if matches!(piece.part, Part::Spark(_)) && (down || !flashes.shows(Flash::Shield(f.id))) {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
         let look = Look {
             side: f.side,
             champion: f.level >= CHAMPION,
@@ -258,7 +264,6 @@ pub(crate) fn fighters(
         let hand = at + Vec2::new(0.0, AIM_HEIGHT);
         let hold = figure::hold(&f.stance, tuning);
         let (angle, up) = facing(f);
-        let down = f.stance == Stance::Down;
         // Held things go behind a body that faces away.
         let behind = if f.facing.y > 0.5 { -1.0 } else { 1.0 };
         let mut shown = true;
@@ -308,9 +313,8 @@ pub(crate) fn fighters(
                 )
             }
             Part::Spark(n) => {
-                let age = flashes.age(Flash::Shield(f.id));
-                shown = age.is_some() && !down;
                 // Flying out from the shield for as long as it is lit.
+                let age = flashes.age(Flash::Shield(f.id));
                 let out = 4.0 + f32::from(age.unwrap_or(0));
                 let way =
                     Vec2::from_angle(f32::from(n) / f32::from(SPARKS) * std::f32::consts::TAU);

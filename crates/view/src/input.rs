@@ -9,6 +9,7 @@ use sim::command::Command;
 
 use crate::SimState;
 use crate::draw::{AIM_HEIGHT, to_pixels};
+use crate::feel::Shake;
 
 /// The controls as one drawn frame saw them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -136,7 +137,8 @@ pub(crate) fn gather(
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform)>,
     sim: Option<Res<SimState>>,
-    over_panel: Res<PointerOverPanel>,
+    // What was last drawn over the fight and to the view of it.
+    (over_panel, shake): (Res<PointerOverPanel>, Res<Shake>),
     mut latch: ResMut<InputLatch>,
 ) {
     let axis = |plus: KeyCode, minus: KeyCode| {
@@ -149,6 +151,9 @@ pub(crate) fn gather(
             let fighter = sim.world.fighters.iter().find(|f| f.id == player)?;
             let cursor = window.cursor_position()?;
             let cursor = camera.viewport_to_world_2d(camera_transform, cursor).ok()?;
+            // The view was drawn jolted, and a hand that has not moved must not
+            // turn the fighter. Nothing changes the shake between then and now.
+            let cursor = cursor - to_pixels(shake.offset());
             // Pointing at a body, not at the ground under its feet, faces it.
             Some(cursor - to_pixels(fighter.pos) - Vec2::new(0.0, AIM_HEIGHT))
         })
@@ -169,7 +174,13 @@ pub(crate) fn gather(
 
 #[cfg(test)]
 mod tests {
+    use bevy::camera::RenderTargetInfo;
     use bevy::ecs::system::RunSystemOnce;
+    use sim::driver::Driver;
+    use sim::fighter::FighterId;
+    use sim::scenario::by_name;
+    use sim::tuning::Tuning;
+    use sim::world::World as Fight;
 
     use super::*;
 
@@ -180,6 +191,7 @@ mod tests {
         world.init_resource::<ButtonInput<MouseButton>>();
         world.init_resource::<PointerOverPanel>();
         world.init_resource::<InputLatch>();
+        world.init_resource::<Shake>();
         world.spawn((Window::default(), PrimaryWindow));
         world.spawn((Camera::default(), GlobalTransform::default()));
         world
@@ -221,6 +233,55 @@ mod tests {
         read(&mut world)?;
         let command = world.resource_mut::<InputLatch>().take();
         assert!(!command.guard, "the guard stuck without focus");
+        Ok(())
+    }
+
+    /// Where the person aims with a still hand, the view jolted by `metres`.
+    fn aim_with_shake(metres: f32) -> Result<Vec2, String> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let fight = Fight::new(&scenario, Tuning::default(), 7);
+        let mut driver = Driver::new(&fight, 7);
+        driver.possessed = Some(FighterId(0));
+        let mut shake = Shake::default();
+        shake.jolt(metres);
+        // The view as the last frame drew it: over the middle, jolted.
+        let drawn = to_pixels(shake.offset()).extend(0.0);
+        let mut world = screen();
+        world.insert_resource(shake);
+        world.insert_resource(SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        });
+        let mut window = world.query::<&mut Window>();
+        window
+            .single_mut(&mut world)
+            .map_err(|e| e.to_string())?
+            .set_cursor_position(Some(Vec2::new(700.0, 300.0)));
+        let mut cameras = world.query::<(&mut Camera, &mut GlobalTransform)>();
+        let (mut camera, mut transform) =
+            cameras.single_mut(&mut world).map_err(|e| e.to_string())?;
+        camera.computed.target_info = Some(RenderTargetInfo {
+            physical_size: UVec2::new(1280, 720),
+            scale_factor: 1.0,
+        });
+        // 320 by 180 art pixels in view, as at four screen pixels to one.
+        camera.computed.clip_from_view =
+            Mat4::from_scale(Vec3::new(1.0 / 160.0, 1.0 / 90.0, 0.001));
+        *transform = GlobalTransform::from_translation(drawn);
+        read(&mut world)?;
+        Ok(world.resource_mut::<InputLatch>().take().face)
+    }
+
+    #[test]
+    fn camera_shake_does_not_move_the_aim() -> Result<(), String> {
+        let still = aim_with_shake(0.0)?;
+        let shaken = aim_with_shake(0.35)?;
+        assert_ne!(still, Vec2::ZERO, "nothing was aimed at");
+        assert!(
+            still.distance(shaken) < 1e-3,
+            "aim moved from {still} to {shaken}"
+        );
         Ok(())
     }
 
