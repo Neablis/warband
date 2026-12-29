@@ -74,6 +74,10 @@ const NOT_A_START: [KeyCode; 17] = [
     KeyCode::ShiftRight,
 ];
 
+/// The controller's own buttons that do not start the fight: Menu, which fights
+/// again, and the Xbox button, which is the computer's.
+const PAD_NOT_A_START: [GamepadButton; 2] = [GamepadButton::Start, GamepadButton::Mode];
+
 fn main() -> AppExit {
     let mut args = std::env::args().skip(1);
     let first = args.next();
@@ -176,37 +180,52 @@ fn tell(path: Option<PathBuf>) -> AppExit {
 fn log_buttons(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
     time: Res<Time<Real>>,
     sim: Res<SimState>,
     over_panel: Res<PointerOverPanel>,
     mut logs: ResMut<Logs>,
 ) {
+    let desk = |button, pressed, released, over_panel| {
+        (button, log::Device::Desk, pressed, released, over_panel)
+    };
+    let pad = |button, on: GamepadButton| {
+        let pressed = pads.iter().any(|p| p.just_pressed(on));
+        let released = pads.iter().any(|p| p.just_released(on));
+        (button, log::Device::Pad, pressed, released, false)
+    };
     let changes = [
-        (
+        desk(
             log::Button::Attack,
             mouse.just_pressed(MouseButton::Left),
             mouse.just_released(MouseButton::Left),
             over_panel.0,
         ),
-        (
+        desk(
             log::Button::Guard,
             mouse.just_pressed(MouseButton::Right),
             mouse.just_released(MouseButton::Right),
             over_panel.0,
         ),
-        (
+        desk(
             log::Button::Dodge,
             keys.just_pressed(KeyCode::Space),
             keys.just_released(KeyCode::Space),
             false,
         ),
+        pad(log::Button::Attack, GamepadButton::RightTrigger),
+        // After the bumper: pressed together, the trigger is what counts.
+        pad(log::Button::Heavy, GamepadButton::RightTrigger2),
+        pad(log::Button::Guard, GamepadButton::LeftTrigger),
+        pad(log::Button::Dodge, GamepadButton::South),
     ];
     let ms = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
-    for (button, pressed, released, over_panel) in changes {
+    for (button, device, pressed, released, over_panel) in changes {
         // A tap within one frame is both, the press first.
         for (happened, down) in [(pressed, true), (released, false)] {
             if happened {
-                logs.0.button(ms, sim.world.tick, button, down, over_panel);
+                let step = sim.world.tick;
+                logs.0.button(ms, step, button, device, down, over_panel);
             }
         }
     }
@@ -242,8 +261,11 @@ fn no_tab_focus(mut inputs: Query<&mut EguiInput>) {
 
 /// Starts the fight on the first press and stops it while the window is away.
 fn hold(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    (keys, mouse, pads): (
+        Res<ButtonInput<KeyCode>>,
+        Res<ButtonInput<MouseButton>>,
+        Query<&Gamepad>,
+    ),
     window: Single<&Window, With<PrimaryWindow>>,
     over_panel: Res<PointerOverPanel>,
     mut waiting: ResMut<Waiting>,
@@ -252,7 +274,10 @@ fn hold(
 ) {
     let key = keys.get_just_pressed().any(|k| !NOT_A_START.contains(k));
     let click = !over_panel.0 && mouse.get_just_pressed().next().is_some();
-    if waiting.0.frame(window.focused, key || click) {
+    let button = pads
+        .iter()
+        .any(|p| p.get_just_pressed().any(|b| !PAD_NOT_A_START.contains(b)));
+    if waiting.0.frame(window.focused, key || click || button) {
         // Starting is all that the first press does.
         latch.swallow();
     }
@@ -297,6 +322,7 @@ fn step(
         let playing = driver.possessed;
         impact.player = playing;
         *events = driver.step(world, command);
+        latch.settle(playing.and_then(|you| world.fighters.iter().find(|f| f.id == you)));
         records.logs.0.step(world, playing, command, events);
         if let Some(complaint) = records.logs.0.take_complaint() {
             game.0.message = Some(complaint);
@@ -453,7 +479,16 @@ impl Stage<'_> {
     }
 }
 
-fn hotkeys(keys: Res<ButtonInput<KeyCode>>, mut stage: Stage) {
+fn hotkeys(
+    keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut stage: Stage,
+) {
+    // Unlike the keys, a controller is heard with the window away.
+    if window.focused && pads.iter().any(|p| p.just_pressed(GamepadButton::Start)) {
+        stage.act(Action::Restart);
+    }
     for &key in keys.get_just_pressed() {
         let action = match key {
             KeyCode::KeyR => Action::Restart,
@@ -487,6 +522,16 @@ const CONTROLS: [(&str, &str); 13] = [
     ("O", "overlays"),
 ];
 
+const PAD_CONTROLS: [(&str, &str); 7] = [
+    ("Left stick", "move"),
+    ("Right stick", "aim; let go to face the enemy"),
+    ("RB", "quick attack"),
+    ("RT", "heavy attack"),
+    ("LB", "guard; during your wind-up, feint"),
+    ("A", "dodge"),
+    ("Menu", "fight again"),
+];
+
 fn panel(
     mut contexts: EguiContexts,
     mut stage: Stage,
@@ -498,13 +543,19 @@ fn panel(
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
         .resizable(false)
         .show(context, |ui| {
-            egui::Grid::new("controls").show(ui, |ui| {
-                for (input, does) in CONTROLS {
-                    ui.strong(input);
-                    ui.label(does);
-                    ui.end_row();
-                }
-            });
+            let grid = |ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]| {
+                egui::Grid::new(id).show(ui, |ui| {
+                    for &(input, does) in rows {
+                        ui.strong(input);
+                        ui.label(does);
+                        ui.end_row();
+                    }
+                });
+            };
+            grid(ui, "controls", &CONTROLS);
+            ui.separator();
+            ui.strong("Xbox controller");
+            grid(ui, "pad controls", &PAD_CONTROLS);
         });
     let mut actions = Vec::new();
     egui::Window::new("Sandbox")
@@ -543,14 +594,16 @@ fn panel(
                     ui.vertical_centered(|ui| {
                         let white = egui::Color32::WHITE;
                         ui.label(egui::RichText::new(headline).size(24.0).color(white));
-                        ui.label(egui::RichText::new("R: fight again").color(white));
+                        ui.label(egui::RichText::new("R or Menu: fight again").color(white));
                     });
                 });
             });
     }
     let waiting = &stage.waiting;
     let notice = if waiting.0.waiting() {
-        Some("Press a key or click to start. That press only starts the fight.")
+        Some(
+            "Press a key, a click or a controller button to start. That press only starts the fight.",
+        )
     } else if waiting.0.paused() {
         Some("Paused while the window is not in front")
     } else if stage.game.0.paused {
@@ -698,7 +751,7 @@ fn groups() -> Vec<(&'static str, Vec<&'static Field>)> {
 #[cfg(test)]
 mod tests {
     use bevy::ecs::schedule::ScheduleLabel;
-    use view::input::RawInput;
+    use view::input::{RawInput, RawPad};
 
     use super::*;
 
@@ -744,6 +797,10 @@ mod tests {
         }
         world.resource_mut::<ButtonInput<KeyCode>>().clear();
         world.resource_mut::<ButtonInput<MouseButton>>().clear();
+        let mut pads = world.query::<&mut Gamepad>();
+        for mut pad in pads.iter_mut(world) {
+            pad.digital_mut().clear();
+        }
         world.resource::<SimState>().world.tick
     }
 
@@ -769,6 +826,91 @@ mod tests {
         press(&mut app, KeyCode::KeyW);
         frame(&mut app);
         assert!(frame(&mut app) > 0, "a press did not start the fight");
+        Ok(())
+    }
+
+    fn pad_press(app: &mut App, button: GamepadButton) {
+        let world = app.world_mut();
+        let mut pads = world.query::<&mut Gamepad>();
+        for mut pad in pads.iter_mut(world) {
+            pad.digital_mut().release(button);
+            pad.digital_mut().press(button);
+        }
+    }
+
+    #[test]
+    fn a_controller_button_starts_the_fight_and_menu_restarts_it() -> Result<(), String> {
+        let mut app = sandbox()?;
+        app.world_mut().spawn(Gamepad::default());
+        frame(&mut app);
+        pad_press(&mut app, GamepadButton::Mode);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "the Xbox button started the fight");
+        pad_press(&mut app, GamepadButton::RightTrigger2);
+        frame(&mut app);
+        assert!(frame(&mut app) > 0, "the trigger did not start the fight");
+        let world = &app.world().resource::<SimState>().world;
+        assert!(
+            world
+                .fighters
+                .first()
+                .is_some_and(|f| f.stance == sim::fighter::Stance::Ready),
+            "the starting pull attacked"
+        );
+        focus(&mut app, false)?;
+        frame(&mut app);
+        let before = frame(&mut app);
+        pad_press(&mut app, GamepadButton::Start);
+        assert_eq!(
+            frame(&mut app),
+            before,
+            "Menu was heard with the window away"
+        );
+        focus(&mut app, true)?;
+        frame(&mut app);
+        pad_press(&mut app, GamepadButton::Start);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "Menu did not fight again");
+        Ok(())
+    }
+
+    #[test]
+    fn a_pulled_trigger_becomes_a_heavy_in_the_running_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let mut latch = app.world_mut().resource_mut::<InputLatch>();
+        for heavy_down in [true, false] {
+            latch.frame(RawInput {
+                focused: true,
+                pad: RawPad {
+                    heavy_down,
+                    ..RawPad::default()
+                },
+                ..RawInput::default()
+            });
+        }
+        for _ in 0..20 {
+            frame(&mut app);
+        }
+        let world = &app.world().resource::<SimState>().world;
+        let stance = world.fighters.first().map(|f| f.stance);
+        assert!(
+            matches!(
+                stance,
+                Some(sim::fighter::Stance::WindUp {
+                    kind: sim::fighter::AttackKind::Heavy,
+                    ..
+                })
+            ),
+            "{stance:?}"
+        );
+        assert!(
+            !app.world_mut()
+                .resource_mut::<InputLatch>()
+                .take()
+                .attack_held,
+            "the step did not let the trigger go"
+        );
         Ok(())
     }
 
