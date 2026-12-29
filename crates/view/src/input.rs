@@ -186,11 +186,11 @@ mod tests {
             ..attacking()
         };
         latch.frame(held);
+        // A slow frame runs several steps, with no new frame between them.
         for step in 0..3 {
             let command = latch.take();
             assert!(command.attack_held, "attack not held on step {step}");
             assert!(command.guard, "guard not held on step {step}");
-            latch.frame(held);
         }
     }
 
