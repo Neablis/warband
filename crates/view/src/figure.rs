@@ -232,7 +232,6 @@ pub fn weapon(look: Look, turn: u8, tip_flash: bool) -> Vec<u8> {
                 let x = along * cos - across * sin;
                 let y = along * sin + across * cos;
                 // Within 32 of zero, so the casts cannot wrap.
-                #[expect(clippy::cast_possible_truncation)]
                 let (column, row) = (x.floor() as i32, (-y).floor() as i32);
                 canvas.put(middle + column, middle + row, colour);
                 across += 0.25;

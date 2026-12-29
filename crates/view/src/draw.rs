@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
 use sim::fighter::{Fighter, FighterId, Side, Stance};
+use sim::world::World;
 
 use crate::SimState;
 use crate::feel::{Flash, Flashes};
@@ -41,6 +42,17 @@ pub(crate) fn snapped(pixels: Vec2) -> Vec2 {
 /// Nearer the bottom of the screen is in front.
 fn depth(feet: f32) -> f32 {
     -feet * 0.001
+}
+
+/// The depth of one fighter's picture, so that no two fighters share one.
+pub(crate) fn layer(feet: f32, who: FighterId) -> f32 {
+    depth(feet) + f32::from(u16::try_from(who.0).unwrap_or(u16::MAX)) * 2e-5
+}
+
+/// The fighter with this id, which is also its place in the list.
+pub(crate) fn fighter(world: &World, id: FighterId) -> Option<&Fighter> {
+    let index = usize::try_from(id.0).ok()?;
+    world.fighters.get(index).filter(|f| f.id == id)
 }
 
 /// Where `f` stands, `alpha` of the way from the last step to this one.
@@ -167,30 +179,33 @@ pub(crate) fn setup(
     }
 }
 
-/// Gives sprites to any fighter without them.
-pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, pieces: Query<&Piece>) {
-    let drawn: Vec<FighterId> = pieces
-        .iter()
-        .filter(|p| p.part == Part::Body)
-        .map(|p| p.who)
-        .collect();
-    for f in &sim.world.fighters {
-        if drawn.contains(&f.id) {
-            continue;
-        }
+/// Gives sprites to any fighter without them. `drawn` counts those that have them.
+pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local<usize>) {
+    for f in sim.world.fighters.iter().skip(*drawn) {
         let parts = [Part::Shadow, Part::Body, Part::Weapon, Part::Shield]
             .into_iter()
             .chain((0..SWOOSH_DOTS).map(Part::Swoosh));
         for part in parts {
+            // Plain shapes never change; the pictures are chosen every frame.
+            let sprite = match part {
+                Part::Shadow => {
+                    Sprite::from_color(Color::srgba(0.06, 0.05, 0.11, 0.3), Vec2::new(12.0, 3.0))
+                }
+                Part::Swoosh(_) => {
+                    Sprite::from_color(Color::srgba(1.0, 1.0, 1.0, 0.6), Vec2::splat(2.0))
+                }
+                Part::Body | Part::Weapon | Part::Shield => Sprite::default(),
+            };
             commands.spawn((
                 Piece { who: f.id, part },
-                Sprite::default(),
+                sprite,
                 Transform::default(),
                 Visibility::Hidden,
             ));
         }
         crate::bars::spawn(&mut commands, f.id);
     }
+    *drawn = (*drawn).max(sim.world.fighters.len());
 }
 
 /// The angle of the facing, and which way up the figure holds things.
@@ -224,7 +239,7 @@ pub(crate) fn fighters(
     let alpha = time.overstep_fraction();
     let tuning = &sim.world.tuning;
     for (piece, mut sprite, mut transform, mut visibility) in &mut pieces {
-        let Some(f) = sim.world.fighters.iter().find(|f| f.id == piece.who) else {
+        let Some(f) = fighter(&sim.world, piece.who) else {
             *visibility = Visibility::Hidden;
             continue;
         };
@@ -241,11 +256,7 @@ pub(crate) fn fighters(
         let behind = if f.facing.y > 0.5 { -1.0 } else { 1.0 };
         let mut shown = true;
         let (position, z) = match piece.part {
-            Part::Shadow => {
-                *sprite =
-                    Sprite::from_color(Color::srgba(0.06, 0.05, 0.11, 0.3), Vec2::new(12.0, 3.0));
-                (at, -500.0)
-            }
+            Part::Shadow => (at, -500.0),
             Part::Body => {
                 let moving = f.prev_pos.distance_squared(f.pos) > 1e-6;
                 let pose = pose(f.stance, moving, sim.world.tick);
@@ -258,7 +269,10 @@ pub(crate) fn fighters(
                 };
                 sprite.image = art.get(Picture::Body(look, pose, flash), &mut images);
                 sprite.flip_x = up < 0.0;
-                (at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE), depth(at.y))
+                (
+                    at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE),
+                    layer(at.y, f.id),
+                )
             }
             Part::Weapon => {
                 shown = !down;
@@ -272,7 +286,10 @@ pub(crate) fn fighters(
                 } else {
                     behind
                 };
-                (snapped(hand + direction * out), depth(at.y) + 0.0002 * back)
+                (
+                    snapped(hand + direction * out),
+                    layer(at.y, f.id) + 0.0002 * back,
+                )
             }
             Part::Shield => {
                 shown = !down;
@@ -287,12 +304,11 @@ pub(crate) fn fighters(
                 };
                 (
                     snapped(hand + Vec2::new(out.x, out.y * 0.6 - sag)),
-                    depth(at.y) + 0.0001 * behind,
+                    layer(at.y, f.id) + 0.0001 * behind,
                 )
             }
             Part::Swoosh(dot) => {
                 shown = matches!(f.stance, Stance::Active { .. });
-                *sprite = Sprite::from_color(Color::srgba(1.0, 1.0, 1.0, 0.6), Vec2::splat(2.0));
                 let across = f32::from(dot) / f32::from(SWOOSH_DOTS - 1) - 0.5;
                 let arc = match f.stance {
                     Stance::Active {
@@ -331,6 +347,16 @@ fn pose(stance: Stance, moving: bool, tick: u32) -> Pose {
     }
 }
 
+/// How far the view leans from the fighter. With the cursor outside the window
+/// it stays where it was.
+fn lean(cursor: Option<Vec2>, window: Vec2, last: Vec2) -> Vec2 {
+    cursor.map_or(last, |cursor| {
+        let from_middle = cursor - window / 2.0;
+        // The window counts downwards and the world upwards.
+        (Vec2::new(from_middle.x, -from_middle.y) / ZOOM * LEAN).clamp_length_max(LEAN_MOST)
+    })
+}
+
 /// Follows the person's fighter, leaning a little towards the cursor, and keeps
 /// the grass under the view.
 pub(crate) fn camera(
@@ -340,6 +366,7 @@ pub(crate) fn camera(
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Ground>)>,
     mut grass: Query<(&Ground, &mut Transform)>,
     mut focus: Local<Option<FighterId>>,
+    mut leaning: Local<Vec2>,
 ) {
     // A fallen player is still looked at, and one who never had control sees Blue.
     if sim.driver.possessed.is_some() {
@@ -354,19 +381,35 @@ pub(crate) fn camera(
     let Some(f) = followed else {
         return;
     };
-    let lean = window
-        .cursor_position()
-        .map(|cursor| {
-            let from_middle = cursor - window.size() / 2.0;
-            // The window counts downwards and the world upwards.
-            Vec2::new(from_middle.x, -from_middle.y) / ZOOM * LEAN
-        })
-        .unwrap_or_default()
-        .clamp_length_max(LEAN_MOST);
-    let at = snapped(feet(f, time.overstep_fraction()) + Vec2::new(0.0, AIM_HEIGHT) + lean);
+    *leaning = lean(window.cursor_position(), window.size(), *leaning);
+    let at = snapped(feet(f, time.overstep_fraction()) + Vec2::new(0.0, AIM_HEIGHT) + *leaning);
     camera.translation = at.extend(camera.translation.z);
     let under = (at / TILE).round() * TILE;
     for (Ground(offset), mut transform) in &mut grass {
         transform.translation = (under + *offset).extend(transform.translation.z);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_view_holds_when_the_cursor_leaves() {
+        let window = Vec2::new(1280.0, 720.0);
+        let leaning = lean(Some(Vec2::new(1280.0, 360.0)), window, Vec2::ZERO);
+        assert!(leaning.x > 0.0, "no lean towards the cursor");
+        assert_eq!(lean(None, window, leaning), leaning, "the view jumped");
+    }
+
+    #[test]
+    fn level_fighters_have_their_own_depth() {
+        let (a, b) = (FighterId(0), FighterId(1));
+        assert!(
+            layer(12.25, a) < layer(12.25, b),
+            "two bodies share a depth"
+        );
+        // Still nearer the bottom in front, whoever it is.
+        assert!(layer(0.0, a) > layer(1.0, b));
     }
 }
