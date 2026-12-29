@@ -323,9 +323,16 @@ impl Stage<'_> {
         self.latch.swallow();
     }
 
-    /// The fight under way takes the numbers at once.
+    /// The fight under way takes the numbers at once, all but maximum health:
+    /// health is given at the start, so a new maximum would only redraw every
+    /// bar as if its owner had been hurt or healed.
     fn retune(&mut self) {
-        self.sim.world.tuning = self.game.0.tuning.clone();
+        let tuning = &mut self.sim.world.tuning;
+        let max_health = tuning.max_health;
+        *tuning = Tuning {
+            max_health,
+            ..self.game.0.tuning.clone()
+        };
     }
 
     fn reblend(&mut self) {
@@ -392,9 +399,12 @@ fn panel(
         .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
         .resizable(false)
         .show(context, |ui| {
-            let most = (ui.ctx().content_rect().height() - 60.0).max(100.0);
+            if let Some(message) = &stage.game.0.message {
+                ui.colored_label(egui::Color32::RED, message);
+            }
+            let most = ui.ctx().content_rect().height() - 60.0 - ui.min_rect().height();
             egui::ScrollArea::vertical()
-                .max_height(most)
+                .max_height(most.max(100.0))
                 .show(ui, |ui| tools(ui, &stage.game.0, &stage, &mut actions));
         });
     let sim = &stage.sim;
@@ -447,7 +457,7 @@ fn panel(
                 });
             });
     }
-    over_panel.0 = context.egui_wants_pointer_input();
+    over_panel.0 = pointer_is_the_panels(context);
     typing.0 = context.text_edit_focused();
     for action in actions {
         stage.act(action);
@@ -455,11 +465,14 @@ fn panel(
     Ok(())
 }
 
+/// Whether a click made now belongs to a panel. `egui_wants_pointer_input` will
+/// not do: it is false over a panel while the fight holds another button.
+fn pointer_is_the_panels(context: &egui::Context) -> bool {
+    context.is_pointer_over_egui() || context.egui_is_using_pointer()
+}
+
 /// The tools panel. It only says what was asked for; `Stage::act` does it.
 fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<Action>) {
-    if let Some(message) = &session.message {
-        ui.colored_label(egui::Color32::RED, message);
-    }
     ui.strong("Scenario");
     for scenario in builtin() {
         let chosen = scenario.name == session.scenario.name;
@@ -534,6 +547,9 @@ fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<
                         (field.set)(&mut tuning, value);
                         changed = true;
                     }
+                }
+                if prefix == "general" {
+                    ui.label("max_health applies on restart");
                 }
             });
     }
@@ -752,6 +768,168 @@ mod tests {
             .map_err(|e| e.to_string())?;
         let left = world.get::<EguiInput>(panel).ok_or("no input")?;
         assert_eq!(left.events, [key(egui::Key::Enter)], "Tab got through");
+        Ok(())
+    }
+
+    /// One pass of the panels, run as bevy_egui runs `panel`: a window, and a
+    /// notice that passes clicks through. Says whose a click would be.
+    fn pass(context: &egui::Context, events: Vec<egui::Event>) -> bool {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            events,
+            ..egui::RawInput::default()
+        };
+        let mut panels = false;
+        let mut output = context.run_ui(input, |ui| {
+            egui::Window::new("panel")
+                .fixed_pos([900.0, 100.0])
+                .show(ui.ctx(), |ui| {
+                    ui.label("Restart");
+                });
+            egui::Area::new(egui::Id::new("notice"))
+                .fixed_pos([100.0, 600.0])
+                .interactable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Paused");
+                });
+            panels = pointer_is_the_panels(ui.ctx());
+        });
+        // There is no renderer here to take the textures.
+        output.textures_delta.clear();
+        panels
+    }
+
+    fn right_button(pos: egui::Pos2) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn a_panel_click_with_a_button_held_does_not_reach_the_fight() {
+        let context = egui::Context::default();
+        let field = egui::pos2(400.0, 300.0);
+        let panel = egui::pos2(915.0, 115.0);
+        let notice = egui::pos2(105.0, 605.0);
+        pass(&context, vec![]);
+        // Guard held from the fight, then the cursor, which aims, goes to the panel.
+        let held = vec![egui::Event::PointerMoved(field), right_button(field)];
+        assert!(!pass(&context, held), "the field is a panel");
+        let over_notice = pass(&context, vec![egui::Event::PointerMoved(notice)]);
+        assert!(!over_notice, "a notice took the click");
+        let over_panel = pass(&context, vec![egui::Event::PointerMoved(panel)]);
+        let mut latch = InputLatch::default();
+        let guarding = RawInput {
+            guard_down: true,
+            focused: true,
+            ..RawInput::default()
+        };
+        latch.frame(guarding);
+        latch.frame(RawInput {
+            attack_down: true,
+            over_panel,
+            ..guarding
+        });
+        let command = latch.take();
+        assert!(!command.attack_pressed, "a panel click attacked");
+        assert!(command.guard, "the guard from the fight was dropped");
+    }
+
+    fn act(app: &mut App, action: Action) -> Result<(), String> {
+        use bevy::ecs::system::RunSystemOnce;
+        app.world_mut()
+            .run_system_once_with(
+                |In(action): In<Action>, mut stage: Stage| stage.act(action),
+                action,
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn walk_speed(app: &App) -> f32 {
+        app.world().resource::<SimState>().world.tuning.walk_speed
+    }
+
+    #[test]
+    fn panel_tuning_reaches_the_running_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let shipped = app.world().resource::<Game>().0.tuning.clone();
+        let tuned = Tuning {
+            walk_speed: 5.5,
+            ..shipped.clone()
+        };
+        act(&mut app, Action::Tune(tuned.clone()))?;
+        assert_eq!(walk_speed(&app), 5.5, "a slider did not reach the fight");
+        act(&mut app, Action::Reload)?;
+        assert_eq!(
+            walk_speed(&app),
+            shipped.walk_speed,
+            "Reload did not reach the fight"
+        );
+        act(&mut app, Action::Tune(tuned))?;
+        act(&mut app, Action::Reset)?;
+        assert_eq!(
+            walk_speed(&app),
+            Tuning::default().walk_speed,
+            "Reset did not reach the fight"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn maximum_health_waits_for_a_restart() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let shipped = app.world().resource::<Game>().0.tuning.clone();
+        let tuned = Tuning {
+            max_health: shipped.max_health + 200.0,
+            ..shipped.clone()
+        };
+        let health = |app: &App| app.world().resource::<SimState>().world.tuning.max_health;
+        act(&mut app, Action::Tune(tuned.clone()))?;
+        assert_eq!(
+            health(&app),
+            shipped.max_health,
+            "the fight under way lost part of its health bars"
+        );
+        act(&mut app, Action::Restart)?;
+        assert_eq!(health(&app), tuned.max_health, "the new fight ignored it");
+        Ok(())
+    }
+
+    #[test]
+    fn a_press_made_while_paused_or_as_another_is_not_a_blow() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        let click = |app: &mut App| {
+            let mut latch = app.world_mut().resource_mut::<InputLatch>();
+            latch.frame(RawInput {
+                focused: true,
+                ..RawInput::default()
+            });
+            latch.frame(RawInput {
+                attack_down: true,
+                focused: true,
+                ..RawInput::default()
+            });
+        };
+        let blow = |app: &mut App| app.world_mut().resource_mut::<InputLatch>().take();
+        act(&mut app, Action::Pause)?;
+        click(&mut app);
+        act(&mut app, Action::Pause)?;
+        assert!(!blow(&mut app).attack_pressed, "a paused click attacked");
+        click(&mut app);
+        act(&mut app, Action::NextFighter)?;
+        assert!(
+            !blow(&mut app).attack_pressed,
+            "the last fighter's click attacked"
+        );
         Ok(())
     }
 }

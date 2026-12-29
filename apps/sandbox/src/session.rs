@@ -110,10 +110,13 @@ impl Session {
         }
     }
 
-    /// Writes the numbers, unless the file would not load again.
+    /// Writes the numbers, unless the file would not load again. A new copy is
+    /// renamed over the old one, so a write cut short leaves the old one whole.
     pub fn save_tuning(&mut self, path: &Path) {
         let saved = self.tuning.validate().and_then(|()| {
-            std::fs::write(path, self.tuning.to_ron())
+            let new = path.with_extension("ron.tmp");
+            std::fs::write(&new, self.tuning.to_ron() + "\n")
+                .and_then(|()| std::fs::rename(&new, path))
                 .map_err(|why| format!("{}: {why}", path.display()))
         });
         self.message = saved.err();
@@ -338,6 +341,26 @@ mod tests {
             (loaded.walk_speed - 2.0).abs() < 1e-6,
             "the good file was replaced"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_old_file() -> Result<(), &'static str> {
+        let mut session = session()?;
+        let path = std::env::temp_dir().join(format!("warband-keep-{}.ron", std::process::id()));
+        session.save_tuning(&path);
+        let before = std::fs::read_to_string(&path).map_err(|_| "nothing written")?;
+        assert!(before.ends_with('\n'), "the file has no final newline");
+        // Something in the way of the new copy makes the write fail.
+        let in_the_way = path.with_extension("ron.tmp");
+        std::fs::create_dir(&in_the_way).map_err(|_| "no directory")?;
+        session.tuning.walk_speed = 2.0;
+        session.save_tuning(&path);
+        let after = std::fs::read_to_string(&path).map_err(|_| "no file")?;
+        std::fs::remove_dir(&in_the_way).map_err(|_| "no directory")?;
+        std::fs::remove_file(&path).map_err(|_| "no file")?;
+        assert_eq!(after, before, "the old file was written over");
+        assert!(session.message.is_some(), "no explanation");
         Ok(())
     }
 

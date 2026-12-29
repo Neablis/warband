@@ -147,12 +147,21 @@ pub(crate) fn intents(
             *visibility = Visibility::Hidden;
             continue;
         };
-        if !on.0 || f.stance == Stance::Down || sim.driver.possessed == Some(*who) {
+        // With no enemy left, the last intent is still on the mind but means nothing.
+        if !on.0
+            || f.stance == Stance::Down
+            || sim.driver.possessed == Some(*who)
+            || mind.target.is_none()
+        {
             *visibility = Visibility::Hidden;
             continue;
         }
         *visibility = Visibility::Inherited;
-        text.0 = words(mind.intent).to_owned();
+        // Writing the same words again would lay them out again.
+        let said = words(mind.intent);
+        if text.0 != said {
+            said.clone_into(&mut text.0);
+        }
         let at = feet(f, time.overstep_fraction()) + Vec2::new(0.0, INTENT_HEIGHT);
         transform.translation = at.extend(600.0);
         transform.scale = Vec3::splat(scale);
@@ -161,7 +170,79 @@ pub(crate) fn intents(
 
 #[cfg(test)]
 mod tests {
+    use sim::driver::Driver;
+    use sim::scenario::by_name;
+    use sim::tuning::Tuning;
+    use sim::world::World as Fight;
+
     use super::*;
+
+    /// A fight a few steps in, watched with the overlays on.
+    fn watched() -> Result<(World, Schedule), &'static str> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let mut fight = Fight::new(&scenario, Tuning::default(), 7);
+        let mut driver = Driver::new(&fight, 7);
+        for _ in 0..30 {
+            driver.step(&mut fight, sim::command::Command::default());
+        }
+        let mut world = World::new();
+        world.insert_resource(SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        });
+        world.insert_resource(Overlays(true));
+        world.init_resource::<Time<Fixed>>();
+        world.spawn((Camera2d, Projection::default()));
+        let mut schedule = Schedule::default();
+        schedule.add_systems(intents);
+        // The words are made in the first run and filled in by the second.
+        schedule.run(&mut world);
+        schedule.run(&mut world);
+        Ok((world, schedule))
+    }
+
+    #[test]
+    fn an_ai_with_no_enemy_says_nothing() -> Result<(), &'static str> {
+        let (mut world, mut schedule) = watched()?;
+        let mut shown = world.query::<(&IntentText, &Visibility)>();
+        let visible = |world: &World, shown: &mut QueryState<(&IntentText, &Visibility)>| {
+            shown
+                .iter(world)
+                .filter(|(_, v)| **v != Visibility::Hidden)
+                .count()
+        };
+        assert_eq!(visible(&world, &mut shown), 2, "intents are not shown");
+        for mind in &mut world.resource_mut::<SimState>().driver.minds {
+            mind.target = None;
+        }
+        schedule.run(&mut world);
+        assert_eq!(visible(&world, &mut shown), 0, "a stale intent is shown");
+        Ok(())
+    }
+
+    #[test]
+    fn unchanged_words_are_not_written_again() -> Result<(), &'static str> {
+        let (mut world, mut schedule) = watched()?;
+        let mut texts = world.query_filtered::<Entity, With<IntentText>>();
+        let texts: Vec<Entity> = texts.iter(&world).collect();
+        let written = |world: &World| -> Vec<u32> {
+            texts
+                .iter()
+                .filter_map(|&e| world.entity(e).get_change_ticks::<Text2d>())
+                .map(|t| t.changed.get())
+                .collect()
+        };
+        let before = written(&world);
+        assert_eq!(before.len(), 2);
+        schedule.run(&mut world);
+        assert_eq!(
+            written(&world),
+            before,
+            "the same words were laid out again"
+        );
+        Ok(())
+    }
 
     #[test]
     fn an_arc_is_centred_on_the_facing() {
