@@ -18,6 +18,9 @@ use sim::scenario::by_name;
 use sim::tuning::Tuning;
 use sim::world::{STEPS_PER_SECOND, World};
 
+/// Real time past a click's steps that is more than frames alone account for.
+const SLACK_MS: u64 = 50;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Button {
     Attack,
@@ -296,7 +299,8 @@ pub fn read(path: &Path) -> Result<String, String> {
 
 /// What running the recorded commands again came to.
 struct Replayed {
-    hash: u64,
+    /// The fight as the last logged step left it.
+    world: World,
     /// Every step's events and the recorded end came out as written.
     same: bool,
 }
@@ -330,10 +334,7 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
             Line::Start { .. } | Line::Button { .. } => {}
         }
     }
-    Ok(Replayed {
-        hash: world.state_hash(),
-        same,
-    })
+    Ok(Replayed { world, same })
 }
 
 struct Step<'a> {
@@ -343,6 +344,8 @@ struct Step<'a> {
     events: &'a [Event],
     /// Steps of a quick's wind-up under the numbers in force.
     windup: u16,
+    /// Steps a press made while busy is kept, under the same numbers.
+    memory: u16,
 }
 
 struct Change {
@@ -366,6 +369,7 @@ fn account(lines: &[Line]) -> Result<String, String> {
         return Err("does not begin with a fight".to_owned());
     };
     let mut windup = tuning.quick.windup;
+    let mut memory = tuning.press_memory_steps;
     let (mut steps, mut changes, mut end) = (Vec::new(), Vec::new(), None);
     let mut tuned = Vec::new();
     for line in lines {
@@ -373,7 +377,8 @@ fn account(lines: &[Line]) -> Result<String, String> {
             Line::Start { .. } => {}
             Line::Tune { step, tuning } => {
                 windup = tuning.quick.windup;
-                tuned.push(*step);
+                memory = tuning.press_memory_steps;
+                tuned.push((*step, windup));
             }
             Line::Step {
                 step,
@@ -386,6 +391,7 @@ fn account(lines: &[Line]) -> Result<String, String> {
                 command: *command,
                 events,
                 windup,
+                memory,
             }),
             Line::Button {
                 ms,
@@ -407,12 +413,14 @@ fn account(lines: &[Line]) -> Result<String, String> {
     // Each entry is a step and what to say about it, sorted into order at the end.
     let mut told: Vec<(u32, String)> = tuned
         .into_iter()
-        .map(|step| (step, "the tuning was changed".to_owned()))
+        .map(|(step, windup)| {
+            let said = format!("the tuning was changed (quick wind-up: {windup} steps)");
+            (step, said)
+        })
         .collect();
     let mut answered = vec![false; steps.len()];
     let (mut quicks, mut heavies) = (0, 0);
     let mut fell = false;
-    let mut played = false;
     let mut controlled = None;
     for (at, step) in steps.iter().enumerate() {
         if step.possessed != controlled {
@@ -423,7 +431,6 @@ fn account(lines: &[Line]) -> Result<String, String> {
         let Some(you) = step.possessed else {
             continue;
         };
-        played = true;
         for event in step.events {
             if let Event::WindUpStarted {
                 who,
@@ -431,13 +438,17 @@ fn account(lines: &[Line]) -> Result<String, String> {
             } = *event
                 && who == you
             {
-                let press = (0..=at)
-                    .rev()
-                    .find(|&i| steps.get(i).is_some_and(|s| s.command.attack_pressed));
-                if let Some(seen) = press.and_then(|p| answered.get_mut(p)) {
-                    *seen = true;
+                let press = (0..=at).rev().find(|&i| {
+                    steps
+                        .get(i)
+                        .is_some_and(|s| s.possessed == Some(you) && s.command.attack_pressed)
+                });
+                let (kind, said, later) = attack(&steps, &changes, you, at, press);
+                for used in [press, later].into_iter().flatten() {
+                    if let Some(seen) = answered.get_mut(used) {
+                        *seen = true;
+                    }
                 }
-                let (kind, said) = attack(&steps, &changes, you, at, press);
                 match kind {
                     AttackKind::Quick => quicks += 1,
                     AttackKind::Heavy => heavies += 1,
@@ -457,15 +468,7 @@ fn account(lines: &[Line]) -> Result<String, String> {
         {
             continue;
         }
-        let tired = step
-            .events
-            .iter()
-            .any(|e| matches!(*e, Event::TooTired { who } if Some(who) == step.possessed));
-        let why = if tired {
-            "you were too tired"
-        } else {
-            "you were busy"
-        };
+        let why = nothing_because(&steps, at);
         let held = held(&steps, &changes, at);
         told.push((
             step.step,
@@ -481,25 +484,32 @@ fn account(lines: &[Line]) -> Result<String, String> {
         "DOES NOT replay on this build (was it built from other code?)"
     };
     let last = steps.last().map_or(0, |s| s.step + 1);
-    let quick = tuning.quick.windup;
+    let quick = steps.first().map_or(tuning.quick.windup, |s| s.windup);
     // Writing into a `String` cannot fail.
     writeln!(
         out,
         "{scenario}, seed {seed}: {last} steps ({}), {replay_says}, state {:016x}\n\
-         A click still down when the quick wind-up ends ({quick} steps, {} ms) is a heavy.\n\
+         A quick becomes a heavy if the button is down when its wind-up ends (held more than \
+         {quick} steps from where the wind-up begins, or clicked again and still down then) and \
+         there is stamina for it.\n\
+         Steps are the fight's own, 60 to a second at full speed. The ms are real time.\n\
          Attacks: {quicks} quick, {heavies} heavy.\n",
         seconds(last),
-        replayed.hash,
-        millis(quick),
+        replayed.world.state_hash(),
     )
     .map_err(|why| why.to_string())?;
     for (step, said) in told {
         writeln!(out, "{:>8}  step {step:<6} {said}", seconds(step))
             .map_err(|why| why.to_string())?;
     }
+    let world = &replayed.world;
+    let yours = steps
+        .last()
+        .and_then(|s| s.possessed)
+        .and_then(|you| world.fighters.iter().find(|f| f.id == you));
     let ended = match end {
         Some(Why::Over) if fell => "you fell",
-        Some(Why::Over) if played => "you won",
+        Some(Why::Over) if yours.is_some_and(|f| world.winner() == Some(f.side)) => "you won",
         Some(Why::Over) => "one side had no one left",
         Some(Why::Restarted) => "restarted before it was over",
         Some(Why::Quit) => "the sandbox was closed before it was over",
@@ -517,13 +527,53 @@ fn millis(steps: u16) -> u32 {
     u32::from(steps) * 1000 / u32::from(STEPS_PER_SECOND)
 }
 
-/// How long the click taken at step `at` was held.
-fn held(steps: &[Step], changes: &[Change], at: usize) -> String {
-    let count = steps
+/// Why the click taken at step `at` began no attack.
+fn nothing_because(steps: &[Step], at: usize) -> &'static str {
+    let Some(click) = steps.get(at) else {
+        return "you were busy";
+    };
+    if click.command.dodge_pressed {
+        return "the dodge pressed on the same step was taken instead";
+    }
+    // A click made while busy is kept, and can fail for stamina steps later.
+    // Another press takes its place, and what comes of that one is not this one's.
+    let tired = steps
         .iter()
         .skip(at)
-        .take_while(|s| s.command.attack_held)
-        .count();
+        .take(usize::from(click.memory) + 1)
+        .enumerate()
+        .take_while(|&(i, s)| i == 0 || !(s.command.attack_pressed || s.command.dodge_pressed))
+        .flat_map(|(_, s)| s.events)
+        .any(|e| matches!(*e, Event::TooTired { who } if Some(who) == click.possessed));
+    if tired {
+        "you were too tired"
+    } else {
+        "you were busy"
+    }
+}
+
+/// The steps from `from` that the button stayed down, up to the next click.
+fn held_steps(steps: &[Step], from: usize) -> usize {
+    steps
+        .iter()
+        .skip(from)
+        .enumerate()
+        // A release and a press between two steps leave no step with it up.
+        .take_while(|&(i, s)| s.command.attack_held && (i == 0 || !s.command.attack_pressed))
+        .count()
+}
+
+fn counted(steps: usize) -> String {
+    if steps == 1 {
+        "1 step".to_owned()
+    } else {
+        format!("{steps} steps")
+    }
+}
+
+/// How long the click taken at step `at` was held.
+fn held(steps: &[Step], changes: &[Change], at: usize) -> String {
+    let count = held_steps(steps, at);
     let Some(step) = steps.get(at).map(|s| s.step) else {
         return "held for an unknown time".to_owned();
     };
@@ -536,23 +586,33 @@ fn held(steps: &[Step], changes: &[Change], at: usize) -> String {
         let up = changes
             .iter()
             .skip(d + 1)
-            .find(|c| c.button == Button::Attack && !c.down)?;
+            .filter(|c| c.button == Button::Attack)
+            // A release that was never reported must not borrow a later one.
+            .take_while(|c| !c.down)
+            .next()?;
         Some(up.ms.saturating_sub(from))
     });
+    let span = counted(count);
+    let covered = u64::from(millis(u16::try_from(count).unwrap_or(u16::MAX)));
     match time {
-        Some(ms) => format!("button held {ms} ms ({count} steps)"),
-        None => format!("button held {count} steps (no release recorded)"),
+        Some(ms) if ms > covered + SLACK_MS => format!(
+            "button held {ms} ms ({span}; more ms than the steps cover: the fight was held, \
+             slowed, paused or lagging)"
+        ),
+        Some(ms) => format!("button held {ms} ms ({span})"),
+        None => format!("button held {span} (no release recorded)"),
     }
 }
 
-/// What became of the attack begun at step `at`, and the click that asked for it.
+/// What became of the attack begun at step `at`, the click that asked for it,
+/// and a later click that made it a heavy.
 fn attack(
     steps: &[Step],
     changes: &[Change],
     you: FighterId,
     at: usize,
     press: Option<usize>,
-) -> (AttackKind, String) {
+) -> (AttackKind, String, Option<usize>) {
     let mut kind = AttackKind::Quick;
     let mut turned = None;
     let mut fate = "the log ends before the swing";
@@ -578,7 +638,16 @@ fn attack(
                     fate = "interrupted before the swing";
                     break 'after;
                 }
-                _ => {}
+                Event::WindUpStarted { .. }
+                | Event::Swung { .. }
+                | Event::Feinted { .. }
+                | Event::Staggered { .. }
+                | Event::Fell { .. }
+                | Event::Hurt { .. }
+                | Event::TooTired { .. }
+                | Event::Blocked { .. }
+                | Event::GuardBroke { .. }
+                | Event::Dodged { .. } => {}
             }
         }
     }
@@ -587,32 +656,44 @@ fn attack(
         AttackKind::Heavy => "HEAVY",
     };
     let Some(press) = press else {
-        return (kind, format!("attack: no click recorded -> {name}, {fate}"));
+        let said = format!("attack: no click recorded -> {name}, {fate}");
+        return (kind, said, None);
     };
+    let mut later = None;
     let why = match turned {
         Some(turned) => {
-            let let_go = steps
-                .iter()
-                .take(turned + 1)
-                .skip(press)
-                .any(|s| !s.command.attack_held);
-            if let_go {
+            later = (at + 1..=turned)
+                .rev()
+                .find(|&i| steps.get(i).is_some_and(|s| s.command.attack_pressed));
+            if later.is_some() {
                 ": let go, but a later click was down when the quick wind-up ended"
             } else {
                 ": still down when the quick wind-up ended"
             }
         }
-        // Held to the end of the wind-up and still a quick: it could not pay.
-        None if steps
-            .get(at + usize::from(steps.get(at).map_or(0, |s| s.windup)))
-            .is_some_and(|s| s.command.attack_held && fate == "swung") =>
+        // Down at the end of the wind-up and still a quick: it could not pay.
+        None if fate == "swung"
+            && steps
+                .iter()
+                .skip(at + 1)
+                .enumerate()
+                .any(|(i, s)| usize::from(s.windup) == i + 1 && s.command.attack_held) =>
         {
-            ": held, but too little stamina for a heavy"
+            ": down when the quick wind-up ended, but too little stamina for a heavy"
         }
         None => "",
     };
-    let held = held(steps, changes, press);
-    (kind, format!("attack: {held} -> {name}, {fate}{why}"))
+    let mut held = held(steps, changes, press);
+    if at > press {
+        let wait = counted(at - press);
+        let seen = match held_steps(steps, at) {
+            0 => "let go before its wind-up began".to_owned(),
+            n => format!("down for {} from its start", counted(n)),
+        };
+        held = format!("{held}, pressed {wait} before the wind-up could start and {seen}");
+    }
+    let said = format!("attack: {held} -> {name}, {fate}{why}");
+    (kind, said, later)
 }
 
 /// The line for a blow, dodge or shortage that involves `you`.
@@ -749,6 +830,164 @@ mod tests {
         }
     }
 
+    /// As `record`, with the attack button reported as the computer would, at
+    /// each `(step, ms, down)`. Returns the account.
+    fn account_of(
+        test: &str,
+        buttons: &[(u32, u64, bool)],
+        change: impl Fn(u32, &mut Tuning),
+        play: impl Fn(u32) -> Command,
+    ) -> String {
+        let folder = folder(test);
+        let mut book = LogBook::new(Some(folder.clone()));
+        let scenario = by_name("duel").unwrap();
+        let mut world = World::new(&scenario, Tuning::default(), 7);
+        let mut driver = Driver::new(&world, 7);
+        driver.possessed = Some(FighterId(0));
+        book.begin("duel", 7, &world.tuning);
+        for step in 0..90 {
+            for &(_, ms, down) in buttons.iter().filter(|b| b.0 == step) {
+                book.button(ms, step, Button::Attack, down, false);
+            }
+            change(step, &mut world.tuning);
+            let command = play(step);
+            let events = driver.step(&mut world, command);
+            book.step(&world, Some(FighterId(0)), command, &events);
+        }
+        let account = read(&latest(&folder).unwrap()).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        account
+    }
+
+    /// A quick at step 0, and a second click at step 25 that has to wait until
+    /// step 33, let go at step `to`.
+    fn click_while_busy(step: u32, to: u32) -> Command {
+        Command {
+            attack_pressed: step == 0 || step == 25,
+            attack_held: step < 2 || (25..to).contains(&step),
+            ..Command::default()
+        }
+    }
+
+    #[test]
+    fn a_remembered_press_says_how_long_the_wind_up_saw_it() {
+        let account = account_of(
+            "remembered",
+            &[(25, 1000, true), (40, 1250, false)],
+            |_, _| {},
+            |step| click_while_busy(step, 40),
+        );
+        assert!(
+            account.contains(
+                "button held 250 ms (15 steps), pressed 8 steps before the wind-up could start \
+                 and down for 7 steps from its start -> quick, swung"
+            ),
+            "{account}"
+        );
+    }
+
+    #[test]
+    fn real_time_beyond_the_steps_is_pointed_out() {
+        let account = account_of(
+            "slowed",
+            &[(0, 1000, true), (12, 1400, false)],
+            |_, _| {},
+            |step| click(step, 0, 12),
+        );
+        assert!(
+            account.contains("400 ms (12 steps; more ms than the steps cover"),
+            "{account}"
+        );
+        assert!(account.contains("The ms are real time"), "{account}");
+        assert!(account.contains("more than 14 steps"), "{account}");
+    }
+
+    #[test]
+    fn a_remembered_press_that_could_not_pay_is_told_as_tiredness() {
+        let account = account_of(
+            "tired",
+            &[],
+            |_, tuning| tuning.quick.stamina = 60.0,
+            |step| click_while_busy(step, 27),
+        );
+        assert!(
+            account.contains("started nothing, you were too tired"),
+            "{account}"
+        );
+    }
+
+    #[test]
+    fn a_wind_up_changed_before_the_first_step_is_the_one_told() {
+        let account = account_of(
+            "retuned",
+            &[],
+            |_, tuning| tuning.quick.windup = 20,
+            |_| Command::default(),
+        );
+        assert!(account.contains("more than 20 steps"), "{account}");
+        assert!(account.contains("quick wind-up: 20 steps"), "{account}");
+    }
+
+    #[test]
+    fn a_fight_that_ends_while_you_watch_is_not_one_you_won() {
+        let folder = folder("watched");
+        let mut book = LogBook::new(Some(folder.clone()));
+        let scenario = by_name("duel").unwrap();
+        let mut world = World::new(&scenario, Tuning::default(), 7);
+        let mut driver = Driver::new(&world, 7);
+        driver.possessed = Some(FighterId(0));
+        book.begin("duel", 7, &world.tuning);
+        world.tuning.quick.health_damage = 1000.0;
+        world.tuning.heavy.health_damage = 1000.0;
+        for _ in 0..6000 {
+            let possessed = driver.possessed;
+            let events = driver.step(&mut world, Command::default());
+            book.step(&world, possessed, Command::default(), &events);
+            driver.possessed = None;
+            if world.is_over() {
+                break;
+            }
+        }
+        assert!(world.is_over(), "no one fell");
+        let account = read(&latest(&folder).unwrap()).unwrap();
+        assert!(account.contains("replays exactly"), "{account}");
+        assert!(
+            account.contains("Ended: one side had no one left"),
+            "{account}"
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The number the header gives is the one the fight goes by.
+    #[test]
+    fn a_click_down_more_than_the_wind_ups_steps_is_the_first_heavy() {
+        for (to, told) in [
+            (14, "held 14 steps (no release recorded) -> quick"),
+            (15, "held 15 steps (no release recorded) -> HEAVY"),
+        ] {
+            let account = account_of("edge", &[], |_, _| {}, |step| click(step, 0, to));
+            assert!(account.contains("more than 14 steps"), "{account}");
+            assert!(account.contains(told), "{account}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_same_step_as_a_dodge_is_not_told_as_busy() {
+        let account = account_of(
+            "dodged",
+            &[],
+            |_, _| {},
+            |step| Command {
+                dodge_pressed: step == 0,
+                ..click(step, 0, 2)
+            },
+        );
+        assert!(
+            account.contains("started nothing, the dodge pressed on the same step"),
+            "{account}"
+        );
+    }
+
     #[test]
     fn a_recorded_fight_replays_to_the_same_state() {
         let folder = folder("replay");
@@ -773,7 +1012,7 @@ mod tests {
         let lines = parse(&text).unwrap();
         let replayed = replay(&lines).unwrap();
         assert_eq!(
-            replayed.hash,
+            replayed.world.state_hash(),
             world.state_hash(),
             "the log does not replay to the recorded fight"
         );
@@ -831,6 +1070,7 @@ mod tests {
         );
         let account = read(&latest(&folder).unwrap()).unwrap();
         assert!(account.contains("a later click was down"), "{account}");
+        assert!(!account.contains("started nothing"), "{account}");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

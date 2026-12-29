@@ -113,7 +113,6 @@ fn main() -> AppExit {
         .insert_resource(Logs(logs))
         .init_resource::<FallLine>()
         .add_plugins(fight)
-        .add_systems(Last, log_the_quit)
         .add_systems(
             PreUpdate,
             no_tab_focus
@@ -140,7 +139,8 @@ fn fight(app: &mut App) {
             hold.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
         )
         .add_systems(Update, hotkeys)
-        .add_systems(FixedUpdate, step.in_set(Stepping));
+        .add_systems(FixedUpdate, step.in_set(Stepping))
+        .add_systems(Last, log_the_quit);
 }
 
 fn load(scenario: Option<String>) -> Result<Session, String> {
@@ -1161,10 +1161,10 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_played_fight_leaves_a_log_that_replays() -> Result<(), String> {
+    /// A sandbox that writes its fights into an empty folder of the test's own.
+    fn logged(test: &str) -> Result<(App, PathBuf), String> {
         let folder =
-            std::env::temp_dir().join(format!("warband-log-played-{}", std::process::id()));
+            std::env::temp_dir().join(format!("warband-log-{test}-{}", std::process::id()));
         if folder.exists() {
             std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
         }
@@ -1173,6 +1173,78 @@ mod tests {
         let session = &app.world().resource::<Game>().0;
         logs.begin(&session.scenario.name, session.seed, &session.tuning);
         app.insert_resource(Logs(logs));
+        Ok((app, folder))
+    }
+
+    fn account_in(folder: &Path) -> Result<String, String> {
+        let account = log::read(&log::latest(folder)?)?;
+        std::fs::remove_dir_all(folder).map_err(|e| e.to_string())?;
+        Ok(account)
+    }
+
+    /// A frame, a sixtieth of a second after the last.
+    fn timed_frame(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<Time<Real>>()
+            .advance_by(std::time::Duration::from_millis(16));
+        frame(app);
+    }
+
+    /// The left button, as the computer reports it and as the fight gathers it.
+    fn left_button(app: &mut App, down: bool) {
+        let world = app.world_mut();
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        if down {
+            mouse.press(MouseButton::Left);
+        } else {
+            mouse.release(MouseButton::Left);
+        }
+        world.resource_mut::<InputLatch>().frame(RawInput {
+            attack_down: down,
+            focused: true,
+            ..RawInput::default()
+        });
+    }
+
+    #[test]
+    fn a_click_is_logged_with_its_time_and_steps() -> Result<(), String> {
+        let (mut app, folder) = logged("click")?;
+        start(&mut app);
+        timed_frame(&mut app);
+        left_button(&mut app, true);
+        for _ in 0..8 {
+            timed_frame(&mut app);
+        }
+        left_button(&mut app, false);
+        for _ in 0..30 {
+            timed_frame(&mut app);
+        }
+        let account = account_in(&folder)?;
+        assert!(
+            account.contains("attack: button held 128 ms (8 steps) -> quick"),
+            "{account}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn closing_the_sandbox_ends_the_log() -> Result<(), String> {
+        let (mut app, folder) = logged("quit")?;
+        start(&mut app);
+        frame(&mut app);
+        app.world_mut().write_message(AppExit::Success);
+        app.world_mut().run_schedule(Last);
+        let account = account_in(&folder)?;
+        assert!(
+            account.contains("Ended: the sandbox was closed"),
+            "{account}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_played_fight_leaves_a_log_that_replays() -> Result<(), String> {
+        let (mut app, folder) = logged("played")?;
         frame(&mut app);
         app.world_mut()
             .resource_mut::<ButtonInput<MouseButton>>()
@@ -1191,8 +1263,7 @@ mod tests {
             }
         }
         act(&mut app, Action::Restart)?;
-        let account = log::read(&log::latest(&folder)?)?;
-        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        let account = account_in(&folder)?;
         for said in [
             "replays exactly",
             "the tuning was changed",
