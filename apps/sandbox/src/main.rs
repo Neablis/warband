@@ -159,8 +159,9 @@ fn panel(
             .show(context, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.heading(headline);
-                        ui.label("R: fight again");
+                        let white = egui::Color32::WHITE;
+                        ui.label(egui::RichText::new(headline).size(24.0).color(white));
+                        ui.label(egui::RichText::new("R: fight again").color(white));
                     });
                 });
             });

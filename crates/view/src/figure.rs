@@ -250,19 +250,14 @@ pub fn weapon(look: Look, turn: u8, tip_flash: bool) -> Vec<u8> {
     let metal = if tip_flash { WHITE } else { STEEL };
     match look.side {
         Side::Blue => {
-            stroke(5.0, 10.0, -0.25, 0.25, WOOD);
-            stroke(
-                10.0,
-                11.0,
-                -2.0,
-                2.0,
-                if look.champion { GOLD } else { DARK },
-            );
-            stroke(11.0, tip, -0.5, 0.5, metal);
+            stroke(5.0, 10.0, 0.0, 0.0, WOOD);
+            let guard = if look.champion { GOLD } else { DARK };
+            stroke(10.0, 10.5, -2.0, 2.0, guard);
+            stroke(11.0, tip, 0.0, 0.0, metal);
         }
         Side::Red => {
-            stroke(5.0, tip, -0.25, 0.25, WOOD);
-            stroke(tip - 5.0, tip, 0.0, 4.0, metal);
+            stroke(5.0, tip, 0.0, 0.0, WOOD);
+            stroke(tip - 4.0, tip, 0.0, 2.5, metal);
         }
     }
     if tip_flash {
