@@ -315,7 +315,7 @@ A fighter turns toward `face` by at most `turn_rate` a step. A zero `face` keeps
 - At zero guard: `Broken` for `broken_steps` instead, with no recoil for the attacker. The broken fighter is unable to act, taking `broken_damage_mult` damage. Afterwards guard returns to `guard_after_break` of maximum.
 - Guard regenerates only when not `Guarding` or `Broken`, after its delay. Stamina regenerates after its delay, at half rate while `Guarding`.
 - Dodge moves in `mv` (or backwards if zero) and avoids hits during its first `dodge_safe_steps`. It starts only from `Ready` or `Guarding`. A swing avoided once is avoided for all its active steps. A dodge pressed too early is over before a heavy lands, so timing matters.
-- A new press of guard during any wind-up cancels it as a feint. Stamina already paid is lost.
+- A new press of guard during any wind-up cancels it as a feint. Stamina already paid is lost. A feint also forgets any attack or dodge remembered from before it.
 
 - [ ] **Step 1: Write the failing tests**
 
