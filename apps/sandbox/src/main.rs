@@ -2,19 +2,27 @@
 
 mod session;
 
+use std::path::Path;
+
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
+use bevy::ecs::system::SystemParam;
+use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
+use bevy_egui::{
+    EguiContexts, EguiInput, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, egui,
+};
 use sim::combat::Event;
-use sim::scenario::{builtin, by_name};
-use sim::tuning::Tuning;
+use sim::fighter::Side;
+use sim::scenario::{Scenario, builtin, by_name};
+use sim::tuning::{Field, Tuning};
 use view::feel::Flashes;
 use view::input::{InputLatch, PointerOverPanel};
+use view::overlay::Overlays;
 use view::report::fall_line;
-use view::{SimState, Stepping, ViewPlugin};
+use view::{Blend, Gathering, SimState, Stepping, ViewPlugin};
 
-use session::{Gate, Session};
+use session::{Gate, SPEEDS, Session};
 
 /// Where the numbers are, however the program is started.
 const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.ron");
@@ -30,10 +38,22 @@ struct FallLine(Option<String>);
 #[derive(Resource, Default)]
 struct Waiting(Gate);
 
-/// Keys that belong to the computer, such as those of Cmd-Tab, and R, which
-/// only ever restarts.
-const NOT_A_START: [KeyCode; 9] = [
+/// A panel is being typed in, so the keys are its and not the fight's.
+#[derive(Resource, Default)]
+struct Typing(bool);
+
+/// Keys that belong to the computer, such as those of Cmd-Tab, and the
+/// sandbox's own, which do their one job and do not start the fight.
+const NOT_A_START: [KeyCode; 17] = [
     KeyCode::KeyR,
+    KeyCode::KeyT,
+    KeyCode::KeyP,
+    KeyCode::KeyN,
+    KeyCode::KeyV,
+    KeyCode::KeyO,
+    KeyCode::Minus,
+    KeyCode::Equal,
+    KeyCode::Tab,
     KeyCode::SuperLeft,
     KeyCode::SuperRight,
     KeyCode::AltLeft,
@@ -75,6 +95,12 @@ fn main() -> AppExit {
         .insert_resource(Game(session))
         .init_resource::<FallLine>()
         .add_plugins(fight)
+        .add_systems(
+            PreUpdate,
+            no_tab_focus
+                .after(EguiPreUpdateSet::ProcessInput)
+                .before(EguiPreUpdateSet::BeginPass),
+        )
         .add_systems(EguiPrimaryContextPass, panel)
         .run()
 }
@@ -82,11 +108,16 @@ fn main() -> AppExit {
 /// The systems that run the fight.
 fn fight(app: &mut App) {
     app.init_resource::<Waiting>()
+        .init_resource::<Typing>()
+        .add_systems(
+            PreUpdate,
+            typing_is_not_play.after(InputSystems).before(Gathering),
+        )
         .add_systems(
             RunFixedMainLoop,
             hold.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
         )
-        .add_systems(Update, restart)
+        .add_systems(Update, hotkeys)
         .add_systems(FixedUpdate, step.in_set(Stepping));
 }
 
@@ -98,11 +129,29 @@ fn load(scenario: Option<String>) -> Result<Session, String> {
     })?;
     let text = std::fs::read_to_string(TUNING).map_err(|e| format!("{TUNING}: {e}"))?;
     let tuning = Tuning::from_ron(&text).map_err(|e| format!("{TUNING}: {e}"))?;
-    Ok(Session {
-        scenario,
-        tuning,
-        seed: SEED,
-    })
+    Ok(Session::new(scenario, tuning, SEED))
+}
+
+fn typing_is_not_play(typing: Res<Typing>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+    if typing.0 {
+        keys.reset_all();
+    }
+}
+
+/// Tab changes fighter. Left to egui it would also walk the focus through the
+/// panel, where Space presses whatever has it.
+fn no_tab_focus(mut inputs: Query<&mut EguiInput>) {
+    for mut input in &mut inputs {
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Tab,
+                    ..
+                }
+            )
+        });
+    }
 }
 
 /// Starts the fight on the first press and stops it while the window is away.
@@ -131,81 +180,205 @@ fn hold(
 
 fn step(
     waiting: Res<Waiting>,
-    game: Res<Game>,
+    mut game: ResMut<Game>,
     mut sim: ResMut<SimState>,
     mut latch: ResMut<InputLatch>,
     mut fallen: ResMut<FallLine>,
+    mut blend: ResMut<Blend>,
 ) {
     let SimState {
         world,
         driver,
         events,
     } = &mut *sim;
+    events.clear();
     // The clock stops a frame late, so a step can still come due.
     if !waiting.0.runs() {
-        events.clear();
         return;
     }
-    let command = latch.take();
-    *events = driver.step(world, command);
-    game.0.after_step(world, driver);
-    for event in events.iter() {
-        if let Event::Fell {
-            who, kind, caught, ..
-        } = *event
-            && Some(who) == game.0.player()
-        {
-            fallen.0 = Some(fall_line(kind, caught));
+    for _ in 0..game.0.steps_this_tick() {
+        let command = latch.take();
+        let playing = driver.possessed;
+        *events = driver.step(world, command);
+        game.0.after_step(world, driver);
+        for event in events.iter() {
+            if let Event::Fell {
+                who, kind, caught, ..
+            } = *event
+                && Some(who) == playing
+            {
+                fallen.0 = Some(fall_line(kind, caught));
+            }
         }
     }
+    let (since, per_tick) = game.0.blend();
+    *blend = Blend { since, per_tick };
 }
 
-fn restart(
-    keys: Res<ButtonInput<KeyCode>>,
-    game: Res<Game>,
-    mut sim: ResMut<SimState>,
-    mut fallen: ResMut<FallLine>,
-    mut flashes: ResMut<Flashes>,
-    mut waiting: ResMut<Waiting>,
-    mut latch: ResMut<InputLatch>,
-) {
-    if keys.just_pressed(KeyCode::KeyR) {
-        let (world, driver) = game.0.restart();
-        *sim = SimState {
+/// Everything the keys and the panel can ask for.
+enum Action {
+    Restart,
+    NewSeed,
+    Seed(u64),
+    Scenario(Scenario),
+    Pause,
+    Step,
+    Slower,
+    Faster,
+    Speed(f32),
+    NextFighter,
+    Watch,
+    Overlays,
+    Tune(Tuning),
+    Save,
+    Reload,
+    Reset,
+}
+
+/// What an `Action` can change.
+#[derive(SystemParam)]
+struct Stage<'w> {
+    game: ResMut<'w, Game>,
+    sim: ResMut<'w, SimState>,
+    fallen: ResMut<'w, FallLine>,
+    flashes: ResMut<'w, Flashes>,
+    waiting: ResMut<'w, Waiting>,
+    latch: ResMut<'w, InputLatch>,
+    overlays: ResMut<'w, Overlays>,
+    blend: ResMut<'w, Blend>,
+}
+
+impl Stage<'_> {
+    fn act(&mut self, action: Action) {
+        let session = &mut self.game.0;
+        match action {
+            Action::Restart => self.start_again(),
+            Action::NewSeed => {
+                session.seed = session.seed.wrapping_add(1);
+                self.start_again();
+            }
+            Action::Seed(seed) => {
+                session.seed = seed;
+                self.start_again();
+            }
+            Action::Scenario(scenario) => {
+                session.scenario = scenario;
+                self.start_again();
+            }
+            Action::Pause => {
+                session.toggle_pause();
+                // A click made while paused was not a blow for later.
+                if !session.paused {
+                    self.latch.swallow();
+                }
+                self.reblend();
+            }
+            Action::Step => session.step_once(),
+            Action::Slower => session.slower(),
+            Action::Faster => session.faster(),
+            Action::Speed(speed) => session.speed = speed,
+            Action::NextFighter => {
+                let sim = &mut *self.sim;
+                session.possess_next(&sim.world, &mut sim.driver);
+                self.changed_hands();
+            }
+            Action::Watch => {
+                self.sim.driver.possessed = None;
+                self.changed_hands();
+            }
+            Action::Overlays => self.overlays.0 = !self.overlays.0,
+            Action::Tune(tuning) => {
+                session.set_tuning(tuning);
+                self.retune();
+            }
+            Action::Save => session.save_tuning(Path::new(TUNING)),
+            Action::Reload => {
+                session.reload_file(Path::new(TUNING));
+                self.retune();
+            }
+            Action::Reset => {
+                session.set_tuning(Tuning::default());
+                self.retune();
+            }
+        }
+    }
+
+    fn start_again(&mut self) {
+        self.game.0.rewind();
+        let (world, driver) = self.game.0.restart();
+        *self.sim = SimState {
             world,
             driver,
             events: Vec::new(),
         };
-        fallen.0 = None;
-        *flashes = Flashes::default();
-        waiting.0.restart();
-        latch.swallow();
+        *self.flashes = Flashes::default();
+        self.waiting.0.restart();
+        self.changed_hands();
+        self.reblend();
+    }
+
+    /// What was held, or said about the last fighter, is not the next one's.
+    fn changed_hands(&mut self) {
+        self.fallen.0 = None;
+        self.latch.swallow();
+    }
+
+    /// The fight under way takes the numbers at once.
+    fn retune(&mut self) {
+        self.sim.world.tuning = self.game.0.tuning.clone();
+    }
+
+    fn reblend(&mut self) {
+        let (since, per_tick) = self.game.0.blend();
+        *self.blend = Blend { since, per_tick };
     }
 }
 
-const CONTROLS: [(&str, &str); 6] = [
+fn hotkeys(keys: Res<ButtonInput<KeyCode>>, mut stage: Stage) {
+    for &key in keys.get_just_pressed() {
+        let action = match key {
+            KeyCode::KeyR => Action::Restart,
+            KeyCode::KeyT => Action::NewSeed,
+            KeyCode::KeyP => Action::Pause,
+            KeyCode::KeyN => Action::Step,
+            KeyCode::Minus => Action::Slower,
+            KeyCode::Equal => Action::Faster,
+            KeyCode::Tab => Action::NextFighter,
+            KeyCode::KeyV => Action::Watch,
+            KeyCode::KeyO => Action::Overlays,
+            _ => continue,
+        };
+        stage.act(action);
+    }
+}
+
+const CONTROLS: [(&str, &str); 13] = [
     ("W A S D", "move"),
     ("Mouse", "aim"),
     ("Left click", "quick attack; hold for a heavy"),
     ("Right click", "guard; during your wind-up, feint"),
     ("Space", "dodge"),
     ("R", "fight again"),
+    ("T", "fight again with a new seed"),
+    ("P", "pause"),
+    ("N", "one step while paused"),
+    ("- / =", "slower / faster"),
+    ("Tab", "control the next fighter"),
+    ("V", "watch only"),
+    ("O", "overlays"),
 ];
 
 fn panel(
     mut contexts: EguiContexts,
-    game: Res<Game>,
-    sim: Res<SimState>,
-    fallen: Res<FallLine>,
-    waiting: Res<Waiting>,
+    mut stage: Stage,
     mut over_panel: ResMut<PointerOverPanel>,
+    mut typing: ResMut<Typing>,
 ) -> Result {
     let context = contexts.ctx_mut()?;
     egui::Window::new("Controls")
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
         .resizable(false)
         .show(context, |ui| {
-            ui.label(format!("Scenario: {}", game.0.scenario.name));
             egui::Grid::new("controls").show(ui, |ui| {
                 for (input, does) in CONTROLS {
                     ui.strong(input);
@@ -214,8 +387,31 @@ fn panel(
                 }
             });
         });
-    let won = sim.world.winner().is_some() && fallen.0.is_none();
-    let headline = fallen.0.as_deref().or(won.then_some("You won"));
+    let mut actions = Vec::new();
+    egui::Window::new("Sandbox")
+        .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
+        .resizable(false)
+        .show(context, |ui| {
+            let most = (ui.ctx().content_rect().height() - 60.0).max(100.0);
+            egui::ScrollArea::vertical()
+                .max_height(most)
+                .show(ui, |ui| tools(ui, &stage.game.0, &stage, &mut actions));
+        });
+    let sim = &stage.sim;
+    let winner = sim.world.winner().filter(|_| stage.fallen.0.is_none());
+    let won = winner.map(|side| {
+        let ours = sim
+            .world
+            .fighters
+            .iter()
+            .any(|f| Some(f.id) == sim.driver.possessed && f.side == side);
+        match side {
+            _ if ours => "You won",
+            Side::Blue => "Blue won",
+            Side::Red => "Red won",
+        }
+    });
+    let headline = stage.fallen.0.as_deref().or(won);
     if let Some(headline) = headline {
         egui::Area::new(egui::Id::new("outcome"))
             .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
@@ -230,10 +426,13 @@ fn panel(
                 });
             });
     }
+    let waiting = &stage.waiting;
     let notice = if waiting.0.waiting() {
         Some("Press a key or click to start. That press only starts the fight.")
     } else if waiting.0.paused() {
         Some("Paused while the window is not in front")
+    } else if stage.game.0.paused {
+        Some("Paused. N: one step. P: go on")
     } else {
         None
     };
@@ -249,7 +448,114 @@ fn panel(
             });
     }
     over_panel.0 = context.egui_wants_pointer_input();
+    typing.0 = context.text_edit_focused();
+    for action in actions {
+        stage.act(action);
+    }
     Ok(())
+}
+
+/// The tools panel. It only says what was asked for; `Stage::act` does it.
+fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<Action>) {
+    if let Some(message) = &session.message {
+        ui.colored_label(egui::Color32::RED, message);
+    }
+    ui.strong("Scenario");
+    for scenario in builtin() {
+        let chosen = scenario.name == session.scenario.name;
+        if ui.selectable_label(chosen, &scenario.name).clicked() {
+            actions.push(Action::Scenario(scenario));
+        }
+    }
+    ui.horizontal(|ui| {
+        ui.label("Seed");
+        let mut seed = session.seed;
+        if ui.add(egui::DragValue::new(&mut seed)).changed() {
+            actions.push(Action::Seed(seed));
+        }
+        if ui.button("Restart").clicked() {
+            actions.push(Action::Restart);
+        }
+        if ui.button("New seed").clicked() {
+            actions.push(Action::NewSeed);
+        }
+    });
+    ui.horizontal(|ui| {
+        let pause = if session.paused { "Go on" } else { "Pause" };
+        if ui.button(pause).clicked() {
+            actions.push(Action::Pause);
+        }
+        if ui.button("Step").clicked() {
+            actions.push(Action::Step);
+        }
+        for speed in SPEEDS {
+            let chosen = (speed - session.speed).abs() < f32::EPSILON;
+            if ui.selectable_label(chosen, format!("{speed}x")).clicked() {
+                actions.push(Action::Speed(speed));
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui.button("Next fighter").clicked() {
+            actions.push(Action::NextFighter);
+        }
+        if ui.button("Watch").clicked() {
+            actions.push(Action::Watch);
+        }
+        let mut shown = stage.overlays.0;
+        if ui.checkbox(&mut shown, "Overlays").changed() {
+            actions.push(Action::Overlays);
+        }
+    });
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.strong("Tuning");
+        if ui.button("Save").clicked() {
+            actions.push(Action::Save);
+        }
+        if ui.button("Reload").clicked() {
+            actions.push(Action::Reload);
+        }
+        if ui.button("Reset").clicked() {
+            actions.push(Action::Reset);
+        }
+    });
+    let mut tuning = session.tuning.clone();
+    let mut changed = false;
+    for (prefix, fields) in groups() {
+        egui::CollapsingHeader::new(prefix)
+            .default_open(prefix == "quick")
+            .show(ui, |ui| {
+                for field in fields {
+                    let mut value = (field.get)(&tuning);
+                    let slider = egui::Slider::new(&mut value, field.min..=field.max);
+                    let name = field.name.rsplit('.').next().unwrap_or(field.name);
+                    if ui.add(slider.text(name)).changed() {
+                        (field.set)(&mut tuning, value);
+                        changed = true;
+                    }
+                }
+            });
+    }
+    if changed {
+        actions.push(Action::Tune(tuning));
+    }
+}
+
+/// Every tuning number, under the part of its name before the dot.
+fn groups() -> Vec<(&'static str, Vec<&'static Field>)> {
+    let mut groups: Vec<(&str, Vec<&Field>)> = Vec::new();
+    for field in Tuning::fields() {
+        let prefix = field
+            .name
+            .split_once('.')
+            .map_or("general", |(head, _)| head);
+        match groups.iter_mut().find(|(name, _)| *name == prefix) {
+            Some((_, fields)) => fields.push(field),
+            None => groups.push((prefix, vec![field])),
+        }
+    }
+    groups
 }
 
 #[cfg(test)]
@@ -274,6 +580,8 @@ mod tests {
         .init_resource::<InputLatch>()
         .init_resource::<PointerOverPanel>()
         .init_resource::<Flashes>()
+        .init_resource::<Overlays>()
+        .init_resource::<Blend>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<Time<Virtual>>()
@@ -286,6 +594,7 @@ mod tests {
     fn frame(app: &mut App) -> u32 {
         let world = app.world_mut();
         for schedule in [
+            PreUpdate.intern(),
             RunFixedMainLoop.intern(),
             FixedUpdate.intern(),
             Update.intern(),
@@ -369,6 +678,80 @@ mod tests {
         assert_eq!(frame(&mut app), before, "the fight stepped unfocused");
         focus(&mut app, true)?;
         assert!(frame(&mut app) > before, "the fight stayed paused");
+        Ok(())
+    }
+
+    fn start(app: &mut App) {
+        frame(app);
+        press(app, KeyCode::KeyW);
+        frame(app);
+    }
+
+    #[test]
+    fn pause_holds_the_fight_and_step_moves_it_once() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        press(&mut app, KeyCode::KeyP);
+        let held = frame(&mut app);
+        assert_eq!(frame(&mut app), held, "P did not stop the fight");
+        press(&mut app, KeyCode::KeyN);
+        // The key is read after this frame's step, and the step comes in the next.
+        frame(&mut app);
+        assert_eq!(frame(&mut app), held + 1, "N did not step once");
+        assert_eq!(frame(&mut app), held + 1, "N stepped again");
+        Ok(())
+    }
+
+    #[test]
+    fn a_tool_key_does_not_start_the_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        frame(&mut app);
+        for key in [KeyCode::KeyP, KeyCode::KeyO, KeyCode::Tab, KeyCode::KeyP] {
+            press(&mut app, key);
+            frame(&mut app);
+            assert_eq!(frame(&mut app), 0, "{key:?} started the fight");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn typing_in_a_panel_does_not_reach_the_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        app.world_mut().resource_mut::<Typing>().0 = true;
+        frame(&mut app);
+        press(&mut app, KeyCode::KeyW);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "a typed key started the fight");
+        press(&mut app, KeyCode::KeyP);
+        frame(&mut app);
+        assert!(
+            !app.world().resource::<Game>().0.paused,
+            "a typed P paused the fight"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tab_never_reaches_the_panel() -> Result<(), String> {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let input = EguiInput(egui::RawInput {
+            events: vec![key(egui::Key::Tab), key(egui::Key::Enter)],
+            ..egui::RawInput::default()
+        });
+        let panel = world.spawn(input).id();
+        world
+            .run_system_once(no_tab_focus)
+            .map_err(|e| e.to_string())?;
+        let left = world.get::<EguiInput>(panel).ok_or("no input")?;
+        assert_eq!(left.events, [key(egui::Key::Enter)], "Tab got through");
         Ok(())
     }
 }

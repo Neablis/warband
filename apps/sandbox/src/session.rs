@@ -1,18 +1,46 @@
 //! What the sandbox does with a fight besides stepping it. No Bevy types.
 
+use std::path::Path;
+
 use sim::driver::Driver;
 use sim::fighter::{FighterId, Stance};
 use sim::scenario::Scenario;
 use sim::tuning::Tuning;
 use sim::world::World;
 
+/// The speeds on offer, slowest first.
+pub const SPEEDS: [f32; 4] = [0.1, 0.25, 0.5, 1.0];
+
 pub struct Session {
     pub scenario: Scenario,
+    /// Only ever numbers that pass `Tuning::validate`.
     pub tuning: Tuning,
     pub seed: u64,
+    /// Simulation steps to each sixtieth of a second: one of `SPEEDS`.
+    pub speed: f32,
+    pub paused: bool,
+    /// What last went wrong with the numbers.
+    pub message: Option<String>,
+    /// The part of a step built up towards the next one.
+    carried: f32,
+    /// One step has been asked for while paused.
+    asked: bool,
 }
 
 impl Session {
+    pub fn new(scenario: Scenario, tuning: Tuning, seed: u64) -> Session {
+        Session {
+            scenario,
+            tuning,
+            seed,
+            speed: 1.0,
+            paused: false,
+            message: None,
+            carried: 0.0,
+            asked: false,
+        }
+    }
+
     /// The fight from its start, with the person in control of the scenario's player.
     pub fn restart(&self) -> (World, Driver) {
         let world = World::new(&self.scenario, self.tuning.clone(), self.seed);
@@ -36,6 +64,110 @@ impl Session {
                 .any(|f| f.id == *id && f.stance != Stance::Down)
         };
         driver.possessed = driver.possessed.filter(standing);
+    }
+
+    /// Hands control to the next fighter standing, of either side.
+    pub fn possess_next(&self, world: &World, driver: &mut Driver) {
+        let count = world.fighters.len();
+        // With nobody in control, the search begins at the first.
+        let from = driver
+            .possessed
+            .and_then(|id| world.fighters.iter().position(|f| f.id == id))
+            .map_or(0, |at| at + 1);
+        driver.possessed = world
+            .fighters
+            .iter()
+            .cycle()
+            .skip(from)
+            .take(count)
+            .find(|f| f.stance != Stance::Down)
+            .map(|f| f.id);
+    }
+
+    /// Puts `tuning` in place if it is possible, and says why not otherwise.
+    pub fn set_tuning(&mut self, tuning: Tuning) {
+        match tuning.validate() {
+            Ok(()) => {
+                self.tuning = tuning;
+                self.message = None;
+            }
+            Err(why) => self.message = Some(why),
+        }
+    }
+
+    /// Takes the numbers from a tuning file's text. A bad one changes nothing.
+    pub fn reload_tuning(&mut self, text: &str) {
+        match Tuning::from_ron(text) {
+            Ok(tuning) => self.set_tuning(tuning),
+            Err(why) => self.message = Some(why),
+        }
+    }
+
+    pub fn reload_file(&mut self, path: &Path) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => self.reload_tuning(&text),
+            Err(why) => self.message = Some(format!("{}: {why}", path.display())),
+        }
+    }
+
+    /// Writes the numbers, unless the file would not load again.
+    pub fn save_tuning(&mut self, path: &Path) {
+        let saved = self.tuning.validate().and_then(|()| {
+            std::fs::write(path, self.tuning.to_ron())
+                .map_err(|why| format!("{}: {why}", path.display()))
+        });
+        self.message = saved.err();
+    }
+
+    /// How many steps the fight takes this sixtieth of a second.
+    pub fn steps_this_tick(&mut self) -> u32 {
+        if self.paused {
+            return u32::from(std::mem::take(&mut self.asked));
+        }
+        self.carried += self.speed;
+        // Ten tenths do not add up to exactly one.
+        if self.carried < 1.0 - 1e-4 {
+            return 0;
+        }
+        self.carried = (self.carried - 1.0).max(0.0);
+        1
+    }
+
+    /// Where the picture is between the last two steps: how much of a step had
+    /// built up at this tick, and how much more each tick adds.
+    pub fn blend(&self) -> (f32, f32) {
+        if self.paused {
+            (1.0, 0.0)
+        } else {
+            (self.carried, self.speed)
+        }
+    }
+
+    /// Pauses or resumes.
+    pub fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+        self.asked = false;
+    }
+
+    /// Asks for one step. Only a paused fight takes it.
+    pub fn step_once(&mut self) {
+        self.asked = self.paused;
+    }
+
+    pub fn slower(&mut self) {
+        let below = SPEEDS.iter().rev().find(|&&s| s < self.speed);
+        self.speed = below.copied().unwrap_or(self.speed);
+    }
+
+    pub fn faster(&mut self) {
+        let above = SPEEDS.iter().find(|&&s| s > self.speed);
+        self.speed = above.copied().unwrap_or(self.speed);
+    }
+
+    /// Forgets what had built up, for a fight that starts over.
+    pub fn rewind(&mut self) {
+        self.carried = 0.0;
+        self.asked = false;
     }
 }
 
@@ -78,16 +210,17 @@ impl Gate {
 #[cfg(test)]
 mod tests {
     use sim::command::Command;
-    use sim::scenario::by_name;
+    use sim::fighter::Side;
+    use sim::scenario::{Spawn, by_name};
 
     use super::*;
 
     fn session() -> Result<Session, &'static str> {
-        Ok(Session {
-            scenario: by_name("duel").ok_or("no duel")?,
-            tuning: Tuning::default(),
-            seed: 7,
-        })
+        Ok(Session::new(
+            by_name("duel").ok_or("no duel")?,
+            Tuning::default(),
+            7,
+        ))
     }
 
     /// Ten seconds with nothing pressed, so the opponent does as it likes.
@@ -145,6 +278,91 @@ mod tests {
             Some(FighterId(0)),
             "restart left no control"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn possess_next_skips_the_fallen_and_crosses_sides() -> Result<(), &'static str> {
+        let mut session = session()?;
+        let spawns = &mut session.scenario.spawns;
+        // Blue, Red, then another Blue and another Red.
+        let more: Vec<Spawn> = spawns.clone();
+        spawns.extend(more);
+        let (mut world, mut driver) = session.restart();
+        world.fighters.get_mut(1).ok_or("too few")?.stance = Stance::Down;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            session.possess_next(&world, &mut driver);
+            seen.push(driver.possessed.map(|id| id.0));
+        }
+        assert_eq!(seen, [Some(2), Some(3), Some(0)], "wrong order of control");
+        let side = |i: usize| world.fighters.get(i).map(|f| f.side);
+        assert_eq!((side(2), side(3)), (Some(Side::Blue), Some(Side::Red)));
+        Ok(())
+    }
+
+    #[test]
+    fn bad_tuning_keeps_old_values_and_explains() -> Result<(), &'static str> {
+        let mut session = session()?;
+        let impossible = Tuning {
+            walk_speed: -1.0,
+            ..Tuning::default()
+        };
+        for text in ["(max_health: ".to_owned(), impossible.to_ron()] {
+            session.message = None;
+            session.reload_tuning(&text);
+            assert_eq!(
+                session.tuning,
+                Tuning::default(),
+                "bad text changed the numbers"
+            );
+            assert!(session.message.is_some(), "no explanation for {text}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_that_would_not_load_is_not_written() -> Result<(), &'static str> {
+        let mut session = session()?;
+        let path = std::env::temp_dir().join(format!("warband-save-{}.ron", std::process::id()));
+        session.tuning.walk_speed = 2.0;
+        session.save_tuning(&path);
+        assert_eq!(session.message, None);
+        session.tuning.walk_speed = -1.0;
+        session.save_tuning(&path);
+        let written = std::fs::read_to_string(&path).map_err(|_| "nothing written")?;
+        std::fs::remove_file(&path).map_err(|_| "no file")?;
+        assert!(session.message.is_some(), "no explanation");
+        let loaded = Tuning::from_ron(&written).map_err(|_| "the file will not load")?;
+        assert!(
+            (loaded.walk_speed - 2.0).abs() < 1e-6,
+            "the good file was replaced"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn quarter_speed_steps_once_in_four() -> Result<(), &'static str> {
+        let mut session = session()?;
+        session.speed = 0.25;
+        let steps: Vec<u32> = (0..12).map(|_| session.steps_this_tick()).collect();
+        assert_eq!(steps, [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1]);
+        session.speed = 0.1;
+        let total: u32 = (0..600).map(|_| session.steps_this_tick()).sum();
+        assert_eq!(total, 60, "a tenth speed drifts");
+        Ok(())
+    }
+
+    #[test]
+    fn a_paused_fight_steps_only_when_asked() -> Result<(), &'static str> {
+        let mut session = session()?;
+        session.step_once();
+        assert_eq!(session.steps_this_tick(), 1);
+        session.toggle_pause();
+        assert_eq!(session.steps_this_tick(), 0, "it stepped while paused");
+        session.step_once();
+        assert_eq!(session.steps_this_tick(), 1, "the asked step was lost");
+        assert_eq!(session.steps_this_tick(), 0, "one ask gave two steps");
         Ok(())
     }
 }

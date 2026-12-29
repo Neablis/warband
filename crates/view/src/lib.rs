@@ -1,5 +1,7 @@
 //! The shared Bevy layer: draws a fight and gathers a person's input. No combat rules.
 
+use std::time::Duration;
+
 use bevy::input::InputSystems;
 use bevy::prelude::*;
 use sim::combat::Event;
@@ -11,6 +13,7 @@ pub mod draw;
 pub mod feel;
 pub mod figure;
 pub mod input;
+pub mod overlay;
 pub mod report;
 
 /// The fight being shown. The program over this crate inserts and steps it.
@@ -26,6 +29,62 @@ pub struct SimState {
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Stepping;
 
+/// The `PreUpdate` set that reads the controls. Whatever a panel is typing is
+/// taken away before it.
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Gathering;
+
+/// Where the picture is between the last two steps, for a program that does not
+/// step the fight on every fixed tick.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct Blend {
+    /// The part of a step that had built up at the last fixed tick.
+    pub since: f32,
+    /// The part of a step that each fixed tick adds.
+    pub per_tick: f32,
+}
+
+impl Default for Blend {
+    fn default() -> Self {
+        Blend {
+            since: 0.0,
+            per_tick: 1.0,
+        }
+    }
+}
+
+impl Blend {
+    /// How far from the step before to the latest, `overstep` of a tick on.
+    fn alpha(self, overstep: f32) -> f32 {
+        (self.since + self.per_tick * overstep).clamp(0.0, 1.0)
+    }
+}
+
+/// The fixed clock's own overstep, while the drawing has the blend in its place.
+#[derive(Resource, Default)]
+struct Kept(Duration);
+
+/// The drawing reads how far to blend from the fixed clock, so it is lent the answer.
+fn lend(blend: Res<Blend>, mut fixed: ResMut<Time<Fixed>>, mut kept: ResMut<Kept>) {
+    kept.0 = fixed.overstep();
+    let alpha = blend.alpha(fixed.overstep_fraction());
+    let lent = fixed.timestep().mul_f32(alpha);
+    fixed.discard_overstep(kept.0);
+    fixed.accumulate_overstep(lent);
+}
+
+fn give_back(mut fixed: ResMut<Time<Fixed>>, kept: Res<Kept>) {
+    let lent = fixed.overstep();
+    fixed.discard_overstep(lent);
+    fixed.accumulate_overstep(kept.0);
+}
+
+/// Whether the fight has moved on since this was last asked, so that a flash
+/// holds while the fight does.
+fn stepped(sim: Res<SimState>, mut last: Local<u32>) -> bool {
+    std::mem::replace(&mut *last, sim.world.tick) != sim.world.tick
+}
+
 /// Draws `SimState` and fills `input::InputLatch`.
 pub struct ViewPlugin;
 
@@ -36,12 +95,58 @@ impl Plugin for ViewPlugin {
             .init_resource::<input::PointerOverPanel>()
             .init_resource::<feel::Flashes>()
             .init_resource::<draw::Art>()
+            .init_resource::<overlay::Overlays>()
+            .init_resource::<Blend>()
+            .init_resource::<Kept>()
             .add_systems(Startup, draw::setup)
-            .add_systems(PreUpdate, input::gather.after(InputSystems))
-            .add_systems(FixedUpdate, feel::react.after(Stepping))
+            .add_systems(
+                PreUpdate,
+                input::gather.in_set(Gathering).after(InputSystems),
+            )
+            .add_systems(FixedUpdate, feel::react.after(Stepping).run_if(stepped))
             .add_systems(
                 Update,
-                (draw::spawn, draw::fighters, bars::draw, draw::camera).chain(),
+                (
+                    lend,
+                    draw::spawn,
+                    draw::fighters,
+                    bars::draw,
+                    draw::camera,
+                    overlay::arcs,
+                    overlay::intents,
+                    give_back,
+                )
+                    .chain(),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
+    use super::*;
+
+    #[test]
+    fn the_blend_is_lent_and_given_back() -> Result<(), String> {
+        let mut world = World::new();
+        let mut fixed = Time::<Fixed>::from_hz(60.0);
+        fixed.accumulate_overstep(fixed.timestep().mul_f32(0.5));
+        world.insert_resource(fixed);
+        world.init_resource::<Kept>();
+        // A quarter speed, two quarters built up, half a tick further on.
+        world.insert_resource(Blend {
+            since: 0.5,
+            per_tick: 0.25,
+        });
+        world.run_system_once(lend).map_err(|e| e.to_string())?;
+        let lent = world.resource::<Time<Fixed>>().overstep_fraction();
+        assert!((lent - 0.625).abs() < 1e-3, "drawn {lent} of the way");
+        world
+            .run_system_once(give_back)
+            .map_err(|e| e.to_string())?;
+        let after = world.resource::<Time<Fixed>>().overstep_fraction();
+        assert!((after - 0.5).abs() < 1e-3, "the clock was left at {after}");
+        Ok(())
     }
 }
