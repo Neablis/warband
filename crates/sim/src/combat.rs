@@ -184,6 +184,8 @@ pub(crate) fn apply_commands(
         }
         if new_guard && matches!(f.stance, Stance::WindUp { .. }) {
             f.stance = Stance::Guarding;
+            // The guard is newer than anything pressed during the wind-up.
+            f.remembered = None;
             events.push(Event::Feinted { who: f.id });
         }
         // Both on one step: the dodge, which is the safer mistake.
@@ -420,7 +422,7 @@ fn apply_to_body(
         return;
     };
     let who = target.id;
-    let free_in = steps_until_free(target, tuning);
+    let committed = committed_steps(target, tuning);
     let heavy_hit = max_health(target, tuning) * tuning.stagger_threshold;
     let heavy_block = max_guard(target, tuning) * tuning.stagger_threshold;
     // Pass one has already drained the guard, so an empty one here broke this step.
@@ -434,13 +436,13 @@ fn apply_to_body(
                 broke |= target.guard <= 0.0;
                 let stagger = attack(tuning, blow.kind).block_stagger;
                 if stagger > 0 && lost >= heavy_block {
-                    knocked = knocked.max(stagger.max(free_in));
+                    knocked = knocked.max(stagger.max(committed));
                 }
             }
             Force::Health { amount, caught } => {
                 damage += amount;
                 if amount >= heavy_hit {
-                    knocked = knocked.max(tuning.stagger_steps.max(free_in));
+                    knocked = knocked.max(tuning.stagger_steps.max(committed));
                 }
                 let Some(by) = fighters.get(blow.by).map(|f| f.id) else {
                     continue;
@@ -546,25 +548,21 @@ fn max_guard(f: &Fighter, tuning: &Tuning) -> f32 {
     tuning.max_guard * stat_mult(f.level)
 }
 
-/// How many steps until `f` could next act, if nothing else happened.
-fn steps_until_free(f: &Fighter, tuning: &Tuning) -> u16 {
+/// Steps of what `f` cannot take back. A stagger never ends before these would have.
+fn committed_steps(f: &Fighter, tuning: &Tuning) -> u16 {
     match f.stance {
-        Stance::Ready | Stance::Guarding | Stance::Down => 0,
-        Stance::WindUp { kind, elapsed } => {
-            let numbers = attack(tuning, kind);
-            numbers
-                .windup
-                .saturating_sub(elapsed)
-                .saturating_add(numbers.active)
-                .saturating_add(numbers.recovery)
-        }
+        // A wind-up is not committed, since guard can cancel it: a hit loses the attack.
+        // A broken fighter stays broken whatever hits them.
+        Stance::Ready
+        | Stance::Guarding
+        | Stance::WindUp { .. }
+        | Stance::Dodging { .. }
+        | Stance::Broken { .. }
+        | Stance::Down => 0,
         Stance::Active { kind, left } => left
             .saturating_add(attack(tuning, kind).recovery)
             .saturating_add(f.recoil),
-        Stance::Recovery { left }
-        | Stance::Staggered { left }
-        | Stance::Dodging { left, .. }
-        | Stance::Broken { left } => left,
+        Stance::Recovery { left } | Stance::Staggered { left } => left,
     }
 }
 
