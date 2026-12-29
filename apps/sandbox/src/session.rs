@@ -39,6 +39,42 @@ impl Session {
     }
 }
 
+/// Whether the fight runs. It waits for the person's first press, and stops
+/// while the window is not in front.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Gate {
+    started: bool,
+    focused: bool,
+}
+
+impl Gate {
+    /// Once per drawn frame. True when this frame's press has just started the fight.
+    pub fn frame(&mut self, focused: bool, pressed: bool) -> bool {
+        // The click that brings the window back only does that.
+        let starts = !self.started && focused && self.focused && pressed;
+        self.started |= starts;
+        self.focused = focused;
+        starts
+    }
+
+    pub fn waiting(self) -> bool {
+        !self.started
+    }
+
+    pub fn paused(self) -> bool {
+        self.started && !self.focused
+    }
+
+    pub fn runs(self) -> bool {
+        self.started && self.focused
+    }
+
+    /// Back to waiting for a press.
+    pub fn restart(&mut self) {
+        self.started = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sim::command::Command;
@@ -62,6 +98,16 @@ mod tests {
             session.after_step(&world, &mut driver);
         }
         world.state_hash()
+    }
+
+    #[test]
+    fn the_click_that_returns_does_not_start() {
+        let mut gate = Gate::default();
+        gate.frame(true, false);
+        gate.frame(false, false);
+        assert!(!gate.frame(true, true), "the returning click started it");
+        assert!(gate.waiting());
+        assert!(gate.frame(true, true), "the next press did not start it");
     }
 
     #[test]

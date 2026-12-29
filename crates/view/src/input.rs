@@ -52,6 +52,12 @@ impl Button {
         self.down && !self.ignored
     }
 
+    /// Gives the present press to nobody, until the button is let go.
+    fn swallow(&mut self) {
+        self.pressed = false;
+        self.ignored = self.down;
+    }
+
     fn take_press(&mut self) -> bool {
         std::mem::take(&mut self.pressed)
     }
@@ -65,6 +71,8 @@ pub struct InputLatch {
     attack: Button,
     guard: Button,
     dodge: Button,
+    /// The last frame's window was not in front.
+    away: bool,
 }
 
 impl InputLatch {
@@ -72,14 +80,30 @@ impl InputLatch {
     pub fn frame(&mut self, raw: RawInput) {
         // A window that has lost focus is never told that a button was let go.
         if !raw.focused {
-            *self = InputLatch::default();
+            *self = InputLatch {
+                away: true,
+                ..InputLatch::default()
+            };
             return;
         }
+        // Whatever is down on the way back, such as the click that brought the
+        // window forward, was not meant for the fight.
+        let returning = std::mem::take(&mut self.away);
         self.mv = raw.mv;
         self.aim = raw.aim;
-        self.attack.frame(raw.attack_down, raw.over_panel);
-        self.guard.frame(raw.guard_down, raw.over_panel);
-        self.dodge.frame(raw.dodge_down, false);
+        self.attack
+            .frame(raw.attack_down, raw.over_panel || returning);
+        self.guard
+            .frame(raw.guard_down, raw.over_panel || returning);
+        self.dodge.frame(raw.dodge_down, returning);
+    }
+
+    /// Whatever is pressed now does nothing until it is pressed again. Movement
+    /// is not a press, and carries on.
+    pub fn swallow(&mut self) {
+        self.attack.swallow();
+        self.guard.swallow();
+        self.dodge.swallow();
     }
 
     /// Once per simulation step.
@@ -95,6 +119,14 @@ impl InputLatch {
             dodge_pressed: self.dodge.take_press(),
         }
     }
+}
+
+/// Down now, or pressed and let go since the last frame.
+fn down<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
+    input: &ButtonInput<T>,
+    button: T,
+) -> bool {
+    input.pressed(button) || input.just_pressed(button)
 }
 
 /// Reads the keyboard, mouse and window into the latch.
@@ -121,16 +153,15 @@ pub(crate) fn gather(
             Some(cursor - to_pixels(fighter.pos) - Vec2::new(0.0, AIM_HEIGHT))
         })
         .unwrap_or_default();
-    let down = |b| mouse.pressed(b) || mouse.just_pressed(b);
     latch.frame(RawInput {
         mv: Vec2::new(
             axis(KeyCode::KeyD, KeyCode::KeyA),
             axis(KeyCode::KeyW, KeyCode::KeyS),
         ),
         aim,
-        attack_down: down(MouseButton::Left),
-        guard_down: down(MouseButton::Right),
-        dodge_down: keys.pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Space),
+        attack_down: down(&mouse, MouseButton::Left),
+        guard_down: down(&mouse, MouseButton::Right),
+        dodge_down: down(&keys, KeyCode::Space),
         focused: window.focused,
         over_panel: over_panel.0,
     });
@@ -138,7 +169,81 @@ pub(crate) fn gather(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+
     use super::*;
+
+    /// A world holding what `gather` reads, with a focused window.
+    fn screen() -> World {
+        let mut world = World::new();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<PointerOverPanel>();
+        world.init_resource::<InputLatch>();
+        world.spawn((Window::default(), PrimaryWindow));
+        world.spawn((Camera::default(), GlobalTransform::default()));
+        world
+    }
+
+    fn read(world: &mut World) -> Result<(), String> {
+        world.run_system_once(gather).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_tap_within_one_frame_is_gathered() -> Result<(), String> {
+        let mut world = screen();
+        let mut mouse = world.resource_mut::<ButtonInput<MouseButton>>();
+        mouse.press(MouseButton::Left);
+        mouse.release(MouseButton::Left);
+        let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::Space);
+        keys.release(KeyCode::Space);
+        read(&mut world)?;
+        let command = world.resource_mut::<InputLatch>().take();
+        assert!(command.attack_pressed, "a tapped click was lost");
+        assert!(command.dodge_pressed, "a tapped dodge was lost");
+        Ok(())
+    }
+
+    #[test]
+    fn an_unfocused_window_is_gathered_as_released() -> Result<(), String> {
+        let mut world = screen();
+        world
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        read(&mut world)?;
+        assert!(world.resource_mut::<InputLatch>().take().guard);
+        let mut window = world.query::<&mut Window>();
+        window
+            .single_mut(&mut world)
+            .map_err(|e| e.to_string())?
+            .focused = false;
+        read(&mut world)?;
+        let command = world.resource_mut::<InputLatch>().take();
+        assert!(!command.guard, "the guard stuck without focus");
+        Ok(())
+    }
+
+    #[test]
+    fn a_button_down_on_return_does_nothing() {
+        let mut latch = InputLatch::default();
+        latch.frame(RawInput {
+            focused: false,
+            ..attacking()
+        });
+        let both = RawInput {
+            guard_down: true,
+            ..attacking()
+        };
+        latch.frame(both);
+        latch.frame(both);
+        let command = latch.take();
+        assert!(!command.attack_pressed, "the returning click attacked");
+        assert!(!command.attack_held && !command.guard);
+        latch.frame(idle());
+        latch.frame(attacking());
+        assert!(latch.take().attack_pressed, "the next click was lost");
+    }
 
     fn idle() -> RawInput {
         RawInput {
