@@ -133,6 +133,47 @@ fn stance_decides_speed() {
 }
 
 #[test]
+fn stance_decides_turning() {
+    let kind = AttackKind::Quick;
+    let stances = [
+        Stance::Ready,
+        Stance::Guarding,
+        Stance::WindUp { kind, elapsed: 0 },
+        Stance::Active { kind, left: 200 },
+        Stance::Recovery { left: 200 },
+        Stance::Staggered { left: 200 },
+        Stance::Dodging {
+            dir: vec2(1.0, 0.0),
+            left: 200,
+        },
+        Stance::Broken { left: 200 },
+        Stance::Down,
+    ];
+    for stance in stances {
+        let turns = match stance {
+            Stance::Ready
+            | Stance::Guarding
+            | Stance::WindUp { .. }
+            | Stance::Recovery { .. }
+            | Stance::Staggered { .. }
+            | Stance::Dodging { .. }
+            | Stance::Broken { .. } => true,
+            Stance::Active { .. } | Stance::Down => false,
+        };
+        let mut w = duel_at(10.0);
+        w.fighters[0].stance = stance;
+        let before = w.fighters[0].facing;
+        let command = Command {
+            face: vec2(0.0, 1.0),
+            guard: stance == Stance::Guarding,
+            ..Command::default()
+        };
+        w.step(&only(0, command));
+        assert_eq!(w.fighters[0].facing != before, turns, "{stance:?}");
+    }
+}
+
+#[test]
 fn a_step_counts_itself_and_remembers_where_everyone_was() {
     let mut w = duel_at(10.0);
     w.step(&only(0, walk(vec2(0.0, 1.0))));
