@@ -14,5 +14,12 @@ combat, is planned.
 
 ## Setup
 
-Rust stable, 1.97.1 or newer, from [rustup.rs](https://rustup.rs), and Node 24 or newer for the
-scripts in `scripts/`. There are no packages to install.
+Install Node 24 or newer, then:
+
+```sh
+scripts/setup.sh           # installs what is missing, Rust included; safe to run again
+scripts/setup.sh --check   # changes nothing, says what is missing
+```
+
+The Rust version is pinned in `rust-toolchain.toml`. From a cloud session:
+[docs/guidelines/cloud.md](docs/guidelines/cloud.md).
