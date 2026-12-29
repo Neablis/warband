@@ -5,18 +5,18 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 
 ## Where the work is right now
 
-**M0 is current and not started.** The design is approved (2026-12-29) and the build plan for M0, M1
-and M2 is written. The repo holds the process, the docs and the checks, and no game code.
-
-The process files were adapted from another of Mitchell's repos. Their script and hook tests pass, but
-nothing has been exercised on a real milestone yet: not the builder and reviewer agents, not CI on a
-pull request, not the commit hook against a real `cargo`. M0 is small on purpose, to find what is
-wrong with them.
+**M0 is closed** (2026-12-29) and M1, the duel, is current but not yet planned. M0's gate, retro and spend are in
+`docs/milestones/M0-a-window-that-opens.md`. Its code is on `main` (merge `2394208`), and the close merges
+with PR 1.
 
 ## Next action
 
-1. **Mitchell:** install Rust from [rustup.rs](https://rustup.rs). It was not on this Mac on 2026-12-29.
-2. A fresh session builds M0 from `docs/plans/2026-12-29-combat-sandbox-duel-and-crowd.md`, Task 1.
+1. Plan M1, the duel, in its own session: "Plan M1 with the build-a-milestone skill". Nothing is built
+   until Mitchell approves it.
+2. M1's first Rust PR is the first to use the shared build cache, so record what its CI run took. With no
+   cache the Bevy job took 5 min 26 s (PR 4), against 34 min 5 s before that PR.
+
+Not tried yet: a real cloud session (`docs/guidelines/cloud.md`).
 
 ## Where the history went
 
