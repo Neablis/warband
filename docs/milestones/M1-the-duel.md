@@ -35,6 +35,11 @@ guards and quicks.
 - **Mitchell plays after part 4** for about ten minutes. Part 5 is built meanwhile. Part 6 waits for
   what Mitchell says.
 
+Added after the first sitting, 2026-12-29:
+
+- **A log of each fight**, so a session can be replayed and reviewed.
+- **Controller support**, ahead of the second sitting.
+
 Told to Mitchell with those, with no objection:
 
 - A press up to 10 steps (0.17 s) before a fighter can act is remembered, for players and AI alike.
@@ -57,6 +62,8 @@ One stack. Files, tests and numbers are in the plan.
 | 4 See it and control it | 8 | **First playable duel. Mitchell plays it before part 6 starts** |
 | 5 Sandbox tools | 9 | Sliders, pause, step, overlays |
 | 6 Hits that feel right | 10 | Flash, pause, shake, sound |
+| 7 A log of each fight | 10A | A session can be replayed and read afterwards |
+| 8 A controller | 10B | The duel is playable on a gamepad |
 
 Task 11 is Mitchell's playtest, repeated until the last box can be ticked. Its sheet is
 `docs/playtests/01-duel.md`.

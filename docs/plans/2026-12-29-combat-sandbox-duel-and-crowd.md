@@ -38,6 +38,8 @@ Planned 2026-12-29. Decisions and their reasons: `docs/milestones/M1-the-duel.md
 | 4 See it and control it | `claude/m1-part4-playable` | 8 | `Driver`, `Scenario`, `Event` |
 | 5 Sandbox tools | `claude/m1-part5-tools` | 9 | `Session`, `ViewPlugin` |
 | 6 Hits that feel right | `claude/m1-part6-feel` | 10 | `feel::reaction` |
+| 7 A log of each fight | `claude/m1-part7-fightlog` | 10A | `Session`, `InputLatch` |
+| 8 A controller | `claude/m1-part8-gamepad` | 10B | `InputLatch`, the fight log |
 
 - **Riskiest: part 2.** Every later number rests on it, so it gets the extra review.
 - **After part 4 is reviewed, Mitchell plays it.** Build part 5 meanwhile. Do not start part 6 until Mitchell has answered: a fix to a rule or a control goes on the lowest part it touches, then upward.
@@ -522,6 +524,19 @@ pub struct ViewPlugin;
 - [ ] **Step 3: Implement.** The pause only delays drawing and stepping in the sandbox; it never enters `sim`, so results do not change. Add panel switches for shake, pause and sound volume. Limit each sound to 4 at once.
 - [ ] **Step 4:** Run `cargo test --workspace`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: hit reactions and sound`
+
+### Task 10A: A log of each fight
+
+Approved 2026-12-29, after the first sitting: the owner could not tell whether quicks had turned into heavies.
+
+- Every fight the sandbox runs writes one file in `fight-logs/` (ignored by git): scenario, seed, tuning (and each mid-fight change, with its step), the player's `Command` for every step, and the events.
+- With the same build, the file replays to the same `state_hash`. A test records a fight and replays it.
+- A command prints a readable account of a log: each of the player's attacks with how long the button was held (in milliseconds and steps) and whether it became a quick or a heavy, each hit given and taken with what the target was doing, and how it ended.
+- A fight that is restarted or closed halfway still leaves its log. A log that cannot be written says so once and never stops the fight.
+
+### Task 10B: A controller
+
+Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at any time. The controller produces the same `Command` as the mouse: no new rule. The button layout is in the milestone file.
 
 ### Task 11: Duel playtest (owner)
 
