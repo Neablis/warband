@@ -11,7 +11,7 @@ publish = false
 # The engine pins are exact and change only between milestones (ADR-001).
 bevy = { version = "=0.20.1", default-features = false, features = ["2d"] }
 bevy_egui = "=0.43.2"
-glam = "0.34"
+glam = "0.33"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 rand_chacha = "0.10"
@@ -24,5 +24,6 @@ opt-level = 1
 opt-level = 3
 
 # Versions are declared ahead of the crates that will use them (the M1 tech stack).
+# Remove this allow once every workspace dependency above has a crate using it.
 [workspace.lints.cargo]
 unused_workspace_dependencies = "allow"

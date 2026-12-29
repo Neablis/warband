@@ -34,7 +34,7 @@ scripts/          process tools and checks, plain Node with no packages
 docs/             design, decisions, milestones, plans, playtests, known issues
 ```
 
-The Rust folders do not exist until M0 creates them.
+`content/` and `apps/game/` are still to come.
 
 ## How work happens
 

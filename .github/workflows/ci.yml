@@ -62,17 +62,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      # Until M0 lands there is no workspace, and these steps skip.
-      - if: hashFiles('Cargo.toml') != ''
-        run: cargo fmt --all --check
-      - if: hashFiles('Cargo.toml') != ''
-        name: sim pulls in no Bevy
+      - run: cargo fmt --all --check
+      - name: sim pulls in no Bevy
         run: |
           set -euo pipefail
           cargo tree -p sim --edges normal,build > "$RUNNER_TEMP/tree"
           ! grep -i bevy "$RUNNER_TEMP/tree"
-      - if: hashFiles('Cargo.toml') != ''
-        run: cargo test -p sim --release
+      - run: cargo test -p sim --release
 
   workspace:
     needs: [changes, sim]
@@ -81,10 +77,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - if: hashFiles('Cargo.toml') != ''
-        run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - if: hashFiles('Cargo.toml') != ''
-        uses: actions/cache@v6
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -92,10 +86,8 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-${{ runner.os }}-
-      - if: hashFiles('Cargo.toml') != ''
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - if: hashFiles('Cargo.toml') != ''
-        run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
 
   ci-ok:
     if: always() && github.event.pull_request.draft == false
