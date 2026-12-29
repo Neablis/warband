@@ -1,0 +1,89 @@
+//! One soldier and what they are doing.
+
+use glam::Vec2;
+
+/// A fighter's index into `World::fighters`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FighterId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    Blue,
+    Red,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AttackKind {
+    Quick,
+    Heavy,
+}
+
+/// What a fighter is doing. `elapsed` and `left` are steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stance {
+    Ready,
+    Guarding,
+    WindUp {
+        kind: AttackKind,
+        elapsed: u16,
+    },
+    Active {
+        kind: AttackKind,
+        left: u16,
+    },
+    Recovery {
+        left: u16,
+    },
+    /// Knocked out of step, by a clean hit or by blocking a heavy.
+    Staggered {
+        left: u16,
+    },
+    Dodging {
+        dir: Vec2,
+        left: u16,
+    },
+    Broken {
+        left: u16,
+    },
+    Down,
+}
+
+/// A button that can be remembered when pressed too early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Press {
+    Attack,
+    Dodge,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Remembered {
+    pub press: Press,
+    /// Steps until it is forgotten.
+    pub left: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fighter {
+    pub id: FighterId,
+    pub side: Side,
+    pub level: u8,
+    /// 0 to 1.
+    pub ai_skill: f32,
+    pub pos: Vec2,
+    /// Where `pos` was a step ago, for blending between steps when drawing.
+    pub prev_pos: Vec2,
+    /// A unit vector.
+    pub facing: Vec2,
+    pub health: f32,
+    pub guard: f32,
+    pub stamina: f32,
+    pub stance: Stance,
+    /// Steps, stopping at `u16::MAX`, which also means never.
+    pub since_guard_hit: u16,
+    /// Steps, stopping at `u16::MAX`, which also means never.
+    pub since_stamina_use: u16,
+    /// Last step's `Command::guard`, so a new press can be told from a hold.
+    pub guard_was_held: bool,
+    /// A press made just too early.
+    pub remembered: Option<Remembered>,
+}
