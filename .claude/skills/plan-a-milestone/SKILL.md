@@ -7,6 +7,8 @@ description: Plan a warband milestone before any code. Find it, settle its open 
 
 1. **Find it.** The session-start digest names it. Read the milestone file in full. If TODO, STATUS
    and the milestone file disagree about which one is current, say so first.
+   If it builds a class, troop type, skill or ultimate, also read "How to use this guide" in
+   `docs/specs/2026-12-29-class-roles-design.md`.
 2. **Settle every open decision with Mitchell**, in plain language, with a recommendation for each.
    This is the only step that needs Mitchell in the room, so nothing may be left open.
    - **Show, don't describe.** For anything on screen, a mockup or a picture; for anything played,
