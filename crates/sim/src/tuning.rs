@@ -1,0 +1,380 @@
+//! Every combat number, as data. `content/tuning.ron` holds the shipped values.
+//!
+//! Distances are metres, durations are steps (60 a second), rates are per second.
+
+use ron::ser::PrettyConfig;
+use serde::{Deserialize, Serialize};
+
+/// One kind of attack.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttackTuning {
+    pub windup: u16,
+    pub active: u16,
+    pub recovery: u16,
+    /// Metres, measured to the edge of the target's body.
+    pub reach: f32,
+    /// The whole arc in degrees, centred on the facing.
+    pub arc_deg: f32,
+    pub guard_damage: f32,
+    pub health_damage: f32,
+    pub stamina: f32,
+    pub max_targets: u16,
+    /// Steps added to the attacker's recovery when the blow is blocked.
+    pub block_recoil: u16,
+    /// Steps the blocker is staggered.
+    pub block_stagger: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tuning {
+    pub max_health: f32,
+    pub max_guard: f32,
+    pub max_stamina: f32,
+    pub walk_speed: f32,
+    pub guard_speed: f32,
+    pub body_radius: f32,
+    pub dodge_speed: f32,
+    pub dodge_steps: u16,
+    pub dodge_safe_steps: u16,
+    pub dodge_stamina: f32,
+    pub stagger_steps: u16,
+    /// Degrees per second.
+    pub turn_rate: f32,
+    pub guard_arc_deg: f32,
+    pub guard_regen: f32,
+    pub guard_regen_delay: u16,
+    pub stamina_regen: f32,
+    pub stamina_regen_delay: u16,
+    pub broken_steps: u16,
+    pub broken_damage_mult: f32,
+    /// A fraction of maximum guard.
+    pub guard_after_break: f32,
+    /// A fraction of the target's maximum health or guard.
+    pub stagger_threshold: f32,
+    pub press_memory_steps: u16,
+    pub quick: AttackTuning,
+    pub heavy: AttackTuning,
+}
+
+impl Default for Tuning {
+    // The plan's tables, with the M1 decisions of 2026-12-29.
+    fn default() -> Self {
+        Tuning {
+            max_health: 100.0,
+            max_guard: 100.0,
+            max_stamina: 100.0,
+            walk_speed: 3.0,
+            guard_speed: 1.5,
+            body_radius: 0.35,
+            dodge_speed: 7.0,
+            dodge_steps: 12,
+            dodge_safe_steps: 8,
+            dodge_stamina: 20.0,
+            stagger_steps: 12,
+            turn_rate: 720.0,
+            guard_arc_deg: 120.0,
+            guard_regen: 20.0,
+            guard_regen_delay: 60,
+            stamina_regen: 18.0,
+            stamina_regen_delay: 30,
+            broken_steps: 60,
+            broken_damage_mult: 2.0,
+            guard_after_break: 0.5,
+            stagger_threshold: 0.20,
+            press_memory_steps: 10,
+            quick: AttackTuning {
+                windup: 14,
+                active: 3,
+                recovery: 16,
+                reach: 1.6,
+                arc_deg: 70.0,
+                guard_damage: 25.0,
+                health_damage: 25.0,
+                stamina: 12.0,
+                max_targets: 1,
+                block_recoil: 8,
+                block_stagger: 0,
+            },
+            heavy: AttackTuning {
+                windup: 42,
+                active: 4,
+                recovery: 26,
+                reach: 1.8,
+                arc_deg: 90.0,
+                guard_damage: 60.0,
+                health_damage: 50.0,
+                stamina: 25.0,
+                max_targets: 3,
+                block_recoil: 0,
+                block_stagger: 24,
+            },
+        }
+    }
+}
+
+/// One number in `Tuning`: its name, its allowed range, and how to read and write it.
+pub struct Field {
+    /// As in the file, such as `quick.windup`.
+    pub name: &'static str,
+    pub min: f32,
+    pub max: f32,
+    pub get: fn(&Tuning) -> f32,
+    /// Rounds to the nearest whole number where the value is a count.
+    pub set: fn(&mut Tuning, f32),
+}
+
+/// A measure, stored as it is.
+macro_rules! real {
+    ($min:expr, $max:expr, $head:ident $(. $tail:ident)*) => {
+        Field {
+            name: concat!(stringify!($head) $(, ".", stringify!($tail))*),
+            min: $min,
+            max: $max,
+            get: |t| t.$head $(.$tail)*,
+            set: |t, v| t.$head $(.$tail)* = v,
+        }
+    };
+}
+
+/// A count of steps or targets.
+macro_rules! whole {
+    ($min:expr, $max:expr, $head:ident $(. $tail:ident)*) => {
+        Field {
+            name: concat!(stringify!($head) $(, ".", stringify!($tail))*),
+            min: $min,
+            max: $max,
+            get: |t| f32::from(t.$head $(.$tail)*),
+            set: |t, v| t.$head $(.$tail)* = to_count(v),
+        }
+    };
+}
+
+fn to_count(v: f32) -> u16 {
+    // No `From` exists for this. A float-to-integer `as` stops at the ends of
+    // the integer's range and turns NaN into 0, so nothing wraps.
+    v.round() as u16
+}
+
+// The ranges are what the sliders offer and what a file may hold.
+static FIELDS: &[Field] = &[
+    real!(1.0, 1000.0, max_health),
+    real!(1.0, 1000.0, max_guard),
+    real!(1.0, 1000.0, max_stamina),
+    real!(0.1, 10.0, walk_speed),
+    real!(0.0, 10.0, guard_speed),
+    real!(0.1, 1.0, body_radius),
+    real!(0.0, 20.0, dodge_speed),
+    whole!(1.0, 60.0, dodge_steps),
+    whole!(0.0, 60.0, dodge_safe_steps),
+    real!(0.0, 100.0, dodge_stamina),
+    whole!(0.0, 120.0, stagger_steps),
+    real!(90.0, 3600.0, turn_rate),
+    real!(0.0, 360.0, guard_arc_deg),
+    real!(0.0, 200.0, guard_regen),
+    whole!(0.0, 600.0, guard_regen_delay),
+    real!(0.0, 200.0, stamina_regen),
+    whole!(0.0, 600.0, stamina_regen_delay),
+    whole!(0.0, 300.0, broken_steps),
+    real!(1.0, 5.0, broken_damage_mult),
+    real!(0.0, 1.0, guard_after_break),
+    real!(0.0, 1.0, stagger_threshold),
+    whole!(0.0, 60.0, press_memory_steps),
+    whole!(1.0, 120.0, quick.windup),
+    whole!(1.0, 60.0, quick.active),
+    whole!(0.0, 120.0, quick.recovery),
+    real!(0.1, 5.0, quick.reach),
+    real!(1.0, 360.0, quick.arc_deg),
+    real!(0.0, 500.0, quick.guard_damage),
+    real!(0.0, 500.0, quick.health_damage),
+    real!(0.0, 100.0, quick.stamina),
+    whole!(1.0, 20.0, quick.max_targets),
+    whole!(0.0, 120.0, quick.block_recoil),
+    whole!(0.0, 120.0, quick.block_stagger),
+    whole!(1.0, 120.0, heavy.windup),
+    whole!(1.0, 60.0, heavy.active),
+    whole!(0.0, 120.0, heavy.recovery),
+    real!(0.1, 5.0, heavy.reach),
+    real!(1.0, 360.0, heavy.arc_deg),
+    real!(0.0, 500.0, heavy.guard_damage),
+    real!(0.0, 500.0, heavy.health_damage),
+    real!(0.0, 100.0, heavy.stamina),
+    whole!(1.0, 20.0, heavy.max_targets),
+    whole!(0.0, 120.0, heavy.block_recoil),
+    whole!(0.0, 120.0, heavy.block_stagger),
+];
+
+impl Tuning {
+    /// Reads and validates a tuning file's text. The error says what is wrong.
+    pub fn from_ron(text: &str) -> Result<Tuning, String> {
+        let tuning: Tuning = ron::from_str(text).map_err(|e| format!("tuning: {e}"))?;
+        tuning.validate()?;
+        Ok(tuning)
+    }
+
+    #[expect(
+        clippy::expect_used,
+        reason = "writing a struct of plain numbers to a string has nothing that can fail"
+    )]
+    pub fn to_ron(&self) -> String {
+        // The same line endings on every machine.
+        let layout = PrettyConfig::new().new_line("\n");
+        ron::ser::to_string_pretty(self, layout).expect("tuning serializes")
+    }
+
+    /// Refuses a value outside its field's range, or a heavy no slower than a quick.
+    pub fn validate(&self) -> Result<(), String> {
+        for field in FIELDS {
+            let value = (field.get)(self);
+            // NaN is inside no range, so this refuses it too.
+            if !(field.min..=field.max).contains(&value) {
+                return Err(format!(
+                    "tuning: {} is {value}, but must be from {} to {}",
+                    field.name, field.min, field.max
+                ));
+            }
+        }
+        if self.heavy.windup <= self.quick.windup {
+            return Err(format!(
+                "tuning: heavy.windup is {}, but must be longer than quick.windup ({})",
+                self.heavy.windup, self.quick.windup
+            ));
+        }
+        Ok(())
+    }
+
+    /// Every number, in the order of the file.
+    pub fn fields() -> &'static [Field] {
+        FIELDS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips() {
+        let defaults = Tuning::default();
+        assert_eq!(Tuning::from_ron(&defaults.to_ron()).unwrap(), defaults);
+        let mut tuned = Tuning {
+            walk_speed: 2.3,
+            ..Tuning::default()
+        };
+        tuned.heavy.windup = 51;
+        assert_eq!(Tuning::from_ron(&tuned.to_ron()).unwrap(), tuned);
+    }
+
+    #[test]
+    fn shipped_file_matches_defaults() {
+        assert_eq!(
+            Tuning::from_ron(include_str!("../../../content/tuning.ron")).unwrap(),
+            Tuning::default()
+        );
+    }
+
+    #[test]
+    fn malformed_file_is_an_error_not_a_panic() {
+        assert!(Tuning::from_ron("(max_health: ").is_err());
+    }
+
+    #[test]
+    fn a_misspelled_field_is_an_error() {
+        let text = Tuning::default()
+            .to_ron()
+            .replacen("(", "(walk_sped: 9.0,", 1);
+        assert!(Tuning::from_ron(&text).unwrap_err().contains("walk_sped"));
+    }
+
+    #[test]
+    fn a_loaded_file_is_validated() {
+        let t = Tuning {
+            walk_speed: -1.0,
+            ..Tuning::default()
+        };
+        let error = Tuning::from_ron(&t.to_ron()).unwrap_err();
+        assert!(error.contains("walk_speed"), "{error}");
+    }
+
+    #[test]
+    fn impossible_value_names_the_field() {
+        let t = Tuning {
+            walk_speed: -1.0,
+            ..Tuning::default()
+        };
+        assert!(t.validate().unwrap_err().contains("walk_speed"));
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_number_is_refused() {
+        let mut t = Tuning::default();
+        t.quick.reach = f32::NAN;
+        assert!(t.validate().unwrap_err().contains("quick.reach"));
+    }
+
+    #[test]
+    fn a_heavy_no_slower_than_a_quick_is_refused() {
+        let mut t = Tuning::default();
+        t.heavy.windup = t.quick.windup;
+        assert!(t.validate().unwrap_err().contains("heavy.windup"));
+    }
+
+    #[test]
+    fn every_field_default_is_inside_its_slider_range() {
+        let t = Tuning::default();
+        for f in Tuning::fields() {
+            let v = (f.get)(&t);
+            assert!(v >= f.min && v <= f.max, "{}", f.name);
+        }
+    }
+
+    #[test]
+    fn every_number_in_the_file_has_its_own_field() {
+        let before = Tuning::default().to_ron();
+        let numbers = before
+            .lines()
+            .filter(|line| line.contains(':') && !line.trim_end().ends_with('('))
+            .count();
+        assert_eq!(Tuning::fields().len(), numbers);
+
+        let mut changed_lines = Vec::new();
+        for f in Tuning::fields() {
+            let mut t = Tuning::default();
+            let new = if (f.get)(&t) < f.max { f.max } else { f.min };
+            (f.set)(&mut t, new);
+            assert_eq!((f.get)(&t), new, "{}", f.name);
+            let after = t.to_ron();
+            let changed: Vec<usize> = before
+                .lines()
+                .zip(after.lines())
+                .enumerate()
+                .filter(|(_, (a, b))| a != b)
+                .map(|(i, _)| i)
+                .collect();
+            assert_eq!(changed.len(), 1, "{}", f.name);
+            let key = f.name.rsplit('.').next().unwrap();
+            let line = after.lines().nth(changed[0]).unwrap().trim();
+            assert!(
+                line.starts_with(&format!("{key}:")),
+                "{} set {line}",
+                f.name
+            );
+            changed_lines.push(changed[0]);
+        }
+        changed_lines.sort_unstable();
+        changed_lines.dedup();
+        assert_eq!(changed_lines.len(), Tuning::fields().len());
+    }
+
+    #[test]
+    fn setting_a_step_count_rounds_it() {
+        let mut t = Tuning::default();
+        let windup = Tuning::fields()
+            .iter()
+            .find(|f| f.name == "quick.windup")
+            .unwrap();
+        (windup.set)(&mut t, 19.6);
+        assert_eq!(t.quick.windup, 20);
+    }
+}
