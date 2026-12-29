@@ -252,7 +252,7 @@ A fighter turns toward `face` by at most `turn_rate` a step. A zero `face` keeps
 ```
 
 - [ ] **Step 2:** Run `cargo test -p sim`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Step order is fixed: advance stances, apply commands, move, separate bodies, resolve hits, regenerate, raise the tick. Separation pushes each overlapping pair apart equally; an exact overlap uses a direction derived from the two ids. Dead fighters do not collide. `state_hash` covers the bit patterns of every numeric field plus stance and tick.
+- [ ] **Step 3: Implement.** Step order is fixed: advance stances, apply commands, move, separate bodies, resolve hits, regenerate, raise the tick. Separation moves each body by the mean of its pushes away from those it overlaps, computed before any body moves, over 4 passes a step (equal pushes per pair kept packed crowds from ever settling); an exact overlap uses a direction derived from the two ids. Dead fighters do not collide. `state_hash` covers the bit patterns of every numeric field plus stance and tick.
 - [ ] **Step 4:** Run `cargo test -p sim`. Expected: PASS.
 - [ ] **Step 5: Commit** `feat: simulation world with movement and bodies`
 
