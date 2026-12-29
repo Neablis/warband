@@ -69,6 +69,12 @@ enum Line {
         down: bool,
         over_panel: bool,
     },
+    /// The controller in use disconnected, and the fight was held.
+    PadLost {
+        /// Since the program started.
+        ms: u64,
+        step: u32,
+    },
     Tune {
         step: u32,
         tuning: Box<Tuning>,
@@ -148,6 +154,15 @@ impl LogBook {
             down,
             over_panel,
         };
+        self.keep(line);
+    }
+
+    pub fn pad_lost(&mut self, ms: u64, step: u32) {
+        self.keep(Line::PadLost { ms, step });
+    }
+
+    /// Writes a line that is not a step's, or holds it for the first step.
+    fn keep(&mut self, line: Line) {
         let Some(fight) = &mut self.fight else {
             return;
         };
@@ -355,7 +370,7 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
                 same &= driver.step(&mut world, *command) == *events;
             }
             Line::End { hash, .. } => same &= *hash == world.state_hash(),
-            Line::Start { .. } | Line::Button { .. } => {}
+            Line::Start { .. } | Line::Button { .. } | Line::PadLost { .. } => {}
         }
     }
     Ok(Replayed { world, same })
@@ -396,10 +411,11 @@ fn account(lines: &[Line]) -> Result<String, String> {
     let mut windup = tuning.quick.windup;
     let mut memory = tuning.press_memory_steps;
     let (mut steps, mut changes, mut end) = (Vec::new(), Vec::new(), None);
-    let mut tuned = Vec::new();
+    let (mut tuned, mut lost) = (Vec::new(), Vec::new());
     for line in lines {
         match line {
             Line::Start { .. } => {}
+            Line::PadLost { step, .. } => lost.push(*step),
             Line::Tune { step, tuning } => {
                 windup = tuning.quick.windup;
                 memory = tuning.press_memory_steps;
@@ -445,6 +461,11 @@ fn account(lines: &[Line]) -> Result<String, String> {
             (step, said)
         })
         .collect();
+    for step in lost {
+        let said = "the controller disconnected: the fight was held until the next press";
+        told.push((step, said.to_owned()));
+    }
+    told.extend(folded(&steps, &changes));
     let mut answered = vec![false; steps.len()];
     let (mut quicks, mut heavies) = (0, 0);
     let mut fell = false;
@@ -470,6 +491,24 @@ fn account(lines: &[Line]) -> Result<String, String> {
                         .get(i)
                         .is_some_and(|s| s.possessed == Some(you) && s.command.attack_pressed)
                 });
+                // A trigger's pull kept alongside a later press is the one
+                // the attack is for.
+                let latest = press;
+                let press = press.map(|p| owner(&steps, &changes, p));
+                if let (Some(owner), Some(latest)) = (press, latest) {
+                    for i in owner + 1..=latest {
+                        let merged = steps.get(i).filter(|s| s.command.attack_pressed);
+                        if let (Some(merged), Some(seen)) = (merged, answered.get_mut(i)) {
+                            *seen = true;
+                            let held = held(&steps, &changes, i);
+                            let said = format!(
+                                "press: {held} -> no attack of its own: the heavy button's \
+                                 attack was already waiting to start"
+                            );
+                            told.push((merged.step, said));
+                        }
+                    }
+                }
                 let (kind, said, later) = attack(&steps, &changes, you, at, press);
                 for used in [press, later].into_iter().flatten() {
                     if let Some(seen) = answered.get_mut(used) {
@@ -534,7 +573,8 @@ fn account(lines: &[Line]) -> Result<String, String> {
             out,
             "On the controller, the right trigger is the heavy button: the input holds the \
              attack for it, however briefly it is pulled. The right bumper is the quick button, \
-             and holding it never makes a heavy.\n"
+             and holding it never makes a heavy. A bumper or click after the trigger does not \
+             take its heavy back.\n"
         )
         .map_err(|why| why.to_string())?;
     }
@@ -611,21 +651,110 @@ fn counted(steps: usize) -> String {
     }
 }
 
-/// Where in `changes` the press is that the attack asked for at step `at` came from.
+/// A press that asks the fight for an attack.
+fn asks(change: &Change) -> bool {
+    matches!(change.button, Button::Attack | Button::Heavy) && !change.over_panel && change.down
+}
+
+/// Where in `changes` the press is that the attack asked for at step `at` came
+/// from. Of those that reached one step together, the trigger is what counts.
 fn pressed_at(steps: &[Step], changes: &[Change], at: usize) -> Option<usize> {
     let step = steps.get(at)?.step;
-    changes.iter().rposition(|c| {
-        matches!(c.button, Button::Attack | Button::Heavy)
-            && !c.over_panel
-            && c.down
-            && c.step <= step
-    })
+    let latest = changes.iter().rposition(|c| asks(c) && c.step <= step)?;
+    let together = changes.get(latest)?.step;
+    changes
+        .iter()
+        .rposition(|c| asks(c) && c.step == together && c.button == Button::Heavy)
+        .or(Some(latest))
+}
+
+/// The presses that reached a step along with the one that counted.
+fn folded(steps: &[Step], changes: &[Change]) -> Vec<(u32, String)> {
+    let mut told = Vec::new();
+    for (i, change) in changes.iter().enumerate().filter(|(_, c)| asks(c)) {
+        let taken = steps.iter().position(|s| {
+            s.step == change.step && s.possessed.is_some() && s.command.attack_pressed
+        });
+        let Some(counted) = taken.and_then(|at| pressed_at(steps, changes, at)) else {
+            continue;
+        };
+        if counted == i {
+            continue;
+        }
+        let name = |c: &Change| pad_name(c.button, c.device).unwrap_or("left click");
+        let with = changes.get(counted).map_or("another press", name);
+        let said = format!(
+            "press: {} -> no attack of its own: it reached the same step as the {with}, and \
+             the two made one press",
+            name(change)
+        );
+        told.push((change.step, said));
+    }
+    told
+}
+
+/// The trigger's press, if one was still kept when the press at step `press` was
+/// made, and `press` itself otherwise.
+fn owner(steps: &[Step], changes: &[Change], press: usize) -> usize {
+    let (mut owner, mut from) = (press, press);
+    while let Some(earlier) =
+        (0..from).rfind(|&i| steps.get(i).is_some_and(|s| s.command.attack_pressed))
+    {
+        let Some(between) = steps.get(earlier..from) else {
+            break;
+        };
+        // Nothing since has used up or thrown away the press kept from `earlier`.
+        let kept = steps
+            .get(from)
+            .is_some_and(|s| between.len() <= usize::from(s.memory))
+            && between.iter().all(|s| {
+                !s.command.dodge_pressed && !s.events.iter().any(|e| drops(e, s.possessed))
+            });
+        if !kept {
+            break;
+        }
+        if matches!(source(steps, changes, earlier), Some((Button::Heavy, _))) {
+            owner = earlier;
+        }
+        from = earlier;
+    }
+    owner
+}
+
+/// Whether `event` means that no earlier press of `you` is still kept.
+fn drops(event: &Event, you: Option<FighterId>) -> bool {
+    let whose = match *event {
+        Event::WindUpStarted {
+            who,
+            kind: AttackKind::Quick,
+        }
+        | Event::TooTired { who }
+        | Event::Feinted { who }
+        | Event::Staggered { who } => Some(who),
+        Event::WindUpStarted { .. }
+        | Event::Swung { .. }
+        | Event::Hurt { .. }
+        | Event::Fell { .. }
+        | Event::Blocked { .. }
+        | Event::GuardBroke { .. }
+        | Event::Dodged { .. } => None,
+    };
+    whose.is_some() && whose == you
 }
 
 /// Which button, on what, asked for the attack at step `at`.
 fn source(steps: &[Step], changes: &[Change], at: usize) -> Option<(Button, Device)> {
     let change = changes.get(pressed_at(steps, changes, at)?)?;
     Some((change.button, change.device))
+}
+
+/// What a controller's attack button is called. None for the mouse.
+fn pad_name(button: Button, device: Device) -> Option<&'static str> {
+    match (button, device) {
+        (Button::Heavy, _) => Some("heavy button (right trigger)"),
+        (_, Device::Pad) => Some("quick button (right bumper)"),
+        (_, Device::Desk) => None,
+    }
 }
 
 /// How long the button that asked for the attack at step `at` was held.
@@ -644,11 +773,7 @@ fn held(steps: &[Step], changes: &[Change], at: usize) -> String {
     });
     // A controller's buttons are told in real time alone: for the trigger the
     // steps held are the input's, and the bumper is never held in them.
-    let pad = match source(steps, changes, at) {
-        Some((Button::Heavy, _)) => Some("heavy button (right trigger)"),
-        Some((_, Device::Pad)) => Some("quick button (right bumper)"),
-        Some((_, Device::Desk)) | None => None,
-    };
+    let pad = source(steps, changes, at).and_then(|(button, device)| pad_name(button, device));
     if let Some(name) = pad {
         return match time {
             Some(ms) => format!("{name} held {ms} ms"),
@@ -728,9 +853,13 @@ fn attack(
     let trigger = matches!(asked, Some((Button::Heavy, _)));
     let why = match turned {
         Some(turned) => {
-            later = (at + 1..=turned)
-                .rev()
-                .find(|&i| steps.get(i).is_some_and(|s| s.command.attack_pressed));
+            // A trigger's heavy owes nothing to a later press, and the bumper
+            // is never held, so it makes no heavy of anyone's.
+            later = (at + 1..=turned).rev().find(|&i| {
+                !trigger
+                    && steps.get(i).is_some_and(|s| s.command.attack_pressed)
+                    && source(steps, changes, i) != Some((Button::Attack, Device::Pad))
+            });
             match later.map(|i| source(steps, changes, i)) {
                 Some(Some((Button::Heavy, _))) => {
                     ": the heavy button was pulled during its wind-up"
@@ -1240,6 +1369,40 @@ mod tests {
         let account = pad_account("bumper", Button::Attack, 100.0);
         assert!(
             account.contains("attack: quick button (right bumper) held 40 ms -> quick, swung\n"),
+            "{account}"
+        );
+    }
+
+    #[test]
+    fn a_bumper_is_not_told_as_making_a_held_click_heavy() {
+        let folder = folder("held-and-bumped");
+        let mut book = LogBook::new(Some(folder.clone()));
+        let scenario = by_name("duel").unwrap();
+        let mut world = World::new(&scenario, Tuning::default(), 7);
+        let mut driver = Driver::new(&world, 7);
+        driver.possessed = Some(FighterId(0));
+        book.begin("duel", 7, &world.tuning);
+        book.button(1000, 0, Button::Attack, Device::Desk, true, false);
+        for step in 0..90 {
+            if step == 5 {
+                book.button(1083, 5, Button::Attack, Device::Pad, true, false);
+            }
+            let command = Command {
+                attack_pressed: step == 0 || step == 5,
+                attack_held: step < 20,
+                ..Command::default()
+            };
+            let events = driver.step(&mut world, command);
+            book.step(&world, Some(FighterId(0)), command, &events);
+        }
+        let account = read(&latest(&folder).unwrap()).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        assert!(
+            account.contains("HEAVY, swung: still down when the quick wind-up ended"),
+            "{account}"
+        );
+        assert!(
+            account.contains("press: quick button (right bumper)"),
             "{account}"
         );
     }

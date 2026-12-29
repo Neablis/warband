@@ -3,6 +3,7 @@
 //! Frames are drawn more or less often than the fight steps, so a press is
 //! remembered until a step takes it.
 
+use bevy::input::gamepad::{ButtonSettings, GamepadSettings};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use sim::command::Command;
@@ -16,6 +17,10 @@ use crate::feel::Shake;
 /// How far a stick has to lean before it counts: a resting stick is not still.
 const MOVE_DEADZONE: f32 = 0.2;
 const AIM_DEADZONE: f32 = 0.3;
+/// How far a trigger is pulled to count, and how far back to be let go. Bevy
+/// asks for three quarters, and a lighter pull would do nothing, unrecorded.
+const TRIGGER_DOWN: f32 = 0.25;
+const TRIGGER_UP: f32 = 0.15;
 
 /// The keys whose press says the person is at the keyboard.
 const DESK_KEYS: [KeyCode; 5] = [
@@ -102,22 +107,61 @@ impl Button {
 #[derive(Clone, Copy, Debug, Default)]
 struct Hands {
     on_pad: bool,
+    /// The mouse or keyboard has been used since the last pad button or right
+    /// stick, so walking on the left stick leaves the aim where it is.
+    at_desk: bool,
     /// Where the cursor was last seen.
     cursor: Option<Vec2>,
 }
 
+/// What one drawn frame showed of the person's hands.
+#[derive(Clone, Copy, Debug, Default)]
+struct Seen {
+    cursor: Option<Vec2>,
+    /// A key or mouse button was pressed.
+    desk: bool,
+    /// A pad button was pressed.
+    pressed: bool,
+    /// A pad button is down.
+    holding: bool,
+    /// The left stick is leaning.
+    walking: bool,
+    /// The right stick is leaning.
+    aiming: bool,
+}
+
 impl Hands {
-    /// Once per drawn frame. A resting cursor says nothing, and the mouse may
-    /// aim while the left stick walks.
-    fn frame(&mut self, cursor: Option<Vec2>, desk: bool, pad: bool, walking: bool, aiming: bool) {
-        let moved = cursor.is_some() && cursor != self.cursor;
-        if (moved || desk) && !pad && !aiming {
+    /// Once per drawn frame. A resting cursor says nothing, and a cursor that
+    /// moves under a held pad button is a brushed trackpad.
+    fn frame(&mut self, seen: Seen) {
+        let moved = matches!((self.cursor, seen.cursor), (Some(a), Some(b)) if a != b);
+        if seen.pressed || seen.aiming {
+            self.took_pad();
+        } else if seen.desk || (moved && !seen.holding) {
             self.on_pad = false;
-        } else if pad || walking || aiming {
+            self.at_desk = true;
+        } else if seen.walking && !self.at_desk {
             self.on_pad = true;
         }
-        self.cursor = cursor.or(self.cursor);
+        self.cursor = seen.cursor.or(self.cursor);
     }
+
+    fn took_pad(&mut self) {
+        self.on_pad = true;
+        self.at_desk = false;
+    }
+}
+
+/// What a pulled trigger still asks to be a heavy. While it asks, the attack is
+/// held for it, however briefly the finger was there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pull {
+    #[default]
+    Spent,
+    /// Pulled, and no wind-up has begun for it.
+    Waiting,
+    /// A quick is winding up that is to turn into the heavy.
+    WindingUp,
 }
 
 /// Turns frames of input into one `Command` per step.
@@ -132,9 +176,7 @@ pub struct InputLatch {
     pad_heavy: Button,
     pad_guard: Button,
     pad_dodge: Button,
-    /// The trigger was pulled and its heavy has not yet been settled, so the
-    /// attack is held for it, however briefly the finger was there.
-    heavy: bool,
+    pull: Pull,
     hands: Hands,
     /// The last frame's window was not in front.
     away: bool,
@@ -157,19 +199,20 @@ impl InputLatch {
         let returning = std::mem::take(&mut self.away);
         self.mv = raw.mv;
         self.aim = raw.aim;
-        let clicked = self
-            .attack
+        self.attack
             .frame(raw.attack_down, raw.over_panel || returning);
         // Where the cursor is has nothing to do with a controller's buttons.
         let bumped = self.pad_quick.frame(raw.pad.quick_down, returning);
         let pulled = self.pad_heavy.frame(raw.pad.heavy_down, returning);
-        self.pad_guard.frame(raw.pad.guard_down, returning);
-        self.pad_dodge.frame(raw.pad.dodge_down, returning);
-        // The latest attack asked for wins, and the trigger wins a tie.
-        if clicked || bumped {
-            self.heavy = false;
+        let guarded = self.pad_guard.frame(raw.pad.guard_down, returning);
+        let dodged = self.pad_dodge.frame(raw.pad.dodge_down, returning);
+        // A later bumper or click does not take a trigger's heavy back.
+        if pulled {
+            self.pull = Pull::Waiting;
         }
-        self.heavy |= pulled;
+        if bumped || pulled || guarded || dodged {
+            self.hands.took_pad();
+        }
         self.guard
             .frame(raw.guard_down, raw.over_panel || returning);
         self.dodge.frame(raw.dodge_down, returning);
@@ -185,7 +228,12 @@ impl InputLatch {
         self.pad_heavy.swallow();
         self.pad_guard.swallow();
         self.pad_dodge.swallow();
-        self.heavy = false;
+        self.pull = Pull::Spent;
+    }
+
+    /// Whether the person last used a controller.
+    pub fn on_pad(&self) -> bool {
+        self.hands.on_pad
     }
 
     /// Once per simulation step.
@@ -200,27 +248,50 @@ impl InputLatch {
                 | self.pad_heavy.take_press(),
             // The right bumper is never held: it is the quick button, however
             // long the finger stays on it.
-            attack_held: self.attack.held() || self.heavy,
+            attack_held: self.attack.held() || self.pull != Pull::Spent,
             guard: self.guard.held() || self.pad_guard.held() || guard_tapped,
             dodge_pressed: self.dodge.take_press() | self.pad_dodge.take_press(),
         }
     }
 
     /// After a step, with the person's fighter as it left them. Lets go of a
-    /// pulled trigger once it can no longer make a heavy: the heavy has begun,
+    /// pulled trigger once it can no longer make a heavy: its wind-up is over,
     /// or the attack was lost.
     pub fn settle(&mut self, fighter: Option<&Fighter>) {
-        self.heavy &= fighter.is_some_and(|f| {
-            // Kept to be started later, or in the wind-up that can still turn.
-            f.remembered.is_some_and(|r| r.press == Press::Attack)
-                || matches!(
-                    f.stance,
-                    Stance::WindUp {
-                        kind: AttackKind::Quick,
-                        ..
-                    }
-                )
-        });
+        self.pull = match (self.pull, fighter) {
+            (Pull::Spent, _) | (_, None) => Pull::Spent,
+            // In the wind-up that can still turn.
+            (
+                _,
+                Some(Fighter {
+                    stance:
+                        Stance::WindUp {
+                            kind: AttackKind::Quick,
+                            ..
+                        },
+                    ..
+                }),
+            ) => Pull::WindingUp,
+            // Kept to be started later. A press kept during the trigger's own
+            // wind-up is a next attack, which `WindingUp` leaves alone.
+            (Pull::Waiting, Some(f)) if f.remembered.is_some_and(|r| r.press == Press::Attack) => {
+                Pull::Waiting
+            }
+            (Pull::Waiting | Pull::WindingUp, Some(_)) => Pull::Spent,
+        };
+    }
+}
+
+/// Lets a controller's right trigger count from a light pull.
+pub(crate) fn light_trigger(mut pads: Query<&mut GamepadSettings, Added<GamepadSettings>>) {
+    // Refused only for numbers out of order, and then Bevy's own stay.
+    let Ok(light) = ButtonSettings::new(TRIGGER_DOWN, TRIGGER_UP) else {
+        return;
+    };
+    for mut settings in &mut pads {
+        settings
+            .button_settings
+            .insert(GamepadButton::RightTrigger2, light.clone());
     }
 }
 
@@ -282,13 +353,14 @@ pub(crate) fn gather(
     let pad_pressed = pads.iter().any(|p| p.get_just_pressed().next().is_some());
     let desk_pressed = mouse.get_just_pressed().next().is_some()
         || DESK_KEYS.iter().any(|&key| keys.just_pressed(key));
-    latch.hands.frame(
-        window.cursor_position(),
-        desk_pressed,
-        pad_pressed,
-        walk != Vec2::ZERO,
-        point != Vec2::ZERO,
-    );
+    latch.hands.frame(Seen {
+        cursor: window.cursor_position(),
+        desk: desk_pressed,
+        pressed: pad_pressed,
+        holding: pads.iter().any(|p| p.get_pressed().next().is_some()),
+        walking: walk != Vec2::ZERO,
+        aiming: point != Vec2::ZERO,
+    });
 
     let (camera, camera_transform) = *camera;
     let aim = sim
@@ -659,13 +731,83 @@ mod tests {
     }
 
     #[test]
-    fn a_bumper_after_the_trigger_takes_its_place() {
+    fn the_trigger_is_not_downgraded_before_a_step_has_seen_it() {
+        for later in [bumper(), attacking()] {
+            let mut latch = InputLatch::default();
+            latch.frame(trigger());
+            latch.frame(later);
+            assert!(latch.take().attack_held, "{later:?} took the heavy back");
+        }
+        // Both in one frame.
+        let mut latch = InputLatch::default();
+        latch.frame(RawInput {
+            pad: RawPad {
+                quick_down: true,
+                heavy_down: true,
+                ..RawPad::default()
+            },
+            ..idle()
+        });
+        assert!(latch.take().attack_held, "the bumper won the tie");
+    }
+
+    #[test]
+    fn a_later_bumper_or_click_leaves_a_started_heavy_alone() -> Result<(), &'static str> {
+        for later in [bumper(), attacking()] {
+            let mut bout = Bout::new()?;
+            let mut latch = InputLatch::default();
+            latch.frame(trigger());
+            latch.frame(idle());
+            assert_eq!(bout.swings(&mut latch, 5), []);
+            latch.frame(later);
+            latch.frame(idle());
+            assert_eq!(
+                bout.swings(&mut latch, 100),
+                [AttackKind::Heavy],
+                "{later:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_bumper_kept_past_the_triggers_heavy_is_a_quick() -> Result<(), &'static str> {
+        let mut bout = Bout::new()?;
+        // A short heavy and a long memory, both of which the panel allows.
+        let tuning = &mut bout.0.tuning;
+        tuning.press_memory_steps = 60;
+        tuning.heavy.windup = 20;
+        tuning.heavy.active = 1;
+        tuning.heavy.recovery = 1;
+        tuning.validate().map_err(|_| "no such tuning")?;
         let mut latch = InputLatch::default();
         latch.frame(trigger());
+        latch.frame(idle());
+        assert_eq!(bout.swings(&mut latch, 5), []);
         latch.frame(bumper());
-        let command = latch.take();
-        assert!(command.attack_pressed);
-        assert!(!command.attack_held, "the quick would become a heavy");
+        latch.frame(idle());
+        let swung = bout.swings(&mut latch, 200);
+        assert_eq!(swung, [AttackKind::Heavy, AttackKind::Quick]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_bumper_late_in_a_heavy_is_the_next_attack_and_a_quick() -> Result<(), &'static str> {
+        let mut bout = Bout::new()?;
+        let mut latch = InputLatch::default();
+        latch.frame(trigger());
+        latch.frame(idle());
+        for _ in 0..200 {
+            bout.step(&mut latch);
+            let stance = bout.0.fighters.first().map(|f| f.stance);
+            if matches!(stance, Some(Stance::Recovery { left }) if left <= 5) {
+                break;
+            }
+        }
+        latch.frame(bumper());
+        latch.frame(idle());
+        assert_eq!(bout.swings(&mut latch, 80), [AttackKind::Quick]);
+        Ok(())
     }
 
     #[test]
@@ -815,6 +957,98 @@ mod tests {
             Vec2::ZERO,
             "the mouse was ignored"
         );
+        Ok(())
+    }
+
+    fn point_at(world: &mut World, x: f32) -> Result<(), String> {
+        let mut window = world.query::<&mut Window>();
+        window
+            .single_mut(world)
+            .map_err(|e| e.to_string())?
+            .set_cursor_position(Some(Vec2::new(x, 300.0)));
+        Ok(())
+    }
+
+    fn set_down(world: &mut World, pad: Entity, button: GamepadButton, down: bool) {
+        if let Some(mut pad) = world.get_mut::<Gamepad>(pad) {
+            pad.digital_mut().clear();
+            if down {
+                pad.digital_mut().press(button);
+            } else {
+                pad.digital_mut().release(button);
+            }
+        }
+    }
+
+    // This camera cannot place a cursor, so a zero face is the mouse aiming.
+
+    #[test]
+    fn walking_on_the_stick_leaves_a_resting_mouse_its_aim() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        point_at(&mut world, 700.0)?;
+        read(&mut world)?;
+        tilt(&mut world, pad, GamepadAxis::LeftStickX, 1.0);
+        point_at(&mut world, 100.0)?;
+        read(&mut world)?;
+        assert_eq!(gathered(&mut world)?.face, Vec2::ZERO, "the stick took it");
+        Ok(())
+    }
+
+    #[test]
+    fn a_brushed_trackpad_does_not_turn_a_held_guard() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        point_at(&mut world, 700.0)?;
+        read(&mut world)?;
+        set_down(&mut world, pad, GamepadButton::LeftTrigger, true);
+        read(&mut world)?;
+        if let Some(mut pad) = world.get_mut::<Gamepad>(pad) {
+            pad.digital_mut().clear();
+        }
+        point_at(&mut world, 100.0)?;
+        assert_ne!(gathered(&mut world)?.face, Vec2::ZERO, "the mouse took it");
+        Ok(())
+    }
+
+    #[test]
+    fn a_desk_key_takes_the_aim_back_from_the_controller() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        set_down(&mut world, pad, GamepadButton::South, true);
+        assert_ne!(gathered(&mut world)?.face, Vec2::ZERO, "not on the pad");
+        set_down(&mut world, pad, GamepadButton::South, false);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        assert_eq!(
+            gathered(&mut world)?.face,
+            Vec2::ZERO,
+            "the key was ignored"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn whichever_controller_is_pushed_is_the_one_heard() -> Result<(), String> {
+        let (mut world, first) = with_pad()?;
+        let second = world.spawn(Gamepad::default()).id();
+        for (pushed, resting) in [(first, second), (second, first)] {
+            tilt(&mut world, resting, GamepadAxis::LeftStickX, 0.0);
+            tilt(&mut world, pushed, GamepadAxis::LeftStickX, 1.0);
+            assert_eq!(gathered(&mut world)?.mv, Vec2::X, "{pushed} was not heard");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_light_pull_of_the_trigger_counts() -> Result<(), String> {
+        let mut world = World::new();
+        let pad = world.spawn(GamepadSettings::default()).id();
+        world
+            .run_system_once(light_trigger)
+            .map_err(|e| e.to_string())?;
+        let settings = world.get::<GamepadSettings>(pad).ok_or("no settings")?;
+        let trigger = settings.get_button_settings(GamepadButton::RightTrigger2);
+        assert!(trigger.is_pressed(0.3), "a third of a pull did nothing");
+        assert!(!trigger.is_pressed(0.1), "a resting finger pulled it");
         Ok(())
     }
 }

@@ -106,7 +106,7 @@ impl Plugin for ViewPlugin {
             .add_systems(Startup, (draw::setup, sound::setup))
             .add_systems(
                 PreUpdate,
-                input::gather.in_set(Gathering).after(InputSystems),
+                (input::gather.in_set(Gathering), input::light_trigger).after(InputSystems),
             )
             .add_systems(
                 FixedUpdate,

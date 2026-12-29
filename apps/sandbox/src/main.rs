@@ -34,6 +34,8 @@ const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.
 /// Where the fight logs go, however the program is started.
 const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 const SEED: u64 = 1;
+/// What is shown while the fight is held for a controller that dropped out.
+const PAD_LOST: &str = "The controller disconnected. A button or key goes on with the fight.";
 
 #[derive(Resource)]
 struct Game(Session);
@@ -133,7 +135,7 @@ fn fight(app: &mut App) {
         .init_resource::<Typing>()
         .add_systems(
             PreUpdate,
-            (typing_is_not_play, log_buttons)
+            (typing_is_not_play, log_buttons, pad_lost)
                 .chain()
                 .after(InputSystems)
                 .before(Gathering),
@@ -214,12 +216,11 @@ fn log_buttons(
             false,
         ),
         pad(log::Button::Attack, GamepadButton::RightTrigger),
-        // After the bumper: pressed together, the trigger is what counts.
         pad(log::Button::Heavy, GamepadButton::RightTrigger2),
         pad(log::Button::Guard, GamepadButton::LeftTrigger),
         pad(log::Button::Dodge, GamepadButton::South),
     ];
-    let ms = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let ms = since_start(&time);
     for (button, device, pressed, released, over_panel) in changes {
         // A tap within one frame is both, the press first.
         for (happened, down) in [(pressed, true), (released, false)] {
@@ -229,6 +230,32 @@ fn log_buttons(
             }
         }
     }
+}
+
+/// Since the program started.
+fn since_start(time: &Time<Real>) -> u64 {
+    u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Holds the fight when the controller in use drops out, and writes that down:
+/// its buttons read as let go, so the fighter would stand there unguarded.
+fn pad_lost(
+    mut removed: RemovedComponents<Gamepad>,
+    time: Res<Time<Real>>,
+    sim: Res<SimState>,
+    mut game: ResMut<Game>,
+    mut waiting: ResMut<Waiting>,
+    mut latch: ResMut<InputLatch>,
+    mut logs: ResMut<Logs>,
+) {
+    // Read them all even when nothing is done, so none is found again later.
+    if removed.read().count() == 0 || !latch.on_pad() {
+        return;
+    }
+    latch.swallow();
+    waiting.0.restart();
+    game.0.message = Some(PAD_LOST.to_owned());
+    logs.0.pad_lost(since_start(&time), sim.world.tick);
 }
 
 fn log_the_quit(mut exits: MessageReader<AppExit>, sim: Res<SimState>, mut logs: ResMut<Logs>) {
@@ -271,6 +298,7 @@ fn hold(
     mut waiting: ResMut<Waiting>,
     mut latch: ResMut<InputLatch>,
     mut time: ResMut<Time<Virtual>>,
+    mut game: ResMut<Game>,
 ) {
     let key = keys.get_just_pressed().any(|k| !NOT_A_START.contains(k));
     let click = !over_panel.0 && mouse.get_just_pressed().next().is_some();
@@ -280,6 +308,7 @@ fn hold(
     if waiting.0.frame(window.focused, key || click || button) {
         // Starting is all that the first press does.
         latch.swallow();
+        game.0.message.take_if(|said| said == PAD_LOST);
     }
     // Stopping the clock also stops flashes, and the blend between steps.
     if waiting.0.runs() {
@@ -600,7 +629,9 @@ fn panel(
             });
     }
     let waiting = &stage.waiting;
-    let notice = if waiting.0.waiting() {
+    let notice = if waiting.0.waiting() && stage.game.0.message.as_deref() == Some(PAD_LOST) {
+        Some(PAD_LOST)
+    } else if waiting.0.waiting() {
         Some(
             "Press a key, a click or a controller button to start. That press only starts the fight.",
         )
@@ -1413,6 +1444,167 @@ mod tests {
         ] {
             assert!(account.contains(said), "no `{said}` in:\n{account}");
         }
+        Ok(())
+    }
+
+    /// The controller's fighting buttons as the computer reports them and as the
+    /// fight gathers them.
+    fn pad_holds(app: &mut App, pad: RawPad) {
+        let world = app.world_mut();
+        let mut pads = world.query::<&mut Gamepad>();
+        for mut on in pads.iter_mut(world) {
+            for (button, down) in [
+                (GamepadButton::RightTrigger, pad.quick_down),
+                (GamepadButton::RightTrigger2, pad.heavy_down),
+                (GamepadButton::LeftTrigger, pad.guard_down),
+                (GamepadButton::South, pad.dodge_down),
+            ] {
+                if down {
+                    on.digital_mut().press(button);
+                } else {
+                    on.digital_mut().release(button);
+                }
+            }
+        }
+        world.resource_mut::<InputLatch>().frame(RawInput {
+            focused: true,
+            pad,
+            ..RawInput::default()
+        });
+    }
+
+    const RB: RawPad = RawPad {
+        quick_down: true,
+        heavy_down: false,
+        guard_down: false,
+        dodge_down: false,
+    };
+    const RT: RawPad = RawPad {
+        quick_down: false,
+        heavy_down: true,
+        ..RB
+    };
+
+    /// One frame with `pad` down, and then `after` frames with nothing.
+    fn pad_taps(app: &mut App, pad: RawPad, after: u32) {
+        pad_holds(app, pad);
+        timed_frame(app);
+        pad_holds(app, RawPad::default());
+        for _ in 0..after {
+            timed_frame(app);
+        }
+    }
+
+    fn with_a_pad(test: &str) -> Result<(App, PathBuf, Entity), String> {
+        let (mut app, folder) = logged(test)?;
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        start(&mut app);
+        Ok((app, folder, pad))
+    }
+
+    fn assert_says(account: &str, lines: &[&str]) {
+        for line in lines {
+            assert!(account.contains(line), "no `{line}` in:\n{account}");
+        }
+    }
+
+    #[test]
+    fn the_controller_is_logged_as_it_was_pressed() -> Result<(), String> {
+        let (mut app, folder, _) = with_a_pad("pad")?;
+        pad_taps(&mut app, RT, 5);
+        pad_taps(&mut app, RB, 100);
+        let guard_and_dodge = RawPad {
+            guard_down: true,
+            dodge_down: true,
+            ..RawPad::default()
+        };
+        pad_taps(&mut app, guard_and_dodge, 5);
+        let path = log::latest(&folder)?;
+        let written = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        for button in ["Heavy", "Attack", "Guard", "Dodge"] {
+            let line = format!("button:{button},device:Pad,down:true");
+            assert!(written.contains(&line), "no `{line}` in:\n{written}");
+        }
+        assert_says(
+            &account_in(&folder)?,
+            &[
+                "attack: heavy button (right trigger) held 16 ms -> HEAVY, swung\n",
+                "press: quick button (right bumper) held 16 ms -> started nothing, you were busy",
+            ],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_trigger_and_bumper_on_one_step_are_told_as_one_heavy() -> Result<(), String> {
+        let (mut app, folder, _) = with_a_pad("together")?;
+        pad_holds(&mut app, RT);
+        // A drawn frame with no step in it, so the bumper is logged after.
+        app.world_mut().run_schedule(PreUpdate);
+        let world = app.world_mut();
+        for mut pad in world.query::<&mut Gamepad>().iter_mut(world) {
+            pad.digital_mut().clear();
+        }
+        let both = RawPad {
+            quick_down: true,
+            ..RT
+        };
+        pad_taps(&mut app, both, 100);
+        assert_says(
+            &account_in(&folder)?,
+            &[
+                "attack: heavy button (right trigger) held 32 ms -> HEAVY, swung\n",
+                "press: quick button (right bumper) -> no attack of its own",
+            ],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_bumper_after_a_waiting_trigger_is_told_as_folded_into_it() -> Result<(), String> {
+        let (mut app, folder, _) = with_a_pad("waiting")?;
+        // A quick, then both asked for late in its 33 steps.
+        pad_taps(&mut app, RB, 26);
+        pad_taps(&mut app, RT, 2);
+        pad_taps(&mut app, RB, 100);
+        assert_says(
+            &account_in(&folder)?,
+            &[
+                "attack: heavy button (right trigger) held 16 ms, pressed",
+                "-> HEAVY, swung\n",
+                "press: quick button (right bumper) held 16 ms -> no attack of its own: the \
+                 heavy button's attack was already waiting",
+            ],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn losing_the_controller_in_use_holds_the_fight_and_is_logged() -> Result<(), String> {
+        let (mut app, folder, pad) = with_a_pad("lost")?;
+        pad_taps(&mut app, RB, 3);
+        app.world_mut().entity_mut(pad).remove::<Gamepad>();
+        let held = frame(&mut app);
+        assert_eq!(frame(&mut app), held, "the fight went on without the pad");
+        let said = app.world().resource::<Game>().0.message.clone();
+        assert_eq!(said.as_deref(), Some(PAD_LOST));
+        press(&mut app, KeyCode::KeyW);
+        frame(&mut app);
+        assert!(frame(&mut app) > held, "a press did not go on");
+        assert_eq!(app.world().resource::<Game>().0.message, None);
+        assert_says(&account_in(&folder)?, &["the controller disconnected"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_spare_controller_dropping_out_does_not_stop_a_mouse_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        start(&mut app);
+        let before = frame(&mut app);
+        app.world_mut().entity_mut(pad).remove::<Gamepad>();
+        frame(&mut app);
+        assert!(frame(&mut app) > before, "the fight was held");
         Ok(())
     }
 }
