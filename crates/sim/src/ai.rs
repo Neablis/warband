@@ -15,6 +15,10 @@ const GUARD_IS_HABIT: u16 = 30;
 /// Below this share of stamina it backs off, until it has recovered to `RESTED`.
 const EXHAUSTED: f32 = 0.25;
 const RESTED: f32 = 0.5;
+/// The chance, each time it thinks, of attacking an enemy it has no opening on. So it
+/// mostly waits behind its guard for one, and a poor fighter waits less.
+const RASH_AT_NO_SKILL: f32 = 0.10;
+const RASH_AT_FULL_SKILL: f32 = 0.01;
 
 /// What the AI is trying to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,15 +223,15 @@ fn think(world: &World, own: &Fighter, enemy: &Enemy, skill: f32, mind: &mut Min
         Intent::Strike
     } else if enemy.distance > danger_range(world) + 1.0 {
         Intent::Approach
+    } else if mind
+        .dice
+        .chance(RASH_AT_NO_SKILL + (RASH_AT_FULL_SKILL - RASH_AT_NO_SKILL) * skill)
+    {
+        Intent::Strike
+    } else if enemy.distance <= danger_range(world) {
+        Intent::Block
     } else {
-        let roll = mind.dice.range(0.0, 1.0);
-        if roll < 0.45 {
-            Intent::Strike
-        } else if roll < 0.85 && enemy.distance <= danger_range(world) {
-            Intent::Block
-        } else {
-            Intent::Circle
-        }
+        Intent::Approach
     };
 
     // A wrong choice: any of the ordinary ones.
