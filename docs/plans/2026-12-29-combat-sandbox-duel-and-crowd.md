@@ -361,7 +361,7 @@ impl Driver {
 ```
 
 **Behavior**
-- Intents are reconsidered every 6 steps, spread across steps by id. Commands are produced every step.
+- Intents are reconsidered every 6 steps, spread across steps by a roll from each fighter's own dice, so neither side gets the earlier turn. Commands are produced every step.
 - `ai_skill` (0 to 1) sets reaction delay from 24 steps down to 15 (250 ms, about what a person can do), and the chance of a wrong choice from 40% down to 5%.
 - **The delay covers everything the AI sees of others.** `World` keeps the last 25 steps of every fighter as `Seen { pos, vel, facing, stance }`. `decide` reads other fighters only through `World::seen`, as they were its delay ago, with their position carried forward by the velocity seen. So a heavy is known 15 steps after its tell at the earliest, and a late dodge can fool the AI. Its own state it knows at once. It never reads the player's command.
 - A quick wind-up is 14 steps, so no AI can block one by reacting. It blocks quicks by expecting them: it raises guard when it is in the enemy's reach and the enemy is free to strike. Skill makes that guess better, not faster.

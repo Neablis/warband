@@ -2,6 +2,18 @@
 
 Two sittings. The build's sha and the command to start it go here when each is ready.
 
+**First sitting build:** `1ee8a0e` (part 4, PR 11). From the repo:
+
+```bash
+git fetch origin && git switch --detach 1ee8a0e
+```
+
+```bash
+cargo run -p sandbox
+```
+
+For the second fight: `cargo run -p sandbox -- duel-master`. The first key or click only starts the fight.
+
 | Input | Action |
 |---|---|
 | WASD, mouse | Move, aim |
