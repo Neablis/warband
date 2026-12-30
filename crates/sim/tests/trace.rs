@@ -1,4 +1,4 @@
-//! A trace is what the battle report and the fun scores read. It must not change
+//! A trace is what the battle report and the raw measures read. It must not change
 //! the fight, and must not miss or make up any of it.
 
 use sim::combat::{Caught, Event};
@@ -114,7 +114,7 @@ impl<T> ExpectBlow<T> for Option<T> {
     }
 }
 
-/// What part 7's four scores read of the player.
+/// What the raw measures read of the player.
 #[test]
 fn a_trace_follows_the_player() {
     let duel = shipped("duel");
@@ -125,6 +125,11 @@ fn a_trace_follows_the_player() {
         let (result, trace) = Trace::of(&played, &tuning, seed, fight::MAX_STEPS);
         assert_eq!(trace.player, Some(FighterId(0)));
         assert_eq!(trace.commands.len(), result.steps as usize);
+        assert_eq!(trace.stances.len(), result.steps as usize);
+        for sample in trace.samples.iter().skip(1) {
+            let after = trace.stances.get(sample.tick as usize - 1);
+            assert_eq!(after, Some(&sample.stance), "step {}", sample.tick);
+        }
         let ticks: Vec<u32> = trace.samples.iter().map(|s| s.tick).collect();
         let every: Vec<u32> = (0..=result.steps).step_by(SAMPLE_EVERY as usize).collect();
         assert_eq!(ticks, every);

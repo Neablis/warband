@@ -35,6 +35,7 @@ fn traced(distance: f32) -> Trace {
     trace.player = Some(ME);
     trace.steps = 600;
     trace.commands = vec![Command::default(); 600];
+    trace.stances = vec![Stance::Ready; 600];
     trace.samples = (0..=100)
         .map(|i| Sample {
             tick: i * 6,
@@ -118,9 +119,11 @@ fn the_most_used_action_is_counted_over_every_action_started() {
     for command in &mut trace.commands[200..260] {
         command.guard = true;
     }
+    trace.stances[200..260].fill(Stance::Guarding);
     for step in [300, 301, 302] {
         trace.commands[step].dodge_pressed = true;
     }
+    dodging(&mut trace, 300);
     let facts = scored(&trace, None);
     // Quick, heavy, shove, guard, dodge.
     assert_eq!(facts.actions, [0, 1, 3, 1, 1]);
@@ -158,6 +161,8 @@ fn what_the_player_changes_is_measured_against_the_passive_player() {
 
     let lost = vec![Facts::default(); 40];
     let better = fun::profile(Player::Reckless, &fights, &lost).raw;
+    assert_eq!(value(better.win_rate), Some(0.5));
+    assert_eq!(value(better.passive_win_rate), Some(0.0));
     let delta = better.win_over_passive.expect("fights");
     assert_eq!(delta.value, 0.5);
     assert!(delta.low < 0.5 && 0.5 < delta.high, "{delta:?}");
@@ -537,4 +542,182 @@ fn unseen_deaths_are_shared_over_deaths_not_over_damage() {
     .raw;
     assert_eq!(value(raw.unseen_death_share), Some(0.5));
     assert_eq!(value(raw.unseen_damage_share), Some(0.1));
+}
+
+/// A dodge of 20 steps that begins at this place in `stances`.
+fn dodging(trace: &mut Trace, from: usize) {
+    for (left, stance) in (1..=20).rev().zip(&mut trace.stances[from..]) {
+        *stance = Stance::Dodging { dir: Vec2::X, left };
+    }
+}
+
+#[test]
+fn walking_up_to_the_enemy_is_not_waiting() {
+    let mut trace = traced(20.0);
+    for (i, sample) in (0u8..).zip(&mut trace.samples) {
+        sample.nearest_enemy = 20.0 - 0.1 * f32::from(i.min(50));
+    }
+    assert_eq!(value(alone(scored(&trace, None)).raw.dead_share), Some(0.5));
+}
+
+/// Out of reach throughout, one blow taken at step 6: the 2 seconds from it are
+/// the 21 samples to step 126.
+fn hit_once() -> Trace {
+    let mut trace = traced(6.0);
+    trace.events = vec![hurt(6, ME, FOE, 25.0, Caught::Open)];
+    trace
+}
+
+#[test]
+fn what_happened_to_the_player_counts_for_two_seconds() {
+    let raw = alone(scored(&hit_once(), None)).raw;
+    assert_eq!(value(raw.dead_share), Some(0.79));
+}
+
+#[test]
+fn time_spent_down_is_not_waiting() {
+    let mut trace = hit_once();
+    for sample in &mut trace.samples[51..] {
+        sample.stance = Stance::Down;
+    }
+    assert_eq!(
+        value(alone(scored(&trace, None)).raw.dead_share),
+        Some(0.58)
+    );
+}
+
+/// In reach for the first half only, or in reach throughout and down for the
+/// second half, with an action started in each half.
+#[test]
+fn only_the_time_and_actions_in_reach_are_counted() {
+    for down in [false, true] {
+        let mut trace = traced(1.5);
+        for sample in &mut trace.samples[51..] {
+            if down {
+                sample.stance = Stance::Down;
+            } else {
+                sample.nearest_enemy = 6.0;
+            }
+        }
+        let wind = |tick| {
+            let kind = AttackKind::Quick;
+            at(tick, Event::WindUpStarted { who: ME, kind })
+        };
+        trace.events = vec![wind(1), wind(450)];
+        let facts = scored(&trace, None);
+        assert_eq!(facts.contact_steps, 306, "down: {down}");
+        assert_eq!(facts.actions, [1, 0, 0, 0, 0], "down: {down}");
+    }
+}
+
+/// A press that nothing came of is no action, and one that waited is one when it
+/// takes.
+#[test]
+fn a_guard_or_dodge_is_counted_when_it_begins_not_when_it_is_pressed() {
+    let guards_and_dodges = |trace: &Trace| {
+        let actions = scored(trace, None).actions;
+        (actions[3], actions[4])
+    };
+    let mut trace = traced(1.5);
+    let recovering = Stance::Recovery { left: 10 };
+    // Pressed while recovering and let go before free, and a dodge pressed to no
+    // effect.
+    trace.stances[100..130].fill(recovering);
+    for command in &mut trace.commands[100..120] {
+        command.guard = true;
+    }
+    trace.commands[110].dodge_pressed = true;
+    assert_eq!(guards_and_dodges(&trace), (0, 0));
+
+    // Held until free, raised, knocked down to a stagger and raised again: one.
+    for command in &mut trace.commands[200..300] {
+        command.guard = true;
+    }
+    trace.stances[200..220].fill(recovering);
+    trace.stances[220..300].fill(Stance::Guarding);
+    trace.stances[250..270].fill(Stance::Staggered { left: 10 });
+    assert_eq!(guards_and_dodges(&trace), (1, 0));
+
+    // A dodge that follows straight on another is a second one.
+    dodging(&mut trace, 400);
+    dodging(&mut trace, 420);
+    assert_eq!(guards_and_dodges(&trace), (1, 2));
+}
+
+/// A pinned enemy struck after the pin has run out was no opening to that blow.
+#[test]
+fn a_pin_that_has_run_out_is_no_opening() {
+    let pin_steps = u32::from(Tuning::default().pin_steps);
+    for (by, after, taken) in [
+        (ME, pin_steps, 1),
+        (ME, pin_steps + 1, 0),
+        (ALLY, pin_steps, 1),
+        (ALLY, pin_steps + 1, 0),
+    ] {
+        let mut trace = with_an_ally();
+        trace.openings = vec![open(100, Stance::Ready)];
+        trace.events = vec![
+            at(100, Event::Pinned { who: FOE, by: ME }),
+            hurt(100 + after, FOE, by, 25.0, Caught::Open),
+        ];
+        assert_eq!(used(&trace), (1, taken), "{by:?} {after}");
+        let caddied = u32::from(by == ALLY) * taken;
+        assert_eq!(scored(&trace, None).caddied, caddied, "{by:?} {after}");
+    }
+}
+
+/// A swing that lands on a later step of its active time has less of it left to
+/// wait out.
+#[test]
+fn a_blow_late_in_a_swing_leaves_the_player_free_sooner() {
+    let tuning = Tuning::default();
+    let quick = &tuning.quick;
+    let soonest = quick.active + quick.recovery + quick.windup;
+    let late = |left| {
+        let mut trace = staggered_by_me(left);
+        let kind = AttackKind::Quick;
+        trace
+            .events
+            .insert(0, at(98, Event::Swung { who: ME, kind }));
+        used(&trace)
+    };
+    assert_eq!(late(soonest - 2), (0, 0));
+    assert_eq!(late(soonest - 1), (1, 0));
+}
+
+/// Redrawing one death in forty fights gives that death or none, which would read
+/// as certainty.
+#[test]
+fn a_share_of_a_few_events_has_a_range_as_wide_as_so_few_allow() {
+    let ranges = |events: u32| {
+        let mut fights = vec![Facts::default(); 40];
+        fights[0] = Facts {
+            deaths: events,
+            unseen_deaths: events,
+            kills: events,
+            openings: events,
+            used: events,
+            actions: [events, 0, 0, 0, 0],
+            ..Facts::default()
+        };
+        let raw = fun::profile(Player::Passive, &fights, &fights).raw;
+        [
+            raw.unseen_death_share,
+            raw.opening_kill_share,
+            raw.openings_used_share,
+            raw.top_action_share,
+        ]
+        .map(|m| {
+            let m = m.expect("an event");
+            (m.low, m.high)
+        })
+    };
+    let [unseen, kills, openings, top] = ranges(1);
+    for (low, high) in [unseen, openings, top] {
+        assert!(low < 0.5 && high > 0.999, "{low} {high}");
+    }
+    assert!(kills.0 == 0.0 && kills.1 > 0.5, "{kills:?}");
+    // With many, the fights redrawn are the range.
+    let [unseen, ..] = ranges(30);
+    assert_eq!(unseen, (1.0, 1.0));
 }

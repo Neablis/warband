@@ -680,7 +680,11 @@ fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
         out += "  to watch one: open the scenario in the sandbox, type the number in the Seed box, press Restart, then V to watch only.\n";
     }
     for &unjudged in &r.unjudged {
-        out += &format!("  not judged: {unjudged}\n");
+        out += &format!(
+            "  not judged: {}
+",
+            unjudged.said(|p| name_of(r, p))
+        );
     }
     out
 }
@@ -750,8 +754,11 @@ fn unjudged_json(unjudged: &Unjudged) -> String {
         Why::NoPeers => r#""why":"no peers""#.to_owned(),
         Why::SmallSides => r#""why":"small sides""#.to_owned(),
     };
+    let like = unjudged
+        .like
+        .map_or_else(String::new, |place| format!(r#","like":{}"#, place.0));
     format!(
-        r#"{{"check":{},{why}}}"#,
+        r#"{{"check":{},{why}{like}}}"#,
         quoted(&format!("{:?}", unjudged.check))
     )
 }

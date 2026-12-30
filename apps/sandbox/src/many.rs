@@ -242,7 +242,7 @@ pub fn show(ui: &mut egui::Ui, many: &Many, file: &ScenarioFile, tuning: &Tuning
         });
     }
     for &unjudged in &report.unjudged {
-        ui.colored_label(AMBER, not_judged(unjudged));
+        ui.colored_label(AMBER, not_judged(report, unjudged));
     }
     asked
 }
@@ -453,8 +453,8 @@ fn anomaly_line(report: &Report, anomaly: Anomaly) -> String {
     format!("{}: {what}", name_of(report, anomaly.fighter))
 }
 
-fn not_judged(unjudged: Unjudged) -> String {
-    format!("Not judged: {unjudged}")
+fn not_judged(report: &Report, unjudged: Unjudged) -> String {
+    format!("Not judged: {}", unjudged.said(|p| name_of(report, p)))
 }
 
 #[cfg(test)]
@@ -474,7 +474,7 @@ mod tests {
         let few = battle::run(&pairs()?, &Tuning::default(), 1, 4, &Control::default());
         assert!(few.odd.is_empty() && !few.unjudged.is_empty());
         assert_eq!(verdict(&few), "Odd: nothing in what was judged");
-        let said: Vec<String> = few.unjudged.iter().map(|&u| not_judged(u)).collect();
+        let said: Vec<String> = few.unjudged.iter().map(|&u| not_judged(&few, u)).collect();
         assert!(
             said.contains(&"Not judged: one place often being best: needs 30 fights".to_owned()),
             "{said:?}"
