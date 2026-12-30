@@ -1378,24 +1378,34 @@ fn reaches_and_strikes_a_group_standing_ahead() {
 fn never_steps_back_from_the_one_it_means_to_attack() {
     let at = [Vec2::ZERO, vec2(1.2, 0.0), vec2(1.5, 0.9), vec2(1.5, -0.9)];
     let mut checked = 0;
-    for seed in 0..100 {
+    let mut punishing = 0;
+    for (seed, recovering) in (0..100).flat_map(|seed| [(seed, false), (seed, true)]) {
         let mut w = standing_at(1, &at, true, seed);
         let mut mind = Mind::new(seed, AI);
         for step in 0..120 {
             hold(&mut w, &at);
+            // The near foe is left open, which is what there is to punish.
+            if recovering {
+                w.fighters[1].stance = Stance::Recovery { left: 200 };
+            }
             let command = ai::decide(&w, AI, &mut mind, &mut [0; 4]);
             if matches!(
                 mind.intent,
                 Intent::Approach | Intent::Strike | Intent::Punish | Intent::Feint | Intent::Block
             ) {
                 checked += 1;
+                punishing += u32::from(mind.intent == Intent::Punish);
                 let back = -command.mv.dot(command.face.normalize());
                 assert!(back < 1e-3, "seed {seed}, step {step}: stepped back {back}");
             }
             w.step(&BTreeMap::from([(AI, command)]));
         }
     }
-    assert!(checked > 6000, "meant to attack on only {checked} steps");
+    assert!(checked > 12000, "meant to attack on only {checked} steps");
+    assert!(
+        punishing > 3000,
+        "meant to punish on only {punishing} steps"
+    );
 }
 
 /// The foes behind a fighter do not turn its dodge back into the blow it dodges.
@@ -1679,9 +1689,9 @@ fn keeps_its_enemy_until_another_is_clearly_closer() {
     assert_eq!(driver.minds[0].target, Some(later), "clearly closer");
 }
 
-#[test]
-fn leaves_a_champion_with_no_place_for_a_free_enemy() {
-    let (champion, free) = (FighterId(3), FighterId(4));
+/// Three recruits round a champion with its back to them, and a free enemy farther
+/// off. The champion is the fourth fighter.
+fn champion_and_a_free_enemy(stickiness: f32) -> (World, Driver, [Vec2; 5]) {
     let spots = [
         vec2(-1.4, 0.0),
         vec2(0.0, -1.4),
@@ -1696,17 +1706,68 @@ fn leaves_a_champion_with_no_place_for_a_free_enemy() {
         (Side::Red, 9, spots[3], true),
         (Side::Red, 1, spots[4], true),
     ]);
-    let mut driver = Driver::new(&w, 1);
-    let mut split = false;
-    for _ in 0..120 {
-        // Its back to all three, which is the opening that lets them at it.
-        w.fighters[3].facing = vec2(1.0, -1.0).normalize();
-        held_step(&mut w, &mut driver, &spots);
-        let going_for = |who| {
-            let three = driver.minds.iter().take(3);
-            three.filter(|m| m.target == Some(who)).count()
-        };
-        split |= going_for(champion) == 2 && going_for(free) == 1;
+    w.tuning.target_stickiness = stickiness;
+    let driver = Driver::new(&w, 1);
+    (w, driver, spots)
+}
+
+/// Its back to all three, which is the opening that lets them at it.
+fn open_back_step(w: &mut World, driver: &mut Driver, spots: &[Vec2]) {
+    w.fighters[3].facing = vec2(1.0, -1.0).normalize();
+    held_step(w, driver, spots);
+}
+
+#[test]
+fn leaves_a_champion_with_no_place_for_a_free_enemy() {
+    let (champion, free) = (FighterId(3), FighterId(4));
+    let (mut w, mut driver, spots) = champion_and_a_free_enemy(1.0);
+    // The two going for the champion, from the first step one of the three is not.
+    let mut split: Option<[bool; 3]> = None;
+    for step in 0..120 {
+        open_back_step(&mut w, &mut driver, &spots);
+        let target = |i: usize| driver.minds[i].target;
+        let at_champion = [0, 1, 2].map(|i| target(i) == Some(champion));
+        let going_for_free = (0..3).filter(|&i| target(i) == Some(free)).count();
+        match split {
+            // A holder of a place does not count itself out of it.
+            Some(held) => assert_eq!(at_champion, held, "step {step}: they changed places"),
+            None if going_for_free == 1 && at_champion.iter().filter(|&&at| at).count() == 2 => {
+                split = Some(at_champion);
+            }
+            None => {}
+        }
     }
-    assert!(split, "the one left out never went for the free one");
+    assert!(
+        split.is_some(),
+        "the one left out never went for the free one"
+    );
+}
+
+#[test]
+fn with_no_stickiness_nobody_passes_over_a_full_champion_or_keeps_a_target() {
+    let free = FighterId(4);
+    let (mut w, mut driver, spots) = champion_and_a_free_enemy(0.0);
+    for step in 0..120 {
+        open_back_step(&mut w, &mut driver, &spots);
+        for (i, mind) in driver.minds.iter().take(3).enumerate() {
+            assert_ne!(mind.target, Some(free), "step {step}: {i} left the nearest");
+        }
+        let kept = w.fighters.iter().find_map(|f| f.target);
+        assert_eq!(kept, None, "step {step}: a target was kept");
+    }
+}
+
+#[test]
+fn the_possessed_and_the_fallen_keep_no_target() {
+    let (mut w, mut driver, spots) = champion_and_a_free_enemy(1.0);
+    for _ in 0..40 {
+        open_back_step(&mut w, &mut driver, &spots);
+    }
+    assert!(w.fighters[..2].iter().all(|f| f.target.is_some()));
+
+    driver.possessed = Some(w.fighters[0].id);
+    w.fighters[1].stance = Stance::Down;
+    open_back_step(&mut w, &mut driver, &spots);
+    assert_eq!(w.fighters[0].target, None, "possessed");
+    assert_eq!(w.fighters[1].target, None, "down");
 }

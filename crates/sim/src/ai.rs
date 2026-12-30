@@ -441,10 +441,11 @@ fn choose_target(
         let Some(enemy) = seen_enemy(world, own, f, delay) else {
             continue;
         };
+        // The cheap tests first: almost no one is taken, and `feared` is not free.
         let full = margin > 0.0
-            && feared(own, &enemy)
+            && taken(enemy.id) >= PLACES
             && engaging != Some(enemy.id)
-            && taken(enemy.id) >= PLACES;
+            && feared(own, &enemy);
         if own.target == Some(enemy.id) {
             kept = Some((full, enemy));
         }
