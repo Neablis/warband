@@ -86,6 +86,8 @@
         (name: "shields-guard-archer", reason: "M4 strategem test: measured in the troops strategem run, not yet in the fun baselines."),
         (name: "shields-hold-ground", reason: "M4 shield-role measure: role AI vs naive baseline in measure_shield_role, not yet in the fun baselines."),
         (name: "shields-flank-split", reason: "M4 shield-role measure: role AI vs naive baseline in measure_shield_role, not yet in the fun baselines."),
-
+        (name: "archer-mirror", reason: "M4 archer-path measure: mirror duel measured in the archer path run, not yet in the fun baselines."),
+        (name: "deadeye-v-skirmisher", reason: "M4 archer-path measure: focused paths measured in the archer path run, not yet in the fun baselines."),
+        (name: "mixed-40-hold-ground", reason: "M4 line-fight battle: 400 fights of 80 soldiers is not a CI fun baseline, as mixed-40."),
     ],
 )
