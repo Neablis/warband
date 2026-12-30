@@ -333,7 +333,7 @@ fn editing(session: &Session, scenarios: &Scenarios, wanted: Option<&str>) -> (D
         .ok()
         .or_else(|| scenarios.offered.iter().find(|f| f.name == name).cloned());
     let mut watch = Watch::default();
-    watch.follow(path);
+    watch.follow(path.clone());
     // `load` read this file a moment ago, so only a change since then loses it.
     let file = file.unwrap_or_else(|| ScenarioFile {
         name,
@@ -345,7 +345,7 @@ fn editing(session: &Session, scenarios: &Scenarios, wanted: Option<&str>) -> (D
         objective: Default::default(),
         player_policy: Default::default(),
     });
-    (Draft::of(file), watch)
+    (Draft::of(file, path), watch)
 }
 
 /// The files of `folder` with someone to control: one with no one is for tests and
@@ -622,6 +622,7 @@ enum Action {
     /// Fight what is in the editor, saved or not.
     PlayDraft,
     SaveDraft(String),
+    DiscardDraft,
 }
 
 /// What an `Action` can change.
@@ -657,35 +658,38 @@ impl Stage<'_> {
                 self.start_again();
             }
             Action::Scenario(file) => {
+                if self.draft.dirty() {
+                    self.draft.error = Some(self.unsaved());
+                    return;
+                }
                 // The offered copy is as old as the list: the file is looked at
                 // now, and that copy is played only if it will not load.
-                self.watch.take_up(self.scenarios.path(&file.name));
+                let path = self.scenarios.path(&file.name);
+                self.watch.take_up(path.clone());
                 let file = self.watch.poll().and_then(Result::ok).unwrap_or(file);
-                *self.draft = Draft::of(file.clone());
-                session.choose(file);
+                *self.draft = Draft::of(file.clone(), path);
+                self.game.0.choose(file);
                 self.start_again();
             }
-            Action::PlayDraft => match self.draft.file.validate() {
-                Ok(()) => {
-                    self.draft.error = None;
-                    session.choose(self.draft.file.clone());
-                    self.start_again();
-                }
-                Err(why) => self.draft.error = Some(why),
-            },
-            Action::SaveDraft(name) => {
-                match self.draft.save(&self.scenarios.folder, &name) {
-                    Ok(path) => {
+            Action::PlayDraft => {
+                let file = self.draft.pruned();
+                match file.validate() {
+                    Ok(()) => {
                         self.draft.error = None;
-                        self.scenarios.offered = offered(&self.scenarios.folder);
-                        // Taken up like any change, so what was saved is played.
-                        self.watch.take_up(path);
-                        if let Some(Ok(file)) = self.watch.poll() {
-                            self.take_in(file);
-                        }
+                        session.choose(file);
+                        self.start_again();
                     }
                     Err(why) => self.draft.error = Some(why),
                 }
+            }
+            Action::SaveDraft(name) => match self.draft.save(&self.scenarios.folder, &name) {
+                Ok(path) => self.saved(path),
+                Err(why) => self.draft.error = Some(why),
+            },
+            Action::DiscardDraft => {
+                self.draft.discard();
+                session.choose(self.draft.file.clone());
+                self.start_again();
             }
             Action::Pause => {
                 session.toggle_pause();
@@ -727,17 +731,44 @@ impl Stage<'_> {
         }
     }
 
+    /// Why no other scenario can be picked just now.
+    fn unsaved(&self) -> String {
+        format!(
+            "`{}` has unsaved edits: Save them or Discard changes to pick another.",
+            self.draft.file.name
+        )
+    }
+
+    /// The draft has been written to `path`: what was saved is what is played.
+    fn saved(&mut self, path: PathBuf) {
+        self.draft.error = None;
+        self.scenarios.offered = offered(&self.scenarios.folder);
+        self.watch.follow(path);
+        let file = self.draft.file.clone();
+        if file.player.is_none() {
+            self.draft.error = Some(format!(
+                "Saved. With nobody to control, `{0}` is not in the Scenario list: \
+                 \"be here\" on a group lists it.",
+                file.name
+            ));
+        }
+        if !self.game.0.plays(&file) {
+            self.game.0.choose(file);
+            self.start_again();
+        }
+    }
+
     /// The file in play has changed on disk. The fight starts again from it,
-    /// unless it says the same as what is already being played.
+    /// unless it says the same as what is being played or was last read.
     fn take_in(&mut self, file: ScenarioFile) {
-        if self.game.0.plays(&file) {
+        if self.game.0.plays(&file) || self.draft.is_on_disk(&file) {
             return;
         }
         self.scenarios.offered = offered(&self.scenarios.folder);
         if self.draft.dirty() {
             self.draft.disk_changed(file.clone());
         } else {
-            *self.draft = Draft::of(file.clone());
+            self.draft.reload(file.clone());
         }
         self.game.0.choose(file);
         self.start_again();
@@ -887,6 +918,7 @@ fn panel(
                         match editor::show(ui, &mut stage.draft, why) {
                             Some(Asked::Play) => actions.push(Action::PlayDraft),
                             Some(Asked::Save(name)) => actions.push(Action::SaveDraft(name)),
+                            Some(Asked::Discard) => actions.push(Action::DiscardDraft),
                             None => {}
                         }
                     });
@@ -1019,6 +1051,9 @@ fn pointer_is_the_panels(context: &egui::Context) -> bool {
 fn tools(ui: &mut egui::Ui, stage: &Stage, actions: &mut Vec<Action>) {
     let session = &stage.game.0;
     ui.strong("Scenario");
+    if stage.draft.dirty() {
+        ui.colored_label(egui::Color32::from_rgb(0xff, 0xc8, 0x5a), stage.unsaved());
+    }
     for file in &stage.scenarios.offered {
         let chosen = file.name == session.scenario.name;
         if ui.selectable_label(chosen, &file.name).clicked() {
@@ -1897,27 +1932,144 @@ mod tests {
         std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())
     }
 
+    /// The panels drawn once, as bevy_egui would run them.
+    fn draw_panel(app: &mut App, context: &mut egui::Context) -> Result<(), String> {
+        use bevy::ecs::system::RunSystemOnce;
+        context.begin_pass(egui::RawInput::default());
+        let drawn: Result = app
+            .world_mut()
+            .run_system_once(panel)
+            .map_err(|e| e.to_string())?;
+        drawn.map_err(|e| e.to_string())?;
+        // Nothing draws them here, and egui panics if they are just dropped.
+        context.end_pass().textures_delta.clear();
+        Ok(())
+    }
+
     #[test]
     fn keys_typed_in_the_name_field_do_not_move_the_fighter() -> Result<(), String> {
         let mut app = sandbox()?;
         start(&mut app);
-        let context = egui::Context::default();
-        let mut draft = Draft::of(ScenarioFile::find(Path::new(SCENARIOS), "duel")?);
-        let mut draw = || {
-            let mut output = context.run_ui(egui::RawInput::default(), |ui| {
-                editor::show(ui, &mut draft, None);
-            });
-            // Nothing draws them here, and egui panics if they are just dropped.
-            output.textures_delta.clear();
-        };
-        draw();
+        app.insert_resource(Tab::Editor)
+            .init_resource::<bevy_egui::EguiUserTextures>();
+        let entity = app.world_mut().spawn(bevy_egui::PrimaryEguiContext).id();
+        let mut context = app
+            .world_mut()
+            .get_mut::<bevy_egui::EguiContext>(entity)
+            .ok_or("no context")?
+            .get_mut()
+            .clone();
+        draw_panel(&mut app, &mut context)?;
         context.memory_mut(|m| m.request_focus(egui::Id::new(editor::NAME_FIELD)));
-        draw();
-        app.world_mut().resource_mut::<Typing>().0 = is_typing(&context);
+        draw_panel(&mut app, &mut context)?;
         press(&mut app, KeyCode::KeyW);
         frame(&mut app);
         let keys = app.world().resource::<ButtonInput<KeyCode>>();
         assert!(!keys.pressed(KeyCode::KeyW), "a typed W walks");
+        Ok(())
+    }
+
+    /// The sandbox playing its own copy of the duel, kept in a folder of the test's.
+    fn in_a_folder(test: &str) -> Result<(App, PathBuf), String> {
+        let folder = std::env::temp_dir().join(format!("warband-{test}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let duel = ScenarioFile::find(Path::new(SCENARIOS), "duel")?;
+        duel.save(&folder)?;
+        let mut app = sandbox()?;
+        app.insert_resource(Scenarios::of(&folder));
+        act(&mut app, Action::Scenario(duel))?;
+        Ok((app, folder))
+    }
+
+    fn set_level(app: &mut App, level: u8) -> Result<(), String> {
+        let mut draft = app.world_mut().resource_mut::<Draft>();
+        draft.file.groups.first_mut().ok_or("no group")?.levels = vec![level];
+        Ok(())
+    }
+
+    /// The level of the first fighter of the fight in play.
+    fn level(app: &App) -> Option<u8> {
+        let fighters = &app.world().resource::<SimState>().world.fighters;
+        fighters.first().map(|f| f.level)
+    }
+
+    /// The watch looks, and what it finds is taken in.
+    fn look(app: &mut App) -> Result<(), String> {
+        use bevy::ecs::system::RunSystemOnce;
+        app.world_mut()
+            .run_system_once(|mut stage: Stage| {
+                if let Some(Ok(file)) = stage.watch.poll() {
+                    stage.take_in(file);
+                }
+            })
+            .map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn play_it_fights_the_draft_unsaved() -> Result<(), String> {
+        let mut app = sandbox()?;
+        set_level(&mut app, 5)?;
+        act(&mut app, Action::PlayDraft)?;
+        assert_eq!(level(&app), Some(5), "the edit is not in the fight");
+        assert!(app.world().resource::<Draft>().dirty());
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_saved_is_played_and_listed() -> Result<(), String> {
+        let (mut app, folder) = in_a_folder("saved")?;
+        set_level(&mut app, 5)?;
+        act(&mut app, Action::SaveDraft("mine".to_owned()))?;
+        let played = level(&app);
+        let listed = app.world().resource::<Scenarios>().offered.len();
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        assert_eq!(played, Some(5), "the saved file is not played");
+        assert_eq!(listed, 2, "the saved file is not listed");
+        Ok(())
+    }
+
+    #[test]
+    fn a_save_that_will_not_be_listed_says_so() -> Result<(), String> {
+        let (mut app, folder) = in_a_folder("unlisted")?;
+        app.world_mut().resource_mut::<Draft>().file.player = None;
+        act(&mut app, Action::SaveDraft("x".to_owned()))?;
+        let said = app.world().resource::<Draft>().error.clone();
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        let said = said.unwrap_or_default();
+        assert!(said.contains("not in the Scenario list"), "`{said}`");
+        Ok(())
+    }
+
+    #[test]
+    fn picking_a_scenario_does_not_drop_unsaved_edits() -> Result<(), String> {
+        let mut app = sandbox()?;
+        set_level(&mut app, 5)?;
+        let other = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-twenty")?;
+        act(&mut app, Action::Scenario(other.clone()))?;
+        let draft = app.world().resource::<Draft>();
+        assert_eq!(draft.file.name, "duel", "the edits were thrown away");
+        assert!(draft.dirty() && draft.error.is_some());
+        act(&mut app, Action::DiscardDraft)?;
+        assert!(!app.world().resource::<Draft>().dirty(), "not discarded");
+        act(&mut app, Action::Scenario(other))?;
+        assert_eq!(
+            app.world().resource::<Draft>().file.name,
+            "champion-v-twenty"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_comment_saved_to_the_file_leaves_the_drafts_fight() -> Result<(), String> {
+        let (mut app, folder) = in_a_folder("comment")?;
+        set_level(&mut app, 5)?;
+        act(&mut app, Action::PlayDraft)?;
+        let path = folder.join("duel.ron");
+        let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        std::fs::write(&path, format!("// a note\n{text}")).map_err(|e| e.to_string())?;
+        look(&mut app)?;
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        assert_eq!(level(&app), Some(5), "the fight went back to the file's");
         Ok(())
     }
 
@@ -1935,9 +2087,23 @@ mod tests {
         gate.frame(true, false);
         gate.frame(true, true);
         app.insert_resource(shot).insert_resource(Waiting(gate));
+        let you = |app: &App| {
+            let sim = app.world().resource::<SimState>();
+            sim.world.fighters.first().map(|f| f.pos)
+        };
+        let stood = you(&app);
         for _ in 0..60 {
+            // Somebody leans on W while the picture is being made.
+            app.world_mut()
+                .resource_mut::<InputLatch>()
+                .frame(RawInput {
+                    focused: true,
+                    mv: Vec2::Y,
+                    ..RawInput::default()
+                });
             frame(&mut app);
         }
+        assert_eq!(you(&app), stood, "the held key moved the fighter");
         assert_eq!(frame(&mut app), 5, "not held at the asked step");
         let world = app.world_mut();
         let mut asked = world.query_filtered::<Entity, With<Screenshot>>();

@@ -292,6 +292,9 @@ impl LogBook {
     }
 }
 
+/// The most of a scenario's name that goes into its log's.
+const NAME_IN_FILE: usize = 60;
+
 /// A new file whose name sorts after those of earlier fights.
 fn create(folder: &Path, scenario: &str, seed: u64) -> Result<File, String> {
     std::fs::create_dir_all(folder).map_err(|why| why.to_string())?;
@@ -300,6 +303,13 @@ fn create(folder: &Path, scenario: &str, seed: u64) -> Result<File, String> {
         .map_err(|why| why.to_string())?;
     // Two fights in one millisecond still get a file each.
     let mut at = now.as_millis();
+    // A scenario can be played under any name typed for it, a file's cannot be.
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let scenario: String = scenario
+        .chars()
+        .take(NAME_IN_FILE)
+        .map(|c| if plain(c) { c } else { '_' })
+        .collect();
     loop {
         let path = folder.join(format!("fight-{at}-{scenario}-seed{seed}.log"));
         match OpenOptions::new().write(true).create_new(true).open(path) {
@@ -1101,6 +1111,17 @@ mod tests {
             std::fs::remove_dir_all(&path).unwrap();
         }
         path
+    }
+
+    #[test]
+    fn a_name_no_file_can_bear_still_gets_a_log() {
+        let folder = folder("odd-name");
+        let long = "x".repeat(300);
+        for name in ["a/b", long.as_str()] {
+            let made = create(&folder, name, 1);
+            assert!(made.is_ok(), "{made:?}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Records `steps` steps of a duel against its opponent. `change` may alter

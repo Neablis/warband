@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use bevy_egui::egui;
 use sim::fighter::Side;
-use sim::scenario_file::{Group, ScenarioFile, Shape, Slot};
+use sim::scenario_file::{Exception, Group, ScenarioFile, Shape, Slot};
 
 /// The egui id of the field the scenario's name is typed in.
 pub const NAME_FIELD: &str = "scenario name";
@@ -24,6 +24,8 @@ pub struct Draft {
     pub file: ScenarioFile,
     /// The file as last loaded or saved.
     disk: ScenarioFile,
+    /// Where that file is: the only one a Save may replace.
+    source: PathBuf,
     /// The name typed into "Save as...", while it is asked for.
     pub save_as: Option<String>,
     /// Why the last Play or Save was refused.
@@ -31,10 +33,11 @@ pub struct Draft {
 }
 
 impl Draft {
-    pub fn of(file: ScenarioFile) -> Draft {
+    pub fn of(file: ScenarioFile, source: PathBuf) -> Draft {
         Draft {
             disk: file.clone(),
             file,
+            source,
             save_as: None,
             error: None,
         }
@@ -45,25 +48,63 @@ impl Draft {
         self.file != self.disk
     }
 
+    /// Whether `file` says what the draft's own file was last seen to say.
+    pub fn is_on_disk(&self, file: &ScenarioFile) -> bool {
+        self.disk == *file
+    }
+
+    /// The draft's file has changed on disk, and there are no edits to keep.
+    pub fn reload(&mut self, file: ScenarioFile) {
+        let source = std::mem::take(&mut self.source);
+        *self = Draft::of(file, source);
+    }
+
+    /// Throws away the unsaved edits.
+    pub fn discard(&mut self) {
+        self.reload(self.disk.clone());
+    }
+
+    /// The draft as it is fought or written: without those who differ and are
+    /// past the end of their group. The draft keeps them, so that a group dragged
+    /// smaller and back again has them still.
+    pub fn pruned(&self) -> ScenarioFile {
+        let mut file = self.file.clone();
+        for group in &mut file.groups {
+            let count = group.count;
+            group.except.retain(|e| e.slot < count);
+        }
+        file
+    }
+
     /// The file changed underneath unsaved edits, which stay.
     pub fn disk_changed(&mut self, file: ScenarioFile) {
         self.disk = file;
         self.error = Some("The file changed on disk. Your unsaved edits are kept.".to_owned());
     }
 
-    /// Writes the draft into `folder` as `name`. A name that is another
-    /// scenario's is refused, so nothing is replaced but the draft's own file.
+    /// Writes the draft into `folder` as `name`. The only file it will replace is
+    /// the one the draft came from, and only while that one loads: a file half
+    /// way through being edited by hand is left alone.
     pub fn save(&mut self, folder: &Path, name: &str) -> Result<PathBuf, String> {
-        if name != self.disk.name && folder.join(format!("{name}.ron")).exists() {
-            return Err(format!(
-                "there is already a `{name}`: give this one another name"
-            ));
+        let target = folder.join(format!("{name}.ron"));
+        if target.exists() {
+            if target.canonicalize().ok() != self.source.canonicalize().ok() {
+                return Err(format!(
+                    "there is already a `{name}`: give this one another name"
+                ));
+            }
+            if let Err(why) = ScenarioFile::load(&target) {
+                return Err(format!(
+                    "not saved over a file that does not load. Mend it, or Save as... {why}"
+                ));
+            }
         }
-        let mut file = self.file.clone();
+        let mut file = self.pruned();
         name.clone_into(&mut file.name);
         let path = file.save(folder)?;
         self.disk = file.clone();
         self.file = file;
+        self.source.clone_from(&path);
         Ok(path)
     }
 
@@ -127,16 +168,14 @@ impl Draft {
         format!("{from}-{n}")
     }
 
-    /// Adds the group, stepped back from the enemy until nothing overlaps.
+    /// Adds the group, stepped back from the enemy until it overlaps no other.
     fn place(&mut self, group: Group) {
         let back = if group.side == Side::Blue { -1.0 } else { 1.0 };
+        let at = self.file.groups.len();
         self.file.groups.push(group);
         for _ in 0..STEPS_BACK {
-            let overlaps = self
-                .file
-                .validate()
-                .is_err_and(|why| why.contains("bodies overlap"));
-            if !overlaps {
+            // Only the new one is moved, whatever else is wrong with the draft.
+            if !self.file.crowds(at) {
                 break;
             }
             if let Some(group) = self.file.groups.last_mut() {
@@ -192,6 +231,7 @@ impl Watch {
 pub enum Asked {
     Play,
     Save(String),
+    Discard,
 }
 
 /// The Editor tab.
@@ -232,7 +272,7 @@ pub fn show(ui: &mut egui::Ui, draft: &mut Draft, watch_error: Option<&str>) -> 
         }
     });
     ui.separator();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.add(egui::Button::selectable(true, "Play it")).clicked() {
             asked = Some(Asked::Play);
         }
@@ -244,6 +284,9 @@ pub fn show(ui: &mut egui::Ui, draft: &mut Draft, watch_error: Option<&str>) -> 
         }
         if draft.dirty() {
             ui.colored_label(egui::Color32::from_rgb(0xff, 0xc8, 0x5a), "not saved");
+            if ui.button("Discard changes").clicked() {
+                asked = Some(Asked::Discard);
+            }
         }
     });
     let mut close = false;
@@ -332,12 +375,23 @@ fn group(
         } else if high_moved {
             group.skill = (low.min(high), high);
         }
-        // A smaller group has no place for the fighters past its end.
-        if group.count < before {
-            let count = group.count;
-            group.except.retain(|e| e.slot < count);
-        }
     });
+    ui.horizontal(|ui| {
+        let metres = |value, axis| {
+            egui::DragValue::new(value)
+                .range(-1000.0..=1000.0)
+                .speed(0.1)
+                .max_decimals(2)
+                .prefix(axis)
+                .suffix(" m")
+        };
+        ui.label("at");
+        ui.add(metres(&mut group.at.x, "x "));
+        ui.add(metres(&mut group.at.y, "y "));
+    });
+    if let Some(told) = differing(group) {
+        ui.label(told);
+    }
     if group.count > 1 {
         shape(ui, &mut group.shape);
     }
@@ -358,6 +412,28 @@ fn group(
             *player = None;
         }
     }
+}
+
+/// What to say of those in a group who are not like the rest. Counted from 1.
+fn differing(group: &Group) -> Option<String> {
+    let (here, past): (Vec<&Exception>, Vec<&Exception>) =
+        group.except.iter().partition(|e| e.slot < group.count);
+    let mut told = Vec::new();
+    if !here.is_empty() {
+        let each: Vec<String> = here
+            .iter()
+            .map(|e| format!("fighter {} (level {})", u32::from(e.slot) + 1, e.level))
+            .collect();
+        let verb = if here.len() == 1 { "differs" } else { "differ" };
+        told.push(format!("{} {verb}: {}", here.len(), each.join(", ")));
+    }
+    if !past.is_empty() {
+        let gone = past.len();
+        told.push(format!(
+            "{gone} who differ are past the end, and go at Play or Save"
+        ));
+    }
+    (!told.is_empty()).then(|| told.join(". "))
 }
 
 /// The buttons that pick a formation, and its numbers.
@@ -428,6 +504,11 @@ mod tests {
         ))
     }
 
+    fn shipped(name: &str) -> Draft {
+        let path = scenarios().join(format!("{name}.ron"));
+        Draft::of(ScenarioFile::load(&path).unwrap(), path)
+    }
+
     pub(crate) fn temporary(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!("warband-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -437,7 +518,7 @@ mod tests {
     #[test]
     fn an_edited_scenario_saved_and_loaded_is_the_same_fight() {
         let folder = temporary("edit");
-        let mut draft = Draft::of(ScenarioFile::find(scenarios(), "duel").unwrap());
+        let mut draft = shipped("duel");
         draft.add_group(Side::Red);
         draft.copy_group(0);
         draft.file.groups[2].skill = (0.1, 0.9);
@@ -459,7 +540,7 @@ mod tests {
         let folder = temporary("other");
         let duel = ScenarioFile::find(scenarios(), "duel").unwrap();
         duel.save(&folder).unwrap();
-        let mut draft = Draft::of(duel);
+        let mut draft = Draft::of(duel, folder.join("duel.ron"));
         draft.file.groups[0].levels = vec![3];
         draft.save(&folder, "mine").unwrap();
         let why = draft.save(&folder, "duel").unwrap_err();
@@ -471,12 +552,74 @@ mod tests {
 
     #[test]
     fn added_and_copied_groups_find_room() {
-        let mut draft = Draft::of(ScenarioFile::find(scenarios(), "recruit-in-forty").unwrap());
+        let mut draft = shipped("recruit-in-forty");
         draft.copy_group(0);
         draft.add_group(Side::Blue);
         draft.add_group(Side::Red);
         assert_eq!(draft.file.validate(), Ok(()));
         draft.remove_group(0);
         assert_eq!(draft.file.player, None, "you stayed in a group that went");
+    }
+
+    #[test]
+    fn a_file_from_elsewhere_does_not_replace_its_namesake() {
+        let folder = temporary("namesake");
+        let elsewhere = temporary("elsewhere");
+        let duel = ScenarioFile::find(scenarios(), "duel").unwrap();
+        duel.save(&folder).unwrap();
+        let mut theirs = duel.clone();
+        theirs.groups[0].levels = vec![7];
+        let mut draft = Draft::of(theirs.clone(), theirs.save(&elsewhere).unwrap());
+        let refused = draft.save(&folder, "duel");
+        let kept = ScenarioFile::load(&folder.join("duel.ron")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+        assert_eq!(kept.groups[0].levels, [1], "the namesake was replaced");
+        assert!(refused.unwrap_err().contains("already a `duel`"));
+    }
+
+    #[test]
+    fn a_file_half_edited_by_hand_is_not_saved_over() {
+        let folder = temporary("half");
+        let duel = ScenarioFile::find(scenarios(), "duel").unwrap();
+        let path = duel.save(&folder).unwrap();
+        let mut draft = Draft::of(duel, path.clone());
+        std::fs::write(&path, "(version: 1, groups: [").unwrap();
+        let refused = draft.save(&folder, "duel");
+        let left = std::fs::read_to_string(&path).unwrap();
+        let elsewhere = draft.save(&folder, "duel-2");
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(left, "(version: 1, groups: [", "the hand edit was lost");
+        assert!(refused.unwrap_err().contains("does not load"));
+        assert!(elsewhere.is_ok(), "{elsewhere:?}");
+    }
+
+    #[test]
+    fn a_group_added_to_a_side_left_empty_disturbs_no_other() {
+        let mut draft = shipped("duel");
+        draft.remove_group(1);
+        draft.add_group(Side::Blue);
+        draft.add_group(Side::Red);
+        assert_eq!(draft.file.validate(), Ok(()));
+        let red = draft.file.groups[2].at;
+        assert_eq!(red, Vec2::new(3.0, 0.0), "the red group was stepped back");
+    }
+
+    #[test]
+    fn those_who_differ_are_told_and_outlast_a_smaller_group() {
+        let folder = temporary("differ");
+        let mut draft = shipped("crowd-500");
+        let told = differing(&draft.file.groups[0]).unwrap();
+        assert_eq!(told, "1 differs: fighter 26 (level 9)");
+        // The window would keep you inside the group.
+        draft.file.player = None;
+        draft.file.groups[0].count = 10;
+        assert_eq!(draft.pruned().validate(), Ok(()));
+        draft.file.groups[0].count = 250;
+        assert_eq!(draft.pruned().groups[0].except.len(), 1, "he is gone");
+        draft.file.groups[0].count = 10;
+        let saved = draft.save(&folder, "small");
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(saved.is_ok(), "{saved:?}");
     }
 }

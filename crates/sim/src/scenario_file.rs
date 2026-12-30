@@ -246,6 +246,16 @@ impl Group {
     }
 }
 
+/// Whether two could stand in one place.
+fn too_near(one: &Place, other: &Place) -> bool {
+    // Touching is allowed, give or take the last digit.
+    let room = diameter() - 1e-4;
+    // The nearest the two could come, scattered towards each other.
+    let jitter = Vec2::splat(one.jitter + other.jitter);
+    let gap = ((one.pos - other.pos).abs() - jitter).max(Vec2::ZERO);
+    gap.length_squared() < room * room
+}
+
 /// A seed of its own for each fighter, far from those the fight's dice use.
 fn own_seed(seed: u64, index: u64) -> u64 {
     // SplitMix64's finishing steps.
@@ -406,6 +416,24 @@ impl ScenarioFile {
         self.check_room()
     }
 
+    /// Whether a body of the group at `at` is in the place of another group's,
+    /// under any seed.
+    pub fn crowds(&self, at: usize) -> bool {
+        let Some(group) = self.groups.get(at) else {
+            return false;
+        };
+        let others: Vec<Place> = self
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|&(other, _)| other != at)
+            .flat_map(|(_, g)| (0..g.count).map(|i| g.place(i)))
+            .collect();
+        (0..group.count)
+            .map(|i| group.place(i))
+            .any(|place| others.iter().any(|other| too_near(&place, other)))
+    }
+
     /// Refuses two bodies in one place, under any seed.
     fn check_room(&self) -> Result<(), String> {
         let places: Vec<(&str, Place)> = self
@@ -413,14 +441,9 @@ impl ScenarioFile {
             .iter()
             .flat_map(|g| (0..g.count).map(|i| (g.id.as_str(), g.place(i))))
             .collect();
-        // Touching is allowed, give or take the last digit.
-        let room = diameter() - 1e-4;
         for (at, (id, place)) in places.iter().enumerate() {
             for (other_id, other) in places.iter().skip(at + 1) {
-                // The nearest the two could come, scattered towards each other.
-                let jitter = Vec2::splat(place.jitter + other.jitter);
-                let gap = ((place.pos - other.pos).abs() - jitter).max(Vec2::ZERO);
-                if gap.length_squared() < room * room {
+                if too_near(place, other) {
                     return Err(format!(
                         "scenario: bodies overlap, in groups `{id}` and `{other_id}` near {}",
                         place.pos
