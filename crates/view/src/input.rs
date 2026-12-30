@@ -187,6 +187,8 @@ pub struct InputLatch {
     hands: Hands,
     /// The last frame's window was not in front.
     away: bool,
+    /// A walk held over from another body, which does nothing until let go.
+    stale_walk: bool,
 }
 
 impl InputLatch {
@@ -197,6 +199,7 @@ impl InputLatch {
             *self = InputLatch {
                 away: true,
                 hands: self.hands,
+                stale_walk: self.stale_walk,
                 ..InputLatch::default()
             };
             return;
@@ -205,6 +208,7 @@ impl InputLatch {
         // window forward, was not meant for the fight.
         let returning = std::mem::take(&mut self.away);
         self.mv = raw.mv;
+        self.stale_walk &= raw.mv != Vec2::ZERO;
         self.aim = raw.aim;
         self.attack
             .frame(raw.attack_down, raw.over_panel || returning);
@@ -242,6 +246,13 @@ impl InputLatch {
         self.pull = Pull::Spent;
     }
 
+    /// As `swallow`, and a walk under way stops too, until the keys or the stick
+    /// are let go.
+    pub fn let_go(&mut self) {
+        self.swallow();
+        self.stale_walk = self.mv != Vec2::ZERO;
+    }
+
     /// Whether the person last used a controller.
     pub fn on_pad(&self) -> bool {
         self.hands.on_pad
@@ -252,7 +263,7 @@ impl InputLatch {
         // A guard tapped between two steps is still up for one, so that it can feint.
         let guard_tapped = self.guard.take_press() | self.pad_guard.take_press();
         Command {
-            mv: self.mv,
+            mv: if self.stale_walk { Vec2::ZERO } else { self.mv },
             face: self.aim,
             attack_pressed: self.attack.take_press()
                 | self.pad_quick.take_press()

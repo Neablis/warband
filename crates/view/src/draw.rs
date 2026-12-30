@@ -1,6 +1,7 @@
 //! Sprites for the ground and the fighters, blended between steps, and the camera.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
@@ -27,6 +28,11 @@ const CHAMPION: u8 = 9;
 /// How far the camera leans towards the cursor, and no further than `LEAN_MOST` pixels.
 const LEAN: f32 = 0.2;
 const LEAN_MOST: f32 = 32.0;
+/// How long the view takes to slide to another body: 20 steps at full speed.
+/// It is real time, so that Tab in a held fight still gets there.
+const SLIDE: Duration = Duration::from_nanos(20 * (1_000_000_000 / 60));
+/// Art pixels from the feet to the middle of the arrow.
+const ARROW_HEIGHT_OVER: f32 = 23.0;
 const SWOOSH_DOTS: u8 = 7;
 /// Sparks thrown off a shield that blocks.
 const SPARKS: u8 = 8;
@@ -70,6 +76,7 @@ enum Picture {
     Grass,
     Ring,
     Puff,
+    Arrow,
 }
 
 /// Every picture painted so far.
@@ -109,6 +116,7 @@ fn paint(picture: Picture) -> Image {
         Picture::Grass => (TILE as u32, TILE as u32, grass()),
         Picture::Ring => (figure::RING_WIDTH, figure::RING_HEIGHT, figure::ring()),
         Picture::Puff => (figure::PUFF_WIDTH, figure::PUFF_HEIGHT, figure::puff()),
+        Picture::Arrow => (figure::ARROW_WIDTH, figure::ARROW_HEIGHT, figure::arrow()),
     };
     Image::new(
         Extent3d {
@@ -159,6 +167,8 @@ pub(crate) enum Part {
     /// The yellow ring at the feet of one who is pinned.
     Ring,
     Puff,
+    /// Over the head of the fighter a person controls.
+    Arrow,
 }
 
 /// A sprite belonging to a fighter.
@@ -196,7 +206,7 @@ pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local
             .into_iter()
             .chain((0..SWOOSH_DOTS).map(Part::Swoosh))
             .chain((0..SPARKS).map(Part::Spark))
-            .chain([Part::Ring, Part::Puff]);
+            .chain([Part::Ring, Part::Puff, Part::Arrow]);
         for part in parts {
             // Plain shapes never change; the pictures are chosen every frame.
             let sprite = match part {
@@ -209,9 +219,12 @@ pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local
                 Part::Spark(_) => {
                     Sprite::from_color(Color::srgb_u8(255, 240, 150), Vec2::splat(2.0))
                 }
-                Part::Body | Part::Weapon | Part::Shield | Part::Ring | Part::Puff => {
-                    Sprite::default()
-                }
+                Part::Body
+                | Part::Weapon
+                | Part::Shield
+                | Part::Ring
+                | Part::Puff
+                | Part::Arrow => Sprite::default(),
             };
             commands.spawn((
                 Piece { who: f.id, part },
@@ -292,6 +305,12 @@ pub(crate) fn fighters(
                 // It lifts off the ground, in front of the bodies and under the bars.
                 let rise = f32::from(age.unwrap_or(0) / 3);
                 (at + Vec2::new(0.0, 3.0 + rise), 40.0)
+            }
+            // Over the bars, so that no crowd hides it.
+            Part::Arrow => {
+                shown = !down && sim.driver.possessed == Some(f.id);
+                sprite.image = art.get(Picture::Arrow, &mut images);
+                (at + Vec2::new(0.0, ARROW_HEIGHT_OVER), 60.0)
             }
             Part::Body => {
                 let moving = f.prev_pos.distance_squared(f.pos) > 1e-6;
@@ -424,34 +443,62 @@ fn lean(cursor: Option<Vec2>, window: Vec2, last: Vec2) -> Vec2 {
     })
 }
 
+/// What the camera remembers from one frame to the next.
+#[derive(Default)]
+pub(crate) struct Watched {
+    focus: Option<FighterId>,
+    leaning: Vec2,
+    /// What was in the middle of the last frame, before lean and shake.
+    middle: Option<Vec2>,
+    /// Where a slide to another body began, and how long it has run.
+    slide: Option<(Vec2, Duration)>,
+    tick: u32,
+}
+
 /// Follows the person's fighter, leaning a little towards the cursor, and keeps
 /// the grass under the view.
 pub(crate) fn camera(
     sim: Res<SimState>,
-    time: Res<Time<Fixed>>,
+    (time, real): (Res<Time<Fixed>>, Res<Time<Real>>),
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Ground>)>,
     mut grass: Query<(&Ground, &mut Transform)>,
     shake: Res<Shake>,
-    mut seen: Local<(Option<FighterId>, Vec2)>,
+    mut seen: Local<Watched>,
 ) {
-    let (focus, leaning) = &mut *seen;
-    // A fallen player is still looked at, and one who never had control sees Blue.
-    if sim.driver.possessed.is_some() {
-        *focus = sim.driver.possessed;
+    // A new fight is cut to, not slid to.
+    if sim.world.tick < seen.tick {
+        *seen = Watched {
+            leaning: seen.leaning,
+            ..Watched::default()
+        };
     }
+    seen.tick = sim.world.tick;
+    // A fallen player is still looked at, and one who never had control sees Blue.
+    let focus = sim.driver.possessed.or(seen.focus);
     let followed = sim
         .world
         .fighters
         .iter()
-        .find(|f| Some(f.id) == *focus)
+        .find(|f| Some(f.id) == focus)
         .or_else(|| sim.world.fighters.iter().find(|f| f.side == Side::Blue));
     let Some(f) = followed else {
         return;
     };
-    *leaning = lean(window.cursor_position(), window.size(), *leaning);
+    seen.leaning = lean(window.cursor_position(), window.size(), seen.leaning);
     let over = feet(f, time.overstep_fraction()) + Vec2::new(0.0, AIM_HEIGHT);
-    let at = snapped(over + *leaning + to_pixels(shake.offset()));
+    if seen.focus.is_some() && seen.focus != focus {
+        seen.slide = seen.middle.map(|from| (from, Duration::ZERO));
+    } else if let Some((_, run)) = &mut seen.slide {
+        *run += real.delta();
+    }
+    seen.focus = focus;
+    seen.slide = seen.slide.filter(|&(_, run)| run < SLIDE);
+    let middle = seen.slide.map_or(over, |(from, run)| {
+        from.lerp(over, run.div_duration_f32(SLIDE))
+    });
+    seen.middle = Some(middle);
+    let at = snapped(middle + seen.leaning + to_pixels(shake.offset()));
     camera.translation = at.extend(camera.translation.z);
     let under = (at / TILE).round() * TILE;
     for (Ground(offset), mut transform) in &mut grass {
@@ -533,6 +580,102 @@ mod tests {
         }
         // Pinned, a fighter can still guard and strike, and is drawn doing so.
         assert_eq!(pose(Stance::Guarding, true, false, 0), Pose::Guard);
+    }
+
+    /// The duel drawn: #0 the person's, #1 six metres off.
+    fn drawn() -> Result<bevy::prelude::World, String> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let fight = World::new(&scenario, Tuning::default(), 7);
+        let mut driver = Driver::new(&fight, 7);
+        driver.possessed = Some(FighterId(0));
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        });
+        world.init_resource::<Time<Fixed>>();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Flashes>();
+        world.init_resource::<Shake>();
+        world.init_resource::<Art>();
+        world.init_resource::<Assets<Image>>();
+        world.run_system_once(spawn).map_err(|e| e.to_string())?;
+        Ok(world)
+    }
+
+    /// Who has an arrow over them.
+    fn arrows(world: &mut bevy::prelude::World) -> Result<Vec<u32>, String> {
+        world.run_system_once(fighters).map_err(|e| e.to_string())?;
+        let mut pieces = world.query::<(&Piece, &Visibility, &Transform)>();
+        let mut over = Vec::new();
+        for (piece, visibility, transform) in pieces.iter(world) {
+            if piece.part != Part::Arrow || *visibility == Visibility::Hidden {
+                continue;
+            }
+            let sim = world.resource::<SimState>();
+            let f = fighter(&sim.world, piece.who).ok_or("no one")?;
+            let above = transform.translation.truncate() - feet(f, 0.0);
+            assert!(
+                above.x.abs() < 0.5 && above.y > 18.0,
+                "the arrow is at {above}"
+            );
+            over.push(piece.who.0);
+        }
+        Ok(over)
+    }
+
+    #[test]
+    fn arrow_is_over_the_controlled_soldier_only() -> Result<(), String> {
+        let mut world = drawn()?;
+        assert_eq!(arrows(&mut world)?, [0]);
+        world.resource_mut::<SimState>().driver.possessed = Some(FighterId(1));
+        assert_eq!(arrows(&mut world)?, [1]);
+        world.resource_mut::<SimState>().driver.possessed = None;
+        assert_eq!(arrows(&mut world)?, [0_u32; 0], "an arrow while watching");
+        Ok(())
+    }
+
+    #[test]
+    fn view_slides_to_a_new_body() -> Result<(), String> {
+        let mut world = drawn()?;
+        world.spawn((Window::default(), PrimaryWindow));
+        let view = world.spawn((Camera2d, Transform::default())).id();
+        // A schedule keeps the camera's memory between runs, as the program does.
+        let mut frames = Schedule::default();
+        frames.add_systems(camera);
+        let step = Duration::from_nanos(1_000_000_000 / 60);
+        let across = |world: &mut bevy::prelude::World, frames: &mut Schedule, steps: u32| {
+            for _ in 0..steps {
+                world.resource_mut::<Time<Real>>().advance_by(step);
+                frames.run(world);
+            }
+            world.get::<Transform>(view).map(|t| t.translation.x)
+        };
+        let old = across(&mut world, &mut frames, 1).ok_or("no camera")?;
+        world.resource_mut::<SimState>().driver.possessed = Some(FighterId(1));
+        let began = across(&mut world, &mut frames, 1).ok_or("no camera")?;
+        assert!((began - old).abs() < 1.0, "it jumped from {old} to {began}");
+        let new = old + 6.0 * figure::PIXELS_PER_METRE;
+        let half = across(&mut world, &mut frames, 10).ok_or("no camera")?;
+        assert!(
+            (half - (old + new) / 2.0).abs() < 2.0,
+            "{half} after 10 steps, from {old} to {new}"
+        );
+        let there = across(&mut world, &mut frames, 10).ok_or("no camera")?;
+        assert!(
+            (there - new).abs() < 1.0,
+            "{there} after 20 steps, not {new}"
+        );
+        // A fight started over is cut to.
+        world.resource_mut::<SimState>().world.tick = 50;
+        across(&mut world, &mut frames, 1);
+        let mut sim = world.resource_mut::<SimState>();
+        sim.world.tick = 0;
+        sim.driver.possessed = Some(FighterId(0));
+        let cut = across(&mut world, &mut frames, 1).ok_or("no camera")?;
+        assert!((cut - old).abs() < 1.0, "slid into a new fight: {cut}");
+        Ok(())
     }
 
     #[test]

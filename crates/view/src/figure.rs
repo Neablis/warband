@@ -21,6 +21,8 @@ pub const RING_WIDTH: u32 = 28;
 pub const RING_HEIGHT: u32 = 12;
 pub const PUFF_WIDTH: u32 = 14;
 pub const PUFF_HEIGHT: u32 = 9;
+pub const ARROW_WIDTH: u32 = 9;
+pub const ARROW_HEIGHT: u32 = 7;
 
 pub type Rgb = [u8; 3];
 
@@ -314,6 +316,15 @@ pub fn puff() -> Vec<u8> {
     canvas.rect(1, 4, 5, 4, GREY);
     canvas.rect(5, 1, 5, 5, GREY);
     canvas.rect(9, 4, 4, 4, GREY);
+    canvas.outlined()
+}
+
+/// The gold arrow that points down at the person's own soldier.
+pub fn arrow() -> Vec<u8> {
+    let mut canvas = Canvas::new(ARROW_WIDTH, ARROW_HEIGHT);
+    for row in 0..5 {
+        canvas.rect(1 + row, 1 + row, 7 - 2 * row, 1, GOLD);
+    }
     canvas.outlined()
 }
 

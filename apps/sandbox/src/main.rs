@@ -86,7 +86,7 @@ fn main() -> AppExit {
     if first.as_deref() == Some("log") {
         return tell(args.next().map(PathBuf::from));
     }
-    let session = match load(first) {
+    let mut session = match load(first) {
         Ok(session) => session,
         Err(message) => {
             eprintln!("{message}");
@@ -363,7 +363,11 @@ fn step(
         if let Some(complaint) = records.logs.0.take_complaint() {
             game.0.message = Some(complaint);
         }
-        game.0.after_step(world, driver);
+        if game.0.after_step(world, driver) {
+            // Nothing held, or said about the old body, is the new one's.
+            latch.let_go();
+            records.fallen.0 = None;
+        }
         for event in events.iter() {
             if let Event::Fell {
                 who, kind, caught, ..
@@ -391,6 +395,7 @@ enum Action {
     Speed(f32),
     NextFighter,
     Watch,
+    WakeAsAlly(bool),
     Overlays,
     Tune(Tuning),
     Save,
@@ -450,9 +455,10 @@ impl Stage<'_> {
                 self.changed_hands();
             }
             Action::Watch => {
-                self.sim.driver.possessed = None;
+                session.watch(&mut self.sim.driver);
                 self.changed_hands();
             }
+            Action::WakeAsAlly(on) => session.wake_as_ally = on,
             Action::Overlays => self.overlays.0 = !self.overlays.0,
             Action::Tune(tuning) => {
                 session.set_tuning(tuning);
@@ -726,6 +732,13 @@ fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<
             actions.push(Action::Overlays);
         }
     });
+    let mut wake = session.wake_as_ally;
+    if ui
+        .checkbox(&mut wake, "Wake as an ally when you fall")
+        .changed()
+    {
+        actions.push(Action::WakeAsAlly(wake));
+    }
     let mut feel = *stage.feel;
     ui.horizontal(|ui| {
         ui.checkbox(&mut feel.shake, "Shake");
@@ -798,7 +811,7 @@ mod tests {
 
     /// The sandbox's fight systems, with no window on screen.
     fn sandbox() -> Result<App, String> {
-        let session = load(None)?;
+        let mut session = load(None)?;
         let (world, driver) = session.restart();
         let mut app = App::new();
         app.insert_resource(SimState {
@@ -952,6 +965,56 @@ mod tests {
                 .attack_held,
             "the step did not let the trigger go"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn held_buttons_do_not_carry_to_the_new_body() -> Result<(), String> {
+        let mut app = sandbox()?;
+        let recruits = by_name("champion-v-twenty").ok_or("no crowd")?;
+        act(&mut app, Action::Scenario(recruits))?;
+        start(&mut app);
+        act(&mut app, Action::NextFighter)?;
+        let held = RawInput {
+            focused: true,
+            mv: Vec2::X,
+            attack_down: true,
+            guard_down: true,
+            ..RawInput::default()
+        };
+        let hold = |app: &mut App, raw| app.world_mut().resource_mut::<InputLatch>().frame(raw);
+        hold(&mut app, held);
+        frame(&mut app);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let body = sim.driver.possessed.ok_or("nobody to fall")?;
+        let at = usize::try_from(body.0).map_err(|e| e.to_string())?;
+        sim.world.fighters.get_mut(at).ok_or("no body")?.stance = sim::fighter::Stance::Down;
+        for _ in 0..61 {
+            hold(&mut app, held);
+            frame(&mut app);
+        }
+        let woke = app.world().resource::<SimState>().driver.possessed;
+        assert!(
+            woke.is_some_and(|who| who != body),
+            "did not wake: {woke:?}"
+        );
+        assert_eq!(app.world().resource::<FallLine>().0, None, "still fallen");
+        hold(&mut app, held);
+        let command = app.world_mut().resource_mut::<InputLatch>().take();
+        assert_eq!(command.mv, Vec2::ZERO, "the walk carried over");
+        assert!(!command.guard && !command.attack_held && !command.attack_pressed);
+        // Let go and pressed again, they count.
+        hold(
+            &mut app,
+            RawInput {
+                focused: true,
+                ..RawInput::default()
+            },
+        );
+        hold(&mut app, held);
+        let command = app.world_mut().resource_mut::<InputLatch>().take();
+        assert_eq!(command.mv, Vec2::X, "the walk never came back");
+        assert!(command.guard && command.attack_pressed);
         Ok(())
     }
 

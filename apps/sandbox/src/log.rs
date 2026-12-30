@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sim::combat::{Caught, Event};
 use sim::command::Command;
 use sim::driver::Driver;
-use sim::fighter::{AttackKind, FighterId};
+use sim::fighter::{AttackKind, FighterId, Stance};
 use sim::scenario::by_name;
 use sim::tuning::Tuning;
 use sim::world::{STEPS_PER_SECOND, World};
@@ -592,8 +592,14 @@ fn account(lines: &[Line]) -> Result<String, String> {
         .and_then(|s| s.possessed)
         .and_then(|you| world.fighters.iter().find(|f| f.id == you));
     let ended = match end {
+        // Having fallen is not the end of it for one who woke as an ally.
+        Some(Why::Over)
+            if yours
+                .is_some_and(|f| f.stance != Stance::Down && world.winner() == Some(f.side)) =>
+        {
+            "you won"
+        }
         Some(Why::Over) if fell => "you fell",
-        Some(Why::Over) if yours.is_some_and(|f| world.winner() == Some(f.side)) => "you won",
         Some(Why::Over) => "one side had no one left",
         Some(Why::Restarted) => "restarted before it was over",
         Some(Why::Quit) => "the sandbox was closed before it was over",
@@ -1025,6 +1031,7 @@ fn doing(caught: Caught) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Session;
 
     /// An empty folder of this test's own.
     fn folder(test: &str) -> PathBuf {
@@ -1056,6 +1063,48 @@ mod tests {
             book.step(&world, possessed, command, &events);
         }
         world
+    }
+
+    /// A recruit of `champion-v-twenty` who walks at the champion until they
+    /// fall, and then stands. Returns the world, and who woke.
+    fn fall_and_wake(book: &mut LogBook, seed: u64) -> (World, Option<FighterId>) {
+        let scenario = by_name("champion-v-twenty").unwrap();
+        let mut session = Session::new(scenario, Tuning::default(), seed);
+        let (mut world, mut driver) = session.restart();
+        session.possess_next(&world, &mut driver);
+        book.begin("champion-v-twenty", seed, &world.tuning);
+        let mut woke = None;
+        while !world.is_over() && world.tick < 20_000 {
+            let possessed = driver.possessed;
+            let mut command = Command::default();
+            if let (None, Some(FighterId(1))) = (woke, possessed) {
+                let to = world.fighters[0].pos - world.fighters[1].pos;
+                (command.mv, command.face) = (to.normalize_or_zero(), to);
+            }
+            let events = driver.step(&mut world, command);
+            book.step(&world, possessed, command, &events);
+            if session.after_step(&world, &mut driver) {
+                woke = driver.possessed;
+            }
+        }
+        (world, woke)
+    }
+
+    #[test]
+    fn a_fight_with_a_wake_replays_to_the_same_state() {
+        let folder = folder("wake");
+        let mut book = LogBook::new(Some(folder.clone()));
+        let (world, woke) = fall_and_wake(&mut book, 2);
+        let woke = woke.expect("nobody woke");
+        let text = std::fs::read_to_string(latest(&folder).unwrap()).unwrap();
+        let replayed = replay(&parse(&text).unwrap()).unwrap();
+        assert_eq!(replayed.world.state_hash(), world.state_hash());
+        assert!(replayed.same, "an event or the end came out differently");
+        let account = read(&latest(&folder).unwrap()).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        let said = format!("you control #{}", woke.0);
+        assert!(account.contains(&said), "no `{said}` in {account}");
+        assert!(account.contains("Ended: you won"), "{account}");
     }
 
     /// A click down at step `from` and let go at step `to`.
