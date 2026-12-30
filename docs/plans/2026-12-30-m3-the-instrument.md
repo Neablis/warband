@@ -2,8 +2,8 @@
 
 Milestone: `docs/milestones/M3-the-instrument.md`. Design: `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`.
 
-**Status: draft. Nothing here is approved to build.** The open questions are at the end. Mitchell asked
-on 2026-12-30 for M3 to be the big tooling milestone, with any other tooling improvements worth making:
+**Status: approved to build**, Mitchell, 2026-12-30: "Approved all the existing tools", then "Go ahead and
+build". Mitchell asked for M3 to be the big tooling milestone, with any other tooling improvements worth making:
 "Having strong tooling allows all future milestones to go even quicker".
 
 ## What was measured first
@@ -53,10 +53,11 @@ One stack. Parts 1 and 2 come first because every later part uses them.
 | 3 | Scenarios as data | A hand-written 10 v 10 file plays and batches with no Rust change |
 | 4 | Fast batch | All cores, ranges on every rate, early stops |
 | 5 | Trace and stand-in players | A fight can be recorded and played by a scripted player |
-| 6 | The four scores | The duel ranks above the slog and the ignored recruit, or we know why not |
-| 7 | Pictures and the scenario editor | Build a scenario in the sandbox; one command takes its picture |
-| 8 | Run many | Slider change to verdict without leaving the sandbox |
-| 9 | Alarms and baselines | CI stops a broken minute |
+| 6 | The whole-battle report | How even, what each side got for its points, and anything odd |
+| 7 | The four scores | The duel ranks above the slog and the ignored recruit, or we know why not |
+| 8 | Pictures and the scenario editor | Build a scenario in the sandbox; one command takes its picture |
+| 9 | Run many | Slider change to verdict without leaving the sandbox |
+| 10 | Alarms and baselines | CI stops a broken minute |
 
 Riskiest: part 2, which changes how a step runs. It gets the extra review.
 
@@ -89,9 +90,10 @@ Riskiest: part 2, which changes how a step runs. It gets the extra review.
 | `still-v-three` | 175 | `9ac63c32d025284c` |
 | `crowd-500` | 3600 | `57c03dc3d88b0770` |
 
-- These came from x86 Linux. **Check them on the M1 Max before building on them**: `powf`, `atan2`, `sin`
-  and `cos` come from the system's maths library and may differ in the last digit. If they do, use the
-  `libm` crate for those calls on every machine (a new dependency, and new hashes, recorded once).
+- These came from x86 Linux. `powf`, `atan2`, `sin` and `cos` come from the system's maths library and may
+  differ in the last digit on the M1 Max, which cannot be checked while Mitchell is away. So take them from
+  the `libm` crate on every machine (glam has a `libm` feature; one small module in `sim` for the rest) **if
+  the hashes above do not change**. If they do, leave the maths alone and report it.
 - `state_hash` uses the standard library's `DefaultHasher`, which may change with Rust. The compiler is
   pinned, so record in the test that a compiler change may need new values.
 - Then: commands in a `Vec` by fighter, the grid in one sorted list, buffers kept between steps.
@@ -118,24 +120,63 @@ Riskiest: part 2, which changes how a step runs. It gets the extra review.
 - `run_many` on scoped threads, results put back in seed order. `--jobs`, `--swap-sides`, `--format json`,
   `--list-scenarios`, `--step-budget`. Every rate has a 95% range.
 - A fight with no blow landed for 20 s ends as a draw, with that reason. A file can turn it off.
-- `fight::run_many` takes a cancel flag and a progress count: part 8 needs both.
+- `fight::run_many` takes a cancel flag and a progress count: part 9 needs both.
 - Red first: 200 duels give equal output with 1 and 4 jobs; 50 wins in 100 prints 40 to 60.
 
 ### Part 5: trace and stand-in players (`trace.rs`, `policy.rs`)
 
 - `run` takes an optional observer. A traced and an untraced fight have the same hash.
+- The trace holds every fighter, not only the player: part 6 reads all of them.
 - Players: Ai(skill), Passive (guards and turns), Absent (the slot is empty), Reckless (only attacks),
   Cautious (blocks first). They give ordinary commands through the possessed slot (invariant 3).
 - Red first: same hash with and without an observer; Passive never attacks in 400 duels.
 
-### Part 6: the four scores (`fun.rs`, `batch --fun`)
+### Part 6: the whole-battle report (`crates/sim/src/battle.rs`, `batch --battle`)
+
+Mitchell, 2026-12-30: "measures the whole battle, not just the main character, how even was the battle, what
+was the input vs output, was there any notable anomolies like 1 character dominating?"
+
+It needs no player and gives no verdict on fun. Reported for one fight and over many:
+
+- **How even.** Wins with their range; what the winner has left, as a share of what it brought; how often
+  the lead changed hands; and when it was decided, the point after which the winner's lead stayed over 5%.
+  The lead is each side's standing points times health.
+- **Input and output.** Input is the points a side, group or fighter brings (`power::points`). Output is the
+  points of enemy it took down, counting damage as a share of the victim's points. Return is output over
+  input. Damage to its own side is counted apart. Skill has no price in points, so the report prints each
+  side's mean skill beside its points.
+- **Anything odd,** each naming the fighter and a seed to watch:
+  - one starting place that does best far more often than chance, over many fights;
+  - a fight whose top fighter is beyond the 99th percentile for that scenario;
+  - a level that returns well under or over its points;
+  - fighters never in contact; one side winning more after `--swap-sides`; draws by running out of time.
+
+A prototype on 2026-12-30, shipped tuning, seeds from 1, set the shape of this:
+
+| Fight | Points | Blue wins | Winner has left | Decided at | Best fighter's return over its side's mean, median and most |
+|---|---|---|---|---|---|
+| 10 v 10 | 10 v 10 | 173 of 300 | 20% | 35% of the fight | 2.5, 4.1 |
+| 10 v 10, one Blue is level 5 | 13 v 10 | 248 of 300 | 31% | 0% | 2.6, 5.0 |
+| 40 v 40 | 40 v 40 | 19 of 40 | 9% | 33% | 3.1, 4.9 |
+| `champion-v-twelve` | 16 v 12 | 104 of 200 | 25% | 63% | 3.0, 6.0 |
+| `crowd-500` | 382 v 382 | 2 of 3 | 1% | 42% | 4.5, 5.2 |
+
+- **"Dominating" cannot be a fixed number.** In an ordinary 10 v 10 someone always does 2.5 times their
+  share, and more in a bigger fight. So it is judged against the same scenario's other fights.
+- Strong fighters returned less than their points: the level 5 gave 0.64 for each point, the champion 0.74
+  against twelve. It fits KI-20261229-h. The report should show it without being told.
+
+Red first: two mirrored sides give equal input; a fighter given ten times the damage is named; a mirror
+match names nobody over 400 seeds; output summed over one side equals the damage the other side took.
+
+### Part 7: the four scores (`fun.rs`, `batch --fun`)
 
 - Waiting, what you do matters, openings, and fairness. Raw numbers beside every score. Reported per
   player kind and never averaged together. The other six scores in the design wait until one is needed.
 - Anchors: `duel` is the fun one. The bad ones are ten times the health, instant kills, and one recruit in
   a 40 v 40. **If the duel does not rank first, stop and tell Mitchell. Do not adjust until it does.**
 
-### Part 7: pictures and the scenario editor (`apps/sandbox/`)
+### Part 8: pictures and the scenario editor (`apps/sandbox/`)
 
 - `sandbox --shot <png> --at-step N [--panel <name>]` and `make shot SCENARIO=...`, in the cloud too. It
   replaces the script in `docs/guidelines/cloud.md`. Reviews of anything drawn include its picture.
@@ -144,17 +185,20 @@ Riskiest: part 2, which changes how a step runs. It gets the extra review.
   unsaved. Saving writes `content/scenarios/<name>.ron` and refuses what would not load again.
 - A file changed on disk reloads. A bad one shows a red message and the fight goes on.
 
-### Part 8: run many (`apps/sandbox/`)
+### Part 9: run many (`apps/sandbox/`)
 
 - Runs on background threads with the sliders as they are, saved or not. Progress and Cancel.
+- Below the wins, "The whole battle" shows part 6's numbers and anything odd, each with its seed to play.
 - "Play one" loads that seed with you in it: closest, shortest, longest, biggest upset.
 - Red first: the frame loop goes on during a run; Cancel returns; the seed played gives the batch's fight
   when the same stand-in plays it.
 
-### Part 9: alarms and baselines (`ci.yml`, `content/fun-baselines.ron`, docs)
+### Part 10: alarms and baselines (`ci.yml`, `content/fun-baselines.ron`, docs)
 
 - The five alarms in the gate, on 400 paired seeds, in the `sim` job. A range that crosses a line is
   "cannot tell" and does not fail.
+- "One action over 70%" counts every action started, guards and dodges too. By damage alone quicks are 80
+  to 93% in every scenario measured, so that count would always alarm.
 - Known crossings need a written reason in the baseline file. `one-v-three` will need one from the start:
   the AI wins 0 of 400 whether it moves or not (KI-20261229-g).
 
@@ -169,11 +213,11 @@ Riskiest: part 2, which changes how a step runs. It gets the extra review.
 
 ![The Editor and Run many tabs, with made-up numbers](assets/m3-panels-mockup.png)
 
-## Open questions for Mitchell
+## Answers
 
-1. **Is this list of parts right?** Parts 1 and 2, `scripts/perf.mjs` and the picture command are additions
-   to the milestone's five parts.
-2. **Do the two tabs look and work the way you want?**
-3. **May the speed targets be set after measuring the Mac?** The gate's (4,000 duels in 30 s, 400 of 10 v 10
-   in 60 s, 400 of 40 v 40 in 5 min) were estimates and look loose, but only the Mac can say. Proposal:
-   measure it once at the start of part 2, then Mitchell sets the numbers.
+Mitchell, 2026-12-30: "Approved all the existing tools" and "Go ahead and build". Read as yes to the parts
+and to both tabs. The speed targets stay as they are in the gate until the M1 Max is measured; then Mitchell
+sets them. Part 6 was added at Mitchell's request.
+
+Mitchell also asked for the next milestone, the first troops, to be built after this one without waiting. Its
+parts stack on this milestone's top. Merges, playtests and the "feels" boxes wait for Mitchell.

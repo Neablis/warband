@@ -30,18 +30,16 @@ Mitchell owns the word "fun" (invariant 6), and the profile can block, never app
 - 2026-12-29: gear power 8 = +1 equivalent level, kit cap +3/+3; role-priced items may
   declare points below 1.0 alone and are judged by substitution in line battles
   (`docs/specs/2026-12-29-equipment-and-pricing.md`).
+- 2026-12-30: Mitchell approved the plan's parts ("Approved all the existing tools", "Go ahead and build")
+  and added a whole-battle report: how even it was, what each side got for what it put in, and anything odd.
+- 2026-12-30: cloud and Mac speeds are never compared. Gate numbers come from the M1 Max.
 
-## Proposed parts
+## Parts
 
-Confirmed when M3 is planned.
 
-| Part | Contents | Done when |
-|---|---|---|
-| 1 Scenarios as data | Schema + validate + expand; formations; duels migrated to `content/scenarios/`; sandbox + batch load by name/path; golden-hash equivalence | Hand-written 10v10 RON plays and batches with no Rust change |
-| 2 Fast batch | Scoped-thread parallelism, deterministic indexed reduction, stalemate/objective early exit, step budget, richer Summary with intervals, player policy headless | Parallel output bit-identical to `--jobs 1`; perf measured |
-| 3 Trace + profile v1 | run_traced, policy panel (Passive/Absent/Ai tiers/Reckless/Cautious), engagement/agency/openings/fairness subscores, anchor calibration | Scorer ranks duel above slog and decoration-recruit, or says why not |
-| 4 Sandbox palette + run-N | Group editor, save-as RON, hot reload, background run panel with progress/cancel, outlier-seed play buttons | Slider change to 400-fight verdict without leaving the sandbox |
-| 5 Gate + baselines | CI floors, committed baselines with named seed blocks, docs | Exit gate below |
+Ten, in `docs/plans/2026-12-30-m3-the-instrument.md`: process tools; faster fights; scenarios as data; fast
+batch; trace and stand-in players; the whole-battle report; the four scores; pictures and the editor; run
+many; alarms and baselines.
 
 ## Exit gate
 
