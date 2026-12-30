@@ -601,6 +601,18 @@ pub(crate) fn zoom(
 /// Every controller connected, with the name the system gave it.
 type Pads<'w, 's> = Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>;
 
+/// A right stick's aim, in the pixels the latch carries: direction from the
+/// stick, distance from how far it leans, spanning an arcing shot's range
+/// so a person on a controller can choose where the arrow lands. A bare
+/// unit vector here clamped every arcing shot to minimum range.
+fn pad_aim(point: Vec2) -> Vec2 {
+    let bow = sim::troops::troop(sim::troops::TroopKind::Archer).bow;
+    let (min, max) = bow.map_or((12.0, 40.0), |b| (b.arc_min_range, b.arc_max_range));
+    let lean = point.length().clamp(0.0, 1.0);
+    let metres = min + (max - min) * lean;
+    point.normalize_or_zero() * metres * crate::figure::PIXELS_PER_METRE
+}
+
 /// Reads the keyboard, mouse, controllers and window into the latch.
 pub(crate) fn gather(
     (keys, mouse, pads): (
@@ -665,9 +677,9 @@ pub(crate) fn gather(
             let fighter = sim.world.fighters.iter().find(|f| f.id == player)?;
             if latch.hands.on_pad {
                 return Some(if point == Vec2::ZERO {
-                    nearest_enemy(&sim.world, fighter)
+                    nearest_enemy(&sim.world, fighter) * crate::figure::PIXELS_PER_METRE
                 } else {
-                    point
+                    pad_aim(point)
                 });
             }
             let cursor = window.cursor_position()?;
@@ -1547,6 +1559,21 @@ mod tests {
     }
 
     #[test]
+    fn a_stick_lean_chooses_where_an_arcing_shot_lands() {
+        // Aim is carried in pixels; metres are pixels over PIXELS_PER_METRE.
+        let near = pad_aim(Vec2::new(0.25, 0.0)).length() / crate::figure::PIXELS_PER_METRE;
+        let far = pad_aim(Vec2::X).length() / crate::figure::PIXELS_PER_METRE;
+        assert!(
+            far > near + 10.0,
+            "lean does not choose range: {near} to {far}"
+        );
+        assert!(
+            far <= 40.0 && near >= 12.0,
+            "range {near}..{far} outside the bow"
+        );
+    }
+
+    #[test]
     fn sticks_move_and_aim_past_their_dead_zones() -> Result<(), String> {
         let (mut world, pad) = with_pad()?;
         // Drift: inside both dead zones.
@@ -1559,7 +1586,7 @@ mod tests {
         tilt(&mut world, pad, GamepadAxis::RightStickY, -1.0);
         let pushed = gathered(&mut world)?;
         assert_eq!(pushed.mv, Vec2::NEG_X);
-        assert_eq!(pushed.face, Vec2::NEG_Y);
+        assert_eq!(pushed.face.normalize(), Vec2::NEG_Y);
         Ok(())
     }
 
@@ -1578,7 +1605,7 @@ mod tests {
             fighters.get_mut(2).ok_or("no enemy")?.pos = Vec2::new(0.0, 3.0);
         }
         tilt(&mut world, pad, GamepadAxis::LeftStickX, 1.0);
-        assert_eq!(gathered(&mut world)?.face, Vec2::new(0.0, 3.0));
+        assert_eq!(gathered(&mut world)?.face.normalize(), Vec2::Y);
         Ok(())
     }
 
@@ -1596,7 +1623,11 @@ mod tests {
         cursor(&mut world, 700.0)?;
         read(&mut world)?;
         tilt(&mut world, pad, GamepadAxis::RightStickX, 1.0);
-        assert_eq!(gathered(&mut world)?.face, Vec2::X, "the stick did not aim");
+        assert_eq!(
+            gathered(&mut world)?.face.normalize(),
+            Vec2::X,
+            "the stick did not aim"
+        );
         tilt(&mut world, pad, GamepadAxis::RightStickX, 0.0);
         let auto = gathered(&mut world)?.face;
         assert_ne!(auto, Vec2::ZERO, "the resting cursor took the aim back");

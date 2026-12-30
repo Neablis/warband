@@ -136,6 +136,7 @@ impl Plugin for ViewPlugin {
                     draw::lens,
                     draw::camera,
                     overlay::arcs,
+                    overlay::aim_indicator,
                     overlay::intents,
                     give_back,
                 )

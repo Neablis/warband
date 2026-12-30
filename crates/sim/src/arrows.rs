@@ -35,6 +35,91 @@ pub struct Projectile {
     pub stamina_refund: f32,
 }
 
+/// Where a draw in progress will send its arrow, before scatter: the same
+/// sums the loose makes, so a leading indicator drawn from this cannot drift
+/// from the arrow. `landing` is the centre scatter is rolled around for an
+/// arcing shot, and the far end of the lane for a flat one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShotPreview {
+    pub arcing: bool,
+    pub start: Vec2,
+    pub landing: Vec2,
+    /// Metres of scatter around `landing`; zero for a flat shot.
+    pub scatter: f32,
+    pub flight_steps: u16,
+    /// How much of the draw is built, 0 to 1.
+    pub fraction: f32,
+}
+
+fn spread_of(world: &World, i: usize, fraction: f32) -> f32 {
+    let f = &world.fighters[i];
+    let profile = crate::skills::profile(&f.skills, f.level);
+    let pressure = world
+        .fighters
+        .iter()
+        .any(|e| e.side != f.side && e.stance != Stance::Down && e.pos.distance(f.pos) < 7.0);
+    profile.spread_mult
+        * (0.012 + if pressure { 0.035 } else { 0.0 } + if f.stamina <= 1.0 { 0.05 } else { 0.0 })
+        * (1.15 - fraction * 0.5)
+}
+
+/// The centre an arcing shot is scattered around, and how wide.
+fn arc_centre(
+    pos: Vec2,
+    facing: Vec2,
+    aim: Vec2,
+    bow: &crate::troops::Bow,
+    spread: f32,
+) -> (Vec2, f32) {
+    let wanted = if aim == Vec2::ZERO {
+        pos + facing * 20.0
+    } else {
+        pos + aim
+    };
+    let to = wanted - pos;
+    let distance = to.length().clamp(bow.arc_min_range, bow.arc_max_range);
+    let dir = to.try_normalize().unwrap_or(facing);
+    let scatter = bow.scatter_at_30 * distance / 30.0 * (0.4 + spread * 18.0);
+    (pos + dir * distance, scatter)
+}
+
+/// Preview the shot `who` is drawing, if they are drawing one.
+pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
+    let i = world.fighters.iter().position(|f| f.id == who)?;
+    let f = &world.fighters[i];
+    let bow = troop(f.troop).bow?;
+    let Stance::Drawing {
+        arcing, aim, drawn, ..
+    } = f.stance
+    else {
+        return None;
+    };
+    let profile = crate::skills::profile(&f.skills, f.level);
+    let fraction =
+        (f32::from(drawn.min(profile.draw_steps)) / f32::from(profile.draw_steps)).clamp(0.0, 1.0);
+    if arcing {
+        let spread = spread_of(world, i, fraction);
+        let (landing, scatter) = arc_centre(f.pos, f.facing, aim, &bow, spread);
+        Some(ShotPreview {
+            arcing: true,
+            start: f.pos,
+            landing,
+            scatter,
+            flight_steps: bow.arc_flight_steps,
+            fraction,
+        })
+    } else {
+        Some(ShotPreview {
+            arcing: false,
+            start: f.pos,
+            landing: f.pos + f.facing * bow.flat_range,
+            scatter: 0.0,
+            flight_steps: (bow.flat_range / bow.flat_speed * f32::from(STEPS_PER_SECOND)) as u16,
+            fraction,
+        })
+    }
+}
+
 /// Looses finished draws and flies every arrow one step. Runs after melee, so a
 /// staggering blow can still stop a draw.
 pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
@@ -103,35 +188,15 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
         events.push(Event::Shot { who: id, arcing });
         // Spread: calm, still, skilled and focused hands shoot straighter;
         // pressure, movement and an exhausted hold shake the aim.
-        let pressure = world
-            .fighters
-            .iter()
-            .any(|e| e.side != side && e.stance != Stance::Down && e.pos.distance(pos) < 7.0);
-        let spread = profile.spread_mult
-            * (0.012
-                + if pressure { 0.035 } else { 0.0 }
-                + if world.fighters[i].stamina <= 1.0 {
-                    0.05
-                } else {
-                    0.0
-                })
-            * (1.15 - fraction * 0.5);
+        let spread = spread_of(world, i, fraction);
         let mut dice =
             Dice::new(world.seed ^ world.shots.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA11CE);
         let error = dice.range(-spread, spread);
         if arcing {
-            let wanted = if aim == Vec2::ZERO {
-                pos + facing * 20.0
-            } else {
-                pos + aim
-            };
-            let to = wanted - pos;
-            let distance = to.length().clamp(bow.arc_min_range, bow.arc_max_range);
-            let dir = to.try_normalize().unwrap_or(facing);
-            let scatter = bow.scatter_at_30 * distance / 30.0 * (0.4 + spread * 18.0);
+            let (centre, scatter) = arc_centre(pos, facing, aim, &bow, spread);
             let angle = dice.range(0.0, std::f32::consts::TAU);
             let radius = scatter * dice.range(0.0, 1.0).sqrt();
-            let landing = pos + dir * distance + Vec2::from_angle(angle) * radius;
+            let landing = centre + Vec2::from_angle(angle) * radius;
             world.projectiles.push(Projectile {
                 by: id,
                 side,
@@ -378,5 +443,45 @@ fn land(
             left: tuning.stagger_steps,
         };
         events.push(Event::Staggered { who });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario::by_name;
+    use crate::tuning::Tuning;
+
+    #[test]
+    fn the_preview_is_where_the_arrow_lands() {
+        let scenario = by_name("duel").expect("scenario");
+        let mut world = World::new(&scenario, Tuning::default(), 7);
+        let i = 0;
+        world.fighters[i].troop = crate::troops::TroopKind::Archer;
+        world.fighters[i].arrows_left = 20;
+        world.fighters[i].stance = Stance::Drawing {
+            left: 0,
+            arcing: true,
+            aim: Vec2::new(25.0, 0.0),
+            drawn: 200,
+            held: 0,
+        };
+        let preview = preview_shot(&world, world.fighters[i].id).expect("preview");
+        assert!(preview.arcing);
+        assert!(
+            (preview.landing.distance(world.fighters[i].pos) - 25.0).abs() < 0.01,
+            "centre {}",
+            preview.landing
+        );
+        assert!(preview.scatter > 0.0);
+        let mut events = Vec::new();
+        loose_and_fly(&mut world, &mut events);
+        let arrow = world.projectiles.last().expect("arrow loosed");
+        assert!(
+            arrow.landing.distance(preview.landing) <= preview.scatter + 0.01,
+            "landed {} from preview centre, scatter {}",
+            arrow.landing.distance(preview.landing),
+            preview.scatter
+        );
     }
 }

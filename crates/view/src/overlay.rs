@@ -118,6 +118,62 @@ pub(crate) fn arcs(
     }
 }
 
+/// The leading indicator for the person's own draw: where the arrow will
+/// land, from the sim's own preview sums, so aiming an arcing shot is a
+/// choice rather than a guess. Always shown, overlays or not: it is part of
+/// playing an archer, not a debug view.
+pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
+    let Some(who) = sim.driver.possessed else {
+        return;
+    };
+    let Some(shot) = sim::arrows::preview_shot(&sim.world, who) else {
+        return;
+    };
+    let start = to_pixels(shot.start) + Vec2::new(0.0, AIM_HEIGHT);
+    let landing = to_pixels(shot.landing);
+    if shot.arcing {
+        let gold = Color::srgba(1.0, 0.72, 0.2, 0.95);
+        // Trajectory dots along the arc the arrow will fly, height as drawn
+        // in flight, so the eye can follow it to the ring.
+        let span = shot.start.distance(shot.landing);
+        for dot in 1..=12 {
+            let part = dot as f32 / 13.0;
+            let at = to_pixels(shot.start.lerp(shot.landing, part));
+            let height = span * part * (1.0 - part);
+            gizmos.circle_2d(
+                at + Vec2::new(
+                    0.0,
+                    AIM_HEIGHT + height * crate::figure::PIXELS_PER_METRE * 0.6,
+                ),
+                1.8,
+                Color::srgba(1.0, 0.8, 0.35, 0.85),
+            );
+        }
+        // Landing ring sized to the scatter, centre marked, cross for the eye.
+        let ring = (shot.scatter * crate::figure::PIXELS_PER_METRE).max(7.0);
+        gizmos.circle_2d(landing, ring, gold);
+        gizmos.circle_2d(landing, 2.0, gold);
+        gizmos.line_2d(
+            landing - Vec2::new(ring, 0.0),
+            landing + Vec2::new(ring, 0.0),
+            gold,
+        );
+        gizmos.line_2d(
+            landing - Vec2::new(0.0, ring),
+            landing + Vec2::new(0.0, ring),
+            gold,
+        );
+    } else {
+        // Flat: a pale lane line and reticle at range, brightening with draw.
+        let alpha = 0.35 + 0.6 * shot.fraction;
+        let pale = Color::srgba(0.94, 0.9, 0.78, alpha);
+        let end = landing + Vec2::new(0.0, AIM_HEIGHT);
+        gizmos.line_2d(start, end, pale);
+        gizmos.circle_2d(end, 5.0, pale);
+        gizmos.circle_2d(end, 1.5, pale);
+    }
+}
+
 pub(crate) fn intents(
     mut commands: Commands,
     on: Res<Overlays>,

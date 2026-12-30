@@ -150,7 +150,10 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
                 fight.push(("Tab", "take control of the next fighter"));
             } else if archer {
                 fight.push(("Left click", "flat shot: fast, first body stops it"));
-                fight.push(("Right click", "arcing shot: gold, over the line"));
+                fight.push((
+                    "Right click",
+                    "arcing shot: hold, aim the gold ring, release",
+                ));
                 fight.push(("Shift", "guard"));
                 fight.push(("Space", "dodge"));
                 fight.push(("F", "shove: pins the feet, does no harm"));
@@ -200,7 +203,7 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
                 row(b.menu, "fight again");
             } else if archer {
                 row(b.lb, "flat shot: fast, first body stops it");
-                row(b.rb, "arcing shot: gold, over the line");
+                row(b.rb, "arcing shot: hold, aim the gold ring, release");
                 row(b.lt, "guard");
                 row(b.bottom, "dodge");
                 row(b.left, "shove: pins the feet, does no harm");
@@ -216,7 +219,7 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
                     "Move",
                     vec![
                         ("Left stick", "move"),
-                        ("Right stick", "aim; let go to face the enemy"),
+                        ("Right stick", "aim; lean further to aim further"),
                     ],
                 ),
                 Group {
