@@ -1,0 +1,55 @@
+// What CI asks the five alarms of: `batch --alarms content/fun-baselines.ron`.
+// The lines themselves are in `crates/sim/src/alarm.rs`. A scenario that crosses
+// one needs a reason here that is true of it, or the run fails. A range astride a
+// line is "cannot tell" and does not fail.
+//
+// No alarm reads decisions a minute, and none may until Mitchell has said what
+// counts as a decision. `batch --fun` prints it; it judges nothing.
+//
+// Measured 2026-12-30 by ai:0.5, seeds 1 to 400, shipped tuning, on a cloud x86
+// machine. A record, not compared by anything.
+//
+//                     dead  over passive      unseen deaths  draws  top action
+//   duel              1%    80% (76 to 83)    4% (0 to 8)    0%     guard 58%
+//   duel-veteran      1%    49% (44 to 54)    0% (0 to 2)    0%     guard 57%
+//   duel-master       2%    21% (17 to 25)    1% (0 to 3)    1%     guard 55%
+//   champions         2%    32% (27 to 37)    1% (0 to 3)    0%     guard 55%
+//   one-v-three       1%    0% (0 to 0)       80% (76 to 84) 0%     quick 54%
+//   champion-v-twenty 1%    0% (0 to 1)       72% (67 to 76) 0%     guard 70% (70 to 71)
+//   recruit-in-forty  3%    14% (8 to 20)     32% (27 to 36) 0%     guard 51%
+(
+    seed: 1,
+    fights: 400,
+    player: "ai:0.5",
+    scenarios: [
+        (name: "duel"),
+        (name: "duel-veteran"),
+        (name: "duel-master"),
+        (name: "champions"),
+        (name: "one-v-three", known: [
+            (
+                alarm: WinOverPassive,
+                reason: "The AI wins none of 400 against three, as the passive player does (KI-20261229-g).",
+            ),
+            (
+                alarm: UnseenDeathShare,
+                reason: "One against three, and a guard covers one arc: 313 of the 319 unseen deaths were a blow from outside it.",
+            ),
+        ]),
+        (name: "champion-v-twenty", known: [
+            (
+                alarm: WinOverPassive,
+                reason: "The AI champion almost never beats twenty (KI-20261229-h).",
+            ),
+            (
+                alarm: UnseenDeathShare,
+                reason: "One against twenty, and a guard covers one arc: 231 of the 286 unseen deaths were a blow from outside it, the other 55 wound up out of reach.",
+            ),
+        ]),
+        (name: "recruit-in-forty"),
+    ],
+    left_out: [
+        (name: "crowd-500", reason: "400 fights of 500 soldiers is far past CI's time: 4 took 24 CPU seconds."),
+        (name: "still-v-three", reason: "It has no player to measure."),
+    ],
+)
