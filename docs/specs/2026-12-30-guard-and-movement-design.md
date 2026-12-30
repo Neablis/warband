@@ -1,7 +1,7 @@
 # Guard and movement: design
 
-Status: **the three rules of section 3 were chosen by Mitchell on 2026-12-30** ("Use the three rules").
-Section 4 is still open. Not approved to build: planning is a separate session, after M3 and before M4.
+Status: **the three rules of section 3 were chosen by Mitchell on 2026-12-30** ("Use the three rules"),
+and that ordinary walking counts as moving fast the same day ("Yes, walking counts"). Section 4 is still open. Not approved to build: planning is a separate session, after M3 and before M4.
 
 ## 1. What Mitchell asked for
 
@@ -149,10 +149,8 @@ the AI must learn, for what rules 2 and 3 already do).
 
 ## 4. Open questions
 
-- **The meaning of "moving fast"** above is what was measured. It is wider than the word "running" used
-  when Mitchell chose, so Mitchell confirms it.
 - **What a champion is worth.** Proposed: accept about 8 for the AI champion as the new test range, and do
-  not raise the champion's numbers, since in good hands it still beats twelve.
+  not raise the champion's numbers, since in good hands it still beats twelve. Asked, not yet answered.
 - **How the player sees it:** that a block cost breath, and that moving gives none back. Planning brings
   pictures.
 
