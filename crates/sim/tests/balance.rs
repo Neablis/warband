@@ -106,7 +106,7 @@ fn moving_beats_standing_still() {
 fn champion_beats_a_few() {
     let few = many(&scenario::champion_against("champion-v-five", 5));
     println!("v 5: {few:?}");
-    // Measured 398 of 400. It was 300 when any number could go at it at once and it gave
+    // Measured 399 of 400. It was 300 when any number could go at it at once and it gave
     // no thought to anyone but the nearest.
     assert!(percent(few.wins[0], FIGHTS) >= 90.0, "v 5: {few:?}");
 }
