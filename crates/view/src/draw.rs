@@ -38,8 +38,12 @@ const SLIDE: Duration = Duration::from_nanos(20 * (1_000_000_000 / 60));
 /// Art pixels from the feet to the middle of the arrow.
 const ARROW_HEIGHT_OVER: f32 = 23.0;
 const SWOOSH_DOTS: u8 = 7;
-/// Sparks thrown off a shield that blocks.
+/// Sparks thrown off a shield that blocks. The same sprites are the dust behind
+/// one who is shoved.
 const SPARKS: u8 = 8;
+/// Steps after a shove lands that its burst, and its dust, are on screen.
+const BURST_STEPS: u16 = 18;
+const DUST_STEPS: u16 = 30;
 
 /// World metres as art pixels, the unit everything is drawn in.
 pub(crate) fn to_pixels(metres: Vec2) -> Vec2 {
@@ -123,6 +127,7 @@ enum Picture {
     Ring,
     Puff,
     Arrow,
+    Burst(u8),
 }
 
 /// Every picture painted so far.
@@ -163,6 +168,7 @@ fn paint(picture: Picture) -> Image {
         Picture::Ring => (figure::RING_WIDTH, figure::RING_HEIGHT, figure::ring()),
         Picture::Puff => (figure::PUFF_WIDTH, figure::PUFF_HEIGHT, figure::puff()),
         Picture::Arrow => (figure::ARROW_WIDTH, figure::ARROW_HEIGHT, figure::arrow()),
+        Picture::Burst(frame) => (figure::BURST_SIZE, figure::BURST_SIZE, figure::burst(frame)),
     };
     Image::new(
         Extent3d {
@@ -215,6 +221,8 @@ pub(crate) enum Part {
     Puff,
     /// Over the head of the fighter a person controls.
     Arrow,
+    /// The star where a shove has just landed.
+    Burst,
 }
 
 /// A sprite belonging to a fighter.
@@ -270,7 +278,7 @@ pub(crate) fn spawn(
             .into_iter()
             .chain((0..SWOOSH_DOTS).map(Part::Swoosh))
             .chain((0..SPARKS).map(Part::Spark))
-            .chain([Part::Ring, Part::Puff, Part::Arrow]);
+            .chain([Part::Ring, Part::Puff, Part::Arrow, Part::Burst]);
         for part in parts {
             // Plain shapes never change; the pictures are chosen every frame.
             let sprite = match part {
@@ -288,7 +296,8 @@ pub(crate) fn spawn(
                 | Part::Shield
                 | Part::Ring
                 | Part::Puff
-                | Part::Arrow => Sprite::default(),
+                | Part::Arrow
+                | Part::Burst => Sprite::default(),
             };
             commands.spawn((
                 Piece { who: f.id, part },
@@ -352,10 +361,15 @@ pub(crate) fn fighters(
         let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
         let depth = depth.copied().unwrap_or_default();
         let down = f.stance == Stance::Down;
+        // Steps since the shove that is pinning it landed.
+        let shoved =
+            (!down && f.pinned_left > 0).then(|| tuning.pin_steps.saturating_sub(f.pinned_left));
+        let dust = shoved.is_some_and(|age| age < DUST_STEPS) && f.knock != Vec2::ZERO;
         // Almost every spark, ring and puff is out of sight, so none of one is
         // worked out.
         let unseen = match piece.part {
-            Part::Spark(_) => down || !flashes.shows(Flash::Shield(f.id)),
+            Part::Spark(_) => down || !(flashes.shows(Flash::Shield(f.id)) || dust),
+            Part::Burst => shoved.is_none_or(|age| age >= BURST_STEPS),
             Part::Ring => down || f.pinned_left == 0,
             Part::Puff => flashes.age(Flash::Puff(f.id)).is_none(),
             Part::Shadow
@@ -438,14 +452,39 @@ pub(crate) fn fighters(
                     depth + 0.0001 * behind,
                 )
             }
-            Part::Spark(n) => {
+            Part::Burst => {
+                let age = shoved.unwrap_or(0);
+                let frame = u8::try_from(age * u16::from(figure::BURST_FRAMES) / BURST_STEPS);
+                sprite.image = art.get(Picture::Burst(frame.unwrap_or(0)), &mut images);
+                // Left where the blow was, on the shover's side of the body.
+                let back = f.knock.normalize_or_zero() * tuning.body_radius;
+                let from = shoved_from(f, age, tuning.knockback_steps) - back;
+                let at = to_pixels(from) + Vec2::new(0.0, AIM_HEIGHT);
+                (snapped(at), 401.0)
+            }
+            Part::Spark(n) if flashes.shows(Flash::Shield(f.id)) => {
                 // Flying out from the shield for as long as it is lit.
+                sprite.color = Color::srgb_u8(255, 240, 150);
+                sprite.custom_size = Some(Vec2::splat(2.0));
                 let age = flashes.age(Flash::Shield(f.id));
                 let out = 4.0 + f32::from(age.unwrap_or(0));
                 let way =
                     Vec2::from_angle(f32::from(n) / f32::from(SPARKS) * std::f32::consts::TAU);
                 let shield = hand + shield_from_hand(f, hold.shield_out);
                 (snapped(shield + way * out, zoom), 400.0)
+            }
+            Part::Spark(n) => {
+                // Clods strung out along the ground it has been driven over.
+                let age = shoved.unwrap_or(0);
+                sprite.color = Color::srgb_u8(214, 188, 130);
+                let size = if age < DUST_STEPS / 2 { 4.0 } else { 2.0 };
+                sprite.custom_size = Some(Vec2::splat(size));
+                let from = to_pixels(shoved_from(f, age, tuning.knockback_steps));
+                let path = to_pixels(f.pos) - from;
+                let along = (f32::from(n) + 0.5) / f32::from(SPARKS);
+                let side = if n % 2 == 0 { 3.0 } else { -3.0 };
+                let aside = path.normalize_or_zero().perp() * side;
+                (snapped(from + path * along + aside), -440.0)
             }
             Part::Swoosh(dot) => {
                 // A shove cuts no air.
@@ -476,6 +515,11 @@ pub(crate) fn fighters(
             Visibility::Hidden
         };
     }
+}
+
+/// Where `f` stood, in metres, when the shove that landed `age` steps ago did.
+fn shoved_from(f: &Fighter, age: u16, knock_steps: u16) -> Vec2 {
+    f.pos - f.knock * f32::from(age.min(knock_steps))
 }
 
 /// Where the shield is from the hand, in pixels.
@@ -707,6 +751,29 @@ mod tests {
         sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 0;
         world.resource_mut::<Flashes>().start(Flash::Puff(who));
         assert_eq!(marks(&mut world, who)?, (false, true), "resisting");
+        Ok(())
+    }
+
+    #[test]
+    fn a_landed_shove_bursts_and_raises_dust_for_a_moment() -> Result<(), String> {
+        let mut world = drawn()?;
+        let pin = world.resource::<SimState>().world.tuning.pin_steps;
+        let who = FighterId(1);
+        // Burst and dust, this many steps after the shove.
+        for (age, shown) in [
+            (0, (true, true)),
+            (BURST_STEPS, (false, true)),
+            (DUST_STEPS, (false, false)),
+        ] {
+            let mut sim = world.resource_mut::<SimState>();
+            let f = sim.world.fighters.get_mut(1).ok_or("no enemy")?;
+            f.pinned_left = pin - age;
+            f.knock = Vec2::new(0.15, 0.0);
+            world.run_system_once(fighters).map_err(|e| e.to_string())?;
+            let (_, burst) = piece_of(&mut world, who, Part::Burst).ok_or("no burst")?;
+            let (_, dust) = piece_of(&mut world, who, Part::Spark(0)).ok_or("no dust")?;
+            assert_eq!((burst, dust), shown, "{age} steps after");
+        }
         Ok(())
     }
 

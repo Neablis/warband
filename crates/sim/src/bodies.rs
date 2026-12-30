@@ -113,6 +113,11 @@ pub(crate) fn move_fighters(
             | Stance::Down => Vec2::ZERO,
         };
         f.pos += velocity * seconds;
+        // Whatever they are doing, unless a blow has felled them on the way.
+        if f.knock_left > 0 && f.stance != Stance::Down {
+            f.pos += f.knock;
+            f.knock_left -= 1;
+        }
     }
 }
 

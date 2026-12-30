@@ -289,7 +289,8 @@ pub(crate) fn resolve_hits(fighters: &mut [Fighter], tuning: &Tuning, events: &m
     }
 }
 
-/// Pins one target for the first shove to reach them, and reports the rest as resisted.
+/// Pins and knocks back one target for the first shove to reach them, and reports the
+/// rest as resisted.
 fn apply_pins(fighters: &mut [Fighter], blows: &[Blow], tuning: &Tuning, events: &mut Vec<Event>) {
     if tuning.pin_steps == 0 {
         return;
@@ -298,7 +299,7 @@ fn apply_pins(fighters: &mut [Fighter], blows: &[Blow], tuning: &Tuning, events:
         if !matches!(blow.force, Force::Shove) {
             continue;
         }
-        let Some(by) = fighters.get(blow.by).map(|f| f.id) else {
+        let Some((by, from, ahead)) = fighters.get(blow.by).map(|f| (f.id, f.pos, f.facing)) else {
             continue;
         };
         let Some(target) = fighters.get_mut(blow.on) else {
@@ -313,6 +314,10 @@ fn apply_pins(fighters: &mut [Fighter], blows: &[Blow], tuning: &Tuning, events:
             continue;
         }
         target.pinned_left = tuning.pin_steps;
+        // Straight away from the shover. From the very same spot, the way it faces.
+        let away = (target.pos - from).try_normalize().unwrap_or(ahead);
+        target.knock = away * (tuning.knockback_distance / f32::from(tuning.knockback_steps));
+        target.knock_left = tuning.knockback_steps;
         // A dodge under way stops, and one waiting its turn is forgotten.
         if matches!(target.stance, Stance::Dodging { .. }) {
             target.stance = Stance::Ready;

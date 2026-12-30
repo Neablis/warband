@@ -73,6 +73,8 @@ impl World {
                     slipped: Vec::new(),
                     recoil: 0,
                     pinned_left: 0,
+                    knock: Vec2::ZERO,
+                    knock_left: 0,
                     pin_immune_left: 0,
                     target: None,
                 }
@@ -107,7 +109,13 @@ impl World {
         now.clear();
         now.extend(self.fighters.iter().map(|f| Seen {
             pos: f.pos,
-            vel: (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND),
+            // The pinned go nowhere of their own, and a knock soon stops: leading
+            // either would put them metres from where they will be.
+            vel: if f.pinned_left > 0 {
+                Vec2::ZERO
+            } else {
+                (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND)
+            },
             facing: f.facing,
             stance: f.stance,
             stamina: f.stamina,
@@ -202,6 +210,8 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         slipped,
         recoil,
         pinned_left,
+        knock,
+        knock_left,
         pin_immune_left,
         target,
     } = fighter;
@@ -211,7 +221,8 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     }
     (id, side, level, remembered).hash(hasher);
     (struck, slipped, recoil).hash(hasher);
-    (pinned_left, pin_immune_left).hash(hasher);
+    (pinned_left, pin_immune_left, knock_left).hash(hasher);
+    hash_vector(*knock, hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
     for number in [ai_skill, health, guard, stamina] {
         number.to_bits().hash(hasher);
