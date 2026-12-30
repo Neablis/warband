@@ -1,11 +1,13 @@
 //! Who wins, over many fights. Run with `--profile sim-test`.
 
+use std::borrow::Cow;
+
 use glam::{Vec2, vec2};
 use sim::combat::Event;
 use sim::command::{Command, orders};
 use sim::dice::Dice;
 use sim::driver::Driver;
-use sim::fight::{self, Summary};
+use sim::fight::{self, Control, PerSeed, Summary};
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use sim::scenario::{self, Scenario, Spawn};
 use sim::tuning::Tuning;
@@ -21,8 +23,28 @@ fn with_skills(mut duel: Scenario, blue_skill: f32, red_skill: f32) -> Scenario 
     duel
 }
 
+/// Balance is measured to the end of each fight, with no draw for 20 quiet
+/// seconds (KI-20261230-a).
+struct ToTheEnd<'a>(&'a Scenario);
+
+impl PerSeed for ToTheEnd<'_> {
+    fn per_seed(&self, _: u64) -> Cow<'_, Scenario> {
+        Cow::Borrowed(self.0)
+    }
+
+    fn stalemate_draw(&self) -> bool {
+        false
+    }
+}
+
 fn many(scenario: &Scenario) -> Summary {
-    fight::run_many(scenario, &Tuning::default(), 1, FIGHTS)
+    fight::run_many(
+        &ToTheEnd(scenario),
+        &Tuning::default(),
+        1,
+        FIGHTS,
+        &Control::default(),
+    )
 }
 
 fn percent(wins: u32, fights: u32) -> f32 {
@@ -32,7 +54,13 @@ fn percent(wins: u32, fights: u32) -> f32 {
 #[test]
 fn mirrored_duel_is_fair() {
     let duel = scenario::by_name("duel-veteran").unwrap();
-    let result = fight::run_many(&duel, &Tuning::default(), 1, MIRROR_FIGHTS);
+    let result = fight::run_many(
+        &ToTheEnd(&duel),
+        &Tuning::default(),
+        1,
+        MIRROR_FIGHTS,
+        &Control::default(),
+    );
     // Measured 1936 to 2050 (48.4% and 51.3%). Over ten blocks of 4000 seeds each
     // side won between 1936 and 2050.
     for wins in result.wins {
@@ -66,7 +94,13 @@ fn duels_are_neither_instant_nor_a_slog() {
 #[test]
 fn veteran_usually_beats_an_ordinary_soldier() {
     let duel = scenario::by_name("duel").unwrap();
-    let result = fight::run_many(&duel, &Tuning::default(), 1, MIRROR_FIGHTS);
+    let result = fight::run_many(
+        &ToTheEnd(&duel),
+        &Tuning::default(),
+        1,
+        MIRROR_FIGHTS,
+        &Control::default(),
+    );
     println!("{result:?}");
     // Of all fights, so a draw counts against the veteran. Measured 3231 of 4000
     // (81%), with 762 lost and 7 drawn.
@@ -332,7 +366,14 @@ fn shoving_helps_recruits() {
         ..Tuning::default()
     };
     let with = many(&scenario).wins[1];
-    let without = fight::run_many(&scenario, &unpinned, 1, FIGHTS).wins[1];
+    let without = fight::run_many(
+        &ToTheEnd(&scenario),
+        &unpinned,
+        1,
+        FIGHTS,
+        &Control::default(),
+    )
+    .wins[1];
     println!("recruits won {with} with the shove, {without} without");
     assert!(with > without, "{with} with the shove, {without} without");
 }

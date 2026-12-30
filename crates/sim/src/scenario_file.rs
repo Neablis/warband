@@ -40,6 +40,10 @@ pub struct ScenarioFile {
     /// Who a person controls, if anyone.
     #[serde(default)]
     pub player: Option<Slot>,
+    /// A fight in a batch with no blow landed for 20 seconds is a draw. `false`
+    /// lets it run to the time limit.
+    #[serde(default = "yes")]
+    pub stalemate_draw: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -131,6 +135,10 @@ pub struct Slot {
     pub group: String,
     /// Counted from 0 within the group.
     pub slot: u16,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn lowest_level() -> Vec<u8> {

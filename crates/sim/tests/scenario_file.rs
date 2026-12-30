@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use sim::fight::{self, PerSeed};
+use sim::fight::{self, Control, PerSeed};
 use sim::fighter::Side;
 use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
@@ -213,8 +213,11 @@ fn many_fights_expand_the_file_for_each_seed() {
         assert_eq!(file.per_seed(seed).into_owned(), file.expand(seed));
         wins[usize::from(result.winner == Some(Side::Red))] += u32::from(result.winner.is_some());
     }
-    assert_eq!(fight::run_many(&file, &tuning, 1, 30).wins, wins);
-    let once = fight::run_many(&file.expand(1), &tuning, 1, 30);
+    assert_eq!(
+        fight::run_many(&file, &tuning, 1, 30, &Control::default()).wins,
+        wins
+    );
+    let once = fight::run_many(&file.expand(1), &tuning, 1, 30, &Control::default());
     assert_ne!(once.wins, wins, "expanding once would pass this test too");
 }
 
