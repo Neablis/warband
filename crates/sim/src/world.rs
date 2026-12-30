@@ -111,7 +111,8 @@ impl World {
             pos: f.pos,
             // The pinned go nowhere of their own, and a knock soon stops: leading
             // either would put them metres from where they will be.
-            vel: if f.pinned_left > 0 {
+            // A knock can outlast its pin.
+            vel: if f.pinned_left > 0 || f.knock_left > 0 {
                 Vec2::ZERO
             } else {
                 (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND)

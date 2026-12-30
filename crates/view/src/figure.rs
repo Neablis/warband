@@ -532,6 +532,14 @@ mod tests {
     }
 
     #[test]
+    fn every_frame_of_the_burst_has_something_in_it() {
+        for frame in 0..BURST_FRAMES {
+            let picture = burst(frame);
+            assert!(picture.chunks(4).any(|p| p[3] != 0), "frame {frame}");
+        }
+    }
+
+    #[test]
     fn a_shove_drives_the_shield_out() {
         let tuning = Tuning::default();
         let shove = Stance::Active {

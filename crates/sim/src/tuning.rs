@@ -61,7 +61,8 @@ pub struct Tuning {
     pub pin_steps: u16,
     /// Metres a shove that pins knocks its target back, straight from the shover.
     pub knockback_distance: f32,
-    /// Steps the knock takes to cover that distance.
+    /// Steps the knock takes to cover that distance, or more where the knock is so short
+    /// that a step would be longer than a body's radius.
     pub knockback_steps: u16,
     /// Steps after a pin ends before another can take.
     pub pin_immune_steps: u16,
@@ -314,6 +315,13 @@ impl Tuning {
             }
         }
         Ok(())
+    }
+
+    /// Steps a knock takes. No step is longer than a body's radius, so that no knock
+    /// jumps past whoever stands behind.
+    pub(crate) fn knock_steps(&self) -> u16 {
+        let needed = (self.knockback_distance / self.body_radius).ceil();
+        self.knockback_steps.max(to_count(needed))
     }
 
     /// Every number, in the order of the file.

@@ -1411,6 +1411,55 @@ fn a_shove_knocks_its_target_back_by_the_tuned_distance() {
 }
 
 #[test]
+fn a_shove_knocks_back_a_guarding_target() {
+    let mut w = duel();
+    let steps = u32::from(w.tuning.knockback_steps);
+    let back = w.tuning.knockback_distance;
+    let events = a_shoves(&mut w, LANDS + 1, |_| GUARD);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    play(&mut w, steps, |_| (IDLE, GUARD));
+    assert_eq!(w.fighters[1].stance, Stance::Guarding);
+    let pos = w.fighters[1].pos;
+    assert!(pos.distance(vec2(1.2 + back, 0.0)) < 1e-3, "{pos}");
+}
+
+/// Off the line the shover faces, the knock follows the line between the two.
+#[test]
+fn a_shove_knocks_straight_away_from_the_shover() {
+    let start = vec2(1.1, 0.5);
+    let mut w = world_of(&[(Side::Blue, 1, Vec2::ZERO), (Side::Red, 1, start)]);
+    w.fighters[0].facing = Vec2::X;
+    let steps = u32::from(w.tuning.knockback_steps);
+    let back = w.tuning.knockback_distance;
+    let events = a_shoves(&mut w, LANDS + 1, |_| IDLE);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    play(&mut w, steps, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[0].facing, Vec2::X);
+    let pos = w.fighters[1].pos;
+    let expected = start + start.normalize() * back;
+    assert!(pos.distance(expected) < 1e-3, "{pos}, not {expected}");
+}
+
+/// A longer step than a body's radius could jump past whoever stands behind.
+#[test]
+fn a_hurried_knock_takes_as_many_steps_as_it_needs() {
+    let mut w = duel();
+    w.tuning.knockback_distance = 5.0;
+    w.tuning.knockback_steps = 1;
+    let radius = w.tuning.body_radius;
+    let events = a_shoves(&mut w, LANDS + 1, |_| IDLE);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    for step in 0..60 {
+        let before = w.fighters[1].pos;
+        play(&mut w, 1, |_| (IDLE, IDLE));
+        let moved = w.fighters[1].pos.distance(before);
+        assert!(moved <= radius, "{moved} m on step {step}");
+    }
+    let pos = w.fighters[1].pos;
+    assert!(pos.distance(vec2(6.2, 0.0)) < 1e-3, "{pos}");
+}
+
+#[test]
 fn the_shover_can_strike_its_own_pin() {
     let mut w = duel();
     let mut events = Vec::new();
@@ -1433,6 +1482,7 @@ fn the_shover_can_strike_its_own_pin() {
         let commands = BTreeMap::from([(A, command), (B, IDLE)]);
         events.extend(w.step(&commands).into_iter().map(|e| (step, e)));
     }
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
     let first = hurts(&events).first().map(|h| h.0);
     let pin_ends = LANDS + u32::from(w.tuning.pin_steps);
     assert!(
@@ -1446,6 +1496,16 @@ fn a_knocked_fighter_is_not_seen_as_moving() {
     let mut w = duel();
     a_shoves(&mut w, LANDS + 3, |_| IDLE);
     assert!(w.fighters[1].pos.x > 1.2, "{}", w.fighters[1].pos);
+    assert_eq!(w.seen(B, 0).map(|s| s.vel), Some(Vec2::ZERO));
+}
+
+#[test]
+fn a_knock_that_outlasts_its_pin_is_still_not_seen_as_moving() {
+    let mut w = duel();
+    w.tuning.pin_steps = 5;
+    a_shoves(&mut w, LANDS + 8, |_| IDLE);
+    let b = &w.fighters[1];
+    assert!(b.pinned_left == 0 && b.knock_left > 0, "{b:?}");
     assert_eq!(w.seen(B, 0).map(|s| s.vel), Some(Vec2::ZERO));
 }
 

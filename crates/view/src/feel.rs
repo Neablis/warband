@@ -1,6 +1,8 @@
 //! How a step's events look and feel: who flashes, how long the fight seems to
 //! stop, how the view shakes and what is heard. Nothing here changes the fight.
 
+use std::collections::HashMap;
+
 use bevy::prelude::*;
 use sim::combat::Event;
 use sim::fighter::{AttackKind, FighterId};
@@ -100,9 +102,10 @@ fn length(flash: Flash) -> u8 {
     }
 }
 
-/// The flashes still showing, with the steps each has left.
+/// The flashes still showing, with the steps each has left, and where each fighter
+/// stood when last shoved.
 #[derive(Resource, Default)]
-pub struct Flashes(Vec<(Flash, u8)>);
+pub struct Flashes(Vec<(Flash, u8)>, HashMap<FighterId, Vec2>);
 
 impl Flashes {
     pub fn shows(&self, flash: Flash) -> bool {
@@ -113,6 +116,11 @@ impl Flashes {
     pub(crate) fn start(&mut self, flash: Flash) {
         self.0.retain(|(f, _)| *f != flash);
         self.0.push((flash, length(flash)));
+    }
+
+    /// Where `who` stood, in metres, when a shove last pinned them.
+    pub(crate) fn shoved_at(&self, who: FighterId) -> Option<Vec2> {
+        self.1.get(&who).copied()
     }
 
     /// Steps since a flash that is still showing began.
@@ -211,6 +219,12 @@ pub(crate) fn react(
         let shown = reaction(event, player);
         if let Some(flash) = shown.flash {
             flashes.start(flash);
+        }
+        // Kept now, since those behind decide how far the knock will take them.
+        if let Event::Pinned { who, .. } = *event
+            && let Some(at) = place(who)
+        {
+            flashes.1.insert(who, at);
         }
         if settings.pause {
             impact.pause_frames = impact.pause_frames.max(shown.pause_frames);
