@@ -1,0 +1,9 @@
+// One against one, six metres apart. You are Blue.
+(
+    version: 1,
+    groups: [
+        (id: "blue", side: Blue, count: 1, levels: [1], skill: (0.5, 0.5), at: (-3.0, 0.0)),
+        (id: "red", side: Red, count: 1, levels: [1], skill: (0.2, 0.2), at: (3.0, 0.0)),
+    ],
+    player: Some((group: "blue", slot: 0)),
+)

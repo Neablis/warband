@@ -1,0 +1,9 @@
+// A duel of level 9 champions.
+(
+    version: 1,
+    groups: [
+        (id: "blue", side: Blue, count: 1, levels: [9], skill: (0.8, 0.8), at: (-3.0, 0.0)),
+        (id: "red", side: Red, count: 1, levels: [9], skill: (0.8, 0.8), at: (3.0, 0.0)),
+    ],
+    player: Some((group: "blue", slot: 0)),
+)

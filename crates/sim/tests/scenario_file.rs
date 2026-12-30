@@ -1,0 +1,196 @@
+//! Scenario files: what loads, what is refused, and what a seed changes.
+
+use std::path::Path;
+
+use sim::fight::{self, PerSeed};
+use sim::fighter::Side;
+use sim::scenario_file::ScenarioFile;
+use sim::tuning::Tuning;
+
+/// A ten against ten, as someone might write it by hand.
+const TEN: &str = r#"(
+    version: 1,
+    groups: [
+        (id: "blue", side: Blue, count: 10, at: (-4.0, 0.0), skill: (0.1, 0.9),
+         shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red", side: Red, count: 10, at: (6.0, 0.0), shape: Scatter(spacing: 1.5)),
+    ],
+    player: Some((group: "blue", slot: 9)),
+)"#;
+
+fn refusal(from: &str, to: &str) -> String {
+    let text = TEN.replacen(from, to, 1);
+    assert_ne!(text, TEN, "`{from}` is not in the file");
+    ScenarioFile::from_ron(&text).expect_err("it loaded")
+}
+
+#[test]
+fn every_file_in_the_folder_loads() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+    let files = ScenarioFile::load_folder(Path::new(folder)).expect("the folder reads");
+    assert!(files.len() >= 8, "only {} files", files.len());
+    let wrong: Vec<_> = files.into_iter().filter_map(Result::err).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn an_unknown_field_is_refused_by_name() {
+    for (from, to) in [
+        ("version: 1,", "version: 1, wether: 2,"),
+        ("count: 10,", "count: 10, wether: 2,"),
+        ("spacing: 1.5", "spacing: 1.5, wether: 2"),
+    ] {
+        let why = refusal(from, to);
+        assert!(why.contains("wether"), "{why}");
+    }
+}
+
+#[test]
+fn what_is_not_built_is_refused_by_name() {
+    for (from, to, named) in [
+        ("version: 1,", "version: 1, terrain: Hill,", "terrain: Hill"),
+        ("count: 10,", "count: 10, class: Archer,", "Archer"),
+        ("count: 10,", "count: 10, gear: [\"axe\"],", "gear, not yet"),
+        (
+            "count: 10,",
+            "count: 10, skills: [\"rally\"],",
+            "skills, not yet",
+        ),
+        ("version: 1,", "version: 2,", "version is 2"),
+    ] {
+        let why = refusal(from, to);
+        assert!(why.contains(named), "no `{named}` in {why}");
+    }
+}
+
+#[test]
+fn overlapping_bodies_are_refused_by_name() {
+    for (from, to) in [
+        // One group on top of the other.
+        ("at: (6.0, 0.0)", "at: (-4.0, 0.0)"),
+        // Its own ranks too close.
+        ("spacing: 1.2", "spacing: 0.5"),
+        ("Line(ranks: 2, spacing: 1.2)", "Ring(radius: 0.5)"),
+    ] {
+        let why = refusal(from, to);
+        assert!(why.contains("overlap"), "{to}: {why}");
+    }
+    // As written Red's nearest is 0.9 m from Blue's front, more than a body's
+    // 0.7, but each may be moved 0.4 m.
+    let why = refusal("at: (6.0, 0.0)", "at: (-1.6, 0.0)");
+    assert!(why.contains("overlap"), "{why}");
+}
+
+#[test]
+fn a_player_slot_past_the_end_is_refused_by_name() {
+    let why = refusal("slot: 9", "slot: 10");
+    assert!(why.contains("player: slot 10"), "{why}");
+    let why = refusal("group: \"blue\"", "group: \"green\"");
+    assert!(why.contains("player: there is no group `green`"), "{why}");
+}
+
+#[test]
+fn numbers_out_of_range_are_refused() {
+    for (from, to, named) in [
+        ("count: 10,", "count: 0,", "count is 0"),
+        ("count: 10,", "count: 10, levels: [],", "levels is empty"),
+        ("count: 10,", "count: 10, levels: [0],", "level 0"),
+        ("skill: (0.1, 0.9)", "skill: (0.9, 0.1)", "skill (0.9, 0.1)"),
+        (
+            "count: 10,",
+            "count: 10, except: [(slot: 10, level: 2, skill: (0.5, 0.5))],",
+            "slot 10 is past the end",
+        ),
+        (
+            "id: \"red\"",
+            "id: \"blue\"",
+            "two groups are called `blue`",
+        ),
+        ("ranks: 2", "ranks: 0", "ranks is 0"),
+    ] {
+        let why = refusal(from, to);
+        assert!(why.contains(named), "no `{named}` in {why}");
+    }
+}
+
+#[test]
+fn the_seed_draws_each_fighters_skill_and_place() {
+    let file = ScenarioFile::from_ron(TEN).expect("it loads");
+    let (one, two) = (file.expand(1), file.expand(2));
+    assert_eq!(one, file.expand(1), "the same seed gave another fight");
+    assert_eq!(one.spawns.len(), 20);
+    assert_eq!(one.player, Some(9));
+    let skills: Vec<f32> = one.spawns.iter().take(10).map(|s| s.ai_skill).collect();
+    assert!(skills.iter().all(|s| (0.1..0.9).contains(s)), "{skills:?}");
+    assert!(
+        skills.windows(2).any(|w| (w[0] - w[1]).abs() > 0.01),
+        "one draw for all: {skills:?}"
+    );
+    assert_ne!(
+        one.spawns[0].ai_skill.to_bits(),
+        two.spawns[0].ai_skill.to_bits()
+    );
+    // Blue is in a line and does not move; Red is scattered.
+    assert_eq!(one.spawns[0].pos, two.spawns[0].pos);
+    assert_ne!(one.spawns[10].pos, two.spawns[10].pos);
+    for (i, a) in one.spawns.iter().enumerate() {
+        for b in one.spawns.iter().skip(i + 1) {
+            assert!(a.pos.distance(b.pos) >= 0.69, "{} and {}", a.pos, b.pos);
+        }
+    }
+}
+
+/// Each formation from its front: Blue's ranks go towards -x, Red's towards +x.
+#[test]
+fn formations_stand_where_they_say() {
+    let at = |side: &str, shape: &str| {
+        let text = format!(
+            "(version: 1, groups: [(id: \"a\", side: {side}, count: 4, at: (1.0, 2.0), \
+             shape: {shape})])"
+        );
+        let file = ScenarioFile::from_ron(&text).expect("it loads");
+        let spawns = file.expand(0).spawns;
+        spawns
+            .iter()
+            .map(|s| (format!("{:.1}", s.pos.x), format!("{:.1}", s.pos.y)))
+            .map(|(x, y)| format!("{x},{y}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let line = "Line(ranks: 2, spacing: 2.0)";
+    assert_eq!(at("Blue", line), "1.0,1.0 1.0,3.0 -1.0,1.0 -1.0,3.0");
+    assert_eq!(at("Red", line), "1.0,1.0 1.0,3.0 3.0,1.0 3.0,3.0");
+    assert_eq!(
+        at("Blue", "Column(files: 3, spacing: 2.0)"),
+        "1.0,0.0 1.0,2.0 1.0,4.0 -1.0,0.0"
+    );
+    assert_eq!(
+        at("Red", "Wedge(spacing: 2.0)"),
+        "1.0,2.0 3.0,1.0 3.0,3.0 5.0,0.0"
+    );
+    assert_eq!(
+        at("Blue", "Ring(radius: 2.0)"),
+        "3.0,2.0 1.0,4.0 -1.0,2.0 1.0,0.0"
+    );
+}
+
+#[test]
+fn many_fights_expand_the_file_for_each_seed() {
+    let file = ScenarioFile::from_ron(TEN).expect("it loads");
+    let tuning = Tuning::default();
+    let mut wins = [0, 0];
+    for seed in 1..=30 {
+        let result = fight::run(&file.per_seed(seed), &tuning, seed, fight::MAX_STEPS);
+        assert_eq!(file.per_seed(seed).into_owned(), file.expand(seed));
+        wins[usize::from(result.winner == Some(Side::Red))] += u32::from(result.winner.is_some());
+    }
+    assert_eq!(fight::run_many(&file, &tuning, 1, 30).wins, wins);
+    let once = fight::run_many(&file.expand(1), &tuning, 1, 30);
+    assert_ne!(once.wins, wins, "expanding once would pass this test too");
+}
+
+#[test]
+fn a_file_written_out_reads_back() {
+    let file = ScenarioFile::from_ron(TEN).expect("it loads");
+    assert_eq!(ScenarioFile::from_ron(&file.to_ron()), Ok(file));
+}

@@ -11,5 +11,6 @@ pub mod fighter;
 mod maths;
 pub mod power;
 pub mod scenario;
+pub mod scenario_file;
 pub mod tuning;
 pub mod world;

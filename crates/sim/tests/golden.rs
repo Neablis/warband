@@ -1,16 +1,20 @@
 //! The fights every change to `sim` is checked against. A change that only makes
 //! them faster leaves every value here alone; a change to a rule moves them.
 
+use std::path::Path;
+
 use sim::command::Command;
 use sim::driver::Driver;
-use sim::scenario::{builtin, by_name};
+use sim::scenario::builtin;
+use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
 use sim::world::World;
 
 const SEED: u64 = 1;
 const MOST_STEPS: u32 = 3600;
 
-/// Name, steps taken and `state_hash` at the end, under the shipped tuning.
+/// Name, steps taken and `state_hash` at the end, under the shipped tuning,
+/// each read from its file in `content/scenarios`.
 ///
 /// `state_hash` uses the standard library's `DefaultHasher`, which may change with
 /// Rust. The compiler is pinned, so a new compiler may need new values here even
@@ -40,7 +44,9 @@ fn the_same_fights_end_in_the_same_state() {
         .expect("the shipped tuning loads");
     let mut wrong = Vec::new();
     for (name, steps, hash) in GOLDEN {
-        let scenario = by_name(name).expect("a built-in scenario");
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+        let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
+        let scenario = file.expand(SEED);
         let mut world = World::new(&scenario, tuning.clone(), SEED);
         let mut driver = Driver::new(&world, SEED);
         let mut events = Vec::new();
