@@ -87,7 +87,7 @@ impl World {
             tick: 0,
             seed,
         };
-        world.remember();
+        world.remember(&[]);
         world
     }
 
@@ -99,7 +99,8 @@ impl World {
         self.history.get(back)?.get(index)
     }
 
-    fn remember(&mut self) {
+    /// `knocked` are those a knock carried on this step, in list order.
+    fn remember(&mut self, knocked: &[FighterId]) {
         // The oldest list is filled again, so a long fight allocates nothing.
         let mut now = if self.history.len() >= HISTORY {
             self.history.pop_back().unwrap_or_default()
@@ -111,8 +112,8 @@ impl World {
             pos: f.pos,
             // The pinned go nowhere of their own, and a knock soon stops: leading
             // either would put them metres from where they will be.
-            // A knock can outlast its pin.
-            vel: if f.pinned_left > 0 || f.knock_left > 0 {
+            // A knock can outlast its pin, and its last part leaves none still to come.
+            vel: if f.pinned_left > 0 || knocked.binary_search(&f.id).is_ok() {
                 Vec2::ZERO
             } else {
                 (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND)
@@ -134,14 +135,14 @@ impl World {
         let mut events = Vec::new();
         combat::advance_stances(&mut self.fighters, commands, &self.tuning, &mut events);
         combat::apply_commands(&mut self.fighters, commands, &self.tuning, &mut events);
-        bodies::move_fighters(&mut self.fighters, commands, &self.tuning);
+        let knocked = bodies::move_fighters(&mut self.fighters, commands, &self.tuning);
         bodies::separate(&mut self.fighters, self.tuning.body_radius);
         // Before the blows, so that a new pin holds for its full count of steps.
         combat::advance_pins(&mut self.fighters, &self.tuning);
         combat::resolve_hits(&mut self.fighters, &self.tuning, &mut events);
         combat::regenerate(&mut self.fighters, &self.tuning);
         self.tick = self.tick.saturating_add(1);
-        self.remember();
+        self.remember(&knocked);
         events
     }
 
