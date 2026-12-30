@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::bodies::Grid;
 use crate::command::Command;
 use crate::fighter::{AttackKind, Fighter, FighterId, Press, Remembered, Stance};
+use crate::maths;
 use crate::power::stat_mult;
 use crate::tuning::{AttackTuning, Tuning};
 use crate::world::STEPS_PER_SECOND;
@@ -663,7 +664,7 @@ pub(crate) fn within_arc(pos: Vec2, facing: Vec2, point: Vec2, arc_deg: f32) -> 
     let Some(toward) = (point - pos).try_normalize() else {
         return true;
     };
-    let angle = facing.perp_dot(toward).atan2(facing.dot(toward)).abs();
+    let angle = maths::atan2(facing.perp_dot(toward), facing.dot(toward)).abs();
     angle <= arc_deg.to_radians() * 0.5 + 1e-4
 }
 

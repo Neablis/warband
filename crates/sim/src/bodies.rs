@@ -7,6 +7,7 @@ use glam::Vec2;
 
 use crate::command::Command;
 use crate::fighter::{Fighter, FighterId, Stance};
+use crate::maths;
 use crate::tuning::Tuning;
 use crate::world::STEPS_PER_SECOND;
 
@@ -130,7 +131,7 @@ fn turn(facing: Vec2, face: Vec2, max: f32) -> Vec2 {
     let Some(target) = face.try_normalize() else {
         return facing;
     };
-    let mut angle = facing.perp_dot(target).atan2(facing.dot(target));
+    let mut angle = maths::atan2(facing.perp_dot(target), facing.dot(target));
     // Straight behind, rounding noise would pick the side. Always pick the same one.
     if angle.abs() > PI - 1e-4 {
         angle = PI;

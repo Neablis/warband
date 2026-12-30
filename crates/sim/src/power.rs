@@ -1,8 +1,10 @@
 //! How strong a level is.
 
+use crate::maths;
+
 /// What a fighter of this level is predicted to be worth. Level 0 counts as level 1.
 pub fn points(level: u8) -> f32 {
-    2f32.powf((f32::from(level.max(1)) - 1.0) / 2.0)
+    maths::powf(2.0, (f32::from(level.max(1)) - 1.0) / 2.0)
 }
 
 /// What offense and durability are multiplied by: the square root of the points.

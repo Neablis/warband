@@ -8,6 +8,7 @@ pub mod dice;
 pub mod driver;
 pub mod fight;
 pub mod fighter;
+mod maths;
 pub mod power;
 pub mod scenario;
 pub mod tuning;

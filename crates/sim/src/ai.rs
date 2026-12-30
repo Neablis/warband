@@ -9,6 +9,7 @@ use crate::combat;
 use crate::command::Command;
 use crate::dice::Dice;
 use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
+use crate::maths;
 use crate::power::points;
 use crate::world::{STEPS_PER_SECOND, World};
 
@@ -307,7 +308,7 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     let mut step = 0.0;
     let mut shared = false;
     let toward = (enemy.pos - own.pos).normalize_or_zero();
-    let guarded = (world.tuning.guard_arc_deg.to_radians() / 2.0).cos();
+    let guarded = maths::cos(world.tuning.guard_arc_deg.to_radians() / 2.0);
     let mut round_foes = 0.0;
     let mut apart_from_foes = Vec2::ZERO;
     let mut flanked = false;
