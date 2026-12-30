@@ -10,8 +10,10 @@
 //! A check must hold up when nothing is wrong: in mirror matches the whole report
 //! raises a false alarm in about 5% of runs at most, however many fights it has.
 //! So every rule asks for a large effect, not only one unlikely by chance, or has
-//! a bar that rises with the number of fights. A check with too few fights to
-//! judge is listed as not judged.
+//! a bar that rises with the number of fights. Where the rule names a size of
+//! effect, luck is measured from that size, not from no effect at all. A check
+//! with too few fights to judge, or too few in which anything happened that it
+//! could judge, is listed as not judged.
 //!
 //! - **A standout fight.** The best fighter of each fight is scored by its return
 //!   over its side's. The bar is the median plus `FENCE_AT + FENCE_PER_LN * ln n`
@@ -22,11 +24,16 @@
 //!   side's work would be far from ordinary, the bar is never above
 //!   `ALL_OF_IT` of that, so domination is always seen. A fight in which a side
 //!   took down less than one of its own fighters' worth has no best fighter.
+//!   Where the middle half of best fighters did exactly the same, there is no
+//!   spread to set a bar by, and it is not judged.
 //! - **Often best.** A place is compared only with its peers: those of its side,
-//!   group and level. A champion with no peer is never odd for being best.
+//!   group and level. A champion with no peer is never odd for being best. A
+//!   place is named for twice its share of the bests, when luck would not give
+//!   that to a place which truly takes half again its share.
 //! - **A level under its points.** Its return is under `LOW_RETURN` of the other
-//!   levels', and it took down less than `NEARLY_ALL` of what was there for it: a
-//!   side cannot take down more points than the enemy brought.
+//!   levels' by more than luck gives, and it took down less than `NEARLY_ALL` of
+//!   what was there for it: a side cannot take down more points than the enemy
+//!   brought.
 //! - **Never in contact** in more than half the fights, **one colour winning
 //!   more**, and **draws on time** in more than `ODD_DRAWS` of fights, each also
 //!   past what chance would give.
@@ -57,8 +64,9 @@ const PLACE_ALPHA: f64 = 0.01;
 const LOW_RETURN: f64 = 0.8;
 /// And it took down less than this share of what it could have.
 const NEARLY_ALL: f64 = 0.9;
-/// And that far from theirs by this many standard errors.
-const LEVEL_Z: f64 = 3.29;
+/// And past that share by this many standard errors, one time in 200 by luck
+/// for a level just at it.
+const LEVEL_Z: f64 = 2.58;
 /// Standard errors between the two colours' wins at which colour matters.
 const COLOUR_Z: f64 = 2.58;
 /// Draws on time are named above this share of the fights.
@@ -397,6 +405,12 @@ pub enum Check {
 pub enum Why {
     /// It needs this many fights.
     Fewer(u32),
+    /// Enough fights ran, but fewer than this many had anything to go on: a
+    /// best fighter, or anything taken down.
+    FewerUsable(u32),
+    /// The middle half of best fighters did exactly the same, so there is no
+    /// usual spread to hold a fight against.
+    NoSpread,
     /// No fighter has another like it to be compared with.
     NoPeers,
     /// One fighter doing all of its side's work is ordinary here.
@@ -545,19 +559,20 @@ impl Report {
         let contact = judged(Check::Untouched, ENOUGH_FIGHTS);
         let colour = colours.is_some() && judged(Check::Colour, ENOUGH_FIGHTS);
         let time = judged(Check::TimedOut, ENOUGH_FIGHTS);
+        let mut skip = |check, why| unjudged.push(Unjudged { check, why });
         if often {
             if peers.iter().all(|class| class.len() < 2) {
-                let (check, why) = (Check::OftenBest, Why::NoPeers);
-                unjudged.push(Unjudged { check, why });
+                skip(Check::OftenBest, Why::NoPeers);
             }
-            often_best(fights, &peers, &mut odd);
+            if let Some(why) = often_best(fights, &peers, &mut odd) {
+                skip(Check::OftenBest, why);
+            }
         }
-        if standout && !standouts(fights, top, &mut odd) {
-            let (check, why) = (Check::Standout, Why::SmallSides);
-            unjudged.push(Unjudged { check, why });
+        if standout && let Some(why) = standouts(fights, top, &mut odd) {
+            skip(Check::Standout, why);
         }
-        if returns {
-            level_returns(fights, &places, &levels, &mut odd);
+        if returns && let Some(why) = level_returns(fights, &places, &levels, &mut odd) {
+            skip(Check::Return, why);
         }
         if contact {
             untouched(fights, &places, &mut odd);
@@ -675,11 +690,14 @@ fn most_best(
 /// By chance each of `k` peers is the best of them in one fight in `k`. A place
 /// is named for twice that (or halfway from it to always, when twice is more
 /// than that), and only if chance would not give it. Each place is a comparison
-/// of its own, so each must pass `PLACE_ALPHA` divided by their number.
-fn often_best(fights: &[Fought], peers: &[Vec<&Place>], odd: &mut Vec<Anomaly>) {
+/// of its own, so each must pass `PLACE_ALPHA` divided by their number. Places
+/// are not quite alike even in a mirror, so luck must also not give it to one
+/// that truly takes halfway from its share to that bar.
+fn often_best(fights: &[Fought], peers: &[Vec<&Place>], odd: &mut Vec<Anomaly>) -> Option<Why> {
     let classes = || peers.iter().filter(|class| class.len() > 1);
     let compared: usize = classes().map(Vec::len).sum();
     let bar = PLACE_ALPHA / compared.max(1) as f64;
+    let mut unjudged = None;
     for class in classes() {
         let members: Vec<usize> = class.iter().map(|p| position(p.id)).collect();
         let mut bests = vec![0.0f32; members.len()];
@@ -695,6 +713,7 @@ fn often_best(fights: &[Fought], peers: &[Vec<&Place>], odd: &mut Vec<Anomaly>) 
             }
         }
         if decided < ENOUGH_FIGHTS {
+            unjudged = Some(too_few_usable(ENOUGH_FIGHTS));
             continue;
         }
         let expected = 1.0 / members.len() as f32;
@@ -703,7 +722,11 @@ fn often_best(fights: &[Fought], peers: &[Vec<&Place>], odd: &mut Vec<Anomaly>) 
             let share = best / decided as f32;
             // Whole fights only, so that shared ones count against the claim.
             let hits = best.floor() as usize;
-            if share < far || binomial_tail(hits, decided, f64::from(expected)) >= bar {
+            let little = f64::from(f32::midpoint(expected, far));
+            if share < far
+                || binomial_tail(hits, decided, f64::from(expected)) >= bar
+                || binomial_tail(hits, decided, little) >= PLACE_ALPHA
+            {
                 continue;
             }
             let i = position(place.id);
@@ -721,6 +744,11 @@ fn often_best(fights: &[Fought], peers: &[Vec<&Place>], odd: &mut Vec<Anomaly>) 
             });
         }
     }
+    unjudged
+}
+
+fn too_few_usable(needs: usize) -> Why {
+    Why::FewerUsable(u32::try_from(needs).unwrap_or(u32::MAX))
 }
 
 /// The chance of `hits` or more in `trials` at `p` each.
@@ -759,7 +787,9 @@ fn top_spread(fights: &[Fought]) -> Option<Top> {
     };
     let median = median(ratios.clone())?;
     let spread = at(75)? - at(25)?;
-    let fence = (ratios.len() >= ENOUGH_FOR_STANDOUTS)
+    // With no spread the bar would be the median, which fights a little over the
+    // usual pass as often as they happen.
+    let fence = (ratios.len() >= ENOUGH_FOR_STANDOUTS && spread > TIE)
         .then(|| median + spread * (FENCE_AT + FENCE_PER_LN * libm::logf(ratios.len() as f32)));
     Some(Top {
         p99: at(99)?,
@@ -770,16 +800,20 @@ fn top_spread(fights: &[Fought]) -> Option<Top> {
     })
 }
 
-/// Names each place that passed its bar, with its worst fight. Says whether any
-/// place could have.
-fn standouts(fights: &[Fought], top: Option<Top>, odd: &mut Vec<Anomaly>) -> bool {
+/// Names each place that passed its bar, with its worst fight. Says why none
+/// could have, where that is so.
+fn standouts(fights: &[Fought], top: Option<Top>, odd: &mut Vec<Anomaly>) -> Option<Why> {
+    let with_best = fights.iter().filter(|f| f.top().is_some()).count();
+    if with_best < ENOUGH_FOR_STANDOUTS {
+        return Some(too_few_usable(ENOUGH_FOR_STANDOUTS));
+    }
     let Some(Top {
         median,
         fence: Some(fence),
         ..
     }) = top
     else {
-        return true;
+        return Some(Why::NoSpread);
     };
     let mut ratios: Vec<f32> = fights
         .iter()
@@ -839,7 +873,7 @@ fn standouts(fights: &[Fought], top: Option<Top>, odd: &mut Vec<Anomaly>) -> boo
             seed,
         });
     }
-    could
+    (!could).then_some(Why::SmallSides)
 }
 
 /// Each level against all the others in the same fights. Of two levels only the
@@ -849,7 +883,14 @@ fn level_returns(
     places: &[Place],
     levels: &[(u8, Party)],
     odd: &mut Vec<Anomaly>,
-) {
+) -> Option<Why> {
+    let usable = fights
+        .iter()
+        .filter(|fought| fought.fighters.iter().any(|f| f.output > 0.0))
+        .count();
+    if usable < ENOUGH_FIGHTS {
+        return Some(too_few_usable(ENOUGH_FIGHTS));
+    }
     // What was there for a level to take down: its points, or where its side
     // brought more than the enemy, that share of them.
     let reach = |of: &dyn Fn(u8) -> bool| -> (f64, f64) {
@@ -882,20 +923,28 @@ fn level_returns(
         if !under && !over {
             continue;
         }
-        // How far each fight's output was from what the others' return would give.
+        // How far each fight's output was from the odd share of what the others'
+        // return in that fight would give.
+        let line = if under { LOW_RETURN } else { 1.0 / LOW_RETURN };
         let short: Vec<f64> = fights
             .iter()
             .map(|fought| {
-                let ours = fought.fighters.iter();
-                let ours = ours.filter(|f| f.level == level && !f.absent);
-                ours.map(|f| f64::from(f.output) - rest * f64::from(f.points))
-                    .sum()
+                let sum = |ours: bool| -> (f64, f64) {
+                    let present = fought.fighters.iter().filter(|f| !f.absent);
+                    let members = present.filter(|f| (f.level == level) == ours);
+                    members.fold((0.0, 0.0), |(output, points), f| {
+                        (output + f64::from(f.output), points + f64::from(f.points))
+                    })
+                };
+                let ((output, points), (others, their_points)) = (sum(true), sum(false));
+                output - line * others / their_points.max(f64::EPSILON) * points
             })
             .collect();
         let n = short.len() as f64;
         let mean = short.iter().sum::<f64>() / n;
         let spread = short.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (n - 1.0);
-        if mean.abs() <= LEVEL_Z * (spread / n).sqrt() {
+        let past = if under { -mean } else { mean };
+        if past <= LEVEL_Z * (spread / n).sqrt() {
             continue;
         }
         let low = under;
@@ -929,6 +978,7 @@ fn level_returns(
             seed: watch.seed,
         });
     }
+    None
 }
 
 fn untouched(fights: &[Fought], places: &[Place], odd: &mut Vec<Anomaly>) {

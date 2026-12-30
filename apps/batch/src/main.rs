@@ -378,6 +378,10 @@ fn not_judged(unjudged: Unjudged) -> String {
     };
     let why = match unjudged.why {
         Why::Fewer(needs) => format!("needs {needs} fights"),
+        Why::FewerUsable(needs) => {
+            format!("needs {needs} fights in which enough was taken down")
+        }
+        Why::NoSpread => "most best fighters did exactly the same".to_owned(),
         Why::NoPeers => "no two fighters are alike".to_owned(),
         Why::SmallSides => {
             "the sides are so small that one fighter doing everything is ordinary".to_owned()
@@ -555,6 +559,10 @@ fn odd_json(anomaly: &Anomaly) -> String {
 fn unjudged_json(unjudged: &Unjudged) -> String {
     let why = match unjudged.why {
         Why::Fewer(needs) => format!(r#""why":"too few fights","needs":{needs}"#),
+        Why::FewerUsable(needs) => {
+            format!(r#""why":"too few usable fights","needs":{needs}"#)
+        }
+        Why::NoSpread => r#""why":"no spread""#.to_owned(),
         Why::NoPeers => r#""why":"no peers""#.to_owned(),
         Why::SmallSides => r#""why":"small sides""#.to_owned(),
     };
