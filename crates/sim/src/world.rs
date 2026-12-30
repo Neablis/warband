@@ -69,6 +69,7 @@ impl World {
                     struck: Vec::new(),
                     slipped: Vec::new(),
                     recoil: 0,
+                    target: None,
                 }
             })
             .collect();
@@ -191,7 +192,12 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         struck,
         slipped,
         recoil,
+        target,
     } = fighter;
+    // Only when there is one, so that a fight without stickiness hashes as it did.
+    if let Some(target) = target {
+        target.hash(hasher);
+    }
     (id, side, level, remembered).hash(hasher);
     (struck, slipped, recoil).hash(hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);

@@ -42,6 +42,9 @@ pub struct Tuning {
     pub stagger_steps: u16,
     /// Degrees per second.
     pub turn_rate: f32,
+    /// Metres another enemy must be nearer than the one an AI fighter has before it
+    /// changes. 0 has it take the nearest every step.
+    pub target_stickiness: f32,
     pub guard_arc_deg: f32,
     pub guard_regen: f32,
     pub guard_regen_delay: u16,
@@ -74,6 +77,7 @@ impl Default for Tuning {
             dodge_stamina: 20.0,
             stagger_steps: 12,
             turn_rate: 720.0,
+            target_stickiness: 1.0,
             guard_arc_deg: 120.0,
             guard_regen: 20.0,
             guard_regen_delay: 60,
@@ -171,6 +175,7 @@ static FIELDS: &[Field] = &[
     real!(0.0, 100.0, dodge_stamina),
     whole!(0.0, 120.0, stagger_steps),
     real!(90.0, 3600.0, turn_rate),
+    real!(0.0, 10.0, target_stickiness),
     real!(0.0, 360.0, guard_arc_deg),
     real!(0.0, 200.0, guard_regen),
     whole!(0.0, 600.0, guard_regen_delay),

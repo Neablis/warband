@@ -484,4 +484,5 @@ fn the_hash_sees_any_change() {
     assert_ne!(changed(|w| w.fighters[1].struck.push(FighterId(0))), base);
     assert_ne!(changed(|w| w.fighters[1].slipped.push(FighterId(0))), base);
     assert_ne!(changed(|w| w.fighters[1].recoil = 8), base);
+    assert_ne!(changed(|w| w.fighters[1].target = Some(FighterId(0))), base);
 }

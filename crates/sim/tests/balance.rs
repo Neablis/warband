@@ -112,7 +112,7 @@ fn champion_beats_a_few() {
 }
 
 #[test]
-#[ignore = "KI-20261229-h: the champion wins 1 of 400 against 20, not 20% to 80%"]
+#[ignore = "KI-20261229-h: the champion wins 3 of 400 against 20, not 20% to 80%"]
 fn champion_can_lose_to_twenty_but_need_not() {
     let twenty = many(&scenario::by_name("champion-v-twenty").unwrap());
     println!("v 20: {twenty:?}");

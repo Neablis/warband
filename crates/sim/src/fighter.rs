@@ -95,4 +95,7 @@ pub struct Fighter {
     pub slipped: Vec<FighterId>,
     /// Steps a block has added to the current swing's recovery.
     pub recoil: u16,
+    /// The enemy its AI is keeping to. Always `None` for one a person holds, and with
+    /// `target_stickiness` at 0.
+    pub target: Option<FighterId>,
 }

@@ -138,6 +138,7 @@ impl Mind {
 }
 
 /// An enemy as the AI believes them to be now.
+#[derive(Clone, Copy)]
 struct Enemy {
     id: FighterId,
     /// The stance it saw, which is its reaction time old.
@@ -182,7 +183,8 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
         return Command::default();
     }
     let skill = own.ai_skill.clamp(0.0, 1.0);
-    let Some(enemy) = nearest_enemy(world, own, reaction_steps(skill)) else {
+    let delay = reaction_steps(skill);
+    let Some(enemy) = choose_target(world, own, delay, places, mind.engaging) else {
         mind.target = None;
         return Command::default();
     };
@@ -388,32 +390,75 @@ fn reaction_steps(skill: f32) -> u16 {
         .unwrap_or(24)
 }
 
-fn nearest_enemy(world: &World, own: &Fighter, delay: u16) -> Option<Enemy> {
-    let seconds = f32::from(delay) / f32::from(STEPS_PER_SECOND);
-    world
-        .fighters
-        .iter()
-        .filter(|f| f.side != own.side)
-        .filter_map(|f| {
-            let seen = world.seen(f.id, delay)?;
-            if seen.stance == Stance::Down {
-                return None;
-            }
-            let pos = seen.pos + seen.vel * seconds;
-            Some(Enemy {
-                id: f.id,
-                stance: seen.stance,
-                pos,
-                facing: seen.facing,
-                stamina: seen.stamina,
-                level: f.level,
-                distance: own.pos.distance(pos),
-                busy: busy_for(world, seen.stance).saturating_sub(delay),
-                heavy_in: heavy_lands_in(world, seen.stance, delay),
-            })
-        })
+/// The enemy `own` goes for: every choice of one goes through here. With no
+/// `target_stickiness` it is the nearest. Otherwise it keeps the one it has until
+/// another is nearer by more than that, and passes over a feared one whose places are
+/// all taken while there is another.
+fn choose_target(
+    world: &World,
+    own: &Fighter,
+    delay: u16,
+    places: &[u8],
+    engaging: Option<FighterId>,
+) -> Option<Enemy> {
+    let margin = world.tuning.target_stickiness;
+    let taken = |who: FighterId| {
+        let at = usize::try_from(who.0).ok();
+        at.and_then(|i| places.get(i)).copied().unwrap_or(0)
+    };
+    // Each with whether it is full: a feared one with no place left for `own`.
+    let mut nearest: Option<(bool, Enemy)> = None;
+    let mut kept: Option<(bool, Enemy)> = None;
+    for f in world.fighters.iter().filter(|f| f.side != own.side) {
+        let Some(enemy) = seen_enemy(world, own, f, delay) else {
+            continue;
+        };
+        let full = margin > 0.0
+            && feared(own, &enemy)
+            && engaging != Some(enemy.id)
+            && taken(enemy.id) >= PLACES;
+        if own.target == Some(enemy.id) {
+            kept = Some((full, enemy));
+        }
         // The first of equals, so the lowest id.
-        .min_by(|a, b| a.distance.total_cmp(&b.distance))
+        if nearest.is_none_or(|(was_full, was)| {
+            full.cmp(&was_full)
+                .then(enemy.distance.total_cmp(&was.distance))
+                .is_lt()
+        }) {
+            nearest = Some((full, enemy));
+        }
+    }
+    let (full, nearest) = nearest?;
+    match kept {
+        Some((kept_full, kept))
+            if margin > 0.0 && kept_full == full && kept.distance <= nearest.distance + margin =>
+        {
+            Some(kept)
+        }
+        _ => Some(nearest),
+    }
+}
+
+/// `f` as `own` believes it to be now, unless it was seen down.
+fn seen_enemy(world: &World, own: &Fighter, f: &Fighter, delay: u16) -> Option<Enemy> {
+    let seconds = f32::from(delay) / f32::from(STEPS_PER_SECOND);
+    let seen = world.seen(f.id, delay)?;
+    if seen.stance == Stance::Down {
+        return None;
+    }
+    let pos = seen.pos + seen.vel * seconds;
+    Some(Enemy {
+        id: f.id,
+        stance: seen.stance,
+        pos,
+        facing: seen.facing,
+        stamina: seen.stamina,
+        level: f.level,
+        distance: own.pos.distance(pos),
+        busy: busy_for(world, seen.stance).saturating_sub(delay),
+        heavy_in: heavy_lands_in(world, seen.stance, delay),
+    })
 }
 
 /// Steps from the moment a stance was seen until its owner could act.
