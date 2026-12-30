@@ -36,6 +36,7 @@ pub fn builtin() -> Vec<Scenario> {
         against_three("one-v-three", false),
         champion_against("champion-v-twenty", 20),
         against_three("still-v-three", true),
+        crowd("crowd-500"),
     ]
 }
 
@@ -100,6 +101,37 @@ pub fn champion_against(name: &str, recruits: u16) -> Scenario {
     }
 }
 
+/// Soldiers in each of a crowd's ranks.
+const FILES: u16 = 50;
+const RANKS: u16 = 5;
+
+/// 250 a side in five ranks, levels 1 to 3, with one level 9 champion in the middle of
+/// each front rank. The person is the soldier beside the Blue champion.
+fn crowd(name: &str) -> Scenario {
+    let mut spawns = Vec::new();
+    for (side, way) in [(Side::Blue, -1.0), (Side::Red, 1.0)] {
+        for rank in 0..RANKS {
+            for file in 0..FILES {
+                let champion = rank == 0 && file == FILES / 2;
+                let level = u8::try_from((rank + file) % 3).map_or(1, |l| l + 1);
+                let place = f32::from(file) - f32::from(FILES - 1) / 2.0;
+                spawns.push(Spawn {
+                    side,
+                    level: if champion { 9 } else { level },
+                    ai_skill: if champion { 0.8 } else { ORDINARY_SKILL },
+                    pos: Vec2::new(way * (3.0 + 1.2 * f32::from(rank)), 1.2 * place),
+                    stands: false,
+                });
+            }
+        }
+    }
+    Scenario {
+        name: name.to_owned(),
+        spawns,
+        player: Some(usize::from(FILES / 2 - 1)),
+    }
+}
+
 fn recruit(pos: Vec2) -> Spawn {
     Spawn {
         side: Side::Red,
@@ -107,5 +139,34 @@ fn recruit(pos: Vec2) -> Spawn {
         ai_skill: ORDINARY_SKILL,
         pos,
         stands: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_crowd_is_two_hundred_and_fifty_a_side() -> Result<(), &'static str> {
+        let crowd = by_name("crowd-500").ok_or("no crowd")?;
+        for side in [Side::Blue, Side::Red] {
+            let ours: Vec<_> = crowd.spawns.iter().filter(|s| s.side == side).collect();
+            assert_eq!(ours.len(), 250, "{side:?}");
+            assert_eq!(ours.iter().filter(|s| s.level == 9).count(), 1, "{side:?}");
+            for level in 1..=3 {
+                assert!(ours.iter().any(|s| s.level == level), "no level {level}");
+            }
+        }
+        let player = crowd.player.and_then(|i| crowd.spawns.get(i));
+        let player = player.ok_or("no player")?;
+        let front = crowd
+            .spawns
+            .iter()
+            .filter(|s| s.side == Side::Blue)
+            .map(|s| s.pos.x)
+            .fold(f32::MIN, f32::max);
+        assert!((player.pos.x - front).abs() < 0.01, "not in the front rank");
+        assert_eq!((player.side, player.level), (Side::Blue, 1));
+        Ok(())
     }
 }
