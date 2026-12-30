@@ -341,6 +341,24 @@ fn turn_of(angle: f32) -> (u8, Vec2) {
     )
 }
 
+/// Gives a sprite its picture. Written only if it differs: Bevy works again
+/// through whatever is written to, and most sprites are as they were.
+fn show(sprite: &mut Mut<Sprite>, image: Handle<Image>) {
+    sprite
+        .reborrow()
+        .map_unchanged(|s| &mut s.image)
+        .set_if_neq(image);
+}
+
+/// Colours and sizes a spark or a clod, likewise.
+fn speck(sprite: &mut Mut<Sprite>, colour: Color, size: f32) {
+    let size = Some(Vec2::splat(size));
+    if sprite.color != colour || sprite.custom_size != size {
+        sprite.color = colour;
+        sprite.custom_size = size;
+    }
+}
+
 pub(crate) fn fighters(
     sim: Res<SimState>,
     time: Res<Time<Fixed>>,
@@ -355,7 +373,7 @@ pub(crate) fn fighters(
     let depths = layers_of(&sim.world, alpha, zoom);
     for (piece, mut sprite, mut transform, mut visibility) in &mut pieces {
         let Some(f) = fighter(&sim.world, piece.who) else {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
@@ -380,7 +398,7 @@ pub(crate) fn fighters(
             | Part::Arrow => false,
         };
         if unseen {
-            *visibility = Visibility::Hidden;
+            visibility.set_if_neq(Visibility::Hidden);
             continue;
         }
         let look = Look {
@@ -398,12 +416,12 @@ pub(crate) fn fighters(
             Part::Shadow => (at, -500.0),
             // On the ground, over the shadow and under every body.
             Part::Ring => {
-                sprite.image = art.get(Picture::Ring, &mut images);
+                show(&mut sprite, art.get(Picture::Ring, &mut images));
                 (at, -450.0)
             }
             Part::Puff => {
                 let age = flashes.age(Flash::Puff(f.id));
-                sprite.image = art.get(Picture::Puff, &mut images);
+                show(&mut sprite, art.get(Picture::Puff, &mut images));
                 // It lifts off the ground, in front of the bodies and under the bars.
                 let rise = f32::from(age.unwrap_or(0) / 3);
                 (at + Vec2::new(0.0, 3.0 + rise), 40.0)
@@ -411,7 +429,7 @@ pub(crate) fn fighters(
             // Over its owner's bars, and in their order with everyone else's.
             Part::Arrow => {
                 shown = !down && sim.driver.possessed == Some(f.id);
-                sprite.image = art.get(Picture::Arrow, &mut images);
+                show(&mut sprite, art.get(Picture::Arrow, &mut images));
                 let z = crate::bars::bar_z(depth, false) + RANK_DEPTH / 4.0;
                 (at + Vec2::new(0.0, ARROW_HEIGHT_OVER), z)
             }
@@ -425,14 +443,23 @@ pub(crate) fn fighters(
                 } else {
                     None
                 };
-                sprite.image = art.get(Picture::Body(look, pose, flash), &mut images);
-                sprite.flip_x = up < 0.0;
+                show(
+                    &mut sprite,
+                    art.get(Picture::Body(look, pose, flash), &mut images),
+                );
+                sprite
+                    .reborrow()
+                    .map_unchanged(|s| &mut s.flip_x)
+                    .set_if_neq(up < 0.0);
                 (at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE), depth)
             }
             Part::Weapon => {
                 shown = !down;
                 let (turn, direction) = turn_of(angle + up * hold.weapon_angle);
-                sprite.image = art.get(Picture::Weapon(look, turn, hold.tip_flash), &mut images);
+                show(
+                    &mut sprite,
+                    art.get(Picture::Weapon(look, turn, hold.tip_flash), &mut images),
+                );
                 // Placed so that the painted tip is exactly the reach away.
                 let out = hold.weapon_reach * figure::PIXELS_PER_METRE - figure::WEAPON_TIP;
                 // Raised over the shoulder, it must not cover the face.
@@ -446,7 +473,10 @@ pub(crate) fn fighters(
             Part::Shield => {
                 shown = !down;
                 let flash = flashes.shows(Flash::Shield(f.id)).then_some([255, 224, 96]);
-                sprite.image = art.get(Picture::Shield(look, flash), &mut images);
+                show(
+                    &mut sprite,
+                    art.get(Picture::Shield(look, flash), &mut images),
+                );
                 (
                     snapped(hand + shield_from_hand(f, hold.shield_out), zoom),
                     depth + 0.0001 * behind,
@@ -455,7 +485,10 @@ pub(crate) fn fighters(
             Part::Burst => {
                 let age = shoved.unwrap_or(0);
                 let frame = u8::try_from(age * u16::from(figure::BURST_FRAMES) / BURST_STEPS);
-                sprite.image = art.get(Picture::Burst(frame.unwrap_or(0)), &mut images);
+                show(
+                    &mut sprite,
+                    art.get(Picture::Burst(frame.unwrap_or(0)), &mut images),
+                );
                 // Left where the blow was, on the shover's side of the body.
                 let back = f.knock.normalize_or_zero() * tuning.body_radius;
                 let from = flashes.shoved_at(f.id).unwrap_or(f.pos) - back;
@@ -464,8 +497,7 @@ pub(crate) fn fighters(
             }
             Part::Spark(n) if flashes.shows(Flash::Shield(f.id)) => {
                 // Flying out from the shield for as long as it is lit.
-                sprite.color = Color::srgb_u8(255, 240, 150);
-                sprite.custom_size = Some(Vec2::splat(2.0));
+                speck(&mut sprite, Color::srgb_u8(255, 240, 150), 2.0);
                 let age = flashes.age(Flash::Shield(f.id));
                 let out = 4.0 + f32::from(age.unwrap_or(0));
                 let way =
@@ -476,9 +508,8 @@ pub(crate) fn fighters(
             Part::Spark(n) => {
                 // Clods strung out along the ground it has been driven over.
                 let age = shoved.unwrap_or(0);
-                sprite.color = Color::srgb_u8(214, 188, 130);
                 let size = if age < DUST_STEPS / 2 { 4.0 } else { 2.0 };
-                sprite.custom_size = Some(Vec2::splat(size));
+                speck(&mut sprite, Color::srgb_u8(214, 188, 130), size);
                 let from = to_pixels(flashes.shoved_at(f.id).unwrap_or(f.pos));
                 let path = to_pixels(f.pos) - from;
                 let along = (f32::from(n) + 0.5) / f32::from(SPARKS);
@@ -508,12 +539,15 @@ pub(crate) fn fighters(
                 (snapped(hand + direction * out, zoom), 400.0)
             }
         };
-        transform.translation = position.extend(z);
-        *visibility = if shown {
+        transform
+            .reborrow()
+            .map_unchanged(|t| &mut t.translation)
+            .set_if_neq(position.extend(z));
+        visibility.set_if_neq(if shown {
             Visibility::Inherited
         } else {
             Visibility::Hidden
-        };
+        });
     }
 }
 
@@ -847,6 +881,30 @@ mod tests {
             frames.push(image);
         }
         assert_ne!(frames.first(), frames.last(), "the burst never spreads");
+        Ok(())
+    }
+
+    /// Whatever is written counts as changed, and Bevy then does it all again.
+    #[test]
+    fn a_still_picture_is_not_written_again() -> Result<(), String> {
+        type Rewritten = (
+            With<Piece>,
+            Or<(Changed<Sprite>, Changed<Transform>, Changed<Visibility>)>,
+        );
+        let mut world = drawn()?;
+        let run = |world: &mut bevy::prelude::World| -> Result<usize, String> {
+            world.clear_trackers();
+            world.run_system_once(fighters).map_err(|e| e.to_string())?;
+            let mut rewritten = world.query_filtered::<Entity, Rewritten>();
+            Ok(rewritten.iter(world).count())
+        };
+        assert!(run(&mut world)? > 0, "nothing was drawn");
+        assert_eq!(run(&mut world)?, 0, "pieces written again as they were");
+        let mut sim = world.resource_mut::<SimState>();
+        let f = sim.world.fighters.get_mut(1).ok_or("no enemy")?;
+        f.pos += Vec2::X;
+        f.prev_pos = f.pos;
+        assert!(run(&mut world)? > 0, "one who moved was not drawn again");
         Ok(())
     }
 
