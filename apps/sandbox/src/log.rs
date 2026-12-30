@@ -14,7 +14,8 @@ use sim::combat::{Caught, Event};
 use sim::command::Command;
 use sim::driver::Driver;
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
-use sim::scenario::{Scenario, by_name};
+use sim::old_lineups;
+use sim::scenario::Scenario;
 use sim::tuning::Tuning;
 use sim::world::{STEPS_PER_SECOND, World};
 
@@ -59,7 +60,7 @@ enum Line {
         seed: u64,
         tuning: Box<Tuning>,
         /// The fight as it started, so that editing its file changes no replay.
-        /// Logs from before scenarios were files leave it out.
+        /// Logs from before scenarios were files leave it out: `old_lineups` has theirs.
         #[serde(default)]
         setup: Option<Box<Scenario>>,
     },
@@ -371,7 +372,9 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
     };
     let scenario = match setup {
         Some(setup) => setup.as_ref().clone(),
-        None => by_name(scenario).ok_or_else(|| format!("no scenario `{scenario}`"))?,
+        None => {
+            old_lineups::by_name(scenario).ok_or_else(|| format!("no scenario `{scenario}`"))?
+        }
     };
     let mut world = World::new(&scenario, tuning.as_ref().clone(), *seed);
     let mut driver = Driver::new(&world, *seed);
@@ -1085,6 +1088,7 @@ fn doing(caught: Caught) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use sim::scenario::by_name;
     use sim::scenario_file::ScenarioFile;
 
     use super::*;
@@ -1831,15 +1835,30 @@ mod tests {
         assert_eq!(replayed.world.state_hash(), world.state_hash());
     }
 
+    /// Editing `content/scenarios/duel.ron` changes nothing here: the expected fight
+    /// is written out, not read from the file.
     #[test]
-    fn a_log_from_before_it_held_its_scenario_still_replays() {
-        let folder = folder("old-start");
+    fn a_log_with_no_saved_lineup_replays_the_one_it_was_fought_with() {
+        let then: Scenario = ron::from_str(
+            "(name: \"duel\", spawns: [\
+             (side: Blue, level: 1, ai_skill: 0.5, pos: (-3.0, 0.0), stands: false),\
+             (side: Red, level: 1, ai_skill: 0.2, pos: (3.0, 0.0), stands: false)],\
+             player: Some(0))",
+        )
+        .unwrap();
+        let folder = folder("frozen");
         let mut book = LogBook::new(Some(folder.clone()));
-        let world = record(&mut book, 120, |_, _| {}, |_| Command::default());
+        let mut world = World::new(&then, Tuning::default(), 7);
+        let mut driver = Driver::new(&world, 7);
+        book.begin(&then, 7, &world.tuning);
+        for _ in 0..240 {
+            let mut events = Vec::new();
+            driver.step(&mut world, Command::default(), &mut events);
+            book.step(&world, None, Command::default(), &events);
+        }
         book.end(&world, Why::Quit);
         let logged = std::fs::read_to_string(latest(&folder).unwrap()).unwrap();
         std::fs::remove_dir_all(folder).unwrap();
-        // The first line as it was written before.
         let (_, rest) = logged.split_once('\n').unwrap();
         let tuning = ron::to_string(&Tuning::default()).unwrap();
         let old = format!("Start(scenario:\"duel\",seed:7,tuning:{tuning})\n{rest}");

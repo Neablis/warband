@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use glam::Vec2;
 use ron::ser::PrettyConfig;
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::dice::Dice;
 use crate::fighter::Side;
@@ -44,6 +45,22 @@ pub struct ScenarioFile {
     /// lets it run to the time limit.
     #[serde(default = "yes")]
     pub stalemate_draw: bool,
+    /// Not yet: must be left out.
+    #[serde(default, skip_serializing)]
+    pub objective: NotYet,
+    /// Not yet: must be left out.
+    #[serde(default, skip_serializing)]
+    pub player_policy: NotYet,
+}
+
+/// A field for what is not built: whether a file has it, whatever it says.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NotYet(bool);
+
+impl<'de> Deserialize<'de> for NotYet {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<NotYet, D::Error> {
+        IgnoredAny::deserialize(from).map(|_| NotYet(true))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -275,15 +292,18 @@ impl ScenarioFile {
 
     /// `wanted` is a path to a `.ron` file, or the name of one in `folder`.
     pub fn find(folder: &Path, wanted: &str) -> Result<ScenarioFile, String> {
-        let path = if wanted.ends_with(".ron") {
-            PathBuf::from(wanted)
-        } else {
-            folder.join(format!("{wanted}.ron"))
-        };
+        if wanted.ends_with(".ron") {
+            return ScenarioFile::load(Path::new(wanted));
+        }
+        let path = folder.join(format!("{wanted}.ron"));
         if path.exists() {
             return ScenarioFile::load(&path);
         }
-        let names: Vec<String> = paths(folder)?.iter().map(|p| stem(p)).collect();
+        let names: Vec<String> = paths(folder)
+            .map_err(|why| format!("no scenario `{wanted}`: {why} (see --scenarios)"))?
+            .iter()
+            .map(|p| stem(p))
+            .collect();
         Err(format!(
             "no scenario `{wanted}` in {}; there are: {}",
             folder.display(),
@@ -311,6 +331,14 @@ impl ScenarioFile {
         if self.terrain != Terrain::Flat {
             return refuse(format!("terrain: {:?}, not yet: only Flat", self.terrain));
         }
+        for (field, given) in [
+            ("objective", self.objective),
+            ("player_policy", self.player_policy),
+        ] {
+            if given != NotYet::default() {
+                return refuse(format!("{field}, not yet"));
+            }
+        }
         let total: usize = self.groups.iter().map(|g| usize::from(g.count)).sum();
         if total == 0 || total > MOST_FIGHTERS {
             return refuse(format!(
@@ -324,6 +352,11 @@ impl ScenarioFile {
             }
             if let Err(why) = check(group) {
                 return refuse(format!("group `{id}`: {why}"));
+            }
+        }
+        for side in [Side::Blue, Side::Red] {
+            if !self.groups.iter().any(|g| g.side == side) {
+                return refuse(format!("there is nobody on the {side:?} side"));
             }
         }
         if let Some(player) = &self.player {

@@ -38,8 +38,8 @@ pub struct Scenario {
     pub player: Option<usize>,
 }
 
-/// The shipped files as they were when this was compiled, for tests and for logs
-/// from before a log held its scenario. Programs read the folder instead.
+/// The shipped files as they were when this was compiled, for tests. Programs read
+/// the folder instead.
 macro_rules! shipped {
     ($($name:literal),*) => {
         [$(($name, include_str!(concat!("../../../content/scenarios/", $name, ".ron")))),*]
