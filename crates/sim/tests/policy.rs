@@ -171,7 +171,6 @@ fn a_stand_in_leaves_everyone_else_as_they_were() {
 /// The two that walk at the enemy turn to it, and first swing from just within reach,
 /// neither short of it nor from too far.
 #[test]
-#[expect(clippy::expect_used, reason = "the file is written here")]
 fn reckless_and_cautious_walk_into_reach_facing_the_enemy() {
     let file = ScenarioFile::from_ron(
         "(version: 1, player: Some((group: \"a\", slot: 0)), groups: [\
@@ -206,7 +205,6 @@ fn reckless_and_cautious_walk_into_reach_facing_the_enemy() {
 /// A stand-in stays when the sides are exchanged, and keeps the file's rule on a
 /// fight with no blows.
 #[test]
-#[expect(clippy::expect_used, reason = "the file is written here")]
 fn a_stand_in_lasts_through_a_swap_and_keeps_the_stalemate_rule() {
     for (rule, draw) in [(true, Draw::NoBlows), (false, Draw::TimeUp)] {
         let file = ScenarioFile::from_ron(&format!(

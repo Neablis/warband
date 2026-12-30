@@ -145,7 +145,6 @@ fn with_no_stand_in_the_slot_is_still_followed() {
 /// Openings, warnings and samples against what the world showed, in a melee where
 /// enemies are pinned, staggered, felled and left behind.
 #[test]
-#[expect(clippy::expect_used, reason = "the file is written here")]
 fn the_players_openings_warnings_and_nearest_enemy_are_the_worlds() {
     let file = ScenarioFile::from_ron(
         "(version: 1, player: Some((group: \"a\", slot: 2)), groups: [\
