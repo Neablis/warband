@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { compareCounts, compareTimes, parseCallgrind } from "../perf.mjs";
+import { compareCounts, compareTimes, outcome, parseCallgrind } from "../perf.mjs";
 
 test("the count is read from a callgrind file, and a file without one gives nothing", () => {
   assert.equal(parseCallgrind("events: Ir\nfn=(1) main\nsummary: 123456\n"), 123456);
@@ -30,4 +30,10 @@ test("times whose spreads overlap are not called faster or slower", () => {
   assert.equal(compareTimes([2.0, 2.2, 2.1], [1.0, 1.1, 1.05]).verdict, "faster");
   assert.equal(compareTimes([1.0, 1.1, 1.05], [2.0, 2.2, 2.1]).verdict, "slower");
   assert.equal(compareTimes([2.0, 2.2, 2.4], [1.5, 1.6, 2.1]).verdict, "cannot tell");
+});
+
+test("how fast a build ran is not taken for a different fight", () => {
+  const report = (wins, rate) => `blue wins   ${wins}\nfights/second   ${rate}\n`;
+  assert.equal(outcome(report(20, 900)), outcome(report(20, 1400)));
+  assert.notEqual(outcome(report(20, 900)), outcome(report(21, 900)));
 });

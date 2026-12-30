@@ -22,6 +22,14 @@ const FIGHTS = [
 const SAME = 0.005;
 const RUNS = 5;
 
+/** What `batch` printed about the fights, without how fast it got through them. */
+export function outcome(stdout) {
+  return stdout
+    .split("\n")
+    .filter((line) => !line.startsWith("fights/second"))
+    .join("\n");
+}
+
 /** The instructions a callgrind output file counted, or null if it says nothing. */
 export function parseCallgrind(text) {
   const match = /^(?:summary|totals):\s+(\d+)/m.exec(text);
@@ -74,8 +82,7 @@ function fight(command, args, build, scenario, count) {
     { cwd: build.tree, encoding: "utf8" },
   );
   if (run.status !== 0) throw new Error(`${scenario} failed in ${build.tree}:\n${run.stderr ?? run.error}`);
-  // The line saying how long it took differs on every run; the results must not.
-  return run.stdout.split("\n").filter((line) => !/ (in|took) [\d.]+ ?m?s\b/.test(line)).join("\n");
+  return outcome(run.stdout);
 }
 
 function count(build, scenario, fights, scratch) {
