@@ -22,7 +22,7 @@ test("a push of a part branch adds the part-reviewer nudge as context", () => {
   assert.equal(res.json.hookSpecificOutput.hookEventName, "PostToolUse");
   assert.equal(
     res.json.hookSpecificOutput.additionalContext,
-    "Pushed claude/m41-part2-drawer-is-cards. Report this push; the orchestrator dispatches part-reviewer (review-a-part).",
+    "Pushed claude/m41-part2-drawer-is-cards. Report this push; the orchestrator decides whether it needs a part-reviewer (review-a-part).",
   );
   assert.match(run("git push origin HEAD:refs/heads/claude/m41-part3").json.hookSpecificOutput.additionalContext, /^Pushed claude\/m41-part3\./);
 });

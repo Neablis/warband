@@ -175,6 +175,8 @@ test("each turn is classified by what started it, and its calls' units land on t
     github: [1, 2_000],
     "subagent-report": [1, 4_000],
     "subagent-finished": [1, 3_000],
+    "side-session": [0, 0],
+    "bash-input": [0, 0],
     harness: [1, 5_000],
     human: [1, 2_000],
     other: [0, 0],
@@ -349,4 +351,10 @@ test("--cost-usd adds a dollars column of units x (cost / total units); without 
   assert.doesNotMatch(bare, /\$/);
   assert.match(bare, /\| `part-reviewer` \| 1 \| 1 \| 3k \| 3k \| 300 \| 75\.0% \|/);
   rmSync(root, { recursive: true, force: true });
+});
+
+test("CI, side-session and shell-input turns have rows of their own", () => {
+  assert.equal(classifyTurn("<ci-monitor-event>\nred</ci-monitor-event>"), "github");
+  assert.equal(classifyTurn("<side-sessions-event>x</side-sessions-event>"), "side-session");
+  assert.equal(classifyTurn("<bash-input>ls</bash-input>"), "bash-input");
 });

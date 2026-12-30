@@ -1,6 +1,6 @@
 ---
 name: part-reviewer
-description: Read-only reviewer for one milestone part's PR in warband. Reads the diff against its base and the rules it answers to, then reports ranked findings with file:line, a failure scenario and a minimal fix, says which categories are clean, and checks that earlier fixes hold. Run after every push to a part (the review-a-part skill). Never edits, commits or posts.
+description: Read-only reviewer for one milestone part's PR in warband. Reads the diff against its base and the rules it answers to, then reports ranked findings with file:line, a failure scenario and a minimal fix, says which categories are clean, and checks that earlier fixes hold. Run once per part, and again after a serious finding is fixed (the review-a-part skill). Never edits, commits or posts.
 tools: Bash, Read, Grep, Glob, Skill
 ---
 
@@ -20,6 +20,8 @@ Optionally the path of an earlier review's file, whose fixes you check.
 reporting one of them as stale.
 
 ## 1. Read
+
+Read the PR's `Red first` list: it names the edits to `sim` that no test caught.
 
 The diff, each changed file in full where the diff hides the context, then what it answers to:
 `AGENTS.md` Invariants, the part's entry in `docs/plans/`, the spec section it builds, any ADR it

@@ -14,7 +14,8 @@ use sim::combat::{Caught, Event};
 use sim::command::Command;
 use sim::driver::Driver;
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
-use sim::scenario::by_name;
+use sim::old_lineups;
+use sim::scenario::Scenario;
 use sim::tuning::Tuning;
 use sim::world::{STEPS_PER_SECOND, World};
 
@@ -58,6 +59,10 @@ enum Line {
         scenario: String,
         seed: u64,
         tuning: Box<Tuning>,
+        /// The fight as it started, so that editing its file changes no replay.
+        /// Logs from before scenarios were files leave it out: `old_lineups` has theirs.
+        #[serde(default)]
+        setup: Option<Box<Scenario>>,
     },
     /// A button as the computer reported it, before the game made anything of it.
     Button {
@@ -95,7 +100,7 @@ enum Line {
 
 /// The file of the fight under way.
 struct Fight {
-    scenario: String,
+    scenario: Scenario,
     seed: u64,
     /// The numbers as last written down.
     tuning: Tuning,
@@ -128,9 +133,9 @@ impl LogBook {
     }
 
     /// A new fight, with the numbers its world was made with.
-    pub fn begin(&mut self, scenario: &str, seed: u64, tuning: &Tuning) {
+    pub fn begin(&mut self, scenario: &Scenario, seed: u64, tuning: &Tuning) {
         self.fight = self.folder.is_some().then(|| Fight {
-            scenario: scenario.to_owned(),
+            scenario: scenario.clone(),
             seed,
             tuning: tuning.clone(),
             file: None,
@@ -239,13 +244,14 @@ impl LogBook {
         if fight.file.is_some() {
             return;
         }
-        match create(folder, &fight.scenario, fight.seed) {
+        match create(folder, &fight.scenario.name, fight.seed) {
             Ok(file) => {
                 fight.file = Some(file);
                 let start = Line::Start {
-                    scenario: fight.scenario.clone(),
+                    scenario: fight.scenario.name.clone(),
                     seed: fight.seed,
                     tuning: Box::new(fight.tuning.clone()),
+                    setup: Some(Box::new(fight.scenario.clone())),
                 };
                 let early = std::mem::take(&mut fight.early);
                 self.write(&start);
@@ -286,6 +292,9 @@ impl LogBook {
     }
 }
 
+/// The most of a scenario's name that goes into its log's.
+const NAME_IN_FILE: usize = 60;
+
 /// A new file whose name sorts after those of earlier fights.
 fn create(folder: &Path, scenario: &str, seed: u64) -> Result<File, String> {
     std::fs::create_dir_all(folder).map_err(|why| why.to_string())?;
@@ -294,6 +303,13 @@ fn create(folder: &Path, scenario: &str, seed: u64) -> Result<File, String> {
         .map_err(|why| why.to_string())?;
     // Two fights in one millisecond still get a file each.
     let mut at = now.as_millis();
+    // A scenario can be played under any name typed for it, a file's cannot be.
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let scenario: String = scenario
+        .chars()
+        .take(NAME_IN_FILE)
+        .map(|c| if plain(c) { c } else { '_' })
+        .collect();
     loop {
         let path = folder.join(format!("fight-{at}-{scenario}-seed{seed}.log"));
         match OpenOptions::new().write(true).create_new(true).open(path) {
@@ -307,12 +323,17 @@ fn create(folder: &Path, scenario: &str, seed: u64) -> Result<File, String> {
 /// The most recent fight's file in `folder`.
 pub fn latest(folder: &Path) -> Result<PathBuf, String> {
     let shown = folder.display();
-    let entries = std::fs::read_dir(folder).map_err(|why| format!("{shown}: {why}"))?;
+    let none = || format!("{shown}: no fight logs yet");
+    let entries = std::fs::read_dir(folder).map_err(|why| match why.kind() {
+        // Before the first fight there is no folder either.
+        std::io::ErrorKind::NotFound => none(),
+        _ => format!("{shown}: {why}"),
+    })?;
     entries
         .filter_map(|entry| entry.ok().map(|e| e.path()))
         .filter(|path| path.extension().is_some_and(|e| e == "log"))
         .max()
-        .ok_or_else(|| format!("{shown}: no fight logs yet"))
+        .ok_or_else(none)
 }
 
 fn parse(text: &str) -> Result<Vec<Line>, String> {
@@ -354,15 +375,22 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
         scenario,
         seed,
         tuning,
+        setup,
     }) = lines.first()
     else {
         return Err("does not begin with a fight".to_owned());
     };
-    let scenario = by_name(scenario).ok_or_else(|| format!("no scenario `{scenario}`"))?;
+    let scenario = match setup {
+        Some(setup) => setup.as_ref().clone(),
+        None => {
+            old_lineups::by_name(scenario).ok_or_else(|| format!("no scenario `{scenario}`"))?
+        }
+    };
     let mut world = World::new(&scenario, tuning.as_ref().clone(), *seed);
     let mut driver = Driver::new(&world, *seed);
     let mut same = true;
     let mut pinned = Vec::new();
+    let mut stepped = Vec::new();
     for line in lines {
         match line {
             Line::Tune { tuning, .. } => world.tuning = tuning.as_ref().clone(),
@@ -379,7 +407,9 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
                         .iter()
                         .any(|f| Some(f.id) == *possessed && f.pinned_left > 0),
                 );
-                same &= driver.step(&mut world, *command) == *events;
+                stepped.clear();
+                driver.step(&mut world, *command, &mut stepped);
+                same &= stepped == *events;
             }
             Line::End { hash, .. } => same &= *hash == world.state_hash(),
             Line::Start { .. } | Line::Button { .. } | Line::PadLost { .. } => {}
@@ -422,6 +452,7 @@ fn account(lines: &[Line]) -> Result<String, String> {
         scenario,
         seed,
         tuning,
+        ..
     }) = lines.first()
     else {
         return Err("does not begin with a fight".to_owned());
@@ -1067,6 +1098,9 @@ fn doing(caught: Caught) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use sim::scenario::by_name;
+    use sim::scenario_file::ScenarioFile;
+
     use super::*;
     use crate::session::Session;
 
@@ -1077,6 +1111,17 @@ mod tests {
             std::fs::remove_dir_all(&path).unwrap();
         }
         path
+    }
+
+    #[test]
+    fn a_name_no_file_can_bear_still_gets_a_log() {
+        let folder = folder("odd-name");
+        let long = "x".repeat(300);
+        for name in ["a/b", long.as_str()] {
+            let made = create(&folder, name, 1);
+            assert!(made.is_ok(), "{made:?}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Records `steps` steps of a duel against its opponent. `change` may alter
@@ -1091,12 +1136,13 @@ mod tests {
         let mut world = World::new(&scenario, Tuning::default(), 7);
         let mut driver = Driver::new(&world, 7);
         driver.possessed = Some(FighterId(0));
-        book.begin("duel", 7, &world.tuning);
+        book.begin(&scenario, 7, &world.tuning);
         for step in 0..steps {
             change(step, &mut world.tuning);
             let command = play(step);
             let possessed = driver.possessed;
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, possessed, command, &events);
         }
         world
@@ -1109,7 +1155,7 @@ mod tests {
         let mut session = Session::new(scenario, Tuning::default(), seed);
         let (mut world, mut driver) = session.restart();
         session.possess_next(&world, &mut driver);
-        book.begin("champion-v-twenty", seed, &world.tuning);
+        book.begin(&session.scenario, seed, &world.tuning);
         let mut woke = None;
         while !world.is_over() && world.tick < 20_000 {
             let possessed = driver.possessed;
@@ -1118,7 +1164,8 @@ mod tests {
                 let to = world.fighters[0].pos - world.fighters[1].pos;
                 (command.mv, command.face) = (to.normalize_or_zero(), to);
             }
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, possessed, command, &events);
             if session.after_step(&world, &mut driver) {
                 woke = driver.possessed;
@@ -1182,14 +1229,15 @@ mod tests {
         let mut world = World::new(&scenario, Tuning::default(), 7);
         let mut driver = Driver::new(&world, 7);
         driver.possessed = Some(FighterId(0));
-        book.begin("duel", 7, &world.tuning);
+        book.begin(&scenario, 7, &world.tuning);
         for step in 0..90 {
             for &(_, ms, down) in buttons.iter().filter(|b| b.0 == step) {
                 book.button(ms, step, Button::Attack, Device::Desk, down, false);
             }
             change(step, &mut world.tuning);
             let command = play(step);
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, Some(FighterId(0)), command, &events);
         }
         let account = read(&latest(&folder).unwrap()).unwrap();
@@ -1274,12 +1322,13 @@ mod tests {
         let mut world = World::new(&scenario, Tuning::default(), 7);
         let mut driver = Driver::new(&world, 7);
         driver.possessed = Some(FighterId(0));
-        book.begin("duel", 7, &world.tuning);
+        book.begin(&scenario, 7, &world.tuning);
         world.tuning.quick.health_damage = 1000.0;
         world.tuning.heavy.health_damage = 1000.0;
         for _ in 0..6000 {
             let possessed = driver.possessed;
-            let events = driver.step(&mut world, Command::default());
+            let mut events = Vec::new();
+            driver.step(&mut world, Command::default(), &mut events);
             book.step(&world, possessed, Command::default(), &events);
             driver.possessed = None;
             if world.is_over() {
@@ -1363,12 +1412,12 @@ mod tests {
         let folder = folder("heavy");
         let mut book = LogBook::new(Some(folder.clone()));
         let scenario_tuning = Tuning::default();
-        book.begin("duel", 7, &scenario_tuning);
+        let scenario = by_name("duel").unwrap();
+        book.begin(&scenario, 7, &scenario_tuning);
         book.button(1000, 0, Button::Attack, Device::Desk, true, false);
         let held = |step| click(step, 0, 20);
         // `record` begins afresh, so the button lines go in around it.
         let world = {
-            let scenario = by_name("duel").unwrap();
             let mut world = World::new(&scenario, scenario_tuning, 7);
             let mut driver = Driver::new(&world, 7);
             driver.possessed = Some(FighterId(0));
@@ -1376,7 +1425,8 @@ mod tests {
                 if step == 20 {
                     book.button(1333, 20, Button::Attack, Device::Desk, false, false);
                 }
-                let events = driver.step(&mut world, held(step));
+                let mut events = Vec::new();
+                driver.step(&mut world, held(step), &mut events);
                 book.step(&world, Some(FighterId(0)), held(step), &events);
             }
             world
@@ -1456,7 +1506,7 @@ mod tests {
         let mut world = World::new(&scenario, tuning, 7);
         let mut driver = Driver::new(&world, 7);
         driver.possessed = Some(FighterId(0));
-        book.begin("duel", 7, &world.tuning);
+        book.begin(&scenario, 7, &world.tuning);
         book.button(1000, 0, button, Device::Pad, true, false);
         book.button(1040, 2, button, Device::Pad, false, false);
         for step in 0..60 {
@@ -1466,7 +1516,8 @@ mod tests {
                 attack_held: button == Button::Heavy && step <= 14,
                 ..Command::default()
             };
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, Some(FighterId(0)), command, &events);
         }
         let account = read(&latest(&folder).unwrap()).unwrap();
@@ -1649,14 +1700,15 @@ mod tests {
         let mut world = World::new(&scenario, Tuning::default(), seed);
         let mut driver = Driver::new(&world, seed);
         driver.possessed = Some(FighterId(0));
-        book.begin("one-v-three", seed, &world.tuning);
+        book.begin(&scenario, seed, &world.tuning);
         let mut seen = Vec::new();
         for step in 0..steps {
             if step == dear {
                 world.tuning.quick.stamina = 2.0 * world.tuning.max_stamina;
             }
             let command = play(step);
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, Some(FighterId(0)), command, &events);
             seen.extend(events.into_iter().map(|e| (step, e)));
         }
@@ -1732,7 +1784,7 @@ mod tests {
         let mut world = World::new(&scenario, Tuning::default(), 7);
         let mut driver = Driver::new(&world, 7);
         driver.possessed = Some(FighterId(0));
-        book.begin("duel", 7, &world.tuning);
+        book.begin(&scenario, 7, &world.tuning);
         book.button(1000, 0, Button::Attack, Device::Desk, true, false);
         for step in 0..90 {
             if step == 5 {
@@ -1743,7 +1795,8 @@ mod tests {
                 attack_held: step < 20,
                 ..Command::default()
             };
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, Some(FighterId(0)), command, &events);
         }
         let account = read(&latest(&folder).unwrap()).unwrap();
@@ -1769,5 +1822,75 @@ mod tests {
                 ..
             })
         ));
+    }
+    /// A file of one's own called `duel`, fought and logged, then edited.
+    #[test]
+    fn an_edited_file_does_not_change_an_old_logs_replay() {
+        let folder = folder("edited");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("duel.ron");
+        let text = |x: &str| {
+            format!(
+                "(version: 1, groups: [\
+                 (id: \"a\", side: Blue, count: 1, at: (-{x}, 0.0)),\
+                 (id: \"b\", side: Red, count: 1, at: ({x}, 0.0))])"
+            )
+        };
+        std::fs::write(&path, text("1.0")).unwrap();
+        let file = ScenarioFile::load(&path).unwrap();
+        let mut session = Session::from_file(file, Tuning::default(), 7);
+        let (mut world, mut driver) = session.restart();
+        let mut book = LogBook::new(Some(folder.clone()));
+        book.begin(&session.scenario, 7, &world.tuning);
+        for _ in 0..120 {
+            let mut events = Vec::new();
+            driver.step(&mut world, Command::default(), &mut events);
+            book.step(&world, None, Command::default(), &events);
+        }
+        book.end(&world, Why::Quit);
+        std::fs::write(&path, text("5.0")).unwrap();
+        let logged = std::fs::read_to_string(latest(&folder).unwrap()).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        let replayed = replay(&parse(&logged).unwrap()).unwrap();
+        assert!(replayed.same, "the log replayed another fight");
+        assert_eq!(replayed.world.state_hash(), world.state_hash());
+    }
+
+    /// Editing `content/scenarios/duel.ron` changes nothing here: the expected fight
+    /// is written out, not read from the file.
+    #[test]
+    fn a_log_with_no_saved_lineup_replays_the_one_it_was_fought_with() {
+        let then: Scenario = ron::from_str(
+            "(name: \"duel\", spawns: [\
+             (side: Blue, level: 1, ai_skill: 0.5, pos: (-3.0, 0.0), stands: false),\
+             (side: Red, level: 1, ai_skill: 0.2, pos: (3.0, 0.0), stands: false)],\
+             player: Some(0))",
+        )
+        .unwrap();
+        let folder = folder("frozen");
+        let mut book = LogBook::new(Some(folder.clone()));
+        let mut world = World::new(&then, Tuning::default(), 7);
+        let mut driver = Driver::new(&world, 7);
+        book.begin(&then, 7, &world.tuning);
+        for _ in 0..240 {
+            let mut events = Vec::new();
+            driver.step(&mut world, Command::default(), &mut events);
+            book.step(&world, None, Command::default(), &events);
+        }
+        book.end(&world, Why::Quit);
+        let logged = std::fs::read_to_string(latest(&folder).unwrap()).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        let (_, rest) = logged.split_once('\n').unwrap();
+        let tuning = ron::to_string(&Tuning::default()).unwrap();
+        let old = format!("Start(scenario:\"duel\",seed:7,tuning:{tuning})\n{rest}");
+        let replayed = replay(&parse(&old).unwrap()).unwrap();
+        assert!(replayed.same, "the old log replayed another fight");
+        assert_eq!(replayed.world.state_hash(), world.state_hash());
+    }
+
+    #[test]
+    fn a_checkout_with_no_fights_says_so() {
+        let why = latest(&folder("never-made")).unwrap_err();
+        assert!(why.ends_with("no fight logs yet"), "{why}");
     }
 }

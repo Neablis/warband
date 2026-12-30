@@ -12,6 +12,7 @@ publish = false
 bevy = { version = "=0.20.1", default-features = false, features = ["2d", "bevy_audio", "wav"] }
 bevy_egui = "=0.43.2"
 glam = "0.33"
+libm = "0.2"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 rand_chacha = "0.10"
@@ -61,6 +62,7 @@ let_underscore_must_use = "deny"
 float_cmp = "deny"
 # The bans in `crates/sim/clippy.toml`; denied so they fail without `-D warnings`.
 disallowed_types = "deny"
+disallowed_methods = "deny"
 
 # Versions are declared ahead of the crates that will use them (the M1 tech stack).
 # Remove this allow once every workspace dependency above has a crate using it.

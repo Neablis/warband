@@ -92,12 +92,20 @@ rust() {
   done
 }
 
+# A tool that scripts/mutants.mjs runs. Nothing builds or tests with it, so it
+# is mentioned and never counted as missing.
+mutants() {
+  command -v cargo-mutants >/dev/null 2>&1 ||
+    echo "NOTE: cargo-mutants is not installed (only scripts/mutants.mjs needs it): cargo install cargo-mutants --version 27.1.0 --locked"
+}
+
 if [ "$mode" = packages ]; then
   packages
 else
   packages
   check_node
   rust
+  mutants
 fi
 
 if [ "$missing" -ne 0 ]; then

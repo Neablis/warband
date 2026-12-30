@@ -3,11 +3,9 @@
 //! A step is named by the tick it starts on, so a press on step 0 whose attack has
 //! a 14 step wind-up lands on step 14.
 
-use std::collections::BTreeMap;
-
 use glam::{Vec2, vec2};
 use sim::combat::{Caught, Event};
-use sim::command::Command;
+use sim::command::{Command, orders};
 use sim::dice::Dice;
 use sim::fighter::{AttackKind, FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
@@ -63,6 +61,7 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
         name: "test".to_owned(),
         spawns,
         player: None,
+        stalemate_draw: true,
     };
     World::new(&scenario, Tuning::default(), 1)
 }
@@ -90,8 +89,10 @@ fn play(
     for _ in 0..steps {
         let step = w.tick;
         let (a, b) = script(step);
-        let commands = BTreeMap::from([(A, a), (B, b)]);
-        seen.extend(w.step(&commands).into_iter().map(|e| (step, e)));
+        let commands = orders([(A, a), (B, b)]);
+        let mut now = Vec::new();
+        w.step(&commands, &mut now);
+        seen.extend(now.into_iter().map(|e| (step, e)));
     }
     seen
 }
@@ -439,7 +440,7 @@ fn a_blocked_swing_hit_on_the_same_step_is_staggered_alike_in_either_order() {
                 let later = if c.guard { GUARD } else { IDLE };
                 (who, if step == 0 { c } else { later })
             });
-            events.extend(w.step(&BTreeMap::from(now)));
+            w.step(&orders(now), &mut events);
         }
         assert!(events.iter().any(|e| matches!(e, Event::Blocked { .. })));
         // 3 of the swing, 16 of recovery and 8 of recoil.
@@ -486,8 +487,8 @@ fn two_blockers_of_one_swing_give_one_recoil() {
     let mut events = Vec::new();
     for step in 0..15 {
         let attack = if step == 0 { CLICK } else { IDLE };
-        let commands = BTreeMap::from([(A, attack), (B, GUARD), (FighterId(2), GUARD)]);
-        events.extend(w.step(&commands));
+        let commands = orders([(A, attack), (B, GUARD), (FighterId(2), GUARD)]);
+        w.step(&commands, &mut events);
     }
     let blocked = events.iter().filter(|e| matches!(e, Event::Blocked { .. }));
     assert_eq!(blocked.count(), 2);
@@ -503,7 +504,7 @@ fn two_blows_in_one_step_both_hurt() {
     ]);
     for step in 0..15 {
         let attack = if step == 0 { CLICK } else { IDLE };
-        w.step(&BTreeMap::from([(A, attack), (B, attack)]));
+        w.step(&orders([(A, attack), (B, attack)]), &mut Vec::new());
     }
     assert_eq!(w.fighters[2].health, 50.0);
 }
@@ -766,8 +767,8 @@ fn two_blows_in_one_step_break_a_guard_without_recoil() {
     let mut events = Vec::new();
     for step in 0..15 {
         let attack = if step == 0 { CLICK } else { IDLE };
-        let commands = BTreeMap::from([(A, attack), (B, attack), (FighterId(2), GUARD)]);
-        events.extend(w.step(&commands));
+        let commands = orders([(A, attack), (B, attack), (FighterId(2), GUARD)]);
+        w.step(&commands, &mut events);
     }
     let blows: Vec<&Event> = events
         .iter()
@@ -1048,7 +1049,7 @@ fn stamina_never_goes_negative() {
     let mut dice = Dice::new(5);
     let mut tired = 0;
     for step in 0..2000 {
-        let mut commands = BTreeMap::new();
+        let mut given = Vec::new();
         for f in &w.fighters {
             let command = Command {
                 mv: vec2(dice.range(-1.0, 1.0), dice.range(-1.0, 1.0)),
@@ -1059,9 +1060,11 @@ fn stamina_never_goes_negative() {
                 dodge_pressed: dice.chance(0.05),
                 shove_pressed: false,
             };
-            commands.insert(f.id, command);
+            given.push((f.id, command));
         }
-        let events = w.step(&commands);
+        let commands = orders(given);
+        let mut events = Vec::new();
+        w.step(&commands, &mut events);
         tired += events
             .iter()
             .filter(|e| matches!(e, Event::TooTired { .. }))
@@ -1179,8 +1182,10 @@ fn pinned_fighter_can_still_strike_and_guard_forward() {
             attack_pressed: step == 12,
             ..IDLE
         };
-        let commands = BTreeMap::from([(A, a), (B, b), (c, other)]);
-        events.extend(w.step(&commands).into_iter().map(|e| (step, e)));
+        let commands = orders([(A, a), (B, b), (c, other)]);
+        let mut now = Vec::new();
+        w.step(&commands, &mut now);
+        events.extend(now.into_iter().map(|e| (step, e)));
     }
     assert_eq!(pins(&events), [(LANDS, B, A)]);
     assert!(hurts(&events).is_empty(), "{events:?}");
@@ -1212,7 +1217,7 @@ fn pinned_guard_does_not_cover_the_back() {
             attack_pressed: step == 12,
             ..IDLE
         };
-        events.extend(w.step(&BTreeMap::from([(A, a), (B, b), (c, behind)])));
+        w.step(&orders([(A, a), (B, b), (c, behind)]), &mut events);
     }
     assert!(
         events.iter().any(|e| matches!(e, Event::Pinned { .. })),
@@ -1335,7 +1340,7 @@ fn a_fall_ends_the_pin() {
     for step in 0..40 {
         let a = if step == 0 { SHOVE } else { IDLE };
         let other = if step == 15 { behind } else { turned };
-        w.step(&BTreeMap::from([(A, a), (c, other)]));
+        w.step(&orders([(A, a), (c, other)]), &mut Vec::new());
     }
     assert_eq!(w.fighters[1].stance, Stance::Down);
     assert_eq!(w.fighters[1].pinned_left, 0);
@@ -1363,7 +1368,7 @@ fn a_shove_does_not_pin_one_felled_on_that_step() {
     for step in 0..40 {
         let a = if step == 19 { SHOVE } else { IDLE };
         let other = if step == 15 { behind } else { turned };
-        events.extend(w.step(&BTreeMap::from([(A, a), (FighterId(2), other)])));
+        w.step(&orders([(A, a), (FighterId(2), other)]), &mut events);
     }
     assert!(
         events
@@ -1479,8 +1484,10 @@ fn the_shover_can_strike_its_own_pin() {
             ..IDLE
         };
         let step = w.tick;
-        let commands = BTreeMap::from([(A, command), (B, IDLE)]);
-        events.extend(w.step(&commands).into_iter().map(|e| (step, e)));
+        let commands = orders([(A, command), (B, IDLE)]);
+        let mut now = Vec::new();
+        w.step(&commands, &mut now);
+        events.extend(now.into_iter().map(|e| (step, e)));
     }
     assert_eq!(pins(&events), [(LANDS, B, A)]);
     let first = hurts(&events).first().map(|h| h.0);

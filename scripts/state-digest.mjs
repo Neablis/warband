@@ -124,6 +124,7 @@ function readGit(root) {
  * One word for a PR's checks. `ci-ok` is the one required check (CLAUDE.md
  * rule 4), so when it has reported it is the answer; otherwise the worst of
  * the rest. Check runs carry status/conclusion, commit statuses carry state.
+ * A draft's run skips every job, `ci-ok` too: that is "not run", not green.
  */
 function summarizeChecks(rollup) {
   if (!Array.isArray(rollup) || rollup.length === 0) return "no checks";
@@ -135,8 +136,12 @@ function summarizeChecks(rollup) {
     return "red";
   };
   const required = rollup.find((c) => (c?.name ?? c?.context) === "ci-ok");
-  if (required) return `ci-ok ${verdict(required)}`;
   const all = rollup.map(verdict);
+  if (String(required?.conclusion ?? "").toUpperCase() === "SKIPPED") {
+    // Marked ready since: the new run has no `ci-ok` until its jobs finish.
+    return all.includes("pending") ? "CI pending" : "ci-ok not run";
+  }
+  if (required) return `ci-ok ${verdict(required)}`;
   return `CI ${all.includes("red") ? "red" : all.includes("pending") ? "pending" : "green"}`;
 }
 

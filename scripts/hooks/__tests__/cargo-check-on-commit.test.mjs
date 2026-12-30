@@ -38,7 +38,7 @@ test("a compile error blocks the commit and shows the error", () => {
   const res = commit(repo);
   assert.equal(res.status, 2);
   assert.match(res.stderr, /error\[E0308\]/);
-  assert.match(repo.calls().at(-1), /^check --quiet --tests -p view$/);
+  assert.match(repo.calls().at(-1), /^check --profile ci --quiet --tests -p view$/);
 });
 
 test("a formatting failure blocks it too", () => {
