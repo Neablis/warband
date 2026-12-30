@@ -23,6 +23,9 @@ fn world(skill: f32, distance: f32, seed: u64) -> World {
         ai_skill,
         pos: vec2(x, 0.0),
         stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -867,6 +870,9 @@ fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
         ai_skill: scenario::ORDINARY_SKILL,
         pos: vec2(x, 0.0),
         stands,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -961,6 +967,9 @@ fn recruits_commit_on_an_opening() {
                 ai_skill: 0.5,
                 pos,
                 stands,
+                troop: Default::default(),
+                order: None,
+                fire_anyway: false,
             };
             let mut spawns = vec![
                 spawn(Side::Blue, 9, Vec2::ZERO, true),
@@ -1018,6 +1027,9 @@ fn counters_from_a_block_against_two() {
                 ai_skill: 1.0,
                 pos,
                 stands,
+                troop: Default::default(),
+                order: None,
+                fire_anyway: false,
             };
             let beside = [vec2(1.3, 0.6), vec2(1.3, -0.6)];
             let scenario = Scenario {
@@ -1092,6 +1104,9 @@ fn shoves_for_an_ally_behind_the_enemy() {
         ai_skill: 1.0,
         pos: vec2(x, 0.0),
         stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
     };
     // The AI in front of the enemy, and its ally at the enemy's back.
     let scenario = Scenario {
@@ -1154,6 +1169,9 @@ fn standing_at(level: u8, at: &[Vec2], stands: bool, seed: u64) -> World {
             ai_skill: 1.0,
             pos,
             stands: stands && i > 0,
+            troop: Default::default(),
+        order: None,
+        fire_anyway: false,
         })
         .collect();
     let scenario = Scenario {
@@ -1467,6 +1485,9 @@ fn strikes_a_tired_champion_that_is_not_guarding() {
             ai_skill: 0.5,
             pos: vec2(x, 0.0),
             stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
         };
         let scenario = Scenario {
             name: "test".to_owned(),
@@ -1518,6 +1539,9 @@ fn shove_scene(levels: [u8; 3], at: [Vec2; 3], seed: u64) -> World {
             ai_skill: 1.0,
             pos,
             stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
         })
         .collect();
     let scenario = Scenario {
@@ -1655,6 +1679,9 @@ fn crowd(spawns: &[(Side, u8, Vec2, bool)]) -> World {
                 ai_skill: 1.0,
                 pos,
                 stands,
+                troop: Default::default(),
+                order: None,
+                fire_anyway: false,
             })
             .collect(),
         player: None,

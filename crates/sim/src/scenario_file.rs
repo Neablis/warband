@@ -16,6 +16,7 @@ use crate::dice::Dice;
 use crate::fighter::Side;
 use crate::maths;
 use crate::scenario::{ORDINARY_SKILL, Scenario, SideData, Spawn};
+use crate::troops::{Order, TroopKind};
 use crate::tuning::Tuning;
 
 /// The only version of the format there is.
@@ -73,8 +74,22 @@ pub enum Terrain {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Class {
+    /// The warrior of M1-M3, under its old name.
     #[default]
     Fighter,
+    Shield,
+    Warrior,
+    Archer,
+}
+
+impl Class {
+    pub fn troop(self) -> TroopKind {
+        match self {
+            Class::Fighter | Class::Warrior => TroopKind::Warrior,
+            Class::Shield => TroopKind::Shield,
+            Class::Archer => TroopKind::Archer,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,6 +115,12 @@ pub struct Group {
     /// Their AI only turns to face and holds its guard up.
     #[serde(default)]
     pub stands: bool,
+    /// The order this group starts under. It goes to the whole type on the side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Order>,
+    /// Archers may fire with a friend at risk. Default: hold fire.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub fire_anyway: bool,
     /// Fighters who differ from the rest of the group.
     #[serde(default)]
     pub except: Vec<Exception>,
@@ -156,6 +177,10 @@ pub struct Slot {
 
 fn yes() -> bool {
     true
+}
+
+fn is_no(value: &bool) -> bool {
+    !*value
 }
 
 fn lowest_level() -> Vec<u8> {
@@ -486,6 +511,9 @@ impl ScenarioFile {
                     ai_skill,
                     pos,
                     stands: group.stands,
+                    troop: group.class.troop(),
+                    order: group.order,
+                    fire_anyway: group.fire_anyway,
                 });
             }
         }

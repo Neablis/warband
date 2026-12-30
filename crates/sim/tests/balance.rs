@@ -203,7 +203,7 @@ fn scripted(habit: Habit, w: &World, me: &Fighter, them: FighterId, heavy: &mut 
     // throw the quick.
     let (range, cost) = match start {
         Some(AttackKind::Heavy) => (heavy_range, t.heavy.stamina),
-        Some(AttackKind::Quick | AttackKind::Shove) | None => (quick_range, t.quick.stamina),
+        Some(AttackKind::Quick | AttackKind::Shove | AttackKind::Arrow) | None => (quick_range, t.quick.stamina),
     };
     let mut command = Command {
         face,
@@ -252,6 +252,9 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         ai_skill: 0.5,
         pos: vec2(x, 0.0),
         stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
     };
     let scenario = Scenario {
         name: "bout".to_owned(),

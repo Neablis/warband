@@ -216,6 +216,7 @@ pub(crate) fn unable_to_answer(stance: Stance, pinned: bool) -> bool {
         | Stance::WindUp { .. }
         | Stance::Active { .. }
         | Stance::Dodging { .. }
+        | Stance::Drawing { .. }
         | Stance::Down => pinned,
     }
 }

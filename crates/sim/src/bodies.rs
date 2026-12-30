@@ -7,6 +7,7 @@ use glam::Vec2;
 use crate::command::{self, Command};
 use crate::fighter::{Fighter, FighterId, Stance};
 use crate::maths;
+use crate::troops::troop;
 use crate::tuning::Tuning;
 use crate::world::STEPS_PER_SECOND;
 
@@ -124,6 +125,7 @@ pub(crate) fn move_fighters(
             | Stance::Guarding
             | Stance::WindUp { .. }
             | Stance::Recovery { .. }
+            | Stance::Drawing { .. }
             | Stance::Dodging { .. } => f.facing = turn(f.facing, command.face, max_turn),
             // A swing is committed, and the knocked cannot act.
             Stance::Active { .. }
@@ -136,14 +138,17 @@ pub(crate) fn move_fighters(
         } else {
             Vec2::ZERO
         };
+        // A type's speed scales with the tuning's, as its damage does.
+        let walk = troop(f.troop).walk_speed * tuning.walk_speed / 3.0;
         let velocity = match f.stance {
             _ if pinned => Vec2::ZERO,
-            Stance::Ready => mv * tuning.walk_speed,
-            Stance::Guarding | Stance::WindUp { .. } => mv * tuning.guard_speed,
+            Stance::Ready => mv * walk,
+            Stance::Guarding | Stance::WindUp { .. } => mv * (tuning.guard_speed * walk / tuning.walk_speed.max(0.1)),
             Stance::Dodging { dir, .. } => dir * tuning.dodge_speed,
             Stance::Active { .. }
             | Stance::Recovery { .. }
             | Stance::Staggered { .. }
+            | Stance::Drawing { .. }
             | Stance::Broken { .. }
             | Stance::Down => Vec2::ZERO,
         };

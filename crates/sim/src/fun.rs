@@ -1,27 +1,32 @@
-//! Raw measures of one player in one scenario: waiting, what the player's choices
-//! change, openings and fairness, each with a 95% range
-//! (`docs/specs/2026-12-29-fun-score-and-scenarios-design.md`). They are evidence
-//! about the minute, not a verdict on it: nothing here combines them, grades them or
-//! ranks fights by them, and scripted players have no hands and no attention to run
-//! out of.
+//! Four scores for one player in one scenario: waiting, what the player's choices
+//! change, openings and fairness. Each is evidence about the minute, from 0 to 100,
+//! with a 95% range and the raw numbers it came from
+//! (`docs/specs/2026-12-29-fun-score-and-scenarios-design.md`). They are no verdict:
+//! scripted players have no hands and no attention to run out of.
+//!
+//! A score is the lowest of its bands, one for each number the design gives a red
+//! line or a floor, so one good number cannot make up for a bad one. The lines are
+//! first guesses, set before any anchor was measured.
 //!
 //! - **Waiting.** Time the player is up, with no enemy within reach, having done and
-//!   suffered nothing for 2 seconds, and not closing. Actions started a minute while
-//!   an enemy is within reach, and the share of them that were the most used one:
-//!   quick attack, heavy attack, shove, guard raised or dodge. The share of the fight
-//!   left after one side first fell under a fifth of what it brought.
+//!   suffered nothing for 2 seconds, and not closing (red at 40%). Actions started
+//!   a minute while an enemy is within reach: attacks, shoves, guards raised and
+//!   dodges (100 from 12 to 30, 0 at 6 and under, 0 at 60 and over).
+//!   The share of the fight left after one side first fell under a fifth of what it
+//!   brought (red at 25%).
 //! - **What you do matters.** How much more the player's side wins than on the same
-//!   seeds with a player who only guards, and the moments the player caused itself in
-//!   the median fight: an enemy felled, its guard broken or staggered, an ally
-//!   striking what the player opened, a heavy blocked or dodged.
+//!   seeds with a player who only guards (100 at 30 points more), and the moments
+//!   the player caused itself in the median fight (100 at 3): an enemy felled, its
+//!   guard broken or staggered, an ally striking what the player opened, a heavy
+//!   blocked or dodged.
 //! - **Openings.** Of the times an enemy within reach became unable to answer, the
 //!   share the player struck in 3 seconds, or had opened for an ally who did. A
 //!   blow uses one opening, the latest before it, and only while the enemy is
 //!   still unable to answer or the opening was a pin. A stagger the player dealt
 //!   that ends before it could strike again is not counted unless an ally used it.
 //! - **Fairness.** A blow is seen when its wind-up began within heavy reach and
-//!   inside the arc a guard covers: unseen deaths and unseen damage. Blows from the
-//!   player's own side are not counted.
+//!   inside the arc a guard covers. Unseen deaths and unseen damage, each red at
+//!   half. Blows from the player's own side are not counted.
 
 use crate::combat::{Caught, Event};
 use crate::command::Command;
@@ -47,14 +52,17 @@ const BURST: u32 = 2 * SECOND;
 /// The share of its strength under which a side is being mopped up.
 const MOPPED: f32 = 0.2;
 
-/// Fights redrawn this many times give each measure its range.
-const RESAMPLES: usize = 1000;
+const DEAD_RED: f64 = 0.4;
+const MOP_UP_RED: f64 = 0.25;
+const UNSEEN_RED: f64 = 0.5;
+const DECISIONS_FLOOR: f64 = 6.0;
+const DECISIONS_LOW: f64 = 12.0;
+const DECISIONS_HIGH: f64 = 30.0;
+const WIN_DELTA_FULL: f64 = 0.3;
+const MOMENTS_FULL: f64 = 3.0;
 
-/// What a player can start, in the order `Facts::actions` counts them.
-pub const ACTIONS: [&str; 5] = ["quick", "heavy", "shove", "guard", "dodge"];
-const HEAVY: usize = 1;
-const GUARD: usize = 3;
-const DODGE: usize = 4;
+/// Fights redrawn this many times give each score its range.
+const RESAMPLES: usize = 1000;
 
 /// The player kinds reported when none is named. Passive is also what the others are
 /// measured against.
@@ -68,7 +76,7 @@ pub const PLAYERS: [Player; 7] = [
     Player::Ai(0.8),
 ];
 
-/// What one fight gives the measures. Counts, so that many fights pool.
+/// What one fight gives the scores. Counts, so that many fights pool.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Facts {
     /// There was somebody in the player's slot.
@@ -76,10 +84,9 @@ pub struct Facts {
     /// Samples with the player up, and those of them spent waiting.
     pub live: u32,
     pub dead: u32,
-    /// Steps with an enemy within reach, and actions of each of `ACTIONS` started
-    /// in them.
+    /// Steps with an enemy within reach, and actions started in them.
     pub contact_steps: u32,
-    pub actions: [u32; 5],
+    pub decisions: u32,
     pub mop_up: f32,
     /// Steps to the first sample with an enemy within reach.
     pub to_contact: Option<u32>,
@@ -130,11 +137,12 @@ fn involves(event: Event, who: FighterId) -> bool {
         | Event::Swung { who: a, .. }
         | Event::Staggered { who: a }
         | Event::TooTired { who: a }
-        | Event::Feinted { who: a } => a == who,
+        | Event::Feinted { who: a }
+        | Event::Shot { who: a, .. } => a == who,
     }
 }
 
-/// What one traced fight gives the measures, for a player on `side`.
+/// What one traced fight gives the scores, for a player on `side`.
 pub fn facts(trace: &Trace, result: &FightResult, side: Side, tuning: &Tuning) -> Facts {
     let mut facts = Facts {
         outcome: match result.winner {
@@ -230,33 +238,23 @@ fn waiting(trace: &Trace, player: FighterId, tuning: &Tuning, facts: &mut Facts)
         }
     }
     // What the player started, and when. A press alone is not counted, since one
-    // made early is pressed again until it takes. A quick held into a heavy is one
-    // action, a heavy.
-    let mut actions: Vec<(u32, usize)> = Vec::new();
-    for &Timed { tick, event } in &trace.events {
-        let Event::WindUpStarted { who, kind } = event else {
-            continue;
-        };
-        if who != player {
-            continue;
-        }
-        match kind {
-            AttackKind::Quick => actions.push((tick, 0)),
-            AttackKind::Heavy => {
-                if let Some(held) = actions.iter_mut().rev().find(|a| a.1 == 0) {
-                    held.1 = HEAVY;
-                }
-            }
-            AttackKind::Shove => actions.push((tick, 2)),
-        }
-    }
+    // made early is pressed again until it takes. A quick held into a heavy is one.
+    let mut actions: Vec<u32> = trace
+        .events
+        .iter()
+        .filter(|t| {
+            matches!(t.event, Event::WindUpStarted { who, kind }
+                if who == player && kind != AttackKind::Heavy)
+        })
+        .map(|t| t.tick)
+        .collect();
     let mut before = Command::default();
     for (step, command) in (1..).zip(&trace.commands) {
         if command.guard && !before.guard {
-            actions.push((step, GUARD));
+            actions.push(step);
         }
         if command.dodge_pressed && !before.dodge_pressed {
-            actions.push((step, DODGE));
+            actions.push(step);
         }
         before = *command;
     }
@@ -268,13 +266,15 @@ fn waiting(trace: &Trace, player: FighterId, tuning: &Tuning, facts: &mut Facts)
         while let Some(sample) = samples.next_if(|s| s.tick < step) {
             close = sample.stance != Stance::Down && sample.nearest_enemy <= near;
         }
-        while let Some(&(_, action)) = actions.get(next).filter(|a| a.0 <= step) {
+        let mut started = 0;
+        while actions.get(next).is_some_and(|&t| t <= step) {
             next += 1;
-            if close && let Some(count) = facts.actions.get_mut(action) {
-                *count += 1;
-            }
+            started += 1;
         }
-        facts.contact_steps += u32::from(close);
+        if close {
+            facts.contact_steps += 1;
+            facts.decisions += started;
+        }
     }
 }
 
@@ -352,7 +352,7 @@ fn over_too_soon(left: u16, kind: AttackKind, blocked: bool, tuning: &Tuning) ->
     let attack = match kind {
         AttackKind::Quick => &tuning.quick,
         AttackKind::Heavy => &tuning.heavy,
-        AttackKind::Shove => &tuning.shove,
+        AttackKind::Shove | AttackKind::Arrow => &tuning.shove,
     };
     let recoil = if blocked { attack.block_recoil } else { 0 };
     let busy = attack
@@ -506,59 +506,87 @@ fn fairness(
     }
 }
 
-/// A raw measure, and the 95% range of it over fights like these.
+/// A score, and the 95% range of it over fights like these.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Measure {
-    pub value: f64,
-    pub low: f64,
-    pub high: f64,
+pub struct Score {
+    pub value: f32,
+    pub low: f32,
+    pub high: f32,
 }
 
-/// The measures over all the fights. A share or rate of nothing is `None`: no body
-/// in the slot, or nothing of the kind happened.
+/// The numbers behind the scores, over all the fights. A share or rate of nothing
+/// is `None`.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Raw {
-    pub dead_share: Option<Measure>,
-    pub decisions_a_minute: Option<Measure>,
-    /// The share of the actions started that were `Raw::top_action`.
-    pub top_action_share: Option<Measure>,
-    pub mop_up_share: Option<Measure>,
-    pub seconds_to_contact: Option<Measure>,
-    pub win_rate: Option<Measure>,
-    pub passive_win_rate: Option<Measure>,
-    /// The win rate less the passive player's on the same seeds: what the player's
-    /// choices change. A draw is half a win.
-    pub win_over_passive: Option<Measure>,
-    pub margin_over_passive: Option<Measure>,
-    pub draw_share: Option<Measure>,
-    pub median_moments: Option<Measure>,
-    pub openings_a_minute: Option<Measure>,
-    pub openings_used_share: Option<Measure>,
-    pub opening_kill_share: Option<Measure>,
-    pub unseen_death_share: Option<Measure>,
-    pub unseen_damage_share: Option<Measure>,
-    pub warning_steps: Option<Measure>,
-    pub too_tired_a_fight: Option<Measure>,
-    pub own_damage_a_fight: Option<Measure>,
-    /// The most used of `ACTIONS`, the first of them on a tie.
-    pub top_action: Option<&'static str>,
+    pub dead_share: Option<f64>,
+    pub decisions_a_minute: Option<f64>,
+    pub mop_up_share: Option<f64>,
+    pub seconds_to_contact: Option<f64>,
     pub longest_lull_seconds: f64,
+    pub win_rate: Option<f64>,
+    pub passive_win_rate: Option<f64>,
+    pub margin_over_passive: Option<f64>,
+    pub median_moments: Option<f64>,
+    pub openings_a_minute: Option<f64>,
     pub openings: u32,
     pub openings_used: u32,
     pub openings_created: u32,
     pub caddied: u32,
+    pub opening_kill_share: Option<f64>,
     pub deaths: u32,
     pub unseen_deaths: u32,
     pub burst_deaths: u32,
+    pub unseen_damage_share: Option<f64>,
+    pub warning_steps: Option<f64>,
+    pub too_tired_a_fight: Option<f64>,
+    pub own_damage_a_fight: Option<f64>,
 }
 
 /// One player kind in one scenario.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Profile {
     pub player: Player,
-    /// Fights measured, fewer than asked for when a budget or a cancel stopped them.
+    /// Fights scored, fewer than asked for when a budget or a cancel stopped them.
     pub fights: u32,
+    /// `None` where there is nothing to judge: no body in the slot, or no blow taken.
+    pub waiting: Option<Score>,
+    pub matters: Option<Score>,
+    pub openings: Option<Score>,
+    pub fairness: Option<Score>,
     pub raw: Raw,
+}
+
+impl Profile {
+    /// The design's one number for putting profiles in order: half the lowest of
+    /// the scores and half their mean. `None` unless all four have something.
+    pub fn composite(&self) -> Option<f32> {
+        let scores = [self.waiting, self.matters, self.openings, self.fairness];
+        let mut lowest = f32::INFINITY;
+        let mut sum = 0.0;
+        for score in scores {
+            let value = score?.value;
+            lowest = lowest.min(value);
+            sum += value;
+        }
+        Some(0.5 * lowest + 0.5 * sum / 4.0)
+    }
+}
+
+/// 100 at none of a bad thing, 0 from its red line on.
+fn under(value: f64, red: f64) -> f64 {
+    100.0 * (1.0 - value / red).clamp(0.0, 1.0)
+}
+
+/// 100 from `full` on.
+fn up_to(value: f64, full: f64) -> f64 {
+    100.0 * (value / full).clamp(0.0, 1.0)
+}
+
+/// The design's melee band, 12 to 30. Too few is nothing at the floor of 6, half
+/// the band's lower edge, so too many is nothing at twice its upper one.
+fn decisions_band(a_minute: f64) -> f64 {
+    up_to(a_minute - DECISIONS_FLOOR, DECISIONS_LOW - DECISIONS_FLOOR)
+        .min(under(a_minute - DECISIONS_HIGH, DECISIONS_HIGH))
 }
 
 fn ratio(part: f64, whole: f64) -> Option<f64> {
@@ -569,17 +597,17 @@ fn ratio(part: f64, whole: f64) -> Option<f64> {
 #[derive(Default)]
 struct Pool {
     fights: f64,
+    present: f64,
     live: f64,
     dead: f64,
     contact_steps: f64,
-    actions: [f64; 5],
+    decisions: f64,
     mop_up: f64,
     to_contact: f64,
     contacts: f64,
     lull: f64,
     outcome: f64,
     passive: f64,
-    draws: f64,
     margin: f64,
     moments: Vec<u32>,
     openings: f64,
@@ -603,12 +631,11 @@ impl Pool {
     fn add(&mut self, f: &Facts, passive: &Facts) {
         let n = f64::from;
         self.fights += 1.0;
+        self.present += f64::from(u8::from(f.present));
         self.live += n(f.live);
         self.dead += n(f.dead);
         self.contact_steps += n(f.contact_steps);
-        for (all, one) in self.actions.iter_mut().zip(f.actions) {
-            *all += n(one);
-        }
+        self.decisions += n(f.decisions);
         self.mop_up += f64::from(f.mop_up);
         if let Some(steps) = f.to_contact {
             self.contacts += 1.0;
@@ -617,7 +644,6 @@ impl Pool {
         self.lull = self.lull.max(n(f.longest_lull));
         self.outcome += f64::from(f.outcome);
         self.passive += f64::from(passive.outcome);
-        self.draws += f64::from(u8::from((f.outcome - 0.5).abs() < 0.25));
         self.margin += f64::from(f.margin) - f64::from(passive.margin);
         self.moments.push(f.moments);
         self.openings += n(f.openings);
@@ -648,50 +674,32 @@ impl Pool {
         Some((lower + upper) / 2.0)
     }
 
-    /// The most used action and how many times it was started.
-    fn top_action(&self) -> Option<(&'static str, f64)> {
-        ACTIONS
-            .into_iter()
-            .zip(self.actions)
-            .filter(|&(_, count)| count > 0.0)
-            .reduce(|top, next| if next.1 > top.1 { next } else { top })
+    fn decisions_a_minute(&self) -> Option<f64> {
+        ratio(self.decisions * f64::from(60 * SECOND), self.contact_steps)
     }
 
-    /// The ranged measures, in the order of the fields of `Raw`.
-    fn values(&mut self) -> [Option<f64>; 19] {
-        let seconds = f64::from(SECOND);
-        let started: f64 = self.actions.iter().sum();
-        let median_moments = self.median_moments();
-        let per_fight = |total: f64| ratio(total, self.fights);
-        [
-            ratio(self.dead, self.live),
-            ratio(started * 60.0 * seconds, self.contact_steps),
-            self.top_action()
-                .and_then(|(_, count)| ratio(count, started)),
-            per_fight(self.mop_up),
-            ratio(self.to_contact / seconds, self.contacts),
-            per_fight(self.outcome),
-            per_fight(self.passive),
-            per_fight(self.outcome - self.passive),
-            per_fight(self.margin),
-            per_fight(self.draws),
-            median_moments,
-            ratio(
-                self.openings * 60.0 * seconds / f64::from(SAMPLE_EVERY),
-                self.live,
-            ),
-            ratio(self.used, self.openings),
-            ratio(self.kills_on_openings, self.kills),
-            ratio(self.unseen_deaths, self.deaths),
-            ratio(self.unseen_damage, self.damage),
-            ratio(self.warned_steps, self.warned),
-            per_fight(self.too_tired),
-            per_fight(self.own_damage),
-        ]
+    /// Waiting, what you do matters, openings, fairness.
+    fn scores(&mut self) -> [Option<f64>; 4] {
+        let body = self.present > 0.0;
+        let waiting = ratio(self.dead, self.live).map(|dead| {
+            // Never within reach of an enemy is nothing to decide.
+            under(dead, DEAD_RED)
+                .min(decisions_band(self.decisions_a_minute().unwrap_or(0.0)))
+                .min(under(self.mop_up / self.fights, MOP_UP_RED))
+        });
+        let moments = self.median_moments().unwrap_or(0.0);
+        let matters = ratio(self.outcome - self.passive, self.fights)
+            .map(|delta| up_to(delta, WIN_DELTA_FULL).min(up_to(moments, MOMENTS_FULL)));
+        let openings = body.then(|| ratio(self.used, self.openings).map_or(0.0, |s| 100.0 * s));
+        let deaths = ratio(self.unseen_deaths, self.deaths);
+        let fairness = ratio(self.unseen_damage, self.damage).map(|damage| {
+            under(damage, UNSEEN_RED).min(deaths.map_or(100.0, |share| under(share, UNSEEN_RED)))
+        });
+        [waiting, matters, openings, fairness]
     }
 }
 
-/// The measures of one player kind from its fights, each beside the passive player's
+/// The scores of one player kind from its fights, each beside the passive player's
 /// fight on the same seed.
 pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
     let pairs: Vec<(&Facts, &Facts)> = fights.iter().zip(passive).collect();
@@ -699,10 +707,10 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
     for (f, p) in &pairs {
         all.add(f, p);
     }
-    let values = all.values();
+    let values = all.scores();
     // The same draws every time, so the same fights give the same ranges.
     let mut dice = Dice::new(1);
-    let mut drawn: [Vec<f64>; 19] = Default::default();
+    let mut drawn: [Vec<f64>; 4] = Default::default();
     let n = pairs.len();
     for _ in 0..RESAMPLES {
         let mut pool = Pool::default();
@@ -712,31 +720,11 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
                 pool.add(f, p);
             }
         }
-        for (list, value) in drawn.iter_mut().zip(pool.values()) {
+        for (list, value) in drawn.iter_mut().zip(pool.scores()) {
             list.extend(value);
         }
     }
-    let [
-        dead_share,
-        decisions_a_minute,
-        top_action_share,
-        mop_up_share,
-        seconds_to_contact,
-        win_rate,
-        passive_win_rate,
-        win_over_passive,
-        margin_over_passive,
-        draw_share,
-        median_moments,
-        openings_a_minute,
-        openings_used_share,
-        opening_kill_share,
-        unseen_death_share,
-        unseen_damage_share,
-        warning_steps,
-        too_tired_a_fight,
-        own_damage_a_fight,
-    ] = std::array::from_fn(|i| {
+    let [waiting, matters, openings, fairness] = std::array::from_fn(|i| {
         let value = (*values.get(i)?)?;
         let list = drawn.get_mut(i)?;
         list.sort_unstable_by(f64::total_cmp);
@@ -744,47 +732,52 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
             let rank = list.len().saturating_sub(1) * per_mille / 1000;
             list.get(rank).copied().unwrap_or(value)
         };
-        Some(Measure {
-            value,
-            low: at(25),
-            high: at(975),
+        Some(Score {
+            value: value as f32,
+            low: at(25) as f32,
+            high: at(975) as f32,
         })
     });
+    let seconds = f64::from(SECOND);
+    let median_moments = all.median_moments();
+    let fights = all.fights;
+    let per_fight = |total: f64| ratio(total, fights);
     // Counts of at most a few million, which fit.
     let count = |total: f64| total as u32;
     let raw = Raw {
-        dead_share,
-        decisions_a_minute,
-        top_action_share,
-        mop_up_share,
-        seconds_to_contact,
-        win_rate,
-        passive_win_rate,
-        win_over_passive,
-        margin_over_passive,
-        draw_share,
+        dead_share: ratio(all.dead, all.live),
+        decisions_a_minute: all.decisions_a_minute(),
+        mop_up_share: per_fight(all.mop_up),
+        seconds_to_contact: ratio(all.to_contact / seconds, all.contacts),
+        longest_lull_seconds: all.lull / seconds,
+        win_rate: per_fight(all.outcome),
+        passive_win_rate: per_fight(all.passive),
+        margin_over_passive: per_fight(all.margin),
         median_moments,
-        openings_a_minute,
-        openings_used_share,
-        opening_kill_share,
-        unseen_death_share,
-        unseen_damage_share,
-        warning_steps,
-        too_tired_a_fight,
-        own_damage_a_fight,
-        top_action: all.top_action().map(|(name, _)| name),
-        longest_lull_seconds: all.lull / f64::from(SECOND),
+        openings_a_minute: ratio(
+            all.openings * 60.0 * seconds / f64::from(SAMPLE_EVERY),
+            all.live,
+        ),
         openings: count(all.openings),
         openings_used: count(all.used),
         openings_created: count(all.created),
         caddied: count(all.caddied),
+        opening_kill_share: ratio(all.kills_on_openings, all.kills),
         deaths: count(all.deaths),
         unseen_deaths: count(all.unseen_deaths),
         burst_deaths: count(all.burst_deaths),
+        unseen_damage_share: ratio(all.unseen_damage, all.damage),
+        warning_steps: ratio(all.warned_steps, all.warned),
+        too_tired_a_fight: per_fight(all.too_tired),
+        own_damage_a_fight: per_fight(all.own_damage),
     };
     Profile {
         player,
         fights: u32::try_from(n).unwrap_or(u32::MAX),
+        waiting,
+        matters,
+        openings,
+        fairness,
         raw,
     }
 }
@@ -804,7 +797,7 @@ pub fn run(
         .player
         .and_then(|at| start.spawns.get(at))
         .map(|spawn| spawn.side)
-        .ok_or("it has no player to measure")?;
+        .ok_or("it has no player to score")?;
     let fought = |player: Player| {
         let played = Played(scenario, player);
         fight::in_order(count, control, |i| {

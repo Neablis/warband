@@ -4,6 +4,7 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::fighter::FighterId;
+use crate::troops::Order;
 
 /// The default does nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -17,6 +18,16 @@ pub struct Command {
     pub guard: bool,
     pub dodge_pressed: bool,
     pub shove_pressed: bool,
+    /// Start drawing a bow, if this fighter carries one.
+    pub shoot_pressed: bool,
+    /// The shot being drawn arcs to `aim` instead of flying flat along `face`.
+    pub arcing: bool,
+    /// Where an arcing shot is aimed, in metres. Zero aims ahead at bow range.
+    pub aim: Vec2,
+    /// An order to every soldier of this fighter's type on their side, this step.
+    pub order: Option<Order>,
+    /// Set whether this fighter's type may fire with a friend at risk.
+    pub fire_anyway: Option<bool>,
 }
 
 /// Far more than any fight holds, and a list this long is still cheap.

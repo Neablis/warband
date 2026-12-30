@@ -70,6 +70,8 @@ pub struct Tuning {
     pub heavy: AttackTuning,
     /// Only its timing, reach, arc, stamina and targets count: a shove is not a blow.
     pub shove: AttackTuning,
+    /// The share of damage a projectile does to a friend. Melee never hurts friends.
+    pub friendly_damage: f32,
 }
 
 impl Default for Tuning {
@@ -142,6 +144,7 @@ impl Default for Tuning {
                 block_recoil: 0,
                 block_stagger: 0,
             },
+            friendly_damage: 0.5,
         }
     }
 }
@@ -251,6 +254,7 @@ static FIELDS: &[Field] = &[
     whole!(1.0, 20.0, shove.max_targets),
     whole!(0.0, 120.0, shove.block_recoil),
     whole!(0.0, 120.0, shove.block_stagger),
+    real!(0.0, 1.0, friendly_damage),
 ];
 
 impl Tuning {

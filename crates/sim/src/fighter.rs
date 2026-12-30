@@ -3,6 +3,8 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::troops::TroopKind;
+
 /// A fighter's index into `World::fighters`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct FighterId(pub u32);
@@ -19,6 +21,8 @@ pub enum AttackKind {
     Heavy,
     /// Pins instead of hurting.
     Shove,
+    /// A projectile hit. Never a swing: it arrives by `combat`'s arrows.
+    Arrow,
 }
 
 /// What a fighter is doing. `elapsed` and `left` are steps.
@@ -45,6 +49,13 @@ pub enum Stance {
         dir: Vec2,
         left: u16,
     },
+    /// Drawing a bow. Feet planted; a guard press or a staggering hit cancels it.
+    Drawing {
+        left: u16,
+        arcing: bool,
+        /// Where an arcing shot is aimed.
+        aim: Vec2,
+    },
     Broken {
         left: u16,
     },
@@ -70,6 +81,13 @@ pub struct Remembered {
 pub struct Fighter {
     pub id: FighterId,
     pub side: Side,
+    pub troop: TroopKind,
+    /// Where they started: what "hold" and a short chase are measured from.
+    pub home: Vec2,
+    /// Arrows still carried. 0 for a type with no bow.
+    pub arrows_left: u16,
+    /// Steps before the next draw may start.
+    pub shot_left: u16,
     pub level: u8,
     /// 0 to 1.
     pub ai_skill: f32,

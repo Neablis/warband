@@ -4,6 +4,7 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::fighter::Side;
+use crate::troops::{Order, TroopKind};
 use crate::scenario_file::ScenarioFile;
 
 /// The skill of an ordinary soldier, who has the habits of one (see `ai`).
@@ -27,6 +28,21 @@ pub struct Spawn {
     pub pos: Vec2,
     /// Its AI only turns to face and holds its guard up.
     pub stands: bool,
+    #[serde(default, skip_serializing_if = "is_warrior")]
+    pub troop: TroopKind,
+    /// The order this fighter's type starts under, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Order>,
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub fire_anyway: bool,
+}
+
+fn is_warrior(kind: &TroopKind) -> bool {
+    *kind == TroopKind::Warrior
+}
+
+fn is_no(value: &bool) -> bool {
+    !*value
 }
 
 /// A fight as it starts: what a `ScenarioFile` expands to.

@@ -23,6 +23,11 @@ const IDLE: Command = Command {
     guard: false,
     dodge_pressed: false,
     shove_pressed: false,
+    shoot_pressed: false,
+    arcing: false,
+    aim: Vec2::ZERO,
+    order: None,
+    fire_anyway: None,
 };
 /// Down and up again within the step.
 const CLICK: Command = Command {
@@ -55,6 +60,9 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
             ai_skill: 0.5,
             pos,
             stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
         })
         .collect();
     let scenario = Scenario {
@@ -1059,6 +1067,7 @@ fn stamina_never_goes_negative() {
                 guard: dice.chance(0.3),
                 dodge_pressed: dice.chance(0.05),
                 shove_pressed: false,
+                ..Command::default()
             };
             given.push((f.id, command));
         }

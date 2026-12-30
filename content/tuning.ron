@@ -65,4 +65,5 @@
         block_recoil: 0,
         block_stagger: 0,
     ),
+    friendly_damage: 0.5,
 )

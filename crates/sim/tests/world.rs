@@ -20,6 +20,9 @@ fn spawn(side: Side, level: u8, pos: Vec2) -> Spawn {
         ai_skill: 0.5,
         pos,
         stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
     }
 }
 
@@ -115,6 +118,7 @@ fn stance_decides_speed() {
             Stance::Active { .. }
             | Stance::Recovery { .. }
             | Stance::Staggered { .. }
+            | Stance::Drawing { .. }
             | Stance::Broken { .. }
             | Stance::Down => Vec2::ZERO,
         };
@@ -156,6 +160,7 @@ fn stance_decides_turning() {
             | Stance::Guarding
             | Stance::WindUp { .. }
             | Stance::Recovery { .. }
+            | Stance::Drawing { .. }
             | Stance::Dodging { .. } => true,
             Stance::Active { .. }
             | Stance::Staggered { .. }
