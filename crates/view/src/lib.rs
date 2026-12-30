@@ -99,6 +99,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<feel::Impact>()
             .init_resource::<feel::Shake>()
             .init_resource::<sound::Wanted>()
+            .init_resource::<bars::Hits>()
             .init_resource::<draw::Art>()
             .init_resource::<draw::Zoom>()
             .init_resource::<overlay::Overlays>()
@@ -118,7 +119,7 @@ impl Plugin for ViewPlugin {
                 FixedUpdate,
                 (
                     feel::settle.before(feel::react),
-                    (feel::react, sound::play)
+                    (feel::react, bars::mark, sound::play)
                         .chain()
                         .after(Stepping)
                         .run_if(stepped),
@@ -161,6 +162,22 @@ mod tests {
                 .iter()
                 .any(|(_, system, _)| system.system_type() == lens),
             "nothing brings the camera to the zoom"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn blows_are_marked_as_the_fight_steps() -> Result<(), String> {
+        let mut app = App::new();
+        app.add_plugins(ViewPlugin);
+        let mark = IntoSystem::into_system(bars::mark).system_type();
+        let step = app.get_schedule(FixedUpdate).ok_or("no step")?;
+        assert!(
+            step.graph()
+                .systems
+                .iter()
+                .any(|(_, system, _)| system.system_type() == mark),
+            "no one hit would get bars"
         );
         Ok(())
     }

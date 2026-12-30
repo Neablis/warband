@@ -1,14 +1,21 @@
-//! Health, guard and stamina, always under each fighter.
+//! Health, guard and stamina, under the person's soldier and under anyone
+//! lately hit.
+
+use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
+use sim::combat::Event;
 use sim::fighter::FighterId;
 use sim::power::stat_mult;
+use sim::world::STEPS_PER_SECOND;
 
 use crate::SimState;
 use crate::draw::{Zoom, feet, fighter, layers_of, snapped};
 use crate::feel::{Flash, Flashes};
 
+/// How long anyone but the person's soldier keeps their bars after a blow.
+const SHOWN_SECONDS: u16 = 3;
 /// Pixels a full bar is long.
 const LENGTH: f32 = 18.0;
 
@@ -26,6 +33,56 @@ pub(crate) struct BarSprite {
     bar: Bar,
 }
 
+/// When each fighter was last hit, by the fight's own count of steps.
+#[derive(Resource, Default)]
+pub(crate) struct Hits {
+    /// The latest step looked at.
+    tick: u32,
+    last: HashMap<FighterId, u32>,
+}
+
+impl Hits {
+    /// A count that has gone back is a new fight, with no one hit in it.
+    fn look(&mut self, tick: u32) {
+        if tick < self.tick {
+            self.last.clear();
+        }
+        self.tick = tick;
+    }
+
+    fn lately(&self, who: FighterId) -> bool {
+        let shown = u32::from(SHOWN_SECONDS * STEPS_PER_SECOND);
+        self.last
+            .get(&who)
+            .is_some_and(|hit| self.tick.saturating_sub(*hit) < shown)
+    }
+}
+
+/// Notes who this step's blows reached.
+pub(crate) fn mark(sim: Res<SimState>, mut hits: ResMut<Hits>) {
+    let tick = sim.world.tick;
+    hits.look(tick);
+    for event in &sim.events {
+        match *event {
+            // A blocked blow wears the guard, so it counts.
+            Event::Hurt { who, .. }
+            | Event::Blocked { who, .. }
+            | Event::GuardBroke { who, .. }
+            | Event::Fell { who, .. } => {
+                hits.last.insert(who, tick);
+            }
+            Event::WindUpStarted { .. }
+            | Event::Swung { .. }
+            | Event::Staggered { .. }
+            | Event::TooTired { .. }
+            | Event::Dodged { .. }
+            | Event::Feinted { .. }
+            | Event::Pinned { .. }
+            | Event::ShoveResisted { .. } => {}
+        }
+    }
+}
+
 pub(crate) fn spawn(commands: &mut Commands, who: FighterId) {
     for bar in [Bar::Back, Bar::Health, Bar::Guard, Bar::Stamina] {
         commands.spawn((
@@ -33,6 +90,7 @@ pub(crate) fn spawn(commands: &mut Commands, who: FighterId) {
             Sprite::default(),
             Anchor::CENTER_LEFT,
             Transform::default(),
+            Visibility::Hidden,
         ));
     }
 }
@@ -56,15 +114,24 @@ pub(crate) fn draw(
     sim: Res<SimState>,
     time: Res<Time<Fixed>>,
     (flashes, zoom): (Res<Flashes>, Res<Zoom>),
-    mut bars: Query<(&BarSprite, &mut Sprite, &mut Transform)>,
+    mut hits: ResMut<Hits>,
+    mut bars: Query<(&BarSprite, &mut Sprite, &mut Transform, &mut Visibility)>,
 ) {
+    // A fight started again waits for a press before it has a step to mark.
+    hits.look(sim.world.tick);
     let tuning = &sim.world.tuning;
     let zoom = *zoom;
     let depths = layers_of(&sim.world, time.overstep_fraction(), zoom);
-    for (bar, mut sprite, mut transform) in &mut bars {
+    for (bar, mut sprite, mut transform, mut visibility) in &mut bars {
+        if sim.driver.possessed != Some(bar.who) && !hits.lately(bar.who) {
+            // Left as it is, so that a hidden bar costs nothing to draw.
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         let Some(f) = fighter(&sim.world, bar.who) else {
             continue;
         };
+        visibility.set_if_neq(Visibility::Inherited);
         let mult = stat_mult(f.level);
         let at = snapped(feet(f, time.overstep_fraction()), zoom);
         let (colour, width, height, below) = match bar.bar {
@@ -109,8 +176,122 @@ pub(crate) fn draw(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use sim::combat::{Caught, Event};
+    use sim::driver::Driver;
+    use sim::fighter::AttackKind;
+    use sim::scenario::by_name;
+    use sim::tuning::Tuning;
+    use sim::world::World as Fight;
+
     use super::*;
     use crate::draw::layers;
+
+    const YOU: FighterId = FighterId(0);
+    const THEM: FighterId = FighterId(1);
+
+    /// A duel on screen, with the person in the first body.
+    fn duel() -> Result<World, String> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let fight = Fight::new(&scenario, Tuning::default(), 7);
+        let mut driver = Driver::new(&fight, 7);
+        driver.possessed = Some(YOU);
+        let mut world = World::new();
+        world.insert_resource(SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        });
+        world.insert_resource(Time::<Fixed>::from_hz(60.0));
+        world.init_resource::<Flashes>();
+        world.init_resource::<Zoom>();
+        world.init_resource::<Hits>();
+        world
+            .run_system_once(|mut commands: Commands| {
+                spawn(&mut commands, YOU);
+                spawn(&mut commands, THEM);
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(world)
+    }
+
+    /// Whether `who`'s bars are on screen once step `tick` has had `events`.
+    fn shown(
+        world: &mut World,
+        who: FighterId,
+        tick: u32,
+        events: &[Event],
+    ) -> Result<bool, String> {
+        let mut sim = world.resource_mut::<SimState>();
+        sim.world.tick = tick;
+        sim.events = events.to_vec();
+        world.run_system_once(mark).map_err(|e| e.to_string())?;
+        world.run_system_once(draw).map_err(|e| e.to_string())?;
+        let mut bars = world.query::<(&BarSprite, &Visibility)>();
+        let seen: Vec<bool> = bars
+            .iter(world)
+            .filter(|(bar, _)| bar.who == who)
+            .map(|(_, v)| *v != Visibility::Hidden)
+            .collect();
+        match seen.as_slice() {
+            [true, true, true, true] => Ok(true),
+            [false, false, false, false] => Ok(false),
+            _ => Err(format!("part of a set of bars: {seen:?}")),
+        }
+    }
+
+    fn blows() -> [Event; 4] {
+        let (who, by, kind) = (THEM, YOU, AttackKind::Quick);
+        let caught = Caught::Open;
+        [
+            Event::Hurt {
+                who,
+                by,
+                kind,
+                amount: 1.0,
+                caught,
+            },
+            Event::Blocked {
+                who,
+                by,
+                kind,
+                guard_lost: 1.0,
+            },
+            Event::GuardBroke { who, by },
+            Event::Fell {
+                who,
+                by,
+                kind,
+                caught,
+            },
+        ]
+    }
+
+    #[test]
+    fn only_you_and_the_lately_hit_have_bars() -> Result<(), String> {
+        let last = 10 + u32::from(SHOWN_SECONDS * STEPS_PER_SECOND) - 1;
+        for blow in blows() {
+            let mut world = duel()?;
+            assert!(shown(&mut world, YOU, 1, &[])?, "you have no bar");
+            assert!(!shown(&mut world, THEM, 1, &[])?, "unhurt, with a bar");
+            assert!(shown(&mut world, THEM, 10, &[blow])?, "{blow:?} shows none");
+            assert!(shown(&mut world, THEM, last, &[])?, "gone early: {blow:?}");
+            assert!(!shown(&mut world, THEM, last + 1, &[])?, "stayed: {blow:?}");
+            assert!(shown(&mut world, YOU, last + 1, &[])?, "yours went");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_fight_forgets_who_was_hit() -> Result<(), String> {
+        let mut world = duel()?;
+        let [blow, ..] = blows();
+        assert!(shown(&mut world, THEM, 10, &[blow])?);
+        // Started again, and waiting for a press; then its first step.
+        assert!(!shown(&mut world, THEM, 0, &[])?, "bar before any blow");
+        assert!(!shown(&mut world, THEM, 1, &[])?, "bar from the old fight");
+        Ok(())
+    }
 
     #[test]
     fn overlapping_bars_do_not_interleave() {
