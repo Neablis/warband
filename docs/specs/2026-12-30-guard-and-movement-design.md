@@ -1,7 +1,7 @@
-# Guard and movement: measurements and proposal
+# Guard and movement: design
 
-Status: **in discussion, nothing decided.** Mitchell approved starting this design on 2026-12-30, not a
-build. Order: after M3, before M4.
+Status: **the three rules of section 3 were chosen by Mitchell on 2026-12-30** ("Use the three rules").
+Section 4 is still open. Not approved to build: planning is a separate session, after M3 and before M4.
 
 ## 1. What Mitchell asked for
 
@@ -63,7 +63,7 @@ AI and scripted rows are 300 or 400 fights. "Blocker" is M3's `cautious` player.
   Stamina does not grow with level, so it is the one cost a champion feels from a recruit.
 - **Backing off at half speed** ends the endless chase (KI-20261230-a).
 
-### The proposal together
+### The three rules together
 
 Half speed backwards, blocked blows costing 5 and 12 stamina, and no recovery at a run:
 
@@ -76,47 +76,105 @@ Half speed backwards, blocked blows costing 5 and 12 stamina, and no recovery at
 | AI champion v 12 | 51% | 7% | 2% |
 | AI champion is even with about | 12 | 9 | 8 |
 | AI duels: ordinary / veteran / master | 80 / 48 / 35% | 80 / 48 / 37% | 79 / 48 / 32% |
-| One v three, AI | 0% | 0% | not run |
+| One v three, AI | 0% | 0% | 0% |
 
 The combined rows include one small AI change: a tired fighter turns its back to leave instead of walking
 backwards.
 
-**Breaking away** (200 fights, guard up for a second, then going, followed for 15 s, first two rules):
+**Breaking away** (200 fights, guard up for a second, then going, followed for 15 s, all three rules):
 
 | Who leaves | Turns and runs | Backs off facing them |
 |---|---|---|
-| A soldier from one equal | 0% die | 14% die |
+| A soldier from one equal | 0% die | 13% die |
 | A soldier from three equals | 2% die | 100% die |
 | A champion from six recruits | 0% die, hit 1.6 times | 100% die, hit 14 times |
 
 Today both columns are the right answer: backing off is as safe as running.
 
-## 3. Proposed rules
+### What a champion is worth afterwards
+
+| All three rules | Against 8 | Against 10 | Against 12 |
+|---|---|---|---|
+| AI champion, wins (300 fights) | 57% | 19% | 2% |
+| Look-ahead champion, wins (16 fights) | not run | not run | 100% |
+
+The drop is mostly in how the AI plays the champion, not in what a champion can do. Raising the level is a
+poor fix: against 12 the AI wins 9% at level 10 and 14% at level 11. Halving the cost of blocking gives 5%,
+and giving half the recovery back while moving gives 4%.
+
+## 3. The rules
 
 One idea: **breath.** No new button.
 
-1. **Stopping a blow costs stamina,** by the weight of the blow and not by who threw it: 5 for a quick,
-   12 for a heavy. With too little left, the guard breaks.
-2. **Walking backwards is half speed.** Sideways and forward are unchanged; between them it changes
-   smoothly. To get away you turn your back, and a guard does not cover your back.
-3. **You do not recover while running.** Neither stamina nor guard comes back above about 70% of walking
-   speed. To recover, stand or walk slowly, which needs distance or a friend in between.
+1. **Stopping a blow costs stamina,** by the kind of blow and not by who threw it: 5 for a quick, 12 for
+   a heavy. With too little left, the guard breaks. Stamina does not grow with level, so a champion feels
+   a recruit's blows here and nowhere else.
+2. **Walking backwards is half speed.** Sideways and forward are unchanged, and between sideways and
+   backwards it changes smoothly. It applies with the guard up too. To get away you turn your back, which
+   a guard does not cover.
+3. **You do not recover while moving fast.** Neither stamina nor guard comes back above about 70% of
+   walking speed, in any direction.
 
-Rule 3 is what leaves room for retreat: alone you arrive tired with them still behind you, and with cover
-you can stop and breathe.
+**What "moving fast" means.** The game has one pace, 3 m/s, and that counts as fast. So ordinary walking,
+circling and closing in give nothing back either. Standing, attacking, stepping straight backwards and
+moving with the guard up are all slow enough, though a raised guard still brings back stamina at half
+rate and no guard, as today. On a controller, leaning the stick lightly is slow too; the keyboard has no
+slow walk.
 
-**Not proposed:** spill and overwhelm (no effect worth a rule), and a sprint (a new button, and a new
-choice the AI must learn, for what rules 2 and 3 already do).
+All the values are starting numbers for `content/tuning.ron`, tuned by playing.
+
+**Why this leaves room for retreat.** Alone, you get away only by turning your back, and arrive no fresher
+than you left. With a friend in between you can stop and breathe. The second half is reasoning, not
+measured: nothing here tested a retreat with cover.
+
+**Not taken:** spill and overwhelm (no effect worth a rule), and a sprint (a new button, and a new choice
+the AI must learn, for what rules 2 and 3 already do).
+
+### What the AI needs
+
+- A tired fighter turns its back to leave when no blow can reach it, instead of walking backwards. This
+  was in the combined measurements.
+- It must know that moving gives no breath back. Measured without that, 8% of its duels against the master
+  end as draws, against 2 to 3% today.
+- `HangBack` keeps facing the enemy, so a lone last recruit is now caught (KI-20261230-a).
+
+### What it does elsewhere
+
+- **Archers** cannot back away from a warrior facing them, which the basic troops design wanted. An
+  archer who turns and runs is still not caught, but cannot shoot.
+- **A shield** walks at 2.4 m/s, which is above 70% of 3.0 but its own full pace. Planning must say whether
+  the 70% is of the fighter's own speed. Proposed: its own.
+- **Turning and running** from an equal is still never caught. It gains nothing alone, and ending such a
+  chase belongs to morale.
 
 ## 4. Open questions
 
-- Should a very good player be able to beat twenty?
-- Is a champion being worth about 8 recruits instead of 12 acceptable, or are the champion's numbers
-  raised to bring 12 back?
-- How does the player see that running gives no breath back?
+- **The meaning of "moving fast"** above is what was measured. It is wider than the word "running" used
+  when Mitchell chose, so Mitchell confirms it.
+- **What a champion is worth.** Proposed: accept about 8 for the AI champion as the new test range, and do
+  not raise the champion's numbers, since in good hands it still beats twelve.
+- **How the player sees it:** that a block cost breath, and that moving gives none back. Planning brings
+  pictures.
 
-## 5. Known gaps
+A very good player can now almost never beat twenty (1 of 32 fights). That follows from the three
+rules together, and is the first thing to loosen if it feels wrong: giving a quarter of the recovery back
+while moving let the look-ahead player win 25% (16 fights).
+
+## 5. What the plan must cover
+
+- **Golden hashes** change once, in the part that turns the rules on. Before that, each rule arrives
+  switched off, with the old hashes still passing.
+- **These promises must still hold:** a quick beats a heavy, a guard beats a quick, a heavy beats a guard,
+  a dodge beats a heavy; standing still loses to three; a mirrored duel is fair; a veteran beats an
+  ordinary soldier at least 70% of the time; a champion beats five.
+- **This one changes,** and only Mitchell can change it: "a champion is an even match for about twelve"
+  (`champion_is_an_even_match_for_twelve`, and the worth in the game design, section 3).
+- **Texts to correct:** the game design, section 4 (Guard, Stamina), and the README's controls if they
+  describe either.
+- **Playtest:** the duel, the master, and champion against twenty. Ask whether blocking still feels worth
+  doing, whether running away tempts, and whether being unable to recover on the move is understood.
+
+## 6. Known gaps
 
 - `one-v-three` stays lost under every rule tried (KI-20261229-g).
-- All of the numbers above come from stand-ins. Mitchell playing the duel and champion v twenty decides.
-- Golden hashes, `crates/sim/tests/balance.rs` and the numbers in the specs would all be re-taken.
+- All of the numbers come from stand-ins. Mitchell playing decides.
