@@ -851,12 +851,24 @@ fn archer_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind) -> O
     }
     // The most exposed enemy in range: not guarding first, then the one most
     // friends are already shooting at (spread arrows kill nobody), then nearest.
+    // Counted in one pass: asking per candidate is quadratic in a crowd.
+    let mut focused = vec![0u16; world.fighters.len()];
+    for a in world
+        .fighters
+        .iter()
+        .filter(|a| a.side == own.side && a.id != own.id)
+    {
+        if let Some(at) = a.target.and_then(|id| usize::try_from(id.0).ok())
+            && let Some(count) = focused.get_mut(at)
+        {
+            *count += 1;
+        }
+    }
     let focused = |f: &Fighter| {
-        world
-            .fighters
-            .iter()
-            .filter(|a| a.side == own.side && a.id != own.id && a.target == Some(f.id))
-            .count()
+        usize::try_from(f.id.0)
+            .ok()
+            .and_then(|at| focused.get(at).copied())
+            .unwrap_or(0)
     };
     let target = world
         .fighters

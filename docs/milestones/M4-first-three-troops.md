@@ -79,15 +79,15 @@ time. These are tuning-time questions, recorded, not fixed by retuning here.
 
 ## Exit gate
 
-- [ ] Matchup grid measured at 1v1, 10v10, 40v40 (recorded in the PR; 1v1 recorded, not judged)
-- [ ] Mirror check measured for each type
-- [ ] Mixed army against each single type measured
-- [ ] Fire-anyway against holding fire measured
+- [x] Matchup grid measured at 1v1, 10v10, 40v40 (recorded in the PR; 1v1 recorded, not judged)
+- [x] Mirror check measured for each type
+- [x] Mixed army against each single type measured
+- [x] Fire-anyway against holding fire measured
 - [ ] The favored type wins 60 to 75% at 10v10 and 40v40, or Mitchell accepts the measured numbers
 - [ ] Mixed beats each single-type army more than half the time, or Mitchell accepts the measured numbers
 - [ ] Firing into the melee does not win more than 55%, or Mitchell accepts the measured number
 - [ ] Flip test: Mitchell commands the losing side at 10v10 and can win by position and timing
 - [ ] Glance test: Mitchell names every type in a still picture within two seconds
-- [ ] 500-soldier speed target still holds with archers on both sides
+- [x] 500-soldier speed target still holds with archers on both sides (batch --timing, release, this Linux VM not Mitchell's M1 Max: mixed 500 with 150 archers mean step 1.38 ms, 99th percentile 4.69 ms, under the 8.3 ms budget; crowd-500 unchanged, hash identical)
 - [ ] CI is green on the top part's head
 - [ ] **Mitchell says each of the three is fun to play and does what he expects when commanded**
