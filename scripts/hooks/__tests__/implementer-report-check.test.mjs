@@ -55,6 +55,16 @@ test("a complete report, a retry, another agent type or no agent type passes", (
   assert.equal(run({ last_assistant_message: `## Exit: BLOCKED\n${bad}` }).status, 0);
 });
 
+test("a report over 3,000 characters is refused, one of 3,000 is not", () => {
+  const pad = (n) => GOOD + "x".repeat(n - GOOD.length);
+  assert.equal(run({ last_assistant_message: pad(3000) }).status, 0);
+  for (const text of [pad(3001), `## Exit: BLOCKED\n${pad(3001)}`]) {
+    const res = run({ last_assistant_message: text });
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /over 3,000 characters/);
+  }
+});
+
 test("a long run of blank lines or asterisks is read in linear time", () => {
   // `^[\s#>*-]*\**red` overlapped `*` in both parts and let `\s` span lines,
   // so every line start rescanned the rest of the report.
@@ -68,7 +78,9 @@ test("a long run of blank lines or asterisks is read in linear time", () => {
     };
     const res = runHook("implementer-report-check.mjs", payload, { timeout: 10000 });
     assert.equal(res.signal, null, "was killed");
-    assert.equal(res.status, 0);
+    // Refused for its length alone: the three checks still read all of it.
+    assert.equal(res.status, 2);
+    assert.doesNotMatch(res.stderr, /Missing:/);
     assert.ok(Date.now() - started < 2000, `took ${Date.now() - started}ms`);
   }
 });

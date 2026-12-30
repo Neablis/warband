@@ -13,10 +13,14 @@ hooks know a part by that name. The brief names the base.
    scope even when the brief does not list it, except STATUS, the milestone file and the plan: those
    are part 0's, so report them.
 3. **Scoped checks**, and nothing more:
-   - `cargo test -p <each package you changed>`. Balance tests run many fights: run `sim`'s with `--profile sim-test`, as CI does.
+   - `cargo test -p <each package you changed>`, with `--profile ci`, the profile the commit hook
+     builds too. Balance tests run many fights: run `sim`'s with `--profile sim-test`, as CI does.
    - A change to a public type or function in `sim` adds `cargo check --workspace --tests`.
-   - `cargo fmt --all` and `cargo clippy -p <package> --all-targets -- -D warnings`.
+   - `cargo fmt --all` and `cargo clippy --profile ci -p <package> --all-targets -- -D warnings`.
    - `node scripts/lint.mjs`.
+   - A change to `sim`: `node scripts/mutants.mjs origin/<base>`, which needs `cargo-mutants`. It
+     lists the edits no test catches: add the test, or say in the PR why the edit changes nothing.
+     Put what it lists, or that it was not run and why, under `Red first` in the PR.
    - A rules or tuning change: the `batch` command the plan names, same seeds, before and after.
    - A change to what is drawn or played: run the sandbox once and check the terminal for errors.
      Say plainly what you could and could not see.

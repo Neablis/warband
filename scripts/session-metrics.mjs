@@ -154,9 +154,12 @@ export function loadMilestone(transcript) {
 // lands there, and it is always printed, so a wrong pattern shows up as a large `other` instead of
 // quietly inflating `human`.
 export const TURN_CLASSES = [
-  ["github", /<wake reason="external-event"|\bnotifications?[- ](?:are )?pending\b|\bpending notifications?\b/i],
+  ["github", /<wake reason="external-event"|<ci-monitor-event\b|\bnotifications?[- ](?:are )?pending\b|\bpending notifications?\b/i],
   ["subagent-report", /<agent-message\b|<teammate-message\b|<subagent[-_](?:handback|hand-back|report|message)\b/i],
   ["subagent-finished", /<task-notification>/],
+  ["side-session", /<side-sessions-event\b/i],
+  // A `!` command typed into the session, which starts a turn without a message.
+  ["bash-input", /^\s*<bash-input>/i],
   [
     "harness",
     // Hook output; a compaction summary; a slash command's own frames.
@@ -168,6 +171,8 @@ export const TURN_LABELS = {
   github: "GitHub / trigger notification",
   "subagent-report": "Subagent report",
   "subagent-finished": "Subagent finished",
+  "side-session": "Side session event",
+  "bash-input": "Shell command typed in",
   harness: "Harness",
   human: "Human",
   other: "Other (unrecognised frame)",
