@@ -429,6 +429,7 @@ impl ScenarioFile {
             name: self.name.clone(),
             spawns,
             player,
+            stalemate_draw: self.stalemate_draw,
         }
     }
 }

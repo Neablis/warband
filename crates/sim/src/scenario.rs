@@ -36,6 +36,18 @@ pub struct Scenario {
     pub spawns: Vec<Spawn>,
     /// Which of `spawns` a person controls.
     pub player: Option<usize>,
+    /// A fight in a batch with no blow landed for 20 seconds is a draw.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub stalemate_draw: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Left out of what is written when it is the usual one.
+fn is_yes(value: &bool) -> bool {
+    *value
 }
 
 /// The shipped files as they were when this was compiled, for tests. Programs read
@@ -92,6 +104,7 @@ pub fn champion_against(name: &str, recruits: u16) -> Scenario {
             name: name.to_owned(),
             spawns: Vec::new(),
             player: None,
+            stalemate_draw: true,
         },
         |file| file.expand(0),
     )

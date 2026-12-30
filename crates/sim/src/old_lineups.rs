@@ -41,6 +41,7 @@ fn duel(name: &str, level: u8, blue_skill: f32, red_skill: f32) -> Scenario {
             spawn(Side::Red, red_skill, 3.0),
         ],
         player: Some(0),
+        stalemate_draw: true,
     }
 }
 
@@ -59,6 +60,7 @@ fn against_three(name: &str, stands: bool) -> Scenario {
         name: name.to_owned(),
         spawns,
         player: (!stands).then_some(0),
+        stalemate_draw: true,
     }
 }
 
@@ -79,6 +81,7 @@ fn champion_against(name: &str, recruits: u16) -> Scenario {
         name: name.to_owned(),
         spawns,
         player: Some(0),
+        stalemate_draw: true,
     }
 }
 
@@ -110,6 +113,7 @@ fn crowd(name: &str) -> Scenario {
         name: name.to_owned(),
         spawns,
         player: Some(usize::from(FILES / 2 - 1)),
+        stalemate_draw: true,
     }
 }
 

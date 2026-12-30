@@ -94,9 +94,9 @@ impl Default for Control {
     }
 }
 
-/// One fight, a draw if no blow lands for 20 seconds.
+/// One fight, a draw if no blow lands for 20 seconds unless `scenario` says not.
 pub fn run(scenario: &Scenario, tuning: &Tuning, seed: u64, max_steps: u32) -> FightResult {
-    fight(scenario, tuning, seed, max_steps, true)
+    fight(scenario, tuning, seed, max_steps, scenario.stalemate_draw)
 }
 
 fn fight(
@@ -155,6 +155,10 @@ pub trait PerSeed {
 impl PerSeed for Scenario {
     fn per_seed(&self, _: u64) -> Cow<'_, Scenario> {
         Cow::Borrowed(self)
+    }
+
+    fn stalemate_draw(&self) -> bool {
+        self.stalemate_draw
     }
 }
 

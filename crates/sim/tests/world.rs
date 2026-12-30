@@ -28,6 +28,7 @@ fn world_of(spawns: Vec<Spawn>) -> World {
         name: "test".to_owned(),
         spawns,
         player: None,
+        stalemate_draw: true,
     };
     World::new(&scenario, Tuning::default(), 1)
 }

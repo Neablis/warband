@@ -74,6 +74,27 @@ fn twenty_seconds_without_a_blow_is_a_draw_unless_the_file_says_not() {
     assert_eq!((summary.draws, summary.time_ups), (1, 1));
     let swapped = fight::run_many(&Swapped(&off), &tuning, 1, 1, &jobs(1));
     assert_eq!(swapped.no_blows, 0);
+
+    // The setting stays with the fight once the file is expanded.
+    let bare = off.expand(1);
+    let alone = fight::run(&bare, &tuning, 1, fight::MAX_STEPS);
+    assert_eq!(alone.draw, Some(Draw::TimeUp), "expanded, run");
+    let summary = fight::run_many(&bare, &tuning, 1, 1, &jobs(1));
+    assert_eq!(summary.time_ups, 1, "expanded, run_many");
+}
+
+/// Wounds with no fall still count as blows.
+#[test]
+fn a_wound_alone_restarts_the_quiet_clock() {
+    let duel = by_name("duel").expect("built in");
+    // Enough health that nobody falls in the 40 seconds.
+    let tough = Tuning {
+        max_health: 100_000.0,
+        ..Tuning::default()
+    };
+    let result = fight::run(&duel, &tough, 1, 2400);
+    assert_eq!(result.standing, [1, 1]);
+    assert_eq!((result.draw, result.steps), (Some(Draw::TimeUp), 2400));
 }
 
 /// Longer than 20 seconds, with blows all the way.
