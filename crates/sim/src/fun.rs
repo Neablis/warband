@@ -21,8 +21,9 @@
 //!   blocked or dodged.
 //! - **Openings.** Of the times an enemy within reach became unable to answer, the
 //!   share the player struck in 3 seconds, or had opened for an ally who did. A
-//!   blow uses one opening, the latest before it. A stagger the player dealt that
-//!   ends before it could strike again is not counted unless an ally used it.
+//!   blow uses one opening, the latest before it, and only while the enemy is
+//!   still unable to answer or the opening was a pin. A stagger the player dealt
+//!   that ends before it could strike again is not counted unless an ally used it.
 //! - **Fairness.** A blow is seen when its wind-up began within heavy reach and
 //!   inside the arc a guard covers. Unseen deaths and unseen damage, each red at
 //!   half. Blows from the player's own side are not counted.
@@ -323,34 +324,41 @@ fn used_by(
     used
 }
 
-/// The kind of the blow `by` landed on `who` among these events, held or not.
-fn blow_on(events: &[Timed], who: FighterId, by: FighterId) -> Option<AttackKind> {
+/// The blow `by` landed on `who` among these events: its kind, and whether it was
+/// held on the guard.
+fn blow_on(events: &[Timed], who: FighterId, by: FighterId) -> Option<(AttackKind, bool)> {
     events.iter().find_map(|t| match t.event {
         Event::Hurt {
             who: on,
             by: from,
             kind,
             ..
-        }
-        | Event::Blocked {
+        } => (on == who && from == by).then_some((kind, false)),
+        Event::Blocked {
             who: on,
             by: from,
             kind,
             ..
-        } => (on == who && from == by).then_some(kind),
+        } => (on == who && from == by).then_some((kind, true)),
         _ => None,
     })
 }
 
 /// Whether a stagger of `left` steps ends before whoever dealt it with a `kind`
-/// can land a quick: after that blow's recovery and a new wind-up.
-fn over_too_soon(left: u16, kind: AttackKind, tuning: &Tuning) -> bool {
-    let recovery = match kind {
-        AttackKind::Quick => tuning.quick.recovery,
-        AttackKind::Heavy => tuning.heavy.recovery,
-        AttackKind::Shove => tuning.shove.recovery,
+/// can land a quick. The blow lands on the first step of its swing, so the whole
+/// swing, the recovery (longer by the recoil if blocked) and a new wind-up come first.
+fn over_too_soon(left: u16, kind: AttackKind, blocked: bool, tuning: &Tuning) -> bool {
+    let attack = match kind {
+        AttackKind::Quick => &tuning.quick,
+        AttackKind::Heavy => &tuning.heavy,
+        AttackKind::Shove => &tuning.shove,
     };
-    left <= recovery.saturating_add(tuning.quick.windup)
+    let recoil = if blocked { attack.block_recoil } else { 0 };
+    let busy = attack
+        .active
+        .saturating_add(attack.recovery)
+        .saturating_add(recoil);
+    left <= busy.saturating_add(tuning.quick.windup)
 }
 
 /// Openings, kills and the moments the player caused.
@@ -361,7 +369,9 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
     let mut made: Vec<(u32, FighterId)> = Vec::new();
     let mut heavy = vec![false; trace.fighters.len()];
     // The player's staggers, and the blow that dealt each.
-    let mut staggers: Vec<(u32, FighterId, AttackKind)> = Vec::new();
+    let mut staggers: Vec<(u32, FighterId, AttackKind, bool)> = Vec::new();
+    // Which of `made` are pins.
+    let mut pins: Vec<bool> = Vec::new();
     for step in trace.events.chunk_by(|a, b| a.tick == b.tick) {
         for &Timed { tick, event } in step {
             match event {
@@ -382,12 +392,14 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
                     if by == player && enemy(who) =>
                 {
                     made.push((tick, who));
+                    pins.push(matches!(event, Event::Pinned { .. }));
                     facts.moments += u32::from(matches!(event, Event::GuardBroke { .. }));
                 }
                 Event::Staggered { who } if enemy(who) => {
-                    if let Some(kind) = blow_on(step, who, player) {
+                    if let Some((kind, blocked)) = blow_on(step, who, player) {
                         made.push((tick, who));
-                        staggers.push((tick, who, kind));
+                        pins.push(false);
+                        staggers.push((tick, who, kind, blocked));
                         facts.moments += 1;
                     }
                 }
@@ -405,7 +417,9 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
             }
         }
     }
-    let caddied = used_by(&trace.events, &made, ally, |_, _| true);
+    let caddied = used_by(&trace.events, &made, ally, |at, caught| {
+        pins.get(at) == Some(&true) || reeling(caught)
+    });
     facts.created = u32::try_from(made.len()).unwrap_or(u32::MAX);
     facts.caddied = u32::try_from(caddied.iter().filter(|&&c| c).count()).unwrap_or(u32::MAX);
     facts.moments += facts.caddied;
@@ -430,9 +444,9 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
         let for_an_ally = made.iter().zip(&caddied).any(|(&m, &c)| c && m == mark);
         let used = own || for_an_ally;
         let out_of_reach = match opening.stance {
-            Stance::Staggered { left } => staggers
-                .iter()
-                .any(|&(tick, who, kind)| (tick, who) == mark && over_too_soon(left, kind, tuning)),
+            Stance::Staggered { left } => staggers.iter().any(|&(tick, who, kind, blocked)| {
+                (tick, who) == mark && over_too_soon(left, kind, blocked, tuning)
+            }),
             _ => false,
         };
         if out_of_reach && !used {

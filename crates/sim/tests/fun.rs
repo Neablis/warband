@@ -293,12 +293,14 @@ fn staggered_by_me(left: u16) -> Trace {
     trace
 }
 
-/// The player cannot land another quick until its own recovery and a wind-up are
-/// over, so a stagger gone by then was never a chance.
+/// The player cannot land another quick until the rest of its swing, its recovery and
+/// a new wind-up are over, so a stagger gone by then was never a chance.
 #[test]
 fn a_stagger_too_short_for_the_player_to_use_is_no_opening() {
     let tuning = Tuning::default();
-    let soonest = tuning.quick.recovery + tuning.quick.windup;
+    let quick = &tuning.quick;
+    // The first length that still lasts on the step the next quick lands.
+    let soonest = quick.active + quick.recovery + quick.windup;
     assert_eq!(used(&staggered_by_me(tuning.stagger_steps)), (0, 0));
     assert_eq!(used(&staggered_by_me(soonest)), (0, 0));
     assert_eq!(used(&staggered_by_me(soonest + 1)), (1, 0));
@@ -310,6 +312,113 @@ fn a_stagger_too_short_for_the_player_to_use_is_no_opening() {
         .events
         .push(hurt(105, FOE, ALLY, 25.0, Caught::Staggered));
     assert_eq!(used(&by_an_ally), (1, 1));
+}
+
+/// An ally that hits after the enemy has got over it used nothing the player opened.
+#[test]
+fn an_allys_blow_on_an_enemy_no_longer_reeling_uses_no_opening() {
+    let mut trace = staggered_by_me(12);
+    trace.events.push(hurt(250, FOE, ALLY, 25.0, Caught::Open));
+    assert_eq!(used(&trace), (0, 0));
+    let facts = scored(&trace, None);
+    // The stagger itself, and nothing for the ally.
+    assert_eq!((facts.caddied, facts.moments), (0, 1));
+}
+
+/// A pinned enemy stands ready, and is open all the same, to the player and to an ally.
+#[test]
+fn a_pinned_enemy_struck_is_an_opening_used() {
+    for by in [ME, ALLY] {
+        let mut trace = with_an_ally();
+        trace.openings = vec![open(100, Stance::Ready)];
+        trace.events = vec![
+            at(100, Event::Pinned { who: FOE, by: ME }),
+            hurt(130, FOE, by, 25.0, Caught::Open),
+        ];
+        assert_eq!(used(&trace), (1, 1), "{by:?}");
+    }
+}
+
+/// The short stagger is left out unless used, so which opening the one blow took
+/// shows in the count.
+#[test]
+fn a_blow_uses_the_latest_opening_before_it() {
+    let mut trace = staggered_by_me(12);
+    trace
+        .openings
+        .push(open(150, Stance::Recovery { left: 16 }));
+    trace
+        .events
+        .push(hurt(160, FOE, ME, 25.0, Caught::Recovering));
+    assert_eq!(used(&trace), (1, 1));
+}
+
+#[test]
+fn a_blow_uses_no_opening_of_another_enemy() {
+    let other = FighterId(2);
+    let mut trace = traced(1.5);
+    trace.fighters.push(entrant(other, Side::Red));
+    trace.openings = vec![open(100, Stance::Recovery { left: 16 })];
+    trace.events = vec![hurt(130, other, ME, 25.0, Caught::Recovering)];
+    assert_eq!(used(&trace), (1, 0));
+}
+
+/// The player's heavy at step 100, blocked or not, staggers the enemy for `left` steps.
+fn heavy_stagger(left: u16, blocked: bool) -> Trace {
+    let kind = AttackKind::Heavy;
+    let blow = if blocked {
+        Event::Blocked {
+            who: FOE,
+            by: ME,
+            kind,
+            guard_lost: 25.0,
+        }
+    } else {
+        Event::Hurt {
+            who: FOE,
+            by: ME,
+            kind,
+            amount: 25.0,
+            caught: Caught::Open,
+        }
+    };
+    let mut trace = traced(1.5);
+    trace.openings = vec![open(100, Stance::Staggered { left })];
+    trace.events = vec![at(100, blow), at(100, Event::Staggered { who: FOE })];
+    trace
+}
+
+#[test]
+fn a_stagger_from_a_blocked_heavy_is_one_the_player_made() {
+    assert_eq!(scored(&heavy_stagger(60, true), None).created, 1);
+}
+
+/// A heavy takes longer to get over than a quick, and a blocked blow longer still by
+/// its recoil.
+#[test]
+fn how_soon_the_player_can_strike_again_depends_on_the_blow() {
+    let tuning = Tuning::default();
+    let heavy = &tuning.heavy;
+    let soonest = heavy.active + heavy.recovery + tuning.quick.windup;
+    assert_eq!(used(&heavy_stagger(soonest, false)), (0, 0));
+    assert_eq!(used(&heavy_stagger(soonest + 1, false)), (1, 0));
+
+    let mut recoiling = tuning.clone();
+    recoiling.heavy.block_recoil = 10;
+    let counted = |left, blocked| {
+        let trace = heavy_stagger(left, blocked);
+        let result = FightResult {
+            winner: None,
+            draw: None,
+            steps: trace.steps,
+            standing: [1, 1],
+            state_hash: 0,
+        };
+        fun::facts(&trace, &result, Side::Blue, &recoiling).openings
+    };
+    assert_eq!(counted(soonest + 10, true), 0);
+    assert_eq!(counted(soonest + 11, true), 1);
+    assert_eq!(counted(soonest + 1, false), 1);
 }
 
 #[test]
