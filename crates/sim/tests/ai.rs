@@ -378,7 +378,8 @@ fn share_of_heavies_gone_for() -> f32 {
 
 #[test]
 fn ordinary_weighs_the_opening_of_each_of_a_string_of_attacks() {
-    // Pressing this often, every heavy is chained from the recovery of the last.
+    // Pressing this often, about a third of the heavies are chained from the recovery of
+    // the last. The rest start afresh, after the soldier's blow has broken the string.
     let shares: Vec<f32> = (0..100)
         .map(|seed| {
             let (gone, seen) = heavies_gone_for(seed, 6, 1800);
@@ -388,6 +389,7 @@ fn ordinary_weighs_the_opening_of_each_of_a_string_of_attacks() {
     let least = shares.iter().copied().fold(1.0, f32::min);
     let most = shares.iter().copied().fold(0.0, f32::max);
     println!("meant to strike between {least} and {most} of a string of heavies");
+    // Measured 0.2 and 0.69.
     assert!(
         least >= 0.05 && most <= 0.95,
         "meant to strike between {least} and {most} of a string of heavies"
@@ -487,6 +489,7 @@ fn ordinary_does_not_walk_a_still_foe_about() {
         .map(|seed| pushed(seed, spaced_heavies))
         .fold(0.0, f32::max);
     println!("pushed a foe who throws heavies {furthest} m at most");
+    // Measured 1.05; 3.17 when a missed opening walked in.
     assert!(
         furthest <= 2.0,
         "pushed a foe who throws heavies {furthest} m"
