@@ -349,6 +349,30 @@ mod tests {
         assert!(delays.len() > 3, "always about the same: {delays:?}");
     }
 
+    /// Against an opening the answer still comes first, no tap crowds it, and the
+    /// tapping takes up again soon after.
+    #[test]
+    fn tapping_resumes_after_the_answer_to_a_block() {
+        let mut world = face_to_face(Tuning::default(), false, 200);
+        for blocked_at in (100..2000).step_by(37) {
+            let pressed: Vec<u16> = (1..=40)
+                .filter(|&since| {
+                    world.tick = blocked_at + u32::from(since);
+                    if let Some(own) = world.fighters.first_mut() {
+                        own.since_guard_hit = since;
+                    }
+                    scripted(Player::Cautious, &world, FighterId(0)).attack_pressed
+                })
+                .collect();
+            let [answer, next, ..] = pressed.as_slice() else {
+                panic!("blocked at {blocked_at}: pressed at {pressed:?}");
+            };
+            assert!((9..=15).contains(answer), "first press at {answer}");
+            assert!(next - answer >= 7, "pressed at {pressed:?}");
+            assert!(*next <= 39, "no tap again until {next}");
+        }
+    }
+
     /// Whether Cautious presses, over a second, against an enemy within reach that it
     /// has seen pinned for long enough, its guard up or not.
     fn presses_on_the_pinned(guarding: bool) -> bool {
