@@ -9,6 +9,7 @@
 
 mod editor;
 mod log;
+mod many;
 mod session;
 mod shot;
 
@@ -37,6 +38,7 @@ use view::{Blend, Gathering, SimState, Stepping, ViewPlugin};
 
 use editor::{Asked, Draft, Watch};
 use log::{LogBook, Why};
+use many::Many;
 use session::{Gate, SPEEDS, Session};
 use shot::Shot;
 
@@ -47,6 +49,8 @@ const SCENARIOS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scen
 /// Where the fight logs go, however the program is started.
 const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 const SEED: u64 = 1;
+/// The seeds fought for a picture of the Run many tab.
+const SHOT_RUN: u32 = 400;
 /// Drawn frames the frame-time readout looks back over: two seconds at 60 a second.
 const FRAMES_TOLD: usize = 120;
 /// How wide the left window's tabs and their contents are.
@@ -235,6 +239,11 @@ fn main() -> AppExit {
     let scenarios = Scenarios::of(Path::new(SCENARIOS));
     let (draft, watch) = editing(&session, &scenarios, args.scenario.as_deref());
     let (world, driver) = session.restart();
+    let mut many = Many::default();
+    // A picture of the Run many tab is of a run: nobody is there to press it.
+    if args.shot.is_some() && args.tab == Tab::RunMany {
+        many.start(draft.pruned(), session.tuning.clone(), SHOT_RUN);
+    }
     // A picture is not a fight anyone played.
     let folder = args.shot.is_none().then(|| PathBuf::from(LOGS));
     let mut logs = LogBook::new(folder);
@@ -271,6 +280,7 @@ fn main() -> AppExit {
     .insert_resource(draft)
     .insert_resource(watch)
     .insert_resource(args.tab)
+    .insert_resource(many)
     .init_resource::<FallLine>()
     .add_plugins(fight)
     .add_systems(
@@ -287,6 +297,7 @@ fn main() -> AppExit {
 fn fight(app: &mut App) {
     app.init_resource::<Waiting>()
         .init_resource::<Typing>()
+        .init_resource::<Many>()
         .add_systems(
             PreUpdate,
             (
@@ -307,6 +318,7 @@ fn fight(app: &mut App) {
             Update,
             (
                 (hotkeys, watch_the_file).run_if(not(resource_exists::<Shot>)),
+                take_up_a_run,
                 shot::take.run_if(resource_exists::<Shot>),
             ),
         )
@@ -623,6 +635,14 @@ enum Action {
     PlayDraft,
     SaveDraft(String),
     DiscardDraft,
+    /// Fight this many seeds of the editor's draft, with the sliders.
+    Run(u32),
+    CancelRun,
+    /// Start the last run's fight of `seed`, playing in it or only watching.
+    Load {
+        seed: u64,
+        watch: bool,
+    },
 }
 
 /// What an `Action` can change.
@@ -642,6 +662,7 @@ struct Stage<'w> {
     scenarios: ResMut<'w, Scenarios>,
     draft: ResMut<'w, Draft>,
     watch: ResMut<'w, Watch>,
+    many: ResMut<'w, Many>,
 }
 
 impl Stage<'_> {
@@ -728,6 +749,26 @@ impl Stage<'_> {
                 self.retune();
             }
             Action::Feel(feel) => *self.feel = feel,
+            Action::Run(count) => {
+                let file = self.draft.pruned();
+                self.many.start(file, session.tuning.clone(), count);
+            }
+            Action::CancelRun => self.many.cancel(),
+            Action::Load { seed, watch } => self.load(seed, watch),
+        }
+    }
+
+    /// The seeds of a run give its fights only with what it was run of, so a
+    /// changed draft or slider refuses.
+    fn load(&mut self, seed: u64, watch: bool) {
+        if !self.many.is_of(&self.draft.pruned(), &self.game.0.tuning) {
+            return;
+        }
+        self.game.0.choose(self.draft.pruned());
+        self.game.0.seed = seed;
+        self.start_again();
+        if watch {
+            self.game.0.watch(&mut self.sim.driver);
         }
     }
 
@@ -816,6 +857,10 @@ impl Stage<'_> {
         let (since, per_tick) = self.game.0.blend();
         *self.blend = Blend { since, per_tick };
     }
+}
+
+fn take_up_a_run(mut many: ResMut<Many>) {
+    many.poll();
 }
 
 /// A bad file is only said to be: the fight under way goes on.
@@ -924,7 +969,19 @@ fn panel(
                     });
                 }
                 Tab::RunMany => {
-                    ui.label("Part 9 fills this tab.");
+                    let most = ui.ctx().content_rect().height() - 70.0;
+                    let area = egui::ScrollArea::vertical().max_height(most.max(100.0));
+                    area.show(ui, |ui| {
+                        let file = stage.draft.pruned();
+                        match many::show(ui, &stage.many, &file, &stage.game.0.tuning) {
+                            Some(many::Asked::Run(count)) => actions.push(Action::Run(count)),
+                            Some(many::Asked::Cancel) => actions.push(Action::CancelRun),
+                            Some(many::Asked::Load { seed, watch }) => {
+                                actions.push(Action::Load { seed, watch });
+                            }
+                            None => {}
+                        }
+                    });
                 }
             }
         });
@@ -1675,6 +1732,106 @@ mod tests {
                 action,
             )
             .map_err(|e| e.to_string())
+    }
+
+    /// Frames until the run has been taken up.
+    fn finish_the_run(app: &mut App) -> Result<(), String> {
+        for _ in 0..60_000 {
+            frame(app);
+            if !app.world().resource::<Many>().running() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err("the run never ended".to_owned())
+    }
+
+    #[test]
+    fn the_fight_goes_on_during_a_run_and_cancel_ends_it() -> Result<(), String> {
+        let mut app = sandbox()?;
+        start(&mut app);
+        act(&mut app, Action::Run(20_000))?;
+        let before = frame(&mut app);
+        for _ in 0..30 {
+            frame(&mut app);
+        }
+        assert!(
+            app.world().resource::<Many>().running(),
+            "the run was over before the frames had passed"
+        );
+        assert!(frame(&mut app) > before + 20, "the fight stood still");
+        act(&mut app, Action::CancelRun)?;
+        finish_the_run(&mut app)?;
+        let many = app.world().resource::<Many>();
+        let (_, report) = many.result().ok_or("no report")?;
+        assert_eq!(report.stopped, Some(sim::fight::Stopped::Cancelled));
+        Ok(())
+    }
+
+    #[test]
+    fn a_run_is_of_the_draft_and_the_sliders_as_they_are() -> Result<(), String> {
+        let mut app = sandbox()?;
+        let tuning = Tuning {
+            walk_speed: 2.0,
+            ..app.world().resource::<Game>().0.tuning.clone()
+        };
+        act(&mut app, Action::Tune(tuning.clone()))?;
+        let mut draft = app.world_mut().resource_mut::<Draft>();
+        let group = draft.file.groups.get_mut(1).ok_or("no second group")?;
+        group.count = 2;
+        let file = draft.pruned();
+        act(&mut app, Action::Run(30))?;
+        finish_the_run(&mut app)?;
+        let many = app.world().resource::<Many>();
+        let (_, report) = many.result().ok_or("no report")?;
+        let same = sim::battle::run(&file, &tuning, 1, 30, &sim::fight::Control::default());
+        assert_eq!(report, &same, "not a run of what is on screen");
+        Ok(())
+    }
+
+    #[test]
+    fn a_seed_of_the_run_plays_the_runs_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        act(&mut app, Action::Run(40))?;
+        finish_the_run(&mut app)?;
+        let many = app.world().resource::<Many>();
+        let (run, report) = many.result().ok_or("no report")?;
+        let (file, tuning) = (run.file.clone(), run.tuning.clone());
+        let pick = report.picks.longest.ok_or("nothing to play")?;
+        assert_ne!(pick.seed, SEED, "the seed already in play proves nothing");
+        let same = sim::fight::run(&file, &tuning, pick.seed, sim::fight::MAX_STEPS, None);
+
+        // Playing it, the slot is the person's.
+        let (seed, watch) = (pick.seed, false);
+        act(&mut app, Action::Load { seed, watch })?;
+        assert_eq!(app.world().resource::<Game>().0.seed, pick.seed);
+        let possessed = app.world().resource::<SimState>().driver.possessed;
+        assert_eq!(possessed, app.world().resource::<Game>().0.player());
+        assert!(possessed.is_some(), "nobody is in control");
+
+        // Watched, its own AI has the slot, as in the run.
+        act(&mut app, Action::Load { seed, watch: true })?;
+        start(&mut app);
+        for _ in 0..2 * same.steps {
+            if app.world().resource::<SimState>().world.tick >= same.steps {
+                break;
+            }
+            frame(&mut app);
+        }
+        let world = &app.world().resource::<SimState>().world;
+        assert_eq!(world.tick, same.steps);
+        assert_eq!(world.state_hash(), same.state_hash, "not the run's fight");
+
+        // A changed slider means the seed no longer gives that fight.
+        let changed = Tuning {
+            walk_speed: 2.0,
+            ..tuning
+        };
+        act(&mut app, Action::Tune(changed))?;
+        let seed = pick.seed.wrapping_add(1);
+        act(&mut app, Action::Load { seed, watch: false })?;
+        assert_eq!(app.world().resource::<Game>().0.seed, pick.seed, "loaded");
+        Ok(())
     }
 
     fn walk_speed(app: &App) -> f32 {

@@ -424,6 +424,55 @@ pub struct Unjudged {
     pub why: Why,
 }
 
+/// One fight as written, to be played again by its seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub seed: u64,
+    pub steps: u32,
+}
+
+/// Fights worth playing, all as written. Of equals, the first seed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Picks {
+    /// The winner had the least of its strength left.
+    pub closest: Option<Pick>,
+    pub shortest: Option<Pick>,
+    pub longest: Option<Pick>,
+    /// The side that wins less often won, with the most left. `None` when
+    /// neither side wins less often, or it never won.
+    pub upset: Option<Pick>,
+}
+
+impl Picks {
+    fn of(fights: &[Fought]) -> Picks {
+        let first = |better: &dyn Fn(&Fought, &Fought) -> bool, of: &dyn Fn(&Fought) -> bool| {
+            let found = fights.iter().filter(|f| of(f));
+            found
+                .reduce(|a, b| if better(b, a) { b } else { a })
+                .map(|f| Pick {
+                    seed: f.seed,
+                    steps: f.steps,
+                })
+        };
+        let wins = [Side::Blue, Side::Red].map(|side| count_of(fights, |f| f.winner == Some(side)));
+        let under = match wins {
+            [blue, red] if blue < red => Some(Side::Blue),
+            [blue, red] if red < blue => Some(Side::Red),
+            _ => None,
+        };
+        Picks {
+            closest: first(&|a, b| a.winner_left < b.winner_left, &|f| {
+                f.winner.is_some()
+            }),
+            shortest: first(&|a, b| a.steps < b.steps, &|_| true),
+            longest: first(&|a, b| a.steps > b.steps, &|_| true),
+            upset: first(&|a, b| a.winner_left > b.winner_left, &|f| {
+                under.is_some() && f.winner == under
+            }),
+        }
+    }
+}
+
 /// Something worth a look, with a fighter to watch and the fight to watch it in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anomaly {
@@ -463,6 +512,7 @@ pub struct Report {
     /// The place that was best of everyone most often, its share of the fights
     /// with a best, and whether it has any peer. A plain fact, not an oddity.
     pub most_best: Option<(FighterId, f32, bool)>,
+    pub picks: Picks,
     pub odd: Vec<Anomaly>,
     pub unjudged: Vec<Unjudged>,
 }
@@ -608,6 +658,7 @@ impl Report {
             top,
             colours,
             most_best,
+            picks: Picks::of(fights),
             odd,
             unjudged,
         }
@@ -1107,6 +1158,42 @@ fn at<T>(list: &[T], id: FighterId) -> Option<&T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fought(seed: u64, winner: Option<Side>, left: f32, steps: u32) -> Fought {
+        Fought {
+            seed,
+            winner,
+            draw: winner.is_none().then_some(Draw::NoBlows),
+            steps,
+            fighters: Vec::new(),
+            groups: Vec::new(),
+            winner_left: winner.map(|_| left),
+            lead_changes: 0,
+            decided: None,
+        }
+    }
+
+    #[test]
+    fn the_fights_to_play_are_the_closest_shortest_longest_and_upset() {
+        let (blue, red) = (Some(Side::Blue), Some(Side::Red));
+        let fights = [
+            fought(1, blue, 0.5, 300),
+            fought(2, blue, 0.1, 200),
+            fought(3, red, 0.2, 400),
+            fought(4, red, 0.6, 500),
+            fought(5, None, 0.0, 900),
+            fought(6, blue, 0.9, 100),
+            fought(7, blue, 0.1, 100),
+        ];
+        let picks = Picks::of(&fights);
+        let seed = |pick: Option<Pick>| pick.map(|p| p.seed);
+        assert_eq!(seed(picks.closest), Some(2), "closest");
+        assert_eq!(seed(picks.shortest), Some(6), "shortest");
+        assert_eq!(seed(picks.longest), Some(5), "longest");
+        assert_eq!(seed(picks.upset), Some(4), "upset");
+        // Level sides have no underdog.
+        assert_eq!(Picks::of(&fights[1..3]).upset, None, "upset of equals");
+    }
 
     #[test]
     fn the_binomial_tail_is_the_textbooks() {

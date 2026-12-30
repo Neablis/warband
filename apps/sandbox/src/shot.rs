@@ -1,5 +1,5 @@
 //! `--shot`: play a scenario to a step with nobody at the controls, take a
-//! picture of the window, and leave.
+//! picture of the window, and leave. A run under way is waited for.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -7,6 +7,8 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use view::SimState;
+
+use crate::many::Many;
 
 /// Frames drawn at the asked step before the picture, so that the panels have
 /// laid themselves out and everything has reached the screen.
@@ -26,7 +28,7 @@ pub struct Shot {
 /// with an error when no picture was written.
 pub fn take(
     shot: Res<Shot>,
-    sim: Res<SimState>,
+    (sim, many): (Res<SimState>, Res<Many>),
     real: Res<Time<Real>>,
     mut clock: ResMut<Time<Virtual>>,
     mut commands: Commands,
@@ -37,7 +39,7 @@ pub fn take(
         error!("no picture after {} s", GIVE_UP.as_secs());
         exit.write(AppExit::error());
     }
-    if sim.world.tick < shot.step {
+    if sim.world.tick < shot.step || many.running() {
         return;
     }
     // Stops flashes and the like where they are.
