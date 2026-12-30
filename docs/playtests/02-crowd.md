@@ -2,7 +2,7 @@
 
 M2's playtest and the first stop rule.
 
-**Build:** f5b9abd, the top part (PR #24), CI green (Actions run 52695151803). From a checkout of that
+**Build:** 7d49695, the top part (PR #24), CI green (Actions run 52697023000). The game is the same as f5b9abd; 7d49695 adds a test and docs. From a checkout of that
 sha, run `make play SCENARIO=champion-v-twenty`, and change the name for another scenario.
 
 **Known to be unfinished:** a lone fighter rarely has a chance against three (KI-20261229-g), a champion

@@ -59,15 +59,19 @@ Gate amendments, Mitchell, 2026-12-30, after the balance tests failed:
 - **Twelve, not twenty, is the champion's even match.** Champion wins measured: 98 in 100 against six,
   about 50 against twelve, about 1 against twenty (KI-20261229-h). He chose "Accept 12".
 - **The shove box stands.** Recruits are to shove more cleverly: those in front open the champion up for
-  friends behind. New AI work, added to part 3. He chose "Smarter shoving".
+  friends behind. New AI work, added to part 3. He chose "Smarter shoving". On 2026-12-29 he chose
+  "Freeze holds" (see below): that AI is not built and moves to the next phase.
 
 Mitchell, 2026-12-29, after a first trial sitting (his words are in `docs/playtests/02-crowd.md`):
 
 - **Health bars: "Only the hurt and you".** He later put health bar rules on hold for a redesign that
   belongs to a later phase.
 - **The shove: "Make it hit harder".** Knockback 1.5 m, pin 1 s, a burst and dust.
+- **Smarter shoving: "Freeze holds".** The smarter shove AI moves to the next phase. The shove gate box stays unmet.
+- **Twelve is recorded, not coded: "Record it only".** The spec writes the champion's worth as about 12; the code
+  still computes 16 points.
 - **M2 is frozen:** "Yes, freeze it". No new changes after the lag fix. The smarter shoving above is not
-  in the playtest build, f5b9abd.
+  in the playtest build, 7d49695 (the same game as f5b9abd).
 - **Performance is measured with one copy of the game and nothing else of ours running.**
 
 ## Parts
@@ -125,8 +129,10 @@ The two rows differ in window, zoom and vsync as well as the fix. Simulation ste
 
 - [ ] Against three, Mitchell playing `one-v-three` finds that moving well matters: standing still loses, moving well can win
   - Unticked: judged by Mitchell playing. The AI wins 0 of 400 against three (KI-20261229-g).
-- [ ] A level 9 champion beats five recruits reliably and is an even match for about twelve (the tests), and the champion's points value is corrected from 16 to match
-  - Unticked: five is tested (399 of 400, `champion_beats_a_few`); twelve has no test; the value is still 16.
+- [x] A level 9 champion beats five recruits reliably and is an even match for about twelve (the tests), and the champion's points value is corrected from 16 to match
+  - CI: `champion_beats_a_few` (399 of 400) and `champion_is_an_even_match_for_twelve` (210 of 400, range 40 to 60 percent)
+    in `crates/sim/tests/balance.rs`, on 7d49695, Actions run 52697023000. Mitchell chose "Record it only": the spec
+    now writes the level 9 champion's worth as about 12, but the code still computes 16 points and fights are unchanged.
 - [x] M1's opponent beats an ordinary soldier at least 70 times in 100 (the plan's test)
   - CI: `veteran_usually_beats_an_ordinary_soldier` (`crates/sim/tests/balance.rs`).
 - [ ] Recruits beat a champion more often with the shove than without it (the plan's test)
@@ -140,7 +146,7 @@ The two rows differ in window, zoom and vsync as well as the fix. Simulation ste
 - [ ] 500 soldiers draw at a steady 60 frames per second on the same machine
   - Unticked: met above (99th percentile 8.25 ms), but other apps were open; Mitchell decides.
 - [x] CI is green on the top part's head
-  - f5b9abd, PR #24, Actions run 52695151803.
+  - 7d49695, PR #24, Actions run 52697023000.
 - [ ] Mitchell answered the sheet in `docs/playtests/02-crowd.md`
   - Unticked: only a first trial sitting so far.
 - [ ] **Mitchell says both the duel and the crowd are fun.** This is the stop rule: nothing after M2 starts without it
