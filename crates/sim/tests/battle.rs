@@ -379,8 +379,13 @@ fn the_bar_for_a_standout_rises_with_the_fights_compared() {
 #[test]
 fn a_side_that_took_down_under_one_fighters_worth_has_no_best_fighter() {
     let run = |only: f32| {
-        let mut fights = with_best_of(std::iter::repeat_n(2.5, 100));
-        for (i, f) in fights[99].fighters.iter_mut().enumerate().take(10) {
+        let usual = (0..101).map(|i| match i % 10 {
+            0..3 => 2.25,
+            3..7 => 2.5,
+            _ => 2.75,
+        });
+        let mut fights = with_best_of(usual);
+        for (i, f) in fights[100].fighters.iter_mut().enumerate().take(10) {
             f.output = if i == 6 { only } else { 0.0 };
         }
         standouts(&Report::of(&fights, &[]))
@@ -444,15 +449,17 @@ fn a_side_too_small_for_a_standout_is_not_judged() {
     assert!(small, "{:?}", report.unjudged);
 }
 
-/// One starting place in ten is best of its peers in 15 fights in 100. Over 2000
-/// fights that is far beyond chance, and still not twice its share.
+/// One starting place in ten is best of its peers in 18 fights in 100. Over 2000
+/// fights that is far beyond chance, even for a place half again as good, and
+/// still not twice its share. At 20 in 100 it is.
 #[test]
 fn a_place_a_little_ahead_of_its_peers_is_not_named() {
-    let report = Report::of(&one_often(2000, 300, false), &[]);
-    assert_eq!(
-        anomalies(&report, |o| matches!(o, Odd::OftenBest { .. })),
-        []
-    );
+    let named = |lucky| {
+        let report = Report::of(&one_often(2000, lucky, false), &[]);
+        anomalies(&report, |o| matches!(o, Odd::OftenBest { .. })).len()
+    };
+    assert_eq!(named(360), 0);
+    assert_eq!(named(400), 1);
 }
 
 /// Ten alike on Blue: place 3 is the best in `lucky` of the fights, and with
@@ -613,4 +620,205 @@ fn a_lead_under_one_in_twenty_decides_nothing() {
     );
     let fought = Fought::of(1, &ended(Some(Side::Blue), 100), &trace);
     assert_eq!(fought.decided, Some(0.6));
+}
+
+/// Ten a side with these levels in turn, mirrored.
+#[expect(clippy::expect_used, reason = "a test helper")]
+fn mixed_mirror(groups: &[(&str, u16, &str)]) -> ScenarioFile {
+    let mut text = String::from("(version: 1, groups: [");
+    for (side, x) in [("Blue", -1.0), ("Red", 1.0)] {
+        for (i, (levels, count, at)) in groups.iter().enumerate() {
+            let at: f32 = at.parse().expect("a number");
+            text += &format!(
+                "(id: \"{side}{i}\", side: {side}, count: {count}, levels: [{levels}], \
+                 at: ({:?}, 0.0)),",
+                x * at
+            );
+        }
+    }
+    ScenarioFile::from_ron(&(text + "])")).expect("a scenario")
+}
+
+/// Each side has one level 5 ahead of nine recruits. The level 5 really does
+/// return about 0.85 of what they do, which is over the 0.8 the report calls odd,
+/// so naming it is a false alarm. Measured over seeds in blocks of 30 fights.
+#[test]
+fn a_mirror_of_mixed_levels_raises_few_false_alarms_in_blocks_of_30() {
+    let file = mixed_mirror(&[("5", 1, "5.0"), ("1", 9, "3.0")]);
+    let tuning = Tuning::default();
+    let fights: Vec<Fought> = (1..=1200)
+        .map(|seed| {
+            let (result, trace) = Trace::of(&file, &tuning, seed, fight::MAX_STEPS);
+            Fought::of(seed, &result, &trace)
+        })
+        .collect();
+    let blocks = fights.chunks(30);
+    let flagged = blocks
+        .filter(|b| !Report::of(b, &[]).odd.is_empty())
+        .count();
+    assert!(flagged <= 2, "{flagged} of 40 reports named something");
+}
+
+/// A level at 0.85 of the others is not under by the report's own measure, and
+/// one at 0.7 is.
+#[test]
+fn a_level_is_named_only_when_it_is_under_the_share_the_report_calls_odd() {
+    let trace = made_up(&[BLUE, (Side::Red, 3)], &[]);
+    let run = |share: f32| {
+        let fights: Vec<Fought> = (1..=100)
+            .map(|seed| {
+                let mut fought = Fought::of(seed, &ended(None, 10), &trace);
+                for f in &mut fought.fighters {
+                    let of = if f.level == 3 { share } else { 1.0 };
+                    f.output = 0.5 * of * f.points;
+                }
+                fought
+            })
+            .collect();
+        anomalies(&Report::of(&fights, &[]), |o| {
+            matches!(o, Odd::Return { .. })
+        })
+        .len()
+    };
+    assert_eq!(run(0.85), 0);
+    assert_eq!(run(0.7), 1);
+}
+
+/// 24 bests in 100 for one of ten alike is over twice its share, and could still
+/// be luck for a place that truly takes half again its share.
+#[test]
+fn a_place_is_named_only_when_luck_cannot_explain_it_as_a_little_ahead() {
+    let named = |lucky| {
+        let report = Report::of(&one_often(100, lucky, false), &[]);
+        anomalies(&report, |o| matches!(o, Odd::OftenBest { .. })).len()
+    };
+    assert_eq!(named(24), 0);
+    assert_eq!(named(30), 1);
+}
+
+fn why(report: &Report, check: Check) -> Vec<Why> {
+    let about = report.unjudged.iter().filter(|u| u.check == check);
+    about.map(|u| u.why).collect()
+}
+
+/// Most best fighters doing exactly the same leaves no usual spread: a bar at the
+/// median would name the four fights in a hundred that are a little higher.
+#[test]
+fn best_fighters_with_no_spread_are_not_judged() {
+    let usual = (0..100).map(|i| if i % 25 == 0 { 5.0 } else { 2.5 });
+    let report = Report::of(&with_best_of(usual), &[]);
+    assert_eq!(standouts(&report), 0, "{:?}", report.odd);
+    assert_eq!(why(&report, Check::Standout), [Why::NoSpread]);
+    assert_eq!(report.top.and_then(|t| t.fence), None);
+}
+
+/// The middle half is so wide that one of ten doing everything is not far from
+/// ordinary, so nothing could be named, and the report says that.
+#[test]
+fn everything_done_by_one_is_not_named_where_it_is_near_ordinary() {
+    let usual = (0..99).map(|i| match i % 10 {
+        0..3 => 1.7,
+        3..7 => 2.5,
+        _ => 3.3,
+    });
+    let report = Report::of(&with_best_of(usual.chain([10.0])), &[]);
+    assert_eq!(standouts(&report), 0, "{:?}", report.odd);
+    assert_eq!(why(&report, Check::Standout), [Why::SmallSides]);
+}
+
+/// 120 fights ran, but nothing was taken down past the first `with_blows`.
+#[test]
+fn a_check_with_too_few_usable_fights_is_not_judged() {
+    let run = |with_blows: usize| {
+        let mut fights = with_best_of((0..120).map(|i| match i % 10 {
+            0..3 => 2.25,
+            3..7 => 2.5,
+            _ => 2.75,
+        }));
+        for (n, fought) in fights.iter_mut().enumerate() {
+            for (i, f) in fought.fighters.iter_mut().enumerate() {
+                // Red's ten do an average share each.
+                if i >= 10 {
+                    f.output = 1.0;
+                }
+                if n >= with_blows {
+                    f.output = 0.0;
+                }
+            }
+        }
+        Report::of(&fights, &[])
+    };
+    let few = run(20);
+    assert_eq!(why(&few, Check::Standout), [Why::FewerUsable(100)]);
+    assert_eq!(why(&few, Check::OftenBest), [Why::FewerUsable(30)]);
+    let some = run(60);
+    assert_eq!(why(&some, Check::Standout), [Why::FewerUsable(100)]);
+    assert_eq!(why(&some, Check::OftenBest), []);
+    assert_eq!(why(&run(100), Check::Standout), []);
+}
+
+/// A level 3 whose man is never touched in 29 fights of 100 is all there is to
+/// compare levels by.
+#[test]
+fn levels_with_too_few_usable_fights_are_not_judged() {
+    let fought = |blows: &[(u32, u32, u32, f32)], seed| {
+        let trace = made_up(&[BLUE, (Side::Red, 3)], blows);
+        Fought::of(seed, &ended(None, 10), &trace)
+    };
+    let run = |with_blows: u64| {
+        let fights: Vec<Fought> = (1..=100)
+            .map(|seed| {
+                let blows: &[_] = if seed <= with_blows {
+                    &[(1, 0, 1, 100.0)]
+                } else {
+                    &[]
+                };
+                fought(blows, seed)
+            })
+            .collect();
+        why(&Report::of(&fights, &[]), Check::Return)
+    };
+    assert_eq!(run(29), [Why::FewerUsable(30)]);
+    assert_eq!(run(30), []);
+}
+
+/// Of 30 seeds the two colours disagree on, 21 to 9 could be luck and 23 to 7
+/// is not.
+#[test]
+fn a_colour_is_named_only_past_what_luck_gives() {
+    let trace = made_up(&[BLUE, RED], &[(1, 0, 1, 100.0)]);
+    let won = |seed, side| Fought::of(seed, &ended(Some(side), 10), &trace);
+    let named = |ahead: u64| {
+        // The army that is Blue as written wins as Blue in `ahead` seeds and as
+        // Red in the other ones.
+        let written: Vec<Fought> = (1..=30)
+            .map(|s| won(s, if s <= ahead { Side::Blue } else { Side::Red }))
+            .collect();
+        let swapped: Vec<Fought> = (1..=30)
+            .map(|s| won(s, if s <= ahead { Side::Blue } else { Side::Red }))
+            .collect();
+        let report = Report::of(&written, &swapped);
+        anomalies(&report, |o| matches!(o, Odd::Colour { .. })).len()
+    };
+    assert_eq!(named(21), 0);
+    assert_eq!(named(23), 1);
+}
+
+/// One against one, neither has anyone like it, and that is said.
+#[test]
+fn fighters_with_no_peer_are_not_judged_for_being_best() {
+    let trace = made_up(&[(Side::Blue, 5), RED], &[(1, 0, 1, 50.0)]);
+    let fights: Vec<Fought> = (1..=30)
+        .map(|seed| Fought::of(seed, &ended(None, 10), &trace))
+        .collect();
+    assert_eq!(
+        why(&Report::of(&fights, &[]), Check::OftenBest),
+        [Why::NoPeers]
+    );
+    // Two alike on a side are enough to compare.
+    let trace = made_up(&[BLUE, BLUE, RED], &[(1, 0, 2, 50.0)]);
+    let fights: Vec<Fought> = (1..=30)
+        .map(|seed| Fought::of(seed, &ended(None, 10), &trace))
+        .collect();
+    assert_eq!(why(&Report::of(&fights, &[]), Check::OftenBest), []);
 }
