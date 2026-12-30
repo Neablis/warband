@@ -8,6 +8,8 @@ definition of done.
 | M0 | A window that opens | The tools, the checks and the process work, before anything depends on them | 1 |
 | M1 | The duel | One fight, one against one, is worth another round | 2 to 11 |
 | M2 | The crowd | The same rules are fun outnumbered, and hold up at 500 soldiers | 12 to 14 |
+| M3 | The instrument | Inventing a scenario and getting a verdict on it is fast | its own plan |
+| M4 | The first troops | Shield, warrior and archer counter each other by how they work | its own plan |
 
 What comes after is listed in `TODO.md` and gets a file when it is planned.
 
@@ -30,4 +32,4 @@ the current milestone by the last line of this file, so keep both as they are.
 
 All of it lands in part 0, in one go.
 
-Current milestone: M2 — The crowd
+Current milestone: M3 — The instrument

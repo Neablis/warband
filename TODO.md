@@ -10,12 +10,14 @@ Scope and gates are in each milestone's file. Unscheduled ideas are in `docs/can
 
 - [x] **M0 A window that opens** → `docs/milestones/M0-a-window-that-opens.md`
 - [x] **M1 The duel** → `docs/milestones/M1-the-duel.md`
-- [ ] **M2 The crowd** → `docs/milestones/M2-the-crowd.md` ← **current milestone**
-- [ ] **M3 The instrument** → `docs/milestones/M3-the-instrument.md`
+- [x] **M2 The crowd** → `docs/milestones/M2-the-crowd.md`
+- [ ] **M3 The instrument** → `docs/milestones/M3-the-instrument.md` ← **current milestone**
 
 M3 is scenarios as data, fast batch, and the fun-evidence profile, chosen by Mitchell
 2026-12-29 to run before the first three troops: instruments before the content they judge.
 Design: `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`.
+
+- [ ] **M4 The first troops** → `docs/milestones/M4-the-first-troops.md`
 
 **Stop rule 1:** nothing below starts until Mitchell finds both the duel and the crowd fun.
 
@@ -23,10 +25,8 @@ Design: `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`.
 
 No milestone numbers until each is planned, because playing M1 and M2 will change them.
 
-1. The first three troops: shield, warrior and archer, each countering the next, with arrows and reduced
-   friendly fire. The design and its tests: `docs/specs/2026-12-29-basic-troops-design.md`
-   Before planning: `docs/specs/2026-12-29-class-roles-design.md`, "How to use this guide"
-   First group tactics: `docs/specs/2026-12-29-group-tactics-design.md`, section 7
+1. The first group tactics: `docs/specs/2026-12-29-group-tactics-design.md`, section 7. The three troops that
+   came before it here are now M4
 2. First command: three linked battles, a doubtful order, a report and a small muster after each, played
    as a commander and as a soldier (spec section 9)
 

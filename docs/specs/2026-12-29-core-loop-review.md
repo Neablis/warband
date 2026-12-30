@@ -192,7 +192,7 @@ Mitchell plays it (the Proven gate).
 **Proxy:** sustained DPS stamina-capped, guard DPS, damage-per-stamina, EHP frontal vs
 flanked (the ratio is a balance dial: shield ~2.5, archer ~1.6), TTK with fitted
 p_hit × uptime (≈0.31 in mirror duel). Points budget:
-`points_multiplier = sqrt(offense_mult × durability_mult)`. Three-way dominance check
+`points_multiplier = offense_mult × durability_mult (corrected 2026-12-29: damage dealt before dying scales with DPS × survival time; sqrt was wrong by a square root)`. Three-way dominance check
 (sustained DPS + guard DPS + damage/stamina all beating existing = overpowered on
 paper). Calibration loop: regress measured win rates against proxy, adjust coefficients,
 print last-calibration date and error with every prediction.
