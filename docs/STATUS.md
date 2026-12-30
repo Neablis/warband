@@ -5,16 +5,18 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 
 ## Where the work is right now
 
-**M1, the duel, is closed.** Mitchell played it twice and says it is fun. Its gate, retro and spend are
-in `docs/milestones/M1-the-duel.md`; six minor defects are in `docs/known-issues/open/`. The code is
-PR 15 and the close is PR 6: merge PR 15 first with "Create a merge commit", then PR 6, then close the
-drafts (PRs 7, 8, 10 to 14) with a line naming the merge commit.
+**M2, the crowd, has passed its gate and has its retro.** Its code is on `main` (PR #24, merge ae384a0).
+Mitchell says both the duel and the crowd are fun, so stop rule 1 is met. The record is in
+`docs/milestones/M2-the-crowd.md`. `TODO.md` still marks M2 current: `milestone.mjs close M2` refuses while
+no unticked milestone row follows it.
 
 ## Next action
 
-1. Plan M2, the crowd, in its own session, once M1's PRs are merged and closed: "Plan M2 with the
-   plan-a-milestone skill". Start from "Carried from M1" in `docs/milestones/M2-the-crowd.md`. Its tasks
-   are 12 to 14 of the plan in `docs/plans/`. Nothing is built before Mitchell approves it.
+1. Mitchell merges part 0 (PR #16).
+2. Mitchell picks what is planned next: item 1 under "Later" in `TODO.md`, or an idea in
+   `docs/candidates.md`. Nothing is built before Mitchell approves it.
+3. Once that milestone has its row in `TODO.md` and its file, run `node scripts/milestone.mjs close M2`,
+   then again with `--confirm`.
 
 Cloud sessions: use the **warband** environment (`docs/guidelines/cloud.md`).
 
