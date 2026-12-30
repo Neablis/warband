@@ -27,12 +27,12 @@ before the session starts.
 set -euo pipefail
 if [ -f warband/scripts/setup.sh ]; then
   bash warband/scripts/setup.sh
-  apt-get install -y -q libxkbcommon-x11-0 xdotool
+  apt-get install -y -q libxkbcommon-x11-0
 fi
 ```
 
 It runs the checkout's own `scripts/setup.sh`, so a change there needs no change to the environment.
-The last line is only for screenshots of the sandbox. A script that fails stops the session from
+The last line is only for pictures of the sandbox. A script that fails stops the session from
 starting.
 
 ## What works
@@ -41,23 +41,24 @@ starting.
 |---|---|
 | `sim` and `batch`: build, run, test | Playing the sandbox yourself: there is no screen or sound |
 | Tests and clippy for any package, `node scripts/lint.mjs` | Judging feel or looks: that is a playtest on your machine |
-| Screenshots of the sandbox, for checking that it draws (below) | Speed measurements: a shared VM proves nothing |
+| Pictures of the sandbox, for checking that it draws (below) | Speed measurements: a shared VM proves nothing |
 | Pushing branches; PRs through `gh api` | `gh pr` and `gh issue` |
 
-## A screenshot of the sandbox
-
-The cloud image has a software graphics driver. After `cargo build --profile ci -p sandbox`:
+## A picture of the sandbox
 
 ```bash
-VK_DRIVER_FILES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" bash -c '
-  timeout 12 target/ci/sandbox & sleep 6
-  xdotool search --name "Warband Sandbox" windowfocus --sync; sleep 1
-  xdotool keydown d; sleep 0.3; xdotool keyup d; sleep 2
-  import -window root target/shot.png; wait'
+make shot SCENARIO=duel                      # target/shot.png, 2 seconds in
+make shot SCENARIO=duel STEP=300 PANEL=editor SHOT=target/editor.png
 ```
 
-That starts the duel and catches it 2 seconds in. Without `windowfocus`, or with a key pressed the
-moment it returns, the press is lost. It shows whether things draw, not how they feel.
+The same command works on a Mac. Here it draws into a virtual screen with the image's software driver.
+Nobody is at the controls up to the asked step, so your fighter stands still. It shows whether things
+draw, not how they feel.
+
+## Mutation testing
+
+`node scripts/mutants.mjs <base>` needs `cargo-mutants`, which `setup.sh` does not install:
+`cargo install cargo-mutants --version 27.1.0 --locked`.
 
 ## The first build
 
@@ -70,7 +71,7 @@ To keep it short:
 - Name the package: `cargo test -p sim --profile sim-test`.
 - For anything with Bevy, add `--profile ci`: `cargo clippy --profile ci -p view --all-targets`.
 - Run a long build in the background.
-- A commit that touches `crates/sim` or the root manifest makes a hook check the whole workspace,
-  which builds Bevy in the `dev` profile the first time: 2 minutes.
+- A commit that touches `crates/sim` or the root manifest makes a hook check the whole workspace
+  with the `ci` profile, so it shares what clippy built. It does not share what the tests built.
 
 The setup script installs tools only, in about 15 seconds. A Bevy build does not belong in it.

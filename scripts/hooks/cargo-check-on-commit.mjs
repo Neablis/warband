@@ -10,7 +10,8 @@ import { gitSubcommandArgs, parseShell } from "./lib/shell.mjs";
 // with the errors if not. A commit with no .rs or Cargo file costs one git diff.
 //
 // A change in crates/sim checks the whole workspace, because every other
-// package uses it. It checks the working tree, so an error in a file the commit
+// package uses it. The `ci` profile, so it shares clippy's check build and Bevy
+// is not checked a second time in `dev`. It checks the working tree, so an error in a file the commit
 // leaves out blocks it too. Fails open, and says so, when cargo is missing or
 // there is no workspace yet: this is an early signal, CI is the verdict.
 
@@ -76,7 +77,7 @@ for (const f of rust) {
 }
 
 const target = whole ? ["--workspace"] : [...packages].flatMap((p) => ["-p", p]);
-for (const args of [["fmt", "--all", "--check"], ["check", "--quiet", "--tests", ...target]]) {
+for (const args of [["fmt", "--all", "--check"], ["check", "--profile", "ci", "--quiet", "--tests", ...target]]) {
   const res = cargo(args);
   if (res.status === 0) continue;
   const out = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim().split("\n");

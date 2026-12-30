@@ -1,0 +1,18 @@
+// 250 a side in five ranks, levels 1 to 3, with a level 9 champion in the middle of
+// each front rank. You are the soldier beside the Blue champion.
+(
+    version: 1,
+    groups: [
+        (
+            id: "blue", side: Blue, count: 250, levels: [1, 2, 3], at: (-3.0, 0.0),
+            shape: Line(ranks: 5, spacing: 1.2),
+            except: [(slot: 25, level: 9, skill: (0.8, 0.8))],
+        ),
+        (
+            id: "red", side: Red, count: 250, levels: [1, 2, 3], at: (3.0, 0.0),
+            shape: Line(ranks: 5, spacing: 1.2),
+            except: [(slot: 25, level: 9, skill: (0.8, 0.8))],
+        ),
+    ],
+    player: Some((group: "blue", slot: 24)),
+)

@@ -21,6 +21,8 @@ reporting one of them as stale.
 
 ## 1. Read
 
+Read the PR's `Red first` list: it names the edits to `sim` that no test caught.
+
 The diff, each changed file in full where the diff hides the context, then what it answers to:
 `AGENTS.md` Invariants, the part's entry in `docs/plans/`, the spec section it builds, any ADR it
 touches, and `docs/guidelines/testing.md` for any test.

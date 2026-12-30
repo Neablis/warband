@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runHook } from "./fixture.mjs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { makeLooseDir, runHook } from "./fixture.mjs";
 
 const GOOD = `- **Pushed:** claude/m41-part2-drawer-is-cards, 6c92e9a, PR 401
 - **Red first:**
@@ -55,6 +57,16 @@ test("a complete report, a retry, another agent type or no agent type passes", (
   assert.equal(run({ last_assistant_message: `## Exit: BLOCKED\n${bad}` }).status, 0);
 });
 
+test("a report over 3,000 characters is refused, one of 3,000 is not", () => {
+  const pad = (n) => GOOD + "x".repeat(n - GOOD.length);
+  assert.equal(run({ last_assistant_message: pad(3000) }).status, 0);
+  for (const text of [pad(3001), `## Exit: BLOCKED\n${pad(3001)}`]) {
+    const res = run({ last_assistant_message: text });
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /over 3,000 characters/);
+  }
+});
+
 test("a long run of blank lines or asterisks is read in linear time", () => {
   // `^[\s#>*-]*\**red` overlapped `*` in both parts and let `\s` span lines,
   // so every line start rescanned the rest of the report.
@@ -68,7 +80,63 @@ test("a long run of blank lines or asterisks is read in linear time", () => {
     };
     const res = runHook("implementer-report-check.mjs", payload, { timeout: 10000 });
     assert.equal(res.signal, null, "was killed");
-    assert.equal(res.status, 0);
+    // Refused for its length alone: the three checks still read all of it.
+    assert.equal(res.status, 2);
+    assert.doesNotMatch(res.stderr, /Missing:/);
     assert.ok(Date.now() - started < 2000, `took ${Date.now() - started}ms`);
   }
+});
+
+const handback = (message, id = "toolu_1") => ({
+  type: "assistant",
+  message: { role: "assistant", content: [{ type: "tool_use", id, name: "SubagentHandback", input: { message } }] },
+});
+const closing = { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Done." }] } };
+
+/** A subagent transcript in the harness's layout, and the session transcript beside it. */
+function transcripts(...records) {
+  const dir = makeLooseDir();
+  mkdirSync(join(dir, "session", "subagents"), { recursive: true });
+  const agent = join(dir, "session", "subagents", "agent-abc.jsonl");
+  writeFileSync(agent, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  return { agent, session: join(dir, "session.jsonl") };
+}
+
+const LONG = GOOD + "x".repeat(3001);
+
+test("a report delivered through SubagentHandback is the one checked at the stop", () => {
+  const { agent } = transcripts(handback(LONG), closing);
+  const res = run({ agent_transcript_path: agent, last_assistant_message: "Done." });
+  assert.equal(res.status, 2);
+  assert.match(res.stderr, /over 3,000 characters/);
+  const good = transcripts(handback(GOOD), closing);
+  const ok = run({ agent_transcript_path: good.agent, last_assistant_message: "Done." });
+  assert.equal(ok.status, 0, ok.stderr);
+});
+
+test("an unreadable transcript passes; one with no hand-back leaves the last message", () => {
+  const missing = run({ agent_transcript_path: "/nonexistent/a.jsonl", last_assistant_message: "Done." });
+  assert.equal(missing.status, 0, missing.stderr);
+  const { agent } = transcripts(closing);
+  assert.equal(run({ agent_transcript_path: agent, last_assistant_message: LONG }).status, 2);
+});
+
+test("before the call, a too-long hand-back is refused once, then let through", () => {
+  const call = (records, message, id) => {
+    const { session } = transcripts(...records);
+    return run({
+      hook_event_name: "PreToolUse",
+      tool_name: "SubagentHandback",
+      tool_input: { message },
+      tool_use_id: id,
+      agent_id: "abc",
+      transcript_path: session,
+    });
+  };
+  const first = call([handback(LONG)], LONG, "toolu_1");
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /over 3,000 characters/);
+  const retry = call([handback(LONG), handback(LONG, "toolu_2")], LONG, "toolu_2");
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(call([], GOOD, "toolu_1").status, 0);
 });

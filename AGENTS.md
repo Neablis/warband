@@ -115,3 +115,5 @@ Mitchell amends a gate.
 | `cargo test --profile sim-test -p sim` | test `sim` as CI does |
 | `node scripts/milestone.mjs close <M>` | the gate-close edits, as a preview until `--confirm` |
 | `node scripts/session-metrics.mjs --milestone <transcript>` | the Spend block for a retro |
+| `node scripts/brief.mjs <M> <part> [--fix <file>]` | the brief for one part, from its plan |
+| `node scripts/mutants.mjs <base>` | edits to the branch's `sim` lines that no test catches |

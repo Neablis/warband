@@ -188,7 +188,11 @@ mod tests {
         let mut fight = Fight::new(&scenario, Tuning::default(), 7);
         let mut driver = Driver::new(&fight, 7);
         for _ in 0..30 {
-            driver.step(&mut fight, sim::command::Command::default());
+            driver.step(
+                &mut fight,
+                sim::command::Command::default(),
+                &mut Vec::new(),
+            );
         }
         let mut world = World::new();
         world.insert_resource(SimState {
