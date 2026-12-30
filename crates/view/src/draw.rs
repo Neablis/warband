@@ -274,8 +274,15 @@ pub(crate) fn fighters(
             continue;
         };
         let down = f.stance == Stance::Down;
-        // Almost every spark is out of sight, so none of it is worked out.
-        if matches!(piece.part, Part::Spark(_)) && (down || !flashes.shows(Flash::Shield(f.id))) {
+        // Almost every spark, ring and puff is out of sight, so none of one is
+        // worked out.
+        let unseen = match piece.part {
+            Part::Spark(_) => down || !flashes.shows(Flash::Shield(f.id)),
+            Part::Ring => down || f.pinned_left == 0,
+            Part::Puff => flashes.age(Flash::Puff(f.id)).is_none(),
+            Part::Shadow | Part::Body | Part::Weapon | Part::Shield | Part::Swoosh(_) => false,
+        };
+        if unseen {
             *visibility = Visibility::Hidden;
             continue;
         }
@@ -294,13 +301,11 @@ pub(crate) fn fighters(
             Part::Shadow => (at, -500.0),
             // On the ground, over the shadow and under every body.
             Part::Ring => {
-                shown = !down && f.pinned_left > 0;
                 sprite.image = art.get(Picture::Ring, &mut images);
                 (at, -450.0)
             }
             Part::Puff => {
                 let age = flashes.age(Flash::Puff(f.id));
-                shown = age.is_some();
                 sprite.image = art.get(Picture::Puff, &mut images);
                 // It lifts off the ground, in front of the bodies and under the bars.
                 let rise = f32::from(age.unwrap_or(0) / 3);
@@ -532,6 +537,19 @@ mod tests {
         ))
     }
 
+    /// The picture of one of `who`'s pieces, and whether it is on screen.
+    fn drawn(
+        world: &mut bevy::prelude::World,
+        who: FighterId,
+        part: Part,
+    ) -> Option<(Handle<Image>, bool)> {
+        let mut pieces = world.query::<(&Piece, &Sprite, &Visibility)>();
+        pieces
+            .iter(world)
+            .find(|(p, ..)| p.who == who && p.part == part)
+            .map(|(_, s, v)| (s.image.clone(), *v != Visibility::Hidden))
+    }
+
     #[test]
     fn a_ring_while_pinned_and_a_puff_while_resisting() -> Result<(), String> {
         let scenario = by_name("duel").ok_or("no duel")?;
@@ -550,13 +568,46 @@ mod tests {
         world.run_system_once(spawn).map_err(|e| e.to_string())?;
         let who = FighterId(1);
         assert_eq!(marks(&mut world, who)?, (false, false), "marked already");
+        let (standing, _) = drawn(&mut world, who, Part::Body).ok_or("no body")?;
         let mut sim = world.resource_mut::<SimState>();
         sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 1;
         assert_eq!(marks(&mut world, who)?, (true, false), "pinned");
+        let (held, _) = drawn(&mut world, who, Part::Body).ok_or("no body")?;
+        assert_ne!(held, standing, "pinned, and drawn as before");
+        let (ring, _) = drawn(&mut world, who, Part::Ring).ok_or("no ring")?;
+        assert_ne!(ring, Handle::default(), "the ring has no picture");
         let mut sim = world.resource_mut::<SimState>();
         sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 0;
         world.resource_mut::<Flashes>().start(Flash::Puff(who));
         assert_eq!(marks(&mut world, who)?, (false, true), "resisting");
+        Ok(())
+    }
+
+    #[test]
+    fn a_shove_cuts_no_air() -> Result<(), String> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let fight = World::new(&scenario, Tuning::default(), 7);
+        let driver = Driver::new(&fight, 7);
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        });
+        world.init_resource::<Time<Fixed>>();
+        world.init_resource::<Flashes>();
+        world.init_resource::<Art>();
+        world.init_resource::<Assets<Image>>();
+        world.run_system_once(spawn).map_err(|e| e.to_string())?;
+        let who = FighterId(1);
+        for (kind, cuts) in [(AttackKind::Quick, true), (AttackKind::Shove, false)] {
+            let mut sim = world.resource_mut::<SimState>();
+            sim.world.fighters.get_mut(1).ok_or("no enemy")?.stance =
+                Stance::Active { kind, left: 1 };
+            world.run_system_once(fighters).map_err(|e| e.to_string())?;
+            let (_, shown) = drawn(&mut world, who, Part::Swoosh(0)).ok_or("no swoosh")?;
+            assert_eq!(shown, cuts, "{kind:?}");
+        }
         Ok(())
     }
 

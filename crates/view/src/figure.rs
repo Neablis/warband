@@ -497,6 +497,18 @@ mod tests {
     }
 
     #[test]
+    fn a_shove_drives_the_shield_out() {
+        let tuning = Tuning::default();
+        let shove = Stance::Active {
+            kind: AttackKind::Shove,
+            left: 1,
+        };
+        let driven = hold(&shove, &tuning).shield_out;
+        let resting = hold(&Stance::Ready, &tuning).shield_out;
+        assert!(driven > resting, "driven {driven}, resting {resting}");
+    }
+
+    #[test]
     fn a_heavy_looks_different_from_its_tell() {
         let tuning = Tuning::default();
         // At step 13 it can still be a quick; at 14, held, it has become a heavy.
