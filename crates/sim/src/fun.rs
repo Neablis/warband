@@ -24,9 +24,8 @@
 //!   player's own side are not counted.
 
 use crate::combat::{Caught, Event};
-use crate::command::Command;
 use crate::dice::Dice;
-use crate::fight::{self, Control, FightResult, PerSeed, Stopped};
+use crate::fight::{self, Control, FightResult, PerSeed, Stopped, wilson};
 use crate::fighter::{AttackKind, FighterId, Side, Stance};
 use crate::policy::{Played, Player};
 use crate::trace::{Damage, SAMPLE_EVERY, Timed, Trace};
@@ -49,6 +48,9 @@ const MOPPED: f32 = 0.2;
 
 /// Fights redrawn this many times give each measure its range.
 const RESAMPLES: usize = 1000;
+/// Under this many events, redrawn fights can make a share of them look certain:
+/// its range is then at least as wide as so few events allow.
+const FEW: f64 = 30.0;
 
 /// What a player can start, in the order `Facts::actions` counts them.
 pub const ACTIONS: [&str; 5] = ["quick", "heavy", "shove", "guard", "dodge"];
@@ -229,9 +231,9 @@ fn waiting(trace: &Trace, player: FighterId, tuning: &Tuning, facts: &mut Facts)
             lull = 0;
         }
     }
-    // What the player started, and when. A press alone is not counted, since one
-    // made early is pressed again until it takes. A quick held into a heavy is one
-    // action, a heavy.
+    // What the player started, and when. A press alone is not counted, since it may
+    // come to nothing: an action counts on the step it begins. A quick held into a
+    // heavy is one action, a heavy.
     let mut actions: Vec<(u32, usize)> = Vec::new();
     for &Timed { tick, event } in &trace.events {
         let Event::WindUpStarted { who, kind } = event else {
@@ -250,15 +252,25 @@ fn waiting(trace: &Trace, player: FighterId, tuning: &Tuning, facts: &mut Facts)
             AttackKind::Shove => actions.push((tick, 2)),
         }
     }
-    let mut before = Command::default();
-    for (step, command) in (1..).zip(&trace.commands) {
-        if command.guard && !before.guard {
+    // A press of guard raises it once, on the first step it is up, however long
+    // that takes and however often it goes up again while still held.
+    let mut held = false;
+    let mut waiting_to_rise = false;
+    let mut was = Stance::Ready;
+    for (step, (command, &stance)) in (1..).zip(trace.commands.iter().zip(&trace.stances)) {
+        waiting_to_rise = command.guard && (waiting_to_rise || !held);
+        held = command.guard;
+        if waiting_to_rise && stance == Stance::Guarding {
             actions.push((step, GUARD));
+            waiting_to_rise = false;
         }
-        if command.dodge_pressed && !before.dodge_pressed {
+        // A new dodge has more left than the one before it.
+        if let Stance::Dodging { left, .. } = stance
+            && !matches!(was, Stance::Dodging { left: last, .. } if last >= left)
+        {
             actions.push((step, DODGE));
         }
-        before = *command;
+        was = stance;
     }
     actions.sort_unstable();
     let mut samples = trace.samples.iter().peekable();
@@ -280,12 +292,13 @@ fn waiting(trace: &Trace, player: FighterId, tuning: &Tuning, facts: &mut Facts)
 
 /// Which of `marks`, each a step and an enemy, in order of steps, a blow of `by`
 /// made use of. A blow uses at most one: the latest of that enemy no more than 3
-/// seconds before it, and that one only if `wanted` says so of how it caught it.
+/// seconds before it, and that one only if `wanted` says so of the blow's step and
+/// how it caught it.
 fn used_by(
     events: &[Timed],
     marks: &[(u32, FighterId)],
     by: impl Fn(FighterId) -> bool,
-    wanted: impl Fn(usize, Caught) -> bool,
+    wanted: impl Fn(usize, u32, Caught) -> bool,
 ) -> Vec<bool> {
     let mut used = vec![false; marks.len()];
     for &Timed { tick, event } in events {
@@ -316,7 +329,7 @@ fn used_by(
             .take_while(|(_, m)| m.0 + USED_WITHIN >= tick)
             .find(|(_, m)| m.1 == who);
         if let Some((at, _)) = latest
-            && wanted(at, caught)
+            && wanted(at, tick, caught)
             && let Some(slot) = used.get_mut(at)
         {
             *slot = true;
@@ -346,9 +359,10 @@ fn blow_on(events: &[Timed], who: FighterId, by: FighterId) -> Option<(AttackKin
 }
 
 /// Whether a stagger of `left` steps ends before whoever dealt it with a `kind`
-/// can land a quick. The blow lands on the first step of its swing, so the whole
-/// swing, the recovery (longer by the recoil if blocked) and a new wind-up come first.
-fn over_too_soon(left: u16, kind: AttackKind, blocked: bool, tuning: &Tuning) -> bool {
+/// can land a quick. Its blow landed `into` steps after the swing began, so the rest
+/// of the swing, the recovery (longer by the recoil if blocked) and a new wind-up
+/// come first.
+fn over_too_soon(left: u16, kind: AttackKind, blocked: bool, into: u16, tuning: &Tuning) -> bool {
     let attack = match kind {
         AttackKind::Quick => &tuning.quick,
         AttackKind::Heavy => &tuning.heavy,
@@ -357,9 +371,19 @@ fn over_too_soon(left: u16, kind: AttackKind, blocked: bool, tuning: &Tuning) ->
     let recoil = if blocked { attack.block_recoil } else { 0 };
     let busy = attack
         .active
+        .saturating_sub(into)
         .saturating_add(attack.recovery)
         .saturating_add(recoil);
     left <= busy.saturating_add(tuning.quick.windup)
+}
+
+/// Whether the last pin on `who` still held at step `tick`.
+fn pinned(events: &[Timed], who: FighterId, tick: u32, tuning: &Tuning) -> bool {
+    let last = events
+        .iter()
+        .rev()
+        .find(|t| t.tick <= tick && matches!(t.event, Event::Pinned { who: on, .. } if on == who));
+    last.is_some_and(|t| tick - t.tick <= u32::from(tuning.pin_steps))
 }
 
 /// Openings, kills and the moments the player caused.
@@ -369,8 +393,9 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
     // What the player made of an enemy, and when.
     let mut made: Vec<(u32, FighterId)> = Vec::new();
     let mut heavy = vec![false; trace.fighters.len()];
-    // The player's staggers, and the blow that dealt each.
-    let mut staggers: Vec<(u32, FighterId, AttackKind, bool)> = Vec::new();
+    // The player's staggers, the blow that dealt each, and how far into its swing.
+    let mut staggers: Vec<(u32, FighterId, AttackKind, bool, u16)> = Vec::new();
+    let mut swung = None;
     // Which of `made` are pins.
     let mut pins: Vec<bool> = Vec::new();
     for step in trace.events.chunk_by(|a, b| a.tick == b.tick) {
@@ -382,6 +407,7 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
                         *slot = kind == AttackKind::Heavy;
                     }
                 }
+                Event::Swung { who, .. } if who == player => swung = Some(tick),
                 Event::Fell {
                     who, by, caught, ..
                 } if enemy(who) => {
@@ -400,7 +426,9 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
                     if let Some((kind, blocked)) = blow_on(step, who, player) {
                         made.push((tick, who));
                         pins.push(false);
-                        staggers.push((tick, who, kind, blocked));
+                        // With no swing in the trace, its first step.
+                        let into = u16::try_from(tick - swung.unwrap_or(tick)).unwrap_or(u16::MAX);
+                        staggers.push((tick, who, kind, blocked, into));
                         facts.moments += 1;
                     }
                 }
@@ -418,8 +446,13 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
             }
         }
     }
-    let caddied = used_by(&trace.events, &made, ally, |at, caught| {
-        pins.get(at) == Some(&true) || reeling(caught)
+    let caddied = used_by(&trace.events, &made, ally, |at, tick, caught| {
+        let pin = pins.get(at) == Some(&true);
+        reeling(caught)
+            || pin
+                && made
+                    .get(at)
+                    .is_some_and(|m| pinned(&trace.events, m.1, tick, tuning))
     });
     facts.created = u32::try_from(made.len()).unwrap_or(u32::MAX);
     facts.caddied = u32::try_from(caddied.iter().filter(|&&c| c).count()).unwrap_or(u32::MAX);
@@ -429,15 +462,15 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
         &trace.events,
         &marks,
         |by| by == player,
-        |at, caught| {
+        |at, tick, caught| {
             // A pinned enemy is open in whatever stance it is in.
-            let pinned = trace.openings.get(at).is_some_and(|o| {
+            let still_pinned = trace.openings.get(at).is_some_and(|o| {
                 !matches!(
                     o.stance,
                     Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. }
-                )
+                ) && pinned(&trace.events, o.who, tick, tuning)
             });
-            pinned || reeling(caught)
+            still_pinned || reeling(caught)
         },
     );
     for (opening, own) in trace.openings.iter().zip(own) {
@@ -445,9 +478,11 @@ fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts
         let for_an_ally = made.iter().zip(&caddied).any(|(&m, &c)| c && m == mark);
         let used = own || for_an_ally;
         let out_of_reach = match opening.stance {
-            Stance::Staggered { left } => staggers.iter().any(|&(tick, who, kind, blocked)| {
-                (tick, who) == mark && over_too_soon(left, kind, blocked, tuning)
-            }),
+            Stance::Staggered { left } => {
+                staggers.iter().any(|&(tick, who, kind, blocked, into)| {
+                    (tick, who) == mark && over_too_soon(left, kind, blocked, into, tuning)
+                })
+            }
             _ => false,
         };
         if out_of_reach && !used {
@@ -657,6 +692,18 @@ impl Pool {
             .reduce(|top, next| if next.1 > top.1 { next } else { top })
     }
 
+    /// For each of `values` that is a share of events counted one by one, those
+    /// counted and all of them.
+    fn counted(&self) -> [Option<(f64, f64)>; 19] {
+        let mut counted = [None; 19];
+        let started = self.actions.iter().sum();
+        counted[2] = self.top_action().map(|(_, count)| (count, started));
+        counted[12] = Some((self.used, self.openings));
+        counted[13] = Some((self.kills_on_openings, self.kills));
+        counted[14] = Some((self.unseen_deaths, self.deaths));
+        counted
+    }
+
     /// The ranged measures, in the order of the fields of `Raw`.
     fn values(&mut self) -> [Option<f64>; 19] {
         let seconds = f64::from(SECOND);
@@ -700,6 +747,7 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
         all.add(f, p);
     }
     let values = all.values();
+    let counted = all.counted();
     // The same draws every time, so the same fights give the same ranges.
     let mut dice = Dice::new(1);
     let mut drawn: [Vec<f64>; 19] = Default::default();
@@ -744,11 +792,13 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
             let rank = list.len().saturating_sub(1) * per_mille / 1000;
             list.get(rank).copied().unwrap_or(value)
         };
-        Some(Measure {
-            value,
-            low: at(25),
-            high: at(975),
-        })
+        let (mut low, mut high) = (at(25), at(975));
+        let few = counted.get(i).copied().flatten().filter(|c| c.1 < FEW);
+        // Counts under `FEW`, which fit.
+        if let Some((least, most)) = few.and_then(|(hits, of)| wilson(hits as u32, of as u32)) {
+            (low, high) = (low.min(least), high.max(most));
+        }
+        Some(Measure { value, low, high })
     });
     // Counts of at most a few million, which fit.
     let count = |total: f64| total as u32;

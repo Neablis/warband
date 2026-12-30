@@ -1,4 +1,4 @@
-//! What happened in one fight, kept for scoring it. It only reads the world, so a
+//! What happened in one fight, kept for measuring it. It only reads the world, so a
 //! fight is the same watched or not.
 
 use glam::Vec2;
@@ -109,6 +109,8 @@ pub struct Trace {
     /// The player's, one for each step: with no stand-in, what its own AI chose. Empty
     /// with no player.
     pub commands: Vec<Command>,
+    /// The player's after each step, one for each command.
+    pub stances: Vec<Stance>,
     pub samples: Vec<Sample>,
     pub openings: Vec<Opening>,
     pub warnings: Vec<Warning>,
@@ -164,6 +166,7 @@ impl Trace {
         };
         if tick > 0 {
             self.commands.push(view.command);
+            self.stances.push(own.stance);
         }
         if tick.is_multiple_of(SAMPLE_EVERY) {
             self.sample(world, own);
