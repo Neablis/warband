@@ -278,3 +278,21 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
 fn hash_vector(vector: Vec2, hasher: &mut DefaultHasher) {
     (vector.x.to_bits(), vector.y.to_bits()).hash(hasher);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An enemy knows others only as remembered, so the memory must lose the
+    /// withdrawn fighter as well.
+    #[test]
+    fn the_withdrawn_are_never_seen_standing() {
+        let duel = crate::scenario::by_name("duel").expect("built in");
+        let mut world = World::new(&duel, Tuning::default(), 1);
+        world.withdraw(FighterId(0));
+        for ago in [0, 1, 24] {
+            let seen = world.seen(FighterId(0), ago).map(|s| s.stance);
+            assert_eq!(seen, Some(Stance::Down), "{ago} steps ago");
+        }
+    }
+}

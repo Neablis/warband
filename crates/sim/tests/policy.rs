@@ -1,6 +1,6 @@
 //! What each stand-in does in the player's slot.
 
-use sim::combat::Event;
+use sim::combat::{Caught, Event};
 use sim::fight::{self, Control, Draw, PerSeed, Swapped};
 use sim::fighter::Stance;
 use sim::policy::{Played, Player};
@@ -153,6 +153,24 @@ fn cautious_blocks_first() {
         attacks += started(&trace);
     }
     assert!(attacks > 0, "it never answered");
+}
+
+/// It feels its own block, so some of its blows land before the enemy has got over
+/// the swing it stopped.
+#[test]
+fn cautious_strikes_back_off_its_own_block() {
+    let duel = shipped("duel");
+    let recovering = (1..=200)
+        .filter(|&seed| {
+            let trace = trace(&Played(&duel, Player::Cautious), seed);
+            let own = trace.player;
+            trace.events.iter().any(|t| {
+                matches!(t.event, Event::Hurt { by, caught: Caught::Recovering, .. }
+                    if Some(by) == own)
+            })
+        })
+        .count();
+    assert!(recovering > 0, "no blow of its caught an enemy recovering");
 }
 
 /// The AI stand-in at a fighter's own skill is that fighter, so what differs at
