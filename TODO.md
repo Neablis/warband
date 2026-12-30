@@ -22,8 +22,6 @@ M3 is scenarios as data, fast batch, and the fun-evidence profile, chosen by Mit
 2026-12-29 to run before the first three troops: instruments before the content they judge.
 Design: `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`.
 
-- [ ] **M4 The first troops** → `docs/milestones/M4-the-first-troops.md`
-
 **Stop rule 1:** nothing below starts until Mitchell finds both the duel and the crowd fun.
 
 ## Later, in this order, not yet scoped

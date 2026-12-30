@@ -19,11 +19,20 @@ and shown; orders hold / advance / fall back and fire-anyway per type; default
 behaviors per the design table; sandbox playable, batch and scenarios-as-data;
 section 10 tests recorded as measurements.
 
-Out: clerics, mages, squads and officers (the ford), trust (First command), gear,
-skills, tuning to the section 10 bands. Tuning happens at the end, after M3.
+Out: clerics, mages, rogues, ultimates, new skills, squads and officers (the ford),
+nerve, trust (First command), terrain, the first group tactics, gear, and tuning to
+the section 10 bands during the build. Tuning happens at the end, after M3.
+
+## Parts
+
+In `docs/plans/2026-12-30-m4-the-first-troops.md`: types as data, arrows the rules,
+archers think, orders, seen and heard, played, the triangle.
 
 ## Decisions
 
+- 2026-12-30: Mitchell asked for this milestone to be built after M3 without
+  waiting: "Go ahead with your own recommendations". The questions and the
+  recommendations taken are in `docs/plans/2026-12-30-decisions-while-away.md`.
 - 2026-12-30: Mitchell authorized starting M4 while Claude finishes M3, stacked on
   the top of the M3 stack (`claude/m3-part9-run-many`), not main. This supersedes
   the earlier "Hold M4 after M3" note for starting work. Nothing merges without
@@ -79,6 +88,9 @@ time. These are tuning-time questions, recorded, not fixed by retuning here.
 
 ## Exit gate
 
+From the design's section 10. Numbers hold, or Mitchell accepts the measured ones.
+
+- [ ] Every fight without the new types ends in the same state as before this milestone
 - [x] Matchup grid measured at 1v1, 10v10, 40v40 (recorded in the PR; 1v1 recorded, not judged)
 - [x] Mirror check measured for each type
 - [x] Mixed army against each single type measured
@@ -86,8 +98,12 @@ time. These are tuning-time questions, recorded, not fixed by retuning here.
 - [ ] The favored type wins 60 to 75% at 10v10 and 40v40, or Mitchell accepts the measured numbers
 - [ ] Mixed beats each single-type army more than half the time, or Mitchell accepts the measured numbers
 - [ ] Firing into the melee does not win more than 55%, or Mitchell accepts the measured number
+- [ ] Each type against itself splits evenly
+- [ ] In each class, expert play wins clearly more often than plain play (M3's scores)
+- [ ] Mitchell predicts the matchups and orders before seeing results, and each surprise is explained
 - [ ] Flip test: Mitchell commands the losing side at 10v10 and can win by position and timing
 - [ ] Glance test: Mitchell names every type in a still picture within two seconds
 - [x] 500-soldier speed target still holds with archers on both sides (batch --timing, release, this Linux VM not Mitchell's M1 Max: mixed 500 with 150 archers mean step 1.38 ms, 99th percentile 4.69 ms, under the 8.3 ms budget; crowd-500 unchanged, hash identical)
+- [ ] 500 soldiers with archers on both sides stay within M2's speed targets on the M1 Max
 - [ ] CI is green on the top part's head
 - [ ] **Mitchell says each of the three is fun to play and does what he expects when commanded**

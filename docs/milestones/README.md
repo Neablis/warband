@@ -9,7 +9,7 @@ definition of done.
 | M1 | The duel | One fight, one against one, is worth another round | 2 to 11 |
 | M2 | The crowd | The same rules are fun outnumbered, and hold up at 500 soldiers | 12 to 14 |
 | M3 | The instrument | Inventing a scenario and getting a verdict on it is fast | its own plan |
-| M4 | The first troops | Shield, warrior and archer counter each other by how they work | its own plan |
+| M4 | The first three troops | Shield, warrior and archer counter each other by how they work | its own plan |
 
 What comes after is listed in `TODO.md` and gets a file when it is planned.
 
