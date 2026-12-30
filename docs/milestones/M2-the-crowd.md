@@ -39,6 +39,9 @@ Settled by Mitchell during the build, 2026-12-29:
 - **Mashing quick may beat an ordinary soldier.** With the planned habits it wins 367 fights of 400.
   No strength of the two habits both stopped that and kept the veteran winning 70 in 100. M1's rule
   that no single habit wins is not applied to the ordinary soldier; it still holds for `duel-veteran`.
+- **At most two recruits attack a feared champion at once, for now.** With everyone piling in, the
+  champion never beat twenty. This amends the plan's "fear, not turn-taking" as a stopgap until a
+  group-tactics design replaces it.
 
 Told to Mitchell with those, as defaults:
 
