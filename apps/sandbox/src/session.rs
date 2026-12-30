@@ -72,6 +72,11 @@ impl Session {
         self.file = Some(file);
     }
 
+    /// Whether the next start is of exactly `file`.
+    pub fn plays(&self, file: &ScenarioFile) -> bool {
+        self.file.as_ref() == Some(file)
+    }
+
     /// The fight from its start, with the person in control of the scenario's player.
     pub fn restart(&mut self) -> (World, Driver) {
         self.waking = None;
