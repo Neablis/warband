@@ -1,6 +1,6 @@
 //! What each stand-in does in the player's slot.
 
-use sim::combat::{Caught, Event};
+use sim::combat::Event;
 use sim::fight::{self, Control, Draw, PerSeed, Swapped};
 use sim::fighter::Stance;
 use sim::policy::{Played, Player};
@@ -155,22 +155,33 @@ fn cautious_blocks_first() {
     assert!(attacks > 0, "it never answered");
 }
 
-/// It feels its own block, so some of its blows land before the enemy has got over
-/// the swing it stopped.
+/// It answers a blow felt on its guard before it could have seen an opening there: a
+/// swing 9 to 16 steps after the block, sooner than the reaction time of 15 steps and
+/// more after which it sees the blocked enemy recovering. Tapping alone does not swing
+/// then.
 #[test]
 fn cautious_strikes_back_off_its_own_block() {
     let duel = shipped("duel");
-    let recovering = (1..=200)
-        .filter(|&seed| {
-            let trace = trace(&Played(&duel, Player::Cautious), seed);
-            let own = trace.player;
-            trace.events.iter().any(|t| {
-                matches!(t.event, Event::Hurt { by, caught: Caught::Recovering, .. }
-                    if Some(by) == own)
-            })
-        })
-        .count();
-    assert!(recovering > 0, "no blow of its caught an enemy recovering");
+    let (mut blocks, mut answered) = (0, 0);
+    for seed in 1..=200 {
+        let trace = trace(&Played(&duel, Player::Cautious), seed);
+        let own = trace.player;
+        for t in &trace.events {
+            if !matches!(t.event, Event::Blocked { who, .. } if Some(who) == own) {
+                continue;
+            }
+            blocks += 1;
+            answered += usize::from(trace.events.iter().any(|a| {
+                matches!(a.event, Event::WindUpStarted { who, .. } if Some(who) == own)
+                    && (t.tick + 9..=t.tick + 16).contains(&a.tick)
+            }));
+        }
+    }
+    assert!(blocks > 0, "it never blocked");
+    assert!(
+        answered * 5 > blocks,
+        "{answered} of {blocks} blocks answered"
+    );
 }
 
 /// The AI stand-in at a fighter's own skill is that fighter, so what differs at
