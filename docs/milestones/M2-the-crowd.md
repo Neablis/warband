@@ -42,6 +42,10 @@ Settled by Mitchell during the build, 2026-12-29:
 - **At most two recruits attack a feared champion at once, for now.** With everyone piling in, the
   champion never beat twenty. This amends the plan's "fear, not turn-taking" as a stopgap until a
   group-tactics design replaces it.
+- **Soldiers stick to their target.** Added to M2 during the build: an AI soldier keeps its enemy until
+  that enemy falls or another is clearly closer, and one waiting on a full champion goes for a free one.
+  How sticky is one value in the tuning file with a live slider, 0 meaning as before. Switching is
+  counted before and after.
 
 Told to Mitchell with those, as defaults:
 

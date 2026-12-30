@@ -608,7 +608,7 @@ Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at 
 **Behavior**
 - A fighter with two attackers on its guard still counters from a block. Today each new blow restarts its wait, so it may never answer (M1's review).
 - Fighters prefer an open spot around a shared target, aiming for its sides and back.
-- **Fear, not turn-taking:** when a target has at least 4 times a fighter's points, that fighter uses `HangBack` just outside the target's heavy reach. They commit when the target is broken, recovering, under 25% stamina or facing away, or when at least 3 allies are also within 3 meters. This is a small stand-in until full nerve arrives with the ford.
+- **Fear, not turn-taking:** when a target has at least 4 times a fighter's points, that fighter uses `HangBack` just outside the target's heavy reach. They commit when the target is broken, recovering, under 25% stamina or facing away, or when at least 3 allies are also within 3 meters. This is a small stand-in until full nerve arrives with the ford. Amended during the build: at most two AI soldiers attack a feared target at once, openings included (M2 milestone file).
 
 - [ ] **Step 1: Write the failing tests**
 
