@@ -59,6 +59,11 @@ VK_DRIVER_FILES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24
 That starts the duel and catches it 2 seconds in. Without `windowfocus`, or with a key pressed the
 moment it returns, the press is lost. It shows whether things draw, not how they feel.
 
+## Mutation testing
+
+`node scripts/mutants.mjs <base>` needs `cargo-mutants`, which `setup.sh` does not install:
+`cargo install cargo-mutants --version 27.1.0 --locked`.
+
 ## The first build
 
 A new session starts with nothing built, and GitHub's CI cache does not reach it. Measured on a cloud
@@ -70,7 +75,7 @@ To keep it short:
 - Name the package: `cargo test -p sim --profile sim-test`.
 - For anything with Bevy, add `--profile ci`: `cargo clippy --profile ci -p view --all-targets`.
 - Run a long build in the background.
-- A commit that touches `crates/sim` or the root manifest makes a hook check the whole workspace,
-  which builds Bevy in the `dev` profile the first time: 2 minutes.
+- A commit that touches `crates/sim` or the root manifest makes a hook check the whole workspace
+  with the `ci` profile, so it shares what clippy built. It does not share what the tests built.
 
 The setup script installs tools only, in about 15 seconds. A Bevy build does not belong in it.

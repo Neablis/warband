@@ -31,7 +31,8 @@ bevy_egui call you have not already compiled here against docs.rs for the versio
 
 ## Report
 
-Exactly these headings, nothing else. Paste no code; refer to files by file:line.
+Exactly these headings, nothing else, in at most 3,000 characters: a hook refuses a longer one.
+Paste no code; refer to files by file:line.
 
 - **Pushed:** branch, sha, PR number.
 - **Red first:** a table, one row per test: the source edit that broke it, and the failure text.
