@@ -394,7 +394,8 @@ fn step(
         let command = latch.take();
         let playing = driver.possessed;
         impact.player = playing;
-        *events = driver.step(world, command);
+        events.clear();
+        driver.step(world, command, events);
         latch.settle(playing.and_then(|you| world.fighters.iter().find(|f| f.id == you)));
         records.logs.0.step(world, playing, command, events);
         if let Some(complaint) = records.logs.0.take_complaint() {

@@ -87,9 +87,11 @@ fn time_steps(scenario: &Scenario, path: &Path, tuning: Tuning, seed: u64) {
     let mut world = World::new(scenario, tuning, seed);
     let mut driver = Driver::new(&world, seed);
     let mut times = Vec::new();
+    let mut events = Vec::new();
     while !world.is_over() && world.tick < TIMED_STEPS {
+        events.clear();
         let start = Instant::now();
-        driver.step(&mut world, Command::default());
+        driver.step(&mut world, Command::default(), &mut events);
         times.push(start.elapsed().as_secs_f64() * 1000.0);
     }
     let standing = world.fighters.iter().filter(|f| f.stance != Stance::Down);

@@ -3,6 +3,8 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::fighter::FighterId;
+
 /// The default does nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Command {
@@ -15,4 +17,36 @@ pub struct Command {
     pub guard: bool,
     pub dodge_pressed: bool,
     pub shove_pressed: bool,
+}
+
+/// One step's commands, each at its fighter's id, from those given to a few of them.
+/// Everyone not named does nothing.
+pub fn orders(given: impl IntoIterator<Item = (FighterId, Command)>) -> Vec<Command> {
+    let mut commands = Vec::new();
+    for (id, command) in given {
+        put(&mut commands, id, command);
+    }
+    commands
+}
+
+/// Sets `id`'s command, making the list long enough to hold it.
+pub(crate) fn put(commands: &mut Vec<Command>, id: FighterId, command: Command) {
+    // An id is its fighter's place in the list, so it always fits.
+    let Ok(at) = usize::try_from(id.0) else {
+        return;
+    };
+    if at >= commands.len() {
+        commands.resize(at + 1, Command::default());
+    }
+    if let Some(slot) = commands.get_mut(at) {
+        *slot = command;
+    }
+}
+
+/// `id`'s command in a list by id. Past the end is doing nothing.
+pub(crate) fn of(commands: &[Command], id: FighterId) -> Command {
+    let at = usize::try_from(id.0).ok();
+    at.and_then(|at| commands.get(at))
+        .copied()
+        .unwrap_or_default()
 }

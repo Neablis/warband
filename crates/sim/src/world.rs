@@ -1,6 +1,6 @@
 //! The whole fight, advanced one fixed step at a time.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use glam::Vec2;
@@ -40,6 +40,9 @@ pub struct World {
     /// Steps taken so far.
     pub tick: u32,
     pub seed: u64,
+    /// Room for what a step works out on the way. Nothing in them outlives it.
+    moving: bodies::Buffers,
+    striking: combat::Buffers,
 }
 
 impl World {
@@ -86,6 +89,8 @@ impl World {
             fighters,
             tick: 0,
             seed,
+            moving: bodies::Buffers::default(),
+            striking: combat::Buffers::default(),
         };
         world.remember(&[]);
         world
@@ -127,23 +132,31 @@ impl World {
         self.history.push_front(now);
     }
 
-    /// Advances one step. A fighter with no command does nothing.
-    pub fn step(&mut self, commands: &BTreeMap<FighterId, Command>) -> Vec<Event> {
+    /// Advances one step. `commands` holds each fighter's at its id (see
+    /// `command::orders`); a fighter past its end does nothing. What happens is
+    /// added to `events`, which is not emptied first.
+    pub fn step(&mut self, commands: &[Command], events: &mut Vec<Event>) {
         for f in &mut self.fighters {
             f.prev_pos = f.pos;
         }
-        let mut events = Vec::new();
-        combat::advance_stances(&mut self.fighters, commands, &self.tuning, &mut events);
-        combat::apply_commands(&mut self.fighters, commands, &self.tuning, &mut events);
-        let knocked = bodies::move_fighters(&mut self.fighters, commands, &self.tuning);
-        bodies::separate(&mut self.fighters, self.tuning.body_radius);
+        combat::advance_stances(&mut self.fighters, commands, &self.tuning, events);
+        combat::apply_commands(&mut self.fighters, commands, &self.tuning, events);
+        let knocked = &mut self.moving.knocked;
+        bodies::move_fighters(&mut self.fighters, commands, &self.tuning, knocked);
+        bodies::separate(
+            &mut self.fighters,
+            self.tuning.body_radius,
+            &mut self.moving,
+        );
         // Before the blows, so that a new pin holds for its full count of steps.
         combat::advance_pins(&mut self.fighters, &self.tuning);
-        combat::resolve_hits(&mut self.fighters, &self.tuning, &mut events);
+        combat::resolve_hits(&mut self.fighters, &self.tuning, events, &mut self.striking);
         combat::regenerate(&mut self.fighters, &self.tuning);
         self.tick = self.tick.saturating_add(1);
+        // Lent out, as `remember` needs the whole world, and put back.
+        let knocked = std::mem::take(&mut self.moving.knocked);
         self.remember(&knocked);
-        events
+        self.moving.knocked = knocked;
     }
 
     /// The side still standing once the other has no one. `None` while both
@@ -178,6 +191,8 @@ impl World {
             fighters,
             tick,
             seed: _,
+            moving: _,
+            striking: _,
         } = self;
         let mut hasher = DefaultHasher::new();
         tick.hash(&mut hasher);

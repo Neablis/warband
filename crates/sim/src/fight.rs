@@ -30,8 +30,10 @@ pub struct Summary {
 pub fn run(scenario: &Scenario, tuning: &Tuning, seed: u64, max_steps: u32) -> FightResult {
     let mut world = World::new(scenario, tuning.clone(), seed);
     let mut driver = Driver::new(&world, seed);
+    let mut events = Vec::new();
     while !world.is_over() && world.tick < max_steps {
-        driver.step(&mut world, Command::default());
+        events.clear();
+        driver.step(&mut world, Command::default(), &mut events);
     }
     let standing = [Side::Blue, Side::Red].map(|side| {
         let up = world

@@ -1,13 +1,12 @@
 //! Movement and bodies, through the same `Command`s players and AI send.
 
-use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
 use glam::{Vec2, vec2};
 use sim::bodies::Grid;
-use sim::command::Command;
+use sim::command::{Command, orders};
 use sim::dice::Dice;
 use sim::fighter::{AttackKind, FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
@@ -41,12 +40,12 @@ fn duel_at(distance: f32) -> World {
     ])
 }
 
-fn only(id: u32, command: Command) -> BTreeMap<FighterId, Command> {
-    BTreeMap::from([(FighterId(id), command)])
+fn only(id: u32, command: Command) -> Vec<Command> {
+    orders([(FighterId(id), command)])
 }
 
-fn none() -> BTreeMap<FighterId, Command> {
-    BTreeMap::new()
+fn none() -> Vec<Command> {
+    Vec::new()
 }
 
 fn walk(mv: Vec2) -> Command {
@@ -60,7 +59,7 @@ fn walk(mv: Vec2) -> Command {
 fn metres_in_a_second(w: &mut World, command: Command) -> f32 {
     let start = w.fighters[0].pos;
     for _ in 0..60 {
-        w.step(&only(0, command));
+        w.step(&only(0, command), &mut Vec::new());
     }
     w.fighters[0].pos.distance(start)
 }
@@ -124,7 +123,7 @@ fn stance_decides_speed() {
             guard: stance == Stance::Guarding,
             ..walk(forward)
         };
-        w.step(&only(0, command));
+        w.step(&only(0, command), &mut Vec::new());
         let moved = w.fighters[0].pos;
         assert!(
             moved.distance(velocity / 60.0) < 1e-5,
@@ -170,7 +169,7 @@ fn stance_decides_turning() {
             guard: stance == Stance::Guarding,
             ..Command::default()
         };
-        w.step(&only(0, command));
+        w.step(&only(0, command), &mut Vec::new());
         assert_eq!(w.fighters[0].facing != before, turns, "{stance:?}");
     }
 }
@@ -178,9 +177,9 @@ fn stance_decides_turning() {
 #[test]
 fn a_step_counts_itself_and_remembers_where_everyone_was() {
     let mut w = duel_at(10.0);
-    w.step(&only(0, walk(vec2(0.0, 1.0))));
+    w.step(&only(0, walk(vec2(0.0, 1.0))), &mut Vec::new());
     let before = w.fighters[0].pos;
-    w.step(&only(0, walk(vec2(0.0, 1.0))));
+    w.step(&only(0, walk(vec2(0.0, 1.0))), &mut Vec::new());
     assert_eq!(w.tick, 2);
     assert_eq!(w.fighters[0].prev_pos, before);
     assert_ne!(w.fighters[0].pos, before);
@@ -195,7 +194,7 @@ fn the_fallen_do_not_turn() {
         face: vec2(0.0, 1.0),
         ..Command::default()
     };
-    w.step(&only(0, up));
+    w.step(&only(0, up), &mut Vec::new());
     assert_eq!(w.fighters[0].facing, before);
 }
 
@@ -207,11 +206,11 @@ fn half_a_turn_takes_a_quarter_second() {
         ..Command::default()
     };
     for _ in 0..14 {
-        w.step(&only(0, back));
+        w.step(&only(0, back), &mut Vec::new());
     }
     assert!(w.fighters[0].facing.distance(vec2(-1.0, 0.0)) > 0.1);
-    w.step(&only(0, back));
-    w.step(&only(0, back));
+    w.step(&only(0, back), &mut Vec::new());
+    w.step(&only(0, back), &mut Vec::new());
     assert!(w.fighters[0].facing.distance(vec2(-1.0, 0.0)) < 1e-4);
 }
 
@@ -224,7 +223,7 @@ fn an_exact_half_turn_always_goes_the_same_way() {
             ..Command::default()
         };
         // Fighter 1 faces -x, where the two zeroes would turn opposite ways.
-        w.step(&only(1, command));
+        w.step(&only(1, command), &mut Vec::new());
         w.fighters[1].facing
     };
     assert!(turned(0.0).distance(turned(-0.0)) < 1e-6);
@@ -234,7 +233,7 @@ fn an_exact_half_turn_always_goes_the_same_way() {
 fn no_face_keeps_the_facing() {
     let mut w = duel_at(10.0);
     let before = w.fighters[0].facing;
-    w.step(&only(0, Command::default()));
+    w.step(&only(0, Command::default()), &mut Vec::new());
     assert_eq!(w.fighters[0].facing, before);
 }
 
@@ -250,7 +249,7 @@ fn facing_is_locked_during_a_swing() {
         face: vec2(0.0, 1.0),
         ..Command::default()
     };
-    w.step(&only(0, up));
+    w.step(&only(0, up), &mut Vec::new());
     assert_eq!(w.fighters[0].facing, before);
 }
 
@@ -258,7 +257,7 @@ fn facing_is_locked_during_a_swing() {
 fn bodies_do_not_overlap() {
     let mut w = duel_at(0.5);
     for _ in 0..30 {
-        w.step(&none());
+        w.step(&none(), &mut Vec::new());
     }
     assert!(w.fighters[0].pos.distance(w.fighters[1].pos) >= 0.69);
 }
@@ -266,7 +265,7 @@ fn bodies_do_not_overlap() {
 #[test]
 fn overlapping_bodies_are_pushed_equally() {
     let mut w = duel_at(0.5);
-    w.step(&none());
+    w.step(&none(), &mut Vec::new());
     let middle = (w.fighters[0].pos + w.fighters[1].pos) * 0.5;
     assert!(middle.distance(vec2(0.25, 0.0)) < 1e-5, "{middle}");
 }
@@ -275,7 +274,7 @@ fn overlapping_bodies_are_pushed_equally() {
 fn identical_positions_separate_cleanly() {
     let mut w = duel_at(0.0);
     for _ in 0..60 {
-        w.step(&none());
+        w.step(&none(), &mut Vec::new());
     }
     assert!(w.fighters.iter().all(|f| f.pos.is_finite()));
     assert!(w.fighters[0].pos.distance(w.fighters[1].pos) >= 0.69);
@@ -293,10 +292,10 @@ fn a_crowd_walking_inward_comes_to_rest() {
         .collect();
     let mut w = world_of(spawns);
     for _ in 0..540 {
-        w.step(&converge(&w));
+        w.step(&converge(&w), &mut Vec::new());
     }
     for step in 540..600 {
-        w.step(&converge(&w));
+        w.step(&converge(&w), &mut Vec::new());
         for f in &w.fighters {
             // A walking step is 0.05 m.
             let moved = f.pos.distance(f.prev_pos);
@@ -320,10 +319,10 @@ fn five_hundred_pressing_together_do_not_thrash() {
         .collect();
     let mut w = world_of(spawns);
     for _ in 0..540 {
-        w.step(&converge(&w));
+        w.step(&converge(&w), &mut Vec::new());
     }
     for step in 540..600 {
-        w.step(&converge(&w));
+        w.step(&converge(&w), &mut Vec::new());
         for f in &w.fighters {
             // A walking step.
             let moved = f.pos.distance(f.prev_pos);
@@ -336,7 +335,7 @@ fn five_hundred_pressing_together_do_not_thrash() {
 fn a_pile_on_one_spot_is_not_thrown_apart() {
     let mut w = world_of(vec![spawn(Side::Blue, 1, Vec2::ZERO); 30]);
     for _ in 0..60 {
-        w.step(&none());
+        w.step(&none(), &mut Vec::new());
         for f in &w.fighters {
             // Two body widths.
             let moved = f.pos.distance(f.prev_pos);
@@ -350,7 +349,7 @@ fn the_fallen_do_not_collide() {
     let mut w = duel_at(0.2);
     w.fighters[1].stance = Stance::Down;
     for _ in 0..30 {
-        w.step(&none());
+        w.step(&none(), &mut Vec::new());
     }
     assert_eq!(w.fighters[0].pos, vec2(0.0, 0.0));
     assert_eq!(w.fighters[1].pos, vec2(0.2, 0.0));
@@ -436,20 +435,17 @@ fn crowd() -> World {
     world_of(spawns)
 }
 
-fn converge(w: &World) -> BTreeMap<FighterId, Command> {
-    w.fighters
-        .iter()
-        .map(|f| {
-            let inward = -f.pos;
-            (
-                f.id,
-                Command {
-                    face: inward,
-                    ..walk(inward)
-                },
-            )
-        })
-        .collect()
+fn converge(w: &World) -> Vec<Command> {
+    orders(w.fighters.iter().map(|f| {
+        let inward = -f.pos;
+        (
+            f.id,
+            Command {
+                face: inward,
+                ..walk(inward)
+            },
+        )
+    }))
 }
 
 #[test]
@@ -458,8 +454,8 @@ fn same_seed_same_hash() {
     let mut b = crowd();
     for step in 0..300 {
         let commands = converge(&a);
-        a.step(&commands);
-        b.step(&commands);
+        a.step(&commands, &mut Vec::new());
+        b.step(&commands, &mut Vec::new());
         assert_eq!(a.state_hash(), b.state_hash(), "step {step}");
     }
 }

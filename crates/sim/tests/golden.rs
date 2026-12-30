@@ -43,8 +43,10 @@ fn the_same_fights_end_in_the_same_state() {
         let scenario = by_name(name).expect("a built-in scenario");
         let mut world = World::new(&scenario, tuning.clone(), SEED);
         let mut driver = Driver::new(&world, SEED);
+        let mut events = Vec::new();
         while !world.is_over() && world.tick < MOST_STEPS {
-            driver.step(&mut world, Command::default());
+            events.clear();
+            driver.step(&mut world, Command::default(), &mut events);
         }
         let got = (world.tick, world.state_hash());
         if got != (steps, hash) {

@@ -1,12 +1,10 @@
 //! Attacks, guard, dodge and stamina.
 
-use std::collections::BTreeMap;
-
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::bodies::Grid;
-use crate::command::Command;
+use crate::command::{self, Command};
 use crate::fighter::{AttackKind, Fighter, FighterId, Press, Remembered, Stance};
 use crate::maths;
 use crate::power::stat_mult;
@@ -109,7 +107,7 @@ enum Force {
 /// Moves every timed stance on by a step.
 pub(crate) fn advance_stances(
     fighters: &mut [Fighter],
-    commands: &BTreeMap<FighterId, Command>,
+    commands: &[Command],
     tuning: &Tuning,
     events: &mut Vec<Event>,
 ) {
@@ -117,7 +115,7 @@ pub(crate) fn advance_stances(
         match f.stance {
             Stance::Ready | Stance::Guarding | Stance::Down => {}
             Stance::WindUp { kind, elapsed } => {
-                let held = commands.get(&f.id).is_some_and(|c| c.attack_held);
+                let held = command::of(commands, f.id).attack_held;
                 wind_up(f, kind, elapsed.saturating_add(1), held, tuning, events);
             }
             Stance::Active { kind, left } => {
@@ -186,12 +184,12 @@ fn wind_up(
 /// Starts what each fighter's command asks for, where they are free to.
 pub(crate) fn apply_commands(
     fighters: &mut [Fighter],
-    commands: &BTreeMap<FighterId, Command>,
+    commands: &[Command],
     tuning: &Tuning,
     events: &mut Vec<Event>,
 ) {
     for f in fighters {
-        let command = commands.get(&f.id).copied().unwrap_or_default();
+        let command = command::of(commands, f.id);
         let new_guard = command.guard && !f.guard_was_held;
         f.guard_was_held = command.guard;
         if f.stance == Stance::Down {
@@ -273,8 +271,14 @@ fn pay(f: &mut Fighter, stamina: f32) {
 
 /// Lands every swing's blows. All are worked out first and applied together, so
 /// that the order of the list favours no one.
-pub(crate) fn resolve_hits(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Event>) {
-    let mut blows = collect_blows(fighters, tuning, events);
+pub(crate) fn resolve_hits(
+    fighters: &mut [Fighter],
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+    buffers: &mut Buffers,
+) {
+    collect_blows(fighters, tuning, events, buffers);
+    let blows = &mut buffers.blows;
     // Stable, so each target's blows stay in the order of their attackers' ids.
     blows.sort_by_key(|blow| blow.on);
     // Every recoil is in before anyone is staggered, since a stagger counts it.
@@ -343,18 +347,44 @@ pub(crate) fn advance_pins(fighters: &mut [Fighter], tuning: &Tuning) {
     }
 }
 
+/// Lists that finding and landing blows fill afresh each step, kept so that they
+/// are allocated once a fight rather than once a step.
+#[derive(Default)]
+pub(crate) struct Buffers {
+    grid: Grid,
+    near: Vec<(FighterId, Vec2)>,
+    blows: Vec<Blow>,
+    /// Those one swing may reach: how far off, and their index.
+    targets: Vec<(f32, usize)>,
+    struck: Vec<FighterId>,
+    slipped: Vec<FighterId>,
+}
+
 /// The blows of this step. Notes on each attacker who their swing has now reached.
-fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Event>) -> Vec<Blow> {
-    let mut blows = Vec::new();
+fn collect_blows(
+    fighters: &mut [Fighter],
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+    buffers: &mut Buffers,
+) {
+    let Buffers {
+        grid,
+        near,
+        blows,
+        targets,
+        struck,
+        slipped,
+    } = buffers;
+    blows.clear();
     if !fighters
         .iter()
         .any(|f| matches!(f.stance, Stance::Active { .. }))
     {
-        return blows;
+        return;
     }
     let reach = tuning.quick.reach.max(tuning.heavy.reach);
     let longest = reach.max(tuning.shove.reach) + tuning.body_radius;
-    let grid = Grid::build(fighters, longest);
+    grid.rebuild(fighters, longest);
     for by in 0..fighters.len() {
         let Some(attacker) = fighters.get(by) else {
             continue;
@@ -364,24 +394,27 @@ fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Eve
         };
         let numbers = attack(tuning, kind);
         let mut room = usize::from(numbers.max_targets).saturating_sub(attacker.struck.len());
-        let mut targets: Vec<(f32, usize, &Fighter)> = grid
-            .near(attacker.pos, numbers.reach + tuning.body_radius)
-            .filter_map(|id| {
-                let on = usize::try_from(id.0).ok()?;
-                let target = fighters.get(on)?;
-                let fresh = !attacker.struck.contains(&id) && !attacker.slipped.contains(&id);
-                let reached = target.side != attacker.side
-                    && within_arc(attacker.pos, attacker.facing, target.pos, numbers.arc_deg);
-                (fresh && reached).then(|| (attacker.pos.distance(target.pos), on, target))
-            })
-            .collect();
+        grid.within(attacker.pos, numbers.reach + tuning.body_radius, near);
+        targets.clear();
+        targets.extend(near.iter().filter_map(|&(id, _)| {
+            let on = usize::try_from(id.0).ok()?;
+            let target = fighters.get(on)?;
+            let fresh = !attacker.struck.contains(&id) && !attacker.slipped.contains(&id);
+            let reached = target.side != attacker.side
+                && within_arc(attacker.pos, attacker.facing, target.pos, numbers.arc_deg);
+            (fresh && reached).then(|| (attacker.pos.distance(target.pos), on))
+        }));
         // Nearest first. The sort is stable and ids arrive ascending, which breaks ties.
         targets.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let (mut struck, mut slipped) = (Vec::new(), Vec::new());
-        for (_, on, target) in targets {
+        struck.clear();
+        slipped.clear();
+        for &(_, on) in targets.iter() {
             if room == 0 {
                 break;
             }
+            let Some(target) = fighters.get(on) else {
+                continue;
+            };
             if dodged(target, tuning) {
                 slipped.push(target.id);
                 events.push(Event::Dodged {
@@ -405,11 +438,10 @@ fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Eve
             });
         }
         if let Some(attacker) = fighters.get_mut(by) {
-            attacker.struck.append(&mut struck);
-            attacker.slipped.append(&mut slipped);
+            attacker.struck.append(struck);
+            attacker.slipped.append(slipped);
         }
     }
-    blows
 }
 
 /// What a blow does to this target: drains the guard, or hurts.

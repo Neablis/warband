@@ -1,11 +1,9 @@
 //! The opponent: what it may know, and what it does with it.
 
-use std::collections::BTreeMap;
-
 use glam::{Vec2, vec2};
 use sim::ai::{self, Intent, Mind};
 use sim::combat::Event;
-use sim::command::Command;
+use sim::command::{Command, orders};
 use sim::driver::Driver;
 use sim::fight;
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
@@ -57,7 +55,7 @@ fn play(
     let mut events = Vec::new();
     for _ in 0..steps {
         let command = foe(w);
-        events.extend(driver.step(w, command));
+        driver.step(w, command, &mut events);
     }
     events
 }
@@ -72,7 +70,7 @@ fn ai_commands(seed: u64, start: u32, foe: fn(u32) -> Command) -> Vec<Command> {
         .map(|step| {
             let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
             let theirs = step.checked_sub(start).map_or_else(Command::default, foe);
-            w.step(&BTreeMap::from([(AI, command), (FOE, theirs)]));
+            w.step(&orders([(AI, command), (FOE, theirs)]), &mut Vec::new());
             // Held where it started, or it would walk into reach and be hit.
             w.fighters[0].pos = Vec2::ZERO;
             command
@@ -531,7 +529,8 @@ fn commands_round_a_block(seed: u64, away: bool) -> (Vec<Command>, Option<usize>
             if away {
                 theirs.face = -theirs.face;
             }
-            let events = w.step(&BTreeMap::from([(AI, command), (FOE, theirs)]));
+            let mut events = Vec::new();
+            w.step(&orders([(AI, command), (FOE, theirs)]), &mut events);
             if events
                 .iter()
                 .any(|e| matches!(e, Event::Blocked { who: AI, .. }))
@@ -586,7 +585,7 @@ fn neither_id_has_a_thinking_step_of_its_own() {
         let mut before = [driver.minds[0].intent, driver.minds[1].intent];
         while !w.is_over() && w.tick < 600 {
             let tick = w.tick;
-            driver.step(&mut w, Command::default());
+            driver.step(&mut w, Command::default(), &mut Vec::new());
             for id in 0..2 {
                 let now = driver.minds[id].intent;
                 // Every mind thinks on its first step, whatever its turn.
@@ -741,7 +740,7 @@ fn aims_where_a_walking_enemy_has_got_to() {
             let off = command.face.angle_to(there).to_degrees().abs();
             assert!(off < 0.5, "step {step}: aimed {off} degrees off");
         }
-        w.step(&BTreeMap::from([(AI, command), (FOE, walk)]));
+        w.step(&orders([(AI, command), (FOE, walk)]), &mut Vec::new());
     }
 }
 
@@ -770,7 +769,7 @@ fn possessed_fighter_obeys_only_the_player() {
     let mut driver = Driver::new(&w, 1);
     driver.possessed = Some(AI);
     for _ in 0..600 {
-        driver.step(&mut w, Command::default());
+        driver.step(&mut w, Command::default(), &mut Vec::new());
         assert_eq!(w.fighters[0].pos, Vec2::ZERO);
         // Its foe may knock it about, but it starts nothing of its own.
         assert!(matches!(
@@ -791,7 +790,7 @@ fn full_ai_duel_is_repeatable() {
             let mut w = World::new(&duel, Tuning::default(), seed);
             let mut driver = Driver::new(&w, seed);
             while !w.is_over() && w.tick < fight::MAX_STEPS {
-                driver.step(&mut w, Command::default());
+                driver.step(&mut w, Command::default(), &mut Vec::new());
             }
             (w.state_hash(), w.tick)
         };
@@ -842,7 +841,7 @@ fn three_equals_surround() {
                 // Kept up, so that there is someone to surround for all five seconds.
                 w.fighters[0].health = 100.0;
                 w.fighters[0].guard = 100.0;
-                driver.step(&mut w, Command::default());
+                driver.step(&mut w, Command::default(), &mut Vec::new());
                 let target = w.fighters[0].pos;
                 let near: Vec<Vec2> = w.fighters[1..]
                     .iter()
@@ -889,7 +888,7 @@ fn recruits_hang_back_from_a_fresh_champion() {
             let mut w = match_up(level, 1, 6.0, seed);
             let mut driver = Driver::new(&w, seed);
             for step in 0..600 {
-                driver.step(&mut w, Command::default());
+                driver.step(&mut w, Command::default(), &mut Vec::new());
                 assert_eq!(
                     driver.minds[1].intent,
                     Intent::HangBack,
@@ -916,7 +915,7 @@ fn equals_do_not_hang_back() {
             let mut w = match_up(theirs, own, 6.0, seed);
             let mut driver = Driver::new(&w, seed);
             for step in 0..300 {
-                driver.step(&mut w, Command::default());
+                driver.step(&mut w, Command::default(), &mut Vec::new());
                 assert_ne!(
                     driver.minds[1].intent,
                     Intent::HangBack,
@@ -995,7 +994,7 @@ fn recruits_commit_on_an_opening() {
                     BackTurned => champion.facing = -champion.facing,
                     TwoAllies | FarAllies | ThreeAllies => {}
                 }
-                driver.step(&mut w, Command::default());
+                driver.step(&mut w, Command::default(), &mut Vec::new());
                 matches!(driver.minds[1].intent, Intent::Strike | Intent::Punish)
             });
             let due = !matches!(opening, TwoAllies | FarAllies);
@@ -1044,7 +1043,8 @@ fn counters_from_a_block_against_two() {
                     };
                     foe.struck.clear();
                 }
-                let events = driver.step(&mut w, Command::default());
+                let mut events = Vec::new();
+                driver.step(&mut w, Command::default(), &mut events);
                 if events
                     .iter()
                     .any(|e| matches!(e, Event::Blocked { who: AI, .. }))
@@ -1069,7 +1069,8 @@ fn ai_does_not_shove_alone() {
         let mut w = World::new(&duel, Tuning::default(), seed);
         let mut driver = Driver::new(&w, seed);
         while !w.is_over() && w.tick < fight::MAX_STEPS {
-            let events = driver.step(&mut w, Command::default());
+            let mut events = Vec::new();
+            driver.step(&mut w, Command::default(), &mut events);
             assert!(
                 !events.iter().any(|e| matches!(e, Event::Pinned { .. })),
                 "seed {seed}, step {}",
@@ -1104,7 +1105,7 @@ fn shoves_for_an_ally_behind_the_enemy() {
         let mut mind = Mind::new(seed, AI);
         shoved += u32::from((0..12).any(|_| {
             let command = ai::decide(&w, AI, &mut mind, &mut [0; 3]);
-            w.step(&BTreeMap::new());
+            w.step(&Vec::new(), &mut Vec::new());
             command.shove_pressed
         }));
     }
@@ -1120,7 +1121,7 @@ fn hang_back_ends_when_the_champion_is_pinned() {
         let mut mind = Mind::new(seed, FOE);
         // Long enough for the recruit to see the pin.
         for _ in 0..30 {
-            w.step(&BTreeMap::new());
+            w.step(&Vec::new(), &mut Vec::new());
         }
         ai::decide(&w, FOE, &mut mind, &mut [0; 2]);
         assert_ne!(mind.intent, Intent::HangBack, "seed {seed}");
@@ -1171,7 +1172,7 @@ fn share_striking(at: &[Vec2]) -> f32 {
                 f.stance = Stance::Ready;
             }
             let command = ai::decide(&w, AI, &mut mind, &mut [0; 3]);
-            w.step(&BTreeMap::from([(AI, command)]));
+            w.step(&orders([(AI, command)]), &mut Vec::new());
             striking += u16::from(step >= 60 && mind.intent == Intent::Strike);
         }
     }
@@ -1203,7 +1204,7 @@ fn gets_two_foes_onto_one_side() {
             let own = w.fighters[0].pos;
             hold(&mut w, &[own, start[1], start[2]]);
             w.fighters[0].stamina = 10.0;
-            driver.step(&mut w, Command::default());
+            driver.step(&mut w, Command::default(), &mut Vec::new());
             let own = w.fighters[0].pos;
             one_side += u16::from(step >= 300 && span(own, &[start[1], start[2]]) < 90.0);
         }
@@ -1233,7 +1234,7 @@ fn makes_for_the_targets_back() {
             let attacker = w.fighters[1].pos;
             hold(&mut w, &[target, attacker, ally]);
             w.fighters[0].facing = Vec2::X;
-            driver.step(&mut w, Command::default());
+            driver.step(&mut w, Command::default(), &mut Vec::new());
             if step >= 300 {
                 total += w.fighters[1].pos.angle_to(Vec2::X).abs().to_degrees();
             }
@@ -1276,7 +1277,7 @@ fn most_going_at_a_champion(set: fn(&mut Fighter)) -> usize {
             w.fighters[0].health = 100.0;
             w.fighters[0].guard = 100.0;
             set(&mut w.fighters[0]);
-            driver.step(&mut w, Command::default());
+            driver.step(&mut w, Command::default(), &mut Vec::new());
             let count = going(&w, &driver).len();
             assert!(count <= 2, "seed {seed}, step {step}: {count} went at it");
             most_of_all = most_of_all.max(count);
@@ -1317,7 +1318,7 @@ fn a_place_given_up_is_taken_by_another() {
             let step = |w: &mut World, driver: &mut Driver| {
                 w.fighters[0].health = 100.0;
                 w.fighters[0].guard = 100.0;
-                driver.step(w, Command::default());
+                driver.step(w, Command::default(), &mut Vec::new());
             };
             let settled = (0..900).any(|_| {
                 step(&mut w, &mut driver);
@@ -1360,8 +1361,11 @@ fn reaches_and_strikes_a_group_standing_ahead() {
         for seed in 0..40 {
             let mut w = champion_before(count, seed);
             let mut driver = Driver::new(&w, seed);
+            let mut events = Vec::new();
             let struck = (0..1800).any(|_| {
-                driver.step(&mut w, Command::default()).iter().any(|e| {
+                events.clear();
+                driver.step(&mut w, Command::default(), &mut events);
+                events.iter().any(|e| {
                     matches!(
                         e,
                         Event::Hurt { by: AI, .. } | Event::Blocked { by: AI, .. }
@@ -1398,7 +1402,7 @@ fn never_steps_back_from_the_one_it_means_to_attack() {
                 let back = -command.mv.dot(command.face.normalize());
                 assert!(back < 1e-3, "seed {seed}, step {step}: stepped back {back}");
             }
-            w.step(&BTreeMap::from([(AI, command)]));
+            w.step(&orders([(AI, command)]), &mut Vec::new());
         }
     }
     assert!(checked > 12000, "meant to attack on only {checked} steps");
@@ -1440,7 +1444,7 @@ fn dodges_away_from_a_heavy_with_foes_behind() {
                 attack_held: step >= 30,
                 ..Command::default()
             };
-            w.step(&BTreeMap::from([(AI, command), (FOE, theirs)]));
+            w.step(&orders([(AI, command), (FOE, theirs)]), &mut Vec::new());
         }
     }
     assert!(dodges >= 10, "dodged only {dodges} times");
@@ -1473,7 +1477,7 @@ fn strikes_a_tired_champion_that_is_not_guarding() {
             champion.facing = Vec2::X;
             w.fighters[1].pos = vec2(2.6, 0.0);
             w.fighters[1].stamina = 100.0;
-            driver.step(&mut w, Command::default());
+            driver.step(&mut w, Command::default(), &mut Vec::new());
             striking += u16::from(step >= 60 && driver.minds[1].intent == Intent::Strike);
         }
     }
@@ -1490,7 +1494,7 @@ fn fighters_on_one_spot_still_walk() {
     // The attacker is the second; the third, on its side, stands on the target.
     let command = ai::decide(&w, FOE, &mut Mind::new(1, FOE), &mut [0; 3]);
     assert!(command.mv.is_finite(), "{:?}", command.mv);
-    w.step(&BTreeMap::from([(FOE, command)]));
+    w.step(&orders([(FOE, command)]), &mut Vec::new());
     assert_ne!(w.fighters[1].pos, at[1], "it did not walk");
 }
 
@@ -1532,12 +1536,12 @@ fn means_to_shove(mut w: World, seed: u64, places: [u8; 3], set: fn(&mut World))
     // Long enough for the AI to see it as it is held, not as it started.
     for _ in 0..30 {
         held(&mut w);
-        w.step(&BTreeMap::new());
+        w.step(&Vec::new(), &mut Vec::new());
     }
     (0..30).any(|_| {
         held(&mut w);
         let command = ai::decide(&w, AI, &mut mind, &mut places.clone());
-        w.step(&BTreeMap::new());
+        w.step(&Vec::new(), &mut Vec::new());
         command.shove_pressed || mind.intent == Intent::Shove
     })
 }
@@ -1619,7 +1623,7 @@ fn a_shover_does_not_give_ground_to_keep_two_enemies_on_one_side() {
             hold(&mut w, &at);
             w.fighters[1].facing = Vec2::NEG_X;
             let command = ai::decide(&w, AI, &mut mind, &mut [0; 4]);
-            w.step(&BTreeMap::new());
+            w.step(&Vec::new(), &mut Vec::new());
             if mind.intent == Intent::Shove {
                 let forward = command.mv.x;
                 assert!(forward >= 0.999, "seed {seed}: stepped {forward} toward");
@@ -1652,7 +1656,7 @@ fn crowd(spawns: &[(Side, u8, Vec2, bool)]) -> World {
 
 /// One step with every fighter put back on its spot after it.
 fn held_step(w: &mut World, driver: &mut Driver, spots: &[Vec2]) {
-    driver.step(w, Command::default());
+    driver.step(w, Command::default(), &mut Vec::new());
     for (f, &spot) in w.fighters.iter_mut().zip(spots) {
         f.pos = spot;
     }

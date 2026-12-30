@@ -2,7 +2,7 @@
 
 use glam::{Vec2, vec2};
 use sim::combat::Event;
-use sim::command::Command;
+use sim::command::{Command, orders};
 use sim::dice::Dice;
 use sim::driver::Driver;
 use sim::fight::{self, Summary};
@@ -241,18 +241,18 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         };
         match (command(0, 1, blue_heavy), command(1, 0, red_heavy)) {
             (Some(a), Some(b)) => {
-                events.extend(w.step(&[(FighterId(0), a), (FighterId(1), b)].into()));
+                w.step(&orders([(FighterId(0), a), (FighterId(1), b)]), &mut events);
             }
             (Some(player), None) => {
                 driver.possessed = Some(FighterId(0));
-                events.extend(driver.step(&mut w, player));
+                driver.step(&mut w, player, &mut events);
             }
             (None, Some(player)) => {
                 driver.possessed = Some(FighterId(1));
-                events.extend(driver.step(&mut w, player));
+                driver.step(&mut w, player, &mut events);
             }
             (None, None) => {
-                events.extend(driver.step(&mut w, Command::default()));
+                driver.step(&mut w, Command::default(), &mut events);
             }
         }
     }

@@ -299,7 +299,7 @@ mod tests {
     fn play(session: &mut Session) -> u64 {
         let (mut world, mut driver) = session.restart();
         for _ in 0..600 {
-            driver.step(&mut world, Command::default());
+            driver.step(&mut world, Command::default(), &mut Vec::new());
             session.after_step(&world, &mut driver);
         }
         world.state_hash()

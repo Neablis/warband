@@ -363,6 +363,7 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
     let mut driver = Driver::new(&world, *seed);
     let mut same = true;
     let mut pinned = Vec::new();
+    let mut stepped = Vec::new();
     for line in lines {
         match line {
             Line::Tune { tuning, .. } => world.tuning = tuning.as_ref().clone(),
@@ -379,7 +380,9 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
                         .iter()
                         .any(|f| Some(f.id) == *possessed && f.pinned_left > 0),
                 );
-                same &= driver.step(&mut world, *command) == *events;
+                stepped.clear();
+                driver.step(&mut world, *command, &mut stepped);
+                same &= stepped == *events;
             }
             Line::End { hash, .. } => same &= *hash == world.state_hash(),
             Line::Start { .. } | Line::Button { .. } | Line::PadLost { .. } => {}
@@ -1096,7 +1099,8 @@ mod tests {
             change(step, &mut world.tuning);
             let command = play(step);
             let possessed = driver.possessed;
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, possessed, command, &events);
         }
         world
@@ -1118,7 +1122,8 @@ mod tests {
                 let to = world.fighters[0].pos - world.fighters[1].pos;
                 (command.mv, command.face) = (to.normalize_or_zero(), to);
             }
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, possessed, command, &events);
             if session.after_step(&world, &mut driver) {
                 woke = driver.possessed;
@@ -1189,7 +1194,8 @@ mod tests {
             }
             change(step, &mut world.tuning);
             let command = play(step);
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, Some(FighterId(0)), command, &events);
         }
         let account = read(&latest(&folder).unwrap()).unwrap();
@@ -1279,7 +1285,8 @@ mod tests {
         world.tuning.heavy.health_damage = 1000.0;
         for _ in 0..6000 {
             let possessed = driver.possessed;
-            let events = driver.step(&mut world, Command::default());
+            let mut events = Vec::new();
+            driver.step(&mut world, Command::default(), &mut events);
             book.step(&world, possessed, Command::default(), &events);
             driver.possessed = None;
             if world.is_over() {
@@ -1376,7 +1383,8 @@ mod tests {
                 if step == 20 {
                     book.button(1333, 20, Button::Attack, Device::Desk, false, false);
                 }
-                let events = driver.step(&mut world, held(step));
+                let mut events = Vec::new();
+                driver.step(&mut world, held(step), &mut events);
                 book.step(&world, Some(FighterId(0)), held(step), &events);
             }
             world
@@ -1466,7 +1474,8 @@ mod tests {
                 attack_held: button == Button::Heavy && step <= 14,
                 ..Command::default()
             };
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, Some(FighterId(0)), command, &events);
         }
         let account = read(&latest(&folder).unwrap()).unwrap();
@@ -1656,7 +1665,8 @@ mod tests {
                 world.tuning.quick.stamina = 2.0 * world.tuning.max_stamina;
             }
             let command = play(step);
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, Some(FighterId(0)), command, &events);
             seen.extend(events.into_iter().map(|e| (step, e)));
         }
@@ -1743,7 +1753,8 @@ mod tests {
                 attack_held: step < 20,
                 ..Command::default()
             };
-            let events = driver.step(&mut world, command);
+            let mut events = Vec::new();
+            driver.step(&mut world, command, &mut events);
             book.step(&world, Some(FighterId(0)), command, &events);
         }
         let account = read(&latest(&folder).unwrap()).unwrap();
