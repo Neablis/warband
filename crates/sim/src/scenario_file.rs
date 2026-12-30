@@ -281,6 +281,39 @@ impl ScenarioFile {
         ron::ser::to_string_pretty(self, layout).expect("a scenario serializes")
     }
 
+    /// Writes the file into `folder` under its name, unless what would be written
+    /// does not load again as this: then nothing is touched. The comment at the
+    /// head of an old file is kept. A new copy is renamed over the old one, so a
+    /// write cut short leaves the old one whole.
+    pub fn save(&self, folder: &Path) -> Result<PathBuf, String> {
+        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+        if self.name.is_empty() || !self.name.chars().all(plain) {
+            return Err(format!(
+                "the name `{}` must be letters, digits, - and _ only",
+                self.name
+            ));
+        }
+        self.validate()?;
+        let path = folder.join(format!("{}.ron", self.name));
+        let old = std::fs::read_to_string(&path).unwrap_or_default();
+        let head: String = old
+            .lines()
+            .take_while(|line| line.starts_with("//"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        let text = format!("{head}{}\n", self.to_ron());
+        let mut back = ScenarioFile::from_ron(&text)?;
+        back.name.clone_from(&self.name);
+        if back != *self {
+            return Err("scenario: it would not load again as it is".to_owned());
+        }
+        let new = path.with_extension("ron.tmp");
+        std::fs::write(&new, text)
+            .and_then(|()| std::fs::rename(&new, &path))
+            .map_err(|why| format!("{}: {why}", path.display()))?;
+        Ok(path)
+    }
+
     /// The file at `path`, named for it.
     pub fn load(path: &Path) -> Result<ScenarioFile, String> {
         let shown = path.display();

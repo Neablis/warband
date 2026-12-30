@@ -273,3 +273,36 @@ fn a_scenario_that_cannot_be_found_says_which() {
     let why = ScenarioFile::find(missing, "typo/duel.ron").expect_err("there is no file");
     assert!(why.starts_with("typo/duel.ron: "), "{why}");
 }
+
+#[test]
+fn saving_what_would_not_load_is_refused_and_the_old_file_stays() {
+    let folder = std::env::temp_dir().join(format!("warband-save-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let path = folder.join("ten.ron");
+    let old = format!("// Ten a side.\n{TEN}");
+    std::fs::write(&path, &old).expect("the old file");
+    let mut file = ScenarioFile::load(&path).expect("it loads");
+    // Both sides in one place.
+    file.groups[1].at = file.groups[0].at;
+    let why = file
+        .save(&folder)
+        .expect_err("overlapping bodies were saved");
+    assert!(why.contains("bodies overlap"), "{why}");
+    assert_eq!(std::fs::read_to_string(&path).expect("still there"), old);
+
+    let mut file = ScenarioFile::load(&path).expect("it loads");
+    file.groups[0].count = 4;
+    file.groups[0].skill = (0.3, 0.4);
+    file.player = None;
+    file.save(&folder).expect("a good one saves");
+    assert_eq!(ScenarioFile::load(&path).expect("it loads again"), file);
+    let written = std::fs::read_to_string(&path).expect("written");
+    assert!(written.starts_with("// Ten a side.\n("), "{written}");
+
+    for name in ["", "../up", "a b", ".hidden"] {
+        file.name = name.to_owned();
+        let why = file.save(&folder).expect_err("a bad name was saved");
+        assert!(why.contains("letters, digits"), "{why}");
+    }
+    std::fs::remove_dir_all(&folder).expect("tidy");
+}
