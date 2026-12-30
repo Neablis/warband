@@ -19,11 +19,20 @@ pub struct Command {
     pub shove_pressed: bool,
 }
 
+/// Far more than any fight holds, and a list this long is still cheap.
+const MOST_FIGHTERS: u32 = 1 << 16;
+
 /// One step's commands, each at its fighter's id, from those given to a few of them.
 /// Everyone not named does nothing.
+///
+/// # Panics
+///
+/// On an id of `MOST_FIGHTERS` (65,536) or more. The list is as long as the largest id,
+/// so such a slip would otherwise ask for gigabytes.
 pub fn orders(given: impl IntoIterator<Item = (FighterId, Command)>) -> Vec<Command> {
     let mut commands = Vec::new();
     for (id, command) in given {
+        assert!(id.0 < MOST_FIGHTERS, "{id:?} is no fighter's id");
         put(&mut commands, id, command);
     }
     commands
@@ -49,4 +58,15 @@ pub(crate) fn of(commands: &[Command], id: FighterId) -> Command {
     at.and_then(|at| commands.get(at))
         .copied()
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[should_panic(expected = "is no fighter's id")]
+    fn an_id_far_past_any_fight_is_refused_before_room_is_made_for_it() {
+        orders([(FighterId(MOST_FIGHTERS), Command::default())]);
+    }
 }

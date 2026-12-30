@@ -29,10 +29,11 @@ orchestrator: it loads one sub-skill per stage and hands every hands-on step to 
   CI), run `node scripts/pr-digest.mjs` once, and act on everything it prints in one batch. Never
   poll or `sleep`.
 - **A subagent that has reported is closed.** Every follow-up goes to a new one.
-- **A brief comes from `node scripts/brief.mjs <M> <part>`**, with `--fix <findings file>` for a
-  follow-up and `--plan <ref>:<path>` while the plan is only on part 0's branch. Add only what the
-  plan cannot know. At most about 15 files. No code excerpts, no pasted diffs. A hook refuses a
-  brief that lacks a field.
+- **`node scripts/brief.mjs <M> <part>` writes the brief**, with `--fix <findings file>` for a
+  follow-up, `--plan <ref>:<path>` while the plan is only on part 0's branch, and `--base <branch>`,
+  which part 1 of a milestone stacked on an unmerged one needs. Add only what the plan cannot know.
+  At most about 15 files. No code excerpts, no pasted diffs. A hook refuses a brief that lacks a
+  field.
 - **Keep your context small.** Never read job logs: send a red run to a subagent with `ci-triage`
   and ask for the cause in under 200 words.
 - **The parts are one stack, and you never wait on a merge.** Dispatch part K+1's builder as soon as
