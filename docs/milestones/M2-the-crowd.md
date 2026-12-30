@@ -67,6 +67,31 @@ One stack. Files, tests and numbers are in the plan.
 
 Task 14 is Mitchell's playtest and the stop rule. Its sheet is `docs/playtests/02-crowd.md`.
 
+## Measurements
+
+As the builders reported them on 2026-12-29. They were not re-run when written down here.
+
+Target stickiness (`target_stickiness`, metres), voluntary target switches per 1000 soldier-steps,
+measured on part 2:
+
+| Fight | Seeds | At 0 | At 1.0 (the default) |
+|---|---|---|---|
+| champion against twenty | 30 | 15.0 | 1.58 |
+| `crowd-500` | 3 | 170 | 7.8 |
+
+At 0 the state hash matches the code before the change. A champion still beat five recruits 399 times
+in 400.
+
+Step time on `crowd-500`, Apple M1 Max, `--release`, seed 1, three runs each, part 6 before the
+shove was made stronger:
+
+| Conditions | mean | 99th percentile | worst |
+|---|---|---|---|
+| nothing compiling, no sandbox, load average 26 to 34 after a build, Chrome open | 1.08 to 1.09 ms | 4.08 to 4.16 ms | 4.25 to 5.70 ms |
+| a debug sandbox also playing, load average about 8 | 1.80 to 1.82 ms | 6.68 to 6.73 ms | 6.93 to 6.96 ms |
+
+Neither run had nothing else running, so neither ticks the gate box.
+
 ## Exit gate
 
 - [ ] Standing still against three loses; moving well wins far more often (the plan's tests)
