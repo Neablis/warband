@@ -117,9 +117,10 @@ const TAP_EVERY: u32 = 12;
 /// Each tap lands anywhere in this many steps, since nobody times a finger to one:
 /// about a tenth of a second, and so no two are nearer than 7 steps.
 const TAP_SPREAD: u16 = 6;
-/// A blow felt on one's own guard is answered 150 to 250 ms later: the simple
-/// reaction to a touch with one answer ready. It is quicker than reading what the
-/// enemy does, which the slot's reaction time stands for.
+/// A blow on one's own guard is answered 150 to 250 ms later: a simple reaction with
+/// one answer ready, quicker than reading what the enemy does, which the slot's
+/// reaction time stands for. A person is told of the block by a flash and a clang
+/// (there is no rumble), so the low end is as fast as a person gets.
 const FELT_AFTER: u16 = 9;
 const FELT_SPREAD: u16 = 7;
 
@@ -331,6 +332,22 @@ mod tests {
                 scripted(Player::Cautious, &world, FighterId(0)).attack_pressed
             })
             .collect()
+    }
+
+    /// The hundreds of fights behind one rate must not share one hand.
+    #[test]
+    fn each_seed_gives_the_hand_its_own_timing() {
+        let mut world = face_to_face(Tuning::default(), false, 0);
+        let mut tapped = |seed| {
+            world.seed = seed;
+            (0..600)
+                .filter(|&tick| {
+                    world.tick = tick;
+                    taps(&world, FighterId(0))
+                })
+                .collect::<Vec<u32>>()
+        };
+        assert_ne!(tapped(1), tapped(2));
     }
 
     #[test]
