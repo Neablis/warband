@@ -449,15 +449,17 @@ fn a_side_too_small_for_a_standout_is_not_judged() {
     assert!(small, "{:?}", report.unjudged);
 }
 
-/// One starting place in ten is best of its peers in 15 fights in 100. Over 2000
-/// fights that is far beyond chance, and still not twice its share.
+/// One starting place in ten is best of its peers in 18 fights in 100. Over 2000
+/// fights that is far beyond chance, even for a place half again as good, and
+/// still not twice its share. At 20 in 100 it is.
 #[test]
 fn a_place_a_little_ahead_of_its_peers_is_not_named() {
-    let report = Report::of(&one_often(2000, 300, false), &[]);
-    assert_eq!(
-        anomalies(&report, |o| matches!(o, Odd::OftenBest { .. })),
-        []
-    );
+    let named = |lucky| {
+        let report = Report::of(&one_often(2000, lucky, false), &[]);
+        anomalies(&report, |o| matches!(o, Odd::OftenBest { .. })).len()
+    };
+    assert_eq!(named(360), 0);
+    assert_eq!(named(400), 1);
 }
 
 /// Ten alike on Blue: place 3 is the best in `lucky` of the fights, and with
@@ -813,4 +815,10 @@ fn fighters_with_no_peer_are_not_judged_for_being_best() {
         why(&Report::of(&fights, &[]), Check::OftenBest),
         [Why::NoPeers]
     );
+    // Two alike on a side are enough to compare.
+    let trace = made_up(&[BLUE, BLUE, RED], &[(1, 0, 2, 50.0)]);
+    let fights: Vec<Fought> = (1..=30)
+        .map(|seed| Fought::of(seed, &ended(None, 10), &trace))
+        .collect();
+    assert_eq!(why(&Report::of(&fights, &[]), Check::OftenBest), []);
 }
