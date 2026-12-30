@@ -29,6 +29,10 @@ fn any_number_of_jobs_gives_the_same_fights_in_seed_order() {
         let alone = fight::run(&duel, &tuning, seed, fight::MAX_STEPS);
         assert_eq!(*result, alone, "seed {seed}");
     }
+    // Both sides win some of these, so every count is in the total.
+    let summary = fight::run_many(&duel, &tuning, 1, 200, &control);
+    assert!(summary.wins.iter().all(|&w| w > 0), "{:?}", summary.wins);
+    assert_eq!(summary.fights(), 200);
 }
 
 /// Two who only guard, too far apart to reach each other.
@@ -50,10 +54,15 @@ fn twenty_seconds_without_a_blow_is_a_draw_unless_the_file_says_not() {
         (results[0].draw, results[0].steps),
         (Some(Draw::NoBlows), 1200)
     );
-    assert_eq!(
-        fight::run_many(&idle(""), &tuning, 1, 1, &jobs(1)).no_blows,
-        1
-    );
+    let file = idle("");
+    let bare = file.expand(1);
+    for summary in [
+        fight::run_many(&file, &tuning, 1, 1, &jobs(1)),
+        fight::run_many(&bare, &tuning, 1, 1, &jobs(1)),
+        fight::run_many(&Swapped(&file), &tuning, 1, 1, &jobs(1)),
+    ] {
+        assert_eq!((summary.draws, summary.no_blows), (1, 1));
+    }
 
     let off = idle("stalemate_draw: false,");
     let (results, _) = fight::run_each(&off, &tuning, 1, 1, &jobs(1));
@@ -61,6 +70,10 @@ fn twenty_seconds_without_a_blow_is_a_draw_unless_the_file_says_not() {
         (results[0].draw, results[0].steps),
         (Some(Draw::TimeUp), fight::MAX_STEPS)
     );
+    let summary = fight::run_many(&off, &tuning, 1, 1, &jobs(1));
+    assert_eq!((summary.draws, summary.time_ups), (1, 1));
+    let swapped = fight::run_many(&Swapped(&off), &tuning, 1, 1, &jobs(1));
+    assert_eq!(swapped.no_blows, 0);
 }
 
 /// Longer than 20 seconds, with blows all the way.
