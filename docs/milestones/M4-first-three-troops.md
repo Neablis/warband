@@ -74,6 +74,17 @@ archers think, orders, seen and heard, played, the triangle.
   Q does, RB draws and looses, and the sandbox always shows the shot mode
   and picked type at the bottom of the screen. Controls are in the
   sandbox Controls tab, keyboard and pad.
+- 2026-12-30: Mitchell asked the Controls tab to follow his hands and his
+  fighter. It now shows only the last-used device (keyboard and mouse, or
+  the controller, named Xbox, PlayStation, Nintendo or plain places by
+  its maker) and only the possessed type's actions: an archer sees draw,
+  flat/arcing and no melee; shield and warrior see quick, heavy, guard,
+  dodge and shove and no bow. Groups are Move, Fight, Orders and Sandbox,
+  and Orders names the picked type, the order it is under and whether it
+  fires anyway. Orders were keyboard-only, so the pad gained them:
+  D-pad left/right picks the type, B (right face button) cycles hold,
+  advance, fall back, and View/Select flips fire-anyway. The bottom hint
+  shows shot mode only with an archer in hand.
 - 2026-12-30: the group-tactics ("strategems") design is approved but not
   built; its first stage is the next roadmap step, not M4. The audit and
   what remains are KI-20261230-c. Three orders-layer bugs it found are

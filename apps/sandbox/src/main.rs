@@ -7,6 +7,7 @@
 //! Every fight is written to `fight-logs/`; `cargo run -p sandbox -- log [file]`
 //! gives a readable account of one, by default the latest.
 
+mod controls;
 mod editor;
 mod log;
 mod many;
@@ -908,45 +909,6 @@ fn hotkeys(
     }
 }
 
-const CONTROLS: [(&str, &str); 20] = [
-    ("W A S D", "move"),
-    ("Mouse", "aim"),
-    ("Left click", "quick attack; hold for a heavy"),
-    ("Right click", "guard; during your wind-up, feint"),
-    ("Space", "dodge"),
-    ("F", "shove: pins the feet, does no harm"),
-    ("Left click (archer)", "draw and loose"),
-    ("Q", "flat or arcing shots (gold, raised bow = arcing)"),
-    ("1 / 2 / 3", "pick shield, warrior or archer for orders"),
-    (
-        "Z / X / C",
-        "order the picked type: hold, advance, fall back",
-    ),
-    ("G", "picked type fires anyway, or holds fire again"),
-    ("R", "fight again"),
-    ("T", "fight again with a new seed"),
-    ("P", "pause"),
-    ("N", "one step while paused"),
-    ("- / =", "slower / faster"),
-    ("Tab", "control the next fighter"),
-    ("V", "watch only"),
-    ("O", "overlays"),
-    ("Mouse wheel", "zoom"),
-];
-
-const PAD_CONTROLS: [(&str, &str); 10] = [
-    ("Left stick", "move"),
-    ("Right stick", "aim; let go to face the enemy"),
-    ("RB", "quick attack; archer: draw and loose"),
-    ("RT", "heavy attack"),
-    ("Y", "flat or arcing shots (gold, raised bow = arcing)"),
-    ("LB", "guard; during your wind-up, feint"),
-    ("A", "dodge"),
-    ("X", "shove"),
-    ("D-pad up / down", "zoom"),
-    ("Menu", "fight again"),
-];
-
 fn panel(
     mut contexts: EguiContexts,
     mut stage: Stage,
@@ -970,7 +932,7 @@ fn panel(
             tabs(ui, &mut tab);
             ui.separator();
             match *tab {
-                Tab::Controls => controls(ui),
+                Tab::Controls => controls(ui, &stage),
                 Tab::Editor => {
                     let most = ui.ctx().content_rect().height() - 70.0;
                     let area = egui::ScrollArea::vertical().max_height(most.max(100.0));
@@ -1050,7 +1012,12 @@ fn panel(
                                 .color(white),
                             );
                         }
-                        ui.label(egui::RichText::new("R or Menu: fight again").color(white));
+                        let again = if stage.latch.on_pad() {
+                            "Menu: fight again"
+                        } else {
+                            "R: fight again"
+                        };
+                        ui.label(egui::RichText::new(again).color(white));
                     });
                 });
             });
@@ -1064,6 +1031,8 @@ fn panel(
         )
     } else if waiting.0.paused() {
         Some("Paused while the window is not in front")
+    } else if stage.game.0.paused && stage.latch.on_pad() {
+        Some("Paused")
     } else if stage.game.0.paused {
         Some("Paused. N: one step. P: go on")
     } else {
@@ -1084,6 +1053,11 @@ fn panel(
     // toggle nobody finds. Orders' picked type rides along.
     {
         let latch = &stage.latch;
+        let archer_in_hand = sim
+            .driver
+            .possessed
+            .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
+            .is_some_and(|f| f.troop == sim::troops::TroopKind::Archer);
         let shot = if latch.arcing() {
             "Arcing shots"
         } else {
@@ -1100,12 +1074,12 @@ fn panel(
             .interactable(false)
             .show(context, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "{shot} ({toggle} to switch) · orders: {picked}"
-                        ))
-                        .color(egui::Color32::WHITE),
-                    );
+                    let line = if archer_in_hand {
+                        format!("{shot} ({toggle} to switch) · orders: {picked}")
+                    } else {
+                        format!("Orders: {picked}")
+                    };
+                    ui.label(egui::RichText::new(line).color(egui::Color32::WHITE));
                 });
             });
     }
@@ -1135,21 +1109,41 @@ fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
     });
 }
 
-/// The Controls tab.
-fn controls(ui: &mut egui::Ui) {
-    let grid = |ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]| {
-        egui::Grid::new(id).show(ui, |ui| {
-            for &(input, does) in rows {
-                ui.strong(input);
-                ui.label(does);
-                ui.end_row();
-            }
-        });
+/// The Controls tab: only the device last used, only the fighter in hand.
+fn controls(ui: &mut egui::Ui, stage: &Stage) {
+    let sim = &stage.sim;
+    let me = sim
+        .driver
+        .possessed
+        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id));
+    let picked = stage.latch.picked();
+    let shown = controls::Shown {
+        device: stage.latch.device(),
+        fighter: me.map(|f| f.troop),
+        picked,
+        arcing: stage.latch.arcing(),
+        // Orders are read for the side in hand; watching, the blue side's.
+        order: sim.world.order(me.map_or(Side::Blue, |f| f.side), picked),
+        fire_anyway: sim
+            .world
+            .fire_anyway(me.map_or(Side::Blue, |f| f.side), picked),
     };
-    grid(ui, "controls", &CONTROLS);
-    ui.separator();
-    ui.strong("Xbox controller");
-    grid(ui, "pad controls", &PAD_CONTROLS);
+    ui.strong(controls::heading(&shown));
+    ui.label("Touch the other device and this page follows it.");
+    for group in controls::groups(&shown) {
+        ui.separator();
+        ui.strong(&group.title);
+        egui::Grid::new(&group.title)
+            .num_columns(2)
+            .striped(true)
+            .show(ui, |ui| {
+                for (input, does) in &group.rows {
+                    ui.strong(input);
+                    ui.label(does);
+                    ui.end_row();
+                }
+            });
+    }
 }
 
 /// Whether a click made now belongs to a panel. `egui_wants_pointer_input` will
@@ -2548,6 +2542,10 @@ mod tests {
         dodge_down: false,
         shove_down: false,
         arc_down: false,
+        pick_prev_down: false,
+        pick_next_down: false,
+        order_down: false,
+        fire_down: false,
     };
     const RT: RawPad = RawPad {
         quick_down: false,
