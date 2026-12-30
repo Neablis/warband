@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { decision, makeLinkedWorktree, makeLooseDir, makeRepo, runHook } from "./fixture.mjs";
 
 // The hook only speaks up when a sibling worktree exists, so every command
@@ -124,4 +127,31 @@ test("a long segment is matched in linear time", () => {
     assert.equal(res.status, 0);
     assert.ok(Date.now() - started < 2000, `${command.slice(0, 12)}... took ${Date.now() - started}ms`);
   }
+});
+
+// A question nobody is awake to answer hangs the agent: on 2026-12-30 one
+// waited 80 minutes on an amend it did not need.
+test("refuses a subagent instead of asking, and says what to do", () => {
+  const cwd = twoWorktreeRepo();
+  const command = "git commit --amend --no-edit";
+  const res = runHook("check-destructive-git.mjs", { agent_id: "a1", cwd, tool_input: { command } }, { cwd });
+  assert.equal(decision(res), "deny");
+  const reason = res.json.hookSpecificOutput.permissionDecisionReason;
+  assert.match(reason, /new commit/);
+  assert.match(reason, /Write tool/);
+});
+
+test("refuses the orchestrating session too", () => {
+  const cwd = makeRepo();
+  makeLinkedWorktree(cwd);
+  const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd, encoding: "utf8" }).trim();
+  writeFileSync(join(gitDir, "warband-orchestrator"), "");
+  const payload = { cwd, tool_input: { command: "git rebase main" } };
+  assert.equal(decision(runHook("check-destructive-git.mjs", payload, { cwd })), "deny");
+});
+
+test("lets a subagent's ordinary git through", () => {
+  const cwd = twoWorktreeRepo();
+  const payload = { agent_id: "a1", cwd, tool_input: { command: "git merge origin/main" } };
+  assert.equal(decision(runHook("check-destructive-git.mjs", payload, { cwd })), null);
 });
