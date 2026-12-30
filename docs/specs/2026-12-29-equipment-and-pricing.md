@@ -116,3 +116,10 @@ pricing, substitution only). Luck stone value ∝ wearer value. Widow's Argument
 1. Formula correction O×D. 2. Power 8 = +1 equiv level, kit cap +3/+3. 3. Role-priced
 items worth <1 alone, priced by substitution? 4. Stamina draught exists at all?
 5. Cursed items giving budget back: fun muster decision or complexity?
+
+## Decisions (Mitchell, 2026-12-29)
+
+- **Gear power: power 8 = +1 equivalent level** in the item's primary domain, kit cap
+  +3/+3 stat-levels. Gear amplifies a person; it never substitutes for one.
+- **Role pricing accepted:** items like the war bow and tower shield may declare points
+  below 1.0 alone and are judged by substitution tests in line battles, not duels.
