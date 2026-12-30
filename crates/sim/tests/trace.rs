@@ -218,6 +218,8 @@ fn an_entrant_carries_its_scenario_group() {
         let want = ["a", "a", "b", "b", "b"].map(Some);
         assert_eq!(groups, want);
     }
+    let (_, unfiled) = Trace::of(&shipped("duel"), &tuning, 1, 1);
+    assert_eq!(unfiled.group(FighterId(0)), None);
 }
 
 /// Openings, warnings and samples against what the world showed, in a melee where
