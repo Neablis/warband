@@ -1260,3 +1260,129 @@ fn dodge_avoids_a_shove() {
     );
     assert_eq!(dodged, [LANDS]);
 }
+
+/// The first pin ends at step 40, and the rest after it lasts `pin_immune_steps`, 90.
+#[test]
+fn can_be_pinned_again_only_once_the_rest_is_over() {
+    for (again, pinned) in [(119, false), (120, true)] {
+        let mut w = duel();
+        let events = play(&mut w, again + LANDS + 1, |s| {
+            (if s == 0 || s == again { SHOVE } else { IDLE }, IDLE)
+        });
+        let landed: Vec<_> = pins(&events).iter().map(|p| p.0).collect();
+        let expected = if pinned {
+            vec![LANDS, again + LANDS]
+        } else {
+            vec![LANDS]
+        };
+        assert_eq!(landed, expected, "second shove on step {again}");
+    }
+}
+
+/// A dodge already past its safe part, and another waiting its turn.
+#[test]
+fn a_pin_stops_a_dodge_and_forgets_the_next() {
+    let mut w = duel();
+    let dodge = Command {
+        mv: Vec2::NEG_X,
+        ..DODGE
+    };
+    let events = a_shoves(&mut w, LANDS + 1, |s| {
+        if s == 1 || s == LANDS - 1 {
+            dodge
+        } else {
+            IDLE
+        }
+    });
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    for step in 0..20 {
+        let b = &w.fighters[1];
+        assert!(
+            !matches!(b.stance, Stance::Dodging { .. }),
+            "{step} steps after the pin: {:?}",
+            b.stance
+        );
+        play(&mut w, 1, |_| (IDLE, IDLE));
+    }
+}
+
+#[test]
+fn a_fall_ends_the_pin() {
+    let c = FighterId(2);
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+        (Side::Blue, 1, vec2(2.4, 0.0)),
+    ]);
+    w.fighters[1].health = 1.0;
+    // Turning round to face B takes a few steps.
+    let turned = Command {
+        face: Vec2::NEG_X,
+        ..IDLE
+    };
+    let behind = Command {
+        face: Vec2::NEG_X,
+        ..CLICK
+    };
+    for step in 0..40 {
+        let a = if step == 0 { SHOVE } else { IDLE };
+        let other = if step == 15 { behind } else { turned };
+        w.step(&BTreeMap::from([(A, a), (c, other)]));
+    }
+    assert_eq!(w.fighters[1].stance, Stance::Down);
+    assert_eq!(w.fighters[1].pinned_left, 0);
+}
+
+/// The blow and the shove land on the same step.
+#[test]
+fn a_shove_does_not_pin_one_felled_on_that_step() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+        (Side::Blue, 1, vec2(2.4, 0.0)),
+    ]);
+    w.fighters[1].health = 1.0;
+    // Turning round to face B takes a few steps.
+    let turned = Command {
+        face: Vec2::NEG_X,
+        ..IDLE
+    };
+    let behind = Command {
+        face: Vec2::NEG_X,
+        ..CLICK
+    };
+    let mut events = Vec::new();
+    for step in 0..40 {
+        let a = if step == 19 { SHOVE } else { IDLE };
+        let other = if step == 15 { behind } else { turned };
+        events.extend(w.step(&BTreeMap::from([(A, a), (FighterId(2), other)])));
+    }
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Fell { who: B, .. })),
+        "{events:?}"
+    );
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Pinned { .. })),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_shove_pressed_while_busy_is_remembered() {
+    let mut w = duel();
+    // The quick ends on step 33, so a press on step 25 is still held then.
+    let events = play(&mut w, 40, |s| {
+        let a = match s {
+            0 => CLICK,
+            25 => SHOVE,
+            _ => IDLE,
+        };
+        (a, IDLE)
+    });
+    assert_eq!(
+        windups(&events, A),
+        [(0, AttackKind::Quick), (33, AttackKind::Shove)]
+    );
+}
