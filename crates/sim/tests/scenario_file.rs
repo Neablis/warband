@@ -64,6 +64,16 @@ fn what_is_not_built_is_refused_by_name() {
             "skills, not yet",
         ),
         ("version: 1,", "version: 2,", "version is 2"),
+        (
+            "version: 1,",
+            "version: 1, objective: Eliminate,",
+            "objective, not yet",
+        ),
+        (
+            "version: 1,",
+            "version: 1, player_policy: Ai(0.5),",
+            "player_policy, not yet",
+        ),
     ] {
         let why = refusal(from, to);
         assert!(why.contains(named), "no `{named}` in {why}");
@@ -151,14 +161,16 @@ fn the_seed_draws_each_fighters_skill_and_place() {
 #[test]
 fn formations_stand_where_they_say() {
     let at = |side: &str, count: u16, shape: &str| {
+        let other = if side == "Blue" { "Red" } else { "Blue" };
         let text = format!(
             "(version: 1, groups: [(id: \"a\", side: {side}, count: {count}, at: (1.0, 2.0), \
-             shape: {shape})])"
+             shape: {shape}), (id: \"far\", side: {other}, count: 1, at: (50.0, 50.0))])"
         );
         let file = ScenarioFile::from_ron(&text).expect("it loads");
         let spawns = file.expand(0).spawns;
         spawns
             .iter()
+            .take(usize::from(count))
             .map(|s| (format!("{:.2}", s.pos.x), format!("{:.2}", s.pos.y)))
             .map(|(x, y)| format!("{x},{y}"))
             .collect::<Vec<_>>()
@@ -235,4 +247,26 @@ fn a_seed_keeps_its_draws() {
 fn a_file_written_out_reads_back() {
     let file = ScenarioFile::from_ron(TEN).expect("it loads");
     assert_eq!(ScenarioFile::from_ron(&file.to_ron()), Ok(file));
+}
+
+#[test]
+fn a_side_with_nobody_on_it_is_refused_by_name() {
+    for (from, to, named) in [
+        ("side: Red", "side: Blue", "nobody on the Red side"),
+        ("side: Blue", "side: Red", "nobody on the Blue side"),
+    ] {
+        let why = refusal(from, to);
+        assert!(why.contains(named), "no `{named}` in {why}");
+    }
+}
+
+#[test]
+fn a_scenario_that_cannot_be_found_says_which() {
+    let missing = Path::new("no-such-folder");
+    let why = ScenarioFile::find(missing, "duel").expect_err("there is no folder");
+    assert!(why.contains("no scenario `duel`"), "{why}");
+    assert!(why.contains("no-such-folder"), "{why}");
+    assert!(why.contains("--scenarios"), "{why}");
+    let why = ScenarioFile::find(missing, "typo/duel.ron").expect_err("there is no file");
+    assert!(why.starts_with("typo/duel.ron: "), "{why}");
 }

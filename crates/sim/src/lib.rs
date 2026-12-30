@@ -9,6 +9,7 @@ pub mod driver;
 pub mod fight;
 pub mod fighter;
 mod maths;
+pub mod old_lineups;
 pub mod power;
 pub mod scenario;
 pub mod scenario_file;

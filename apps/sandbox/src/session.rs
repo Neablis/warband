@@ -471,19 +471,54 @@ mod tests {
     fn each_start_expands_the_chosen_file_for_its_seed() -> Result<(), String> {
         let file = ScenarioFile::from_ron(
             "(version: 1, groups: [(id: \"a\", side: Blue, count: 1, at: (0.0, 0.0), \
-             skill: (0.0, 1.0))])",
+             skill: (0.0, 1.0)), \
+             (id: \"b\", side: Red, count: 1, at: (9.0, 0.0))])",
         )?;
         let mut session = session()?;
         session.choose(file);
         let mut skill = |seed| {
             session.seed = seed;
             let (world, _) = session.restart();
-            assert_eq!(world.fighters.len(), 1, "not the chosen file's fight");
+            assert_eq!(world.fighters.len(), 2, "not the chosen file's fight");
             world.fighters.first().map(|f| f.ai_skill.to_bits())
         };
         let (one, two) = (skill(1), skill(2));
         assert_ne!(one, two, "both seeds gave the same draw");
         assert_eq!(skill(1), one);
+        Ok(())
+    }
+
+    #[test]
+    fn the_sandbox_starts_the_fight_a_headless_run_would() -> Result<(), String> {
+        let file = ScenarioFile::from_ron(
+            "(version: 1, groups: [\
+             (id: \"a\", side: Blue, count: 4, at: (-4.0, 0.0), skill: (0.0, 1.0), \
+              shape: Scatter(spacing: 1.5)),\
+             (id: \"b\", side: Red, count: 4, at: (4.0, 0.0), skill: (0.0, 1.0), \
+              shape: Scatter(spacing: 1.5))], \
+             player: Some((group: \"a\", slot: 1)))",
+        )?;
+        let commands = |step: u32| Command {
+            mv: bevy::math::Vec2::X.to_array().into(),
+            attack_pressed: step % 40 == 0,
+            ..Command::default()
+        };
+        let mut session = session()?;
+        session.choose(file.clone());
+        for seed in [1, 2] {
+            session.seed = seed;
+            let (mut world, mut driver) = session.restart();
+            let scenario = file.expand(seed);
+            assert_eq!(session.scenario, scenario, "seed {seed}");
+            let mut headless = World::new(&scenario, Tuning::default(), seed);
+            let mut other = Driver::new(&headless, seed);
+            other.possessed = Some(FighterId(1));
+            for step in 0..300 {
+                driver.step(&mut world, commands(step), &mut Vec::new());
+                other.step(&mut headless, commands(step), &mut Vec::new());
+            }
+            assert_eq!(world.state_hash(), headless.state_hash(), "seed {seed}");
+        }
         Ok(())
     }
 
