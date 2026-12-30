@@ -1,8 +1,10 @@
-# KI-20261229-h: a level 9 champion breaks even against about six recruits, not twenty
+# KI-20261229-h: a level 9 champion almost never beats twenty recruits, and twenty often cannot finish it
 
 - **Severity:** major. M2's gate says a champion beats five reliably and can lose to twenty.
-- **Where:** `content/tuning.ron` and `crates/sim/src/power.rs` (the points formula); `crates/sim/src/ai.rs` (surrounding); test `champion_beats_a_few_but_can_lose` in `crates/sim/tests/balance.rs`, ignored.
-- **What happens:** `scenario::champion_against`, default tuning, seeds 1 to 400. Champion wins: 400 against 2, 398 against 3, 378 against 4, 300 (75%) against 5, 146 (37%) against 6, 32 against 7, none against 8, 10 or 20. Expected: at least 90% against 5 and 20% to 80% against 20. Against 20 it falls in a median 3.4 seconds.
-- **Also measured:** against 5 it wins 397 (99%) when the recruits do not step round it, and then they do not surround. Against 20 it wins none with stepping round, fear, the allies' nerve or the counter from a block each switched off.
-- **Why not fixed here:** the plan says to record the break-even and take the points formula to Mitchell.
+- **Where:** `crates/sim/src/ai.rs` (`PLACES`, `HangBack`, the champion's own play); test `champion_can_lose_to_twenty_but_need_not` in `crates/sim/tests/balance.rs`, ignored.
+- **What happens:** `scenario::champion_against`, default tuning, seeds 1 to 400. Champion wins: 398 against 5 (the gate's half, now met and tested), 398 against 6, 73 against 16, 6 against 20. Expected: 20% to 80% against 20; it is 1.5%, 18.5 points short. Against 20 it loses 347 and the other 47 are still going at two minutes; median 80 seconds.
+- **The limit of two:** Mitchell's stopgap of 2026-12-29, until a group-tactics design replaces it: at most two go at a feared target and the rest hang back. Letting a broken, recovering, tired or turned-away target draw in more than two was measured and not shipped: 395 against 5, 362 against 6, 0 against 16 and against 20.
+- **What had been wrong against 5:** 300 of 400. The champion waited behind its guard while blows landed on its back, and gave no thought to anyone but the nearest. It now strikes when flanked and keeps the others on one side, which with no limit measured 393.
+- **Not established:** why 20 stays low. A review's trial, in which those not attacking waited 3.5 m off and the champion played as before, measured 66% against 20 with two at a time. Here they hang back 2.55 to 3.15 m off, as planned, and step round.
+- **Why not fixed here:** the hanging distance, the points formula and the targets are Mitchell's.
 - **First seen:** 2026-12-29, building M2 part 2.

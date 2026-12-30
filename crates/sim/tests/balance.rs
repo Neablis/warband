@@ -85,8 +85,9 @@ fn ordinary_duel_is_neither_instant_nor_a_slog() {
 fn standing_still_against_three_loses() {
     let result = many(&scenario::by_name("still-v-three").unwrap());
     println!("{result:?}");
-    // Measured 0 of 400. It never strikes, so this guards against its being let to.
-    assert!(percent(result.wins[0], FIGHTS) < 3.0, "{result:?}");
+    // Measured 400 of 400. Its never striking makes its own wins 0 whatever the three
+    // do, so it is their wins that are asked for.
+    assert!(percent(result.wins[1], FIGHTS) >= 97.0, "{result:?}");
 }
 
 #[test]
@@ -102,12 +103,19 @@ fn moving_beats_standing_still() {
 }
 
 #[test]
-#[ignore = "KI-20261229-h: the champion wins 300 of 400 against 5 and none against 20"]
-fn champion_beats_a_few_but_can_lose() {
+fn champion_beats_a_few() {
     let few = many(&scenario::champion_against("champion-v-five", 5));
-    let twenty = many(&scenario::by_name("champion-v-twenty").unwrap());
-    println!("v 5: {few:?}\nv 20: {twenty:?}");
+    println!("v 5: {few:?}");
+    // Measured 398 of 400. It was 300 when any number could go at it at once and it gave
+    // no thought to anyone but the nearest.
     assert!(percent(few.wins[0], FIGHTS) >= 90.0, "v 5: {few:?}");
+}
+
+#[test]
+#[ignore = "KI-20261229-h: the champion wins 6 of 400 against 20, not 20% to 80%"]
+fn champion_can_lose_to_twenty_but_need_not() {
+    let twenty = many(&scenario::by_name("champion-v-twenty").unwrap());
+    println!("v 20: {twenty:?}");
     assert!(
         (20.0..=80.0).contains(&percent(twenty.wins[0], FIGHTS)),
         "v 20: {twenty:?}"

@@ -70,7 +70,7 @@ fn ai_commands(seed: u64, start: u32, foe: fn(u32) -> Command) -> Vec<Command> {
     let mut mind = Mind::new(seed, AI);
     (0u32..60)
         .map(|step| {
-            let command = ai::decide(&w, AI, &mut mind);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
             let theirs = step.checked_sub(start).map_or_else(Command::default, foe);
             w.step(&BTreeMap::from([(AI, command), (FOE, theirs)]));
             // Held where it started, or it would walk into reach and be hit.
@@ -520,7 +520,7 @@ fn commands_round_a_block(seed: u64, away: bool) -> (Vec<Command>, Option<usize>
     let mut blocked = None;
     let commands = (0usize..90)
         .map(|step| {
-            let command = ai::decide(&w, AI, &mut mind);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
             let mut theirs = facing_ai(
                 &w,
                 Command {
@@ -734,7 +734,7 @@ fn aims_where_a_walking_enemy_has_got_to() {
         ..Command::default()
     };
     for step in 0..60 {
-        let command = ai::decide(&w, AI, &mut mind);
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
         // Once what it sees is of an enemy already walking.
         if step >= 30 {
             let there = w.fighters[1].pos - w.fighters[0].pos;
@@ -930,6 +930,9 @@ fn equals_do_not_hang_back() {
 /// What gives a recruit its chance at a champion.
 #[derive(Clone, Copy, Debug)]
 enum Opening {
+    /// No opening: two allies near, and three a little too far off.
+    TwoAllies,
+    FarAllies,
     Broken,
     Recovering,
     Tired,
@@ -939,8 +942,16 @@ enum Opening {
 
 #[test]
 fn recruits_commit_on_an_opening() {
-    use Opening::{BackTurned, Broken, Recovering, ThreeAllies, Tired};
-    for opening in [Broken, Recovering, Tired, BackTurned, ThreeAllies] {
+    use Opening::{BackTurned, Broken, FarAllies, Recovering, ThreeAllies, Tired, TwoAllies};
+    for opening in [
+        TwoAllies,
+        FarAllies,
+        Broken,
+        Recovering,
+        Tired,
+        BackTurned,
+        ThreeAllies,
+    ] {
         for seed in 0..20 {
             // Trained, so that it never lets an opening go by.
             let spawn = |side, level, pos, stands| Spawn {
@@ -954,11 +965,15 @@ fn recruits_commit_on_an_opening() {
                 spawn(Side::Blue, 9, Vec2::ZERO, true),
                 spawn(Side::Red, 1, vec2(2.6, 0.0), false),
             ];
-            if matches!(opening, ThreeAllies) {
-                // Within three metres of the champion, on the far side of it.
-                for y in [-1.0, 0.0, 1.0] {
-                    spawns.push(spawn(Side::Red, 1, vec2(-2.6, y), true));
-                }
+            // On the far side of the champion: within three metres of it, or a metre out.
+            let allies: &[Vec2] = match opening {
+                ThreeAllies => &[vec2(-2.6, -1.0), vec2(-2.6, 0.0), vec2(-2.6, 1.0)],
+                TwoAllies => &[vec2(-2.6, -1.0), vec2(-2.6, 1.0)],
+                FarAllies => &[vec2(-4.0, -1.0), vec2(-4.0, 0.0), vec2(-4.0, 1.0)],
+                Broken | Recovering | Tired | BackTurned => &[],
+            };
+            for &pos in allies {
+                spawns.push(spawn(Side::Red, 1, pos, true));
             }
             let scenario = Scenario {
                 name: "test".to_owned(),
@@ -978,12 +993,13 @@ fn recruits_commit_on_an_opening() {
                     Recovering => champion.stance = Stance::Recovery { left: 60 },
                     Tired => champion.stamina = 10.0,
                     BackTurned => champion.facing = -champion.facing,
-                    ThreeAllies => {}
+                    TwoAllies | FarAllies | ThreeAllies => {}
                 }
                 driver.step(&mut w, Command::default());
                 matches!(driver.minds[1].intent, Intent::Strike | Intent::Punish)
             });
-            assert!(committed, "{opening:?}, seed {seed}: never went for it");
+            let due = !matches!(opening, TwoAllies | FarAllies);
+            assert_eq!(committed, due, "{opening:?}, seed {seed}: went for it");
         }
     }
 }
@@ -1044,4 +1060,212 @@ fn counters_from_a_block_against_two() {
         .count();
     println!("answered in {answered} of 100 fights");
     assert!(answered >= 95, "answered in {answered} of 100 fights");
+}
+
+/// Holds every fighter where `at` puts it, fresh, so only what they mean to do changes.
+fn hold(w: &mut World, at: &[Vec2]) {
+    for (f, &pos) in w.fighters.iter_mut().zip(at) {
+        f.pos = pos;
+        f.health = 100.0;
+        f.guard = 100.0;
+        f.stamina = 100.0;
+    }
+}
+
+/// Fighters of one level and full skill at `at`. The first is Blue, the others Red.
+fn standing_at(level: u8, at: &[Vec2], stands: bool, seed: u64) -> World {
+    let spawns = at
+        .iter()
+        .enumerate()
+        .map(|(i, &pos)| Spawn {
+            side: if i == 0 { Side::Blue } else { Side::Red },
+            level,
+            ai_skill: 1.0,
+            pos,
+            stands: stands && i > 0,
+        })
+        .collect();
+    let scenario = Scenario {
+        name: "test".to_owned(),
+        spawns,
+        player: None,
+    };
+    World::new(&scenario, Tuning::default(), seed)
+}
+
+/// Over 100 seeds, the share of the time the first fighter means to strike, with the
+/// others held around it doing nothing.
+fn share_striking(at: &[Vec2]) -> f32 {
+    let mut striking = 0u16;
+    for seed in 0..100 {
+        let mut w = standing_at(1, at, false, seed);
+        let mut mind = Mind::new(seed, AI);
+        for step in 0..120 {
+            hold(&mut w, at);
+            for f in &mut w.fighters {
+                f.stance = Stance::Ready;
+            }
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3]);
+            w.step(&BTreeMap::from([(AI, command)]));
+            striking += u16::from(step >= 60 && mind.intent == Intent::Strike);
+        }
+    }
+    f32::from(striking) / 6000.0
+}
+
+#[test]
+fn does_not_wait_behind_its_guard_when_flanked() {
+    let flanked = share_striking(&[Vec2::ZERO, vec2(1.3, 0.0), vec2(-1.5, 0.0)]);
+    let before_it = share_striking(&[Vec2::ZERO, vec2(1.3, 0.0), vec2(1.5, 0.9)]);
+    println!("struck {flanked} flanked, {before_it} with both in front");
+    assert!(flanked >= 0.8, "struck only {flanked} of the time, flanked");
+    assert!(
+        before_it <= 0.3,
+        "struck {before_it} of the time with both in front"
+    );
+}
+
+/// Two foes stand on opposite sides of a lone fighter who is out of breath, so it backs
+/// off the nearer one. Straight back would be into the other.
+#[test]
+fn gets_two_foes_onto_one_side() {
+    let start = [Vec2::ZERO, vec2(3.0, 0.0), vec2(-3.0, 0.3)];
+    let mut one_side = 0u16;
+    for seed in 0..100 {
+        let mut w = standing_at(1, &start, true, seed);
+        let mut driver = Driver::new(&w, seed);
+        for step in 0..600 {
+            let own = w.fighters[0].pos;
+            hold(&mut w, &[own, start[1], start[2]]);
+            w.fighters[0].stamina = 10.0;
+            driver.step(&mut w, Command::default());
+            let own = w.fighters[0].pos;
+            one_side += u16::from(step >= 300 && span(own, &[start[1], start[2]]) < 90.0);
+        }
+    }
+    let share = f32::from(one_side) / 30_000.0;
+    println!("had both on one side {share} of the time");
+    // Measured 1; 0 with no thought for the second foe.
+    assert!(
+        share >= 0.8,
+        "had both on one side only {share} of the time"
+    );
+}
+
+/// An equal facing +x, held there, with one attacker in front and one ally off to the
+/// side: the attacker makes for its back, not only for the side away from the ally.
+#[test]
+fn makes_for_the_targets_back() {
+    let target = Vec2::ZERO;
+    let ally = vec2(0.0, -2.0);
+    let mut total = 0.0;
+    for seed in 0..100 {
+        let mut w = standing_at(1, &[target, vec2(2.0, 0.2), ally], false, seed);
+        w.fighters[2].stands = true;
+        let mut driver = Driver::new(&w, seed);
+        driver.possessed = Some(AI);
+        for step in 0..600 {
+            let attacker = w.fighters[1].pos;
+            hold(&mut w, &[target, attacker, ally]);
+            w.fighters[0].facing = Vec2::X;
+            driver.step(&mut w, Command::default());
+            if step >= 300 {
+                total += w.fighters[1].pos.angle_to(Vec2::X).abs().to_degrees();
+            }
+        }
+    }
+    let angle = total / 30_000.0;
+    println!("stood {angle} degrees round from the target's facing");
+    // Measured 112; 76 with no wish for the back.
+    assert!(angle >= 105.0, "stood only {angle} degrees round");
+}
+
+/// Recruits going at a champion: past their reach-keeping, or mid-swing.
+fn committed(w: &World, driver: &Driver) -> usize {
+    w.fighters
+        .iter()
+        .zip(&driver.minds)
+        .skip(1)
+        .filter(|(f, mind)| {
+            f.stance != Stance::Down
+                && (matches!(
+                    f.stance,
+                    Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
+                ) || !matches!(
+                    mind.intent,
+                    Intent::HangBack | Intent::BackOff | Intent::Dodge
+                ))
+        })
+        .count()
+}
+
+#[test]
+fn never_more_than_two_go_at_a_champion() {
+    let mut most_of_all = 0;
+    for seed in 0..100 {
+        let mut scenario = scenario::champion_against("test", 8);
+        scenario.spawns[0].stands = true;
+        let mut w = World::new(&scenario, Tuning::default(), seed);
+        let mut driver = Driver::new(&w, seed);
+        for step in 0..900 {
+            w.fighters[0].health = 100.0;
+            w.fighters[0].guard = 100.0;
+            driver.step(&mut w, Command::default());
+            let count = committed(&w, &driver);
+            assert!(count <= 2, "seed {seed}, step {step}: {count} went at it");
+            most_of_all = most_of_all.max(count);
+        }
+    }
+    assert_eq!(
+        most_of_all, 2,
+        "so few went at it that the limit was not tried"
+    );
+}
+
+/// A feared champion that is tired, and not guarding, is struck.
+#[test]
+fn strikes_a_tired_champion_that_is_not_guarding() {
+    let mut striking = 0u16;
+    for seed in 0..100 {
+        let spawn = |side, level, x| Spawn {
+            side,
+            level,
+            ai_skill: 0.5,
+            pos: vec2(x, 0.0),
+            stands: false,
+        };
+        let scenario = Scenario {
+            name: "test".to_owned(),
+            spawns: vec![spawn(Side::Blue, 9, 0.0), spawn(Side::Red, 1, 2.6)],
+            player: None,
+        };
+        let mut w = World::new(&scenario, Tuning::default(), seed);
+        let mut driver = Driver::new(&w, seed);
+        driver.possessed = Some(AI);
+        for step in 0..120 {
+            let champion = &mut w.fighters[0];
+            champion.stamina = 10.0;
+            champion.health = 100.0;
+            champion.facing = Vec2::X;
+            w.fighters[1].pos = vec2(2.6, 0.0);
+            w.fighters[1].stamina = 100.0;
+            driver.step(&mut w, Command::default());
+            striking += u16::from(step >= 60 && driver.minds[1].intent == Intent::Strike);
+        }
+    }
+    let share = f32::from(striking) / 6000.0;
+    println!("meant to strike {share} of the time");
+    assert!(share >= 0.6, "meant to strike only {share} of the time");
+}
+
+/// An ally seen on the very spot the enemy is on gives no side to step to.
+#[test]
+fn fighters_on_one_spot_still_walk() {
+    let at = [Vec2::ZERO, vec2(4.0, 0.0), Vec2::ZERO];
+    let mut w = standing_at(1, &at, false, 1);
+    // The attacker is the second; the third, on its side, stands on the target.
+    let command = ai::decide(&w, FOE, &mut Mind::new(1, FOE), &mut [0; 3]);
+    assert!(command.mv.is_finite(), "{:?}", command.mv);
+    w.step(&BTreeMap::from([(FOE, command)]));
+    assert_ne!(w.fighters[1].pos, at[1], "it did not walk");
 }
