@@ -118,7 +118,7 @@ fn the_most_used_action_is_counted_over_every_action_started() {
     for command in &mut trace.commands[200..260] {
         command.guard = true;
     }
-    for step in [300, 301] {
+    for step in [300, 301, 302] {
         trace.commands[step].dodge_pressed = true;
     }
     let facts = scored(&trace, None);
