@@ -1,6 +1,7 @@
 //! Every combat rule, with no engine (ADR-002).
 
 pub mod ai;
+pub mod battle;
 pub mod bodies;
 pub mod combat;
 pub mod command;

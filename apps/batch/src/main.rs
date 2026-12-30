@@ -5,9 +5,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Parser, ValueEnum};
+use sim::battle::{self, Anomaly, Odd, Party, Report};
 use sim::command::Command;
 use sim::driver::Driver;
-use sim::fight::{self, Control, PerSeed, Stopped, Summary, Swapped};
+use sim::fight::{self, Control, Draw, PerSeed, Stopped, Summary, Swapped};
 use sim::fighter::Stance;
 use sim::policy::{Played, Player};
 use sim::scenario::Scenario;
@@ -50,6 +51,10 @@ struct Args {
     /// is printed and batch fails.
     #[arg(long, conflicts_with = "timing")]
     step_budget: Option<u64>,
+    /// Reports on the whole battle: how even, what each side got for its points
+    /// and what is odd. Each seed is also fought with the colours exchanged.
+    #[arg(long, conflicts_with = "timing")]
+    battle: bool,
     /// How the results are printed.
     #[arg(long, conflicts_with = "timing", value_enum, default_value_t = Format::Text)]
     format: Format,
@@ -121,6 +126,9 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
+    if args.battle {
+        return whole_battle(&args, &scenario, &tunings, seed, fights);
+    }
     let columns = match args.player_policy {
         Some(player) => run(&args, &Played(&scenario, player), &tunings, seed, fights),
         None => run(&args, &scenario, &tunings, seed, fights),
@@ -178,18 +186,10 @@ fn run(
     seed: u64,
     fights: u32,
 ) -> Vec<Column> {
-    let jobs = args.jobs.map_or_else(
-        || std::thread::available_parallelism().map_or(1, usize::from),
-        |jobs| jobs as usize,
-    );
     tunings
         .iter()
         .map(|(path, tuning)| {
-            let control = Control {
-                jobs,
-                step_budget: args.step_budget,
-                ..Control::default()
-            };
+            let control = control(args);
             let start = Instant::now();
             let summary = if args.swap_sides {
                 fight::run_many(&Swapped(scenario), tuning, seed, fights, &control)
@@ -204,6 +204,364 @@ fn run(
             }
         })
         .collect()
+}
+
+fn control(args: &Args) -> Control {
+    let jobs = args.jobs.map_or_else(
+        || std::thread::available_parallelism().map_or(1, usize::from),
+        |jobs| jobs as usize,
+    );
+    Control {
+        jobs,
+        step_budget: args.step_budget,
+        ..Control::default()
+    }
+}
+
+/// `--battle`: one report for each tuning.
+fn whole_battle(
+    args: &Args,
+    file: &ScenarioFile,
+    tunings: &[(&Path, Tuning)],
+    seed: u64,
+    fights: u32,
+) -> ExitCode {
+    let groups = battle::groups(file, args.player_policy);
+    let reports: Vec<(String, Report)> = tunings
+        .iter()
+        .map(|(path, tuning)| {
+            let report = match args.player_policy {
+                Some(player) => report(args, &Played(file, player), tuning, seed, fights, &groups),
+                None => report(args, file, tuning, seed, fights, &groups),
+            };
+            (path.display().to_string(), report)
+        })
+        .collect();
+    match args.format {
+        Format::Text => {
+            if let Some(player) = args.player_policy {
+                println!("player: {player}");
+            }
+            for (tuning, report) in &reports {
+                let name = format!("{}{}", file.name, swap_note(args.swap_sides));
+                print!("{}", battle_text(&name, tuning, report));
+            }
+        }
+        Format::Json => {
+            let runs: Vec<String> = reports
+                .iter()
+                .map(|(tuning, report)| battle_json(tuning, report))
+                .collect();
+            println!(
+                r#"{{"scenario":{},"first_seed":{seed},"fights_asked":{fights},"sides_swapped":{},"player_policy":{},"runs":[{}]}}"#,
+                quoted(&file.name),
+                args.swap_sides,
+                args.player_policy
+                    .map_or_else(|| "null".to_owned(), |p| quoted(&p.to_string())),
+                runs.join(",")
+            );
+        }
+    }
+    if reports
+        .iter()
+        .any(|(_, r)| r.stopped == Some(Stopped::StepBudget))
+    {
+        eprintln!("the step budget ran out before every fight was fought");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn report(
+    args: &Args,
+    scenario: &(impl PerSeed + Sync),
+    tuning: &Tuning,
+    seed: u64,
+    fights: u32,
+    groups: &[String],
+) -> Report {
+    let control = control(args);
+    if args.swap_sides {
+        battle::run(&Swapped(scenario), tuning, seed, fights, groups, &control)
+    } else {
+        battle::run(scenario, tuning, seed, fights, groups, &control)
+    }
+}
+
+/// Anomalies printed in text. JSON has them all.
+const SHOWN: usize = 12;
+
+fn per_cent(share: Option<f32>) -> String {
+    share.map_or_else(|| "-".to_owned(), |s| format!("{:.0}%", 100.0 * s))
+}
+
+fn party_row(label: &str, party: &Party) -> String {
+    let returned = party
+        .returned()
+        .map_or_else(|| "-".to_owned(), |r| format!("{r:.2}"));
+    format!(
+        "{label:<16}{:>9.0}{:>9.1}{:>7.2}{:>9.1}{returned:>8}{:>8.1}\n",
+        party.fighters, party.points, party.skill, party.output, party.own
+    )
+}
+
+/// Who an anomaly is about.
+fn who(report: &Report, anomaly: &Anomaly) -> String {
+    let id = anomaly.fighter.0;
+    let Some(place) = report.places.iter().find(|p| p.id == anomaly.fighter) else {
+        return format!("fighter {id}");
+    };
+    let group = if place.group.is_empty() {
+        String::new()
+    } else {
+        format!(" of {}", place.group)
+    };
+    format!(
+        "fighter {id}{group} ({:?}, level {})",
+        place.side, place.level
+    )
+}
+
+fn what(odd: Odd, fights: u32) -> String {
+    match odd {
+        Odd::OftenBest { share, expected } => format!(
+            "takes down the most in {} of fights, where its points would give it {}",
+            per_cent(Some(share)),
+            per_cent(Some(expected))
+        ),
+        Odd::Standout { ratio, p99 } => {
+            format!("did {ratio:.1} times its side's mean; 99 fights in 100 stay under {p99:.1}")
+        }
+        Odd::Return {
+            level,
+            returned,
+            rest,
+        } => format!(
+            "level {level} returns {returned:.2} for each point, the other levels {rest:.2}"
+        ),
+        Odd::Untouched { fights: missed } => {
+            format!("was never in contact in {missed} of {fights} fights")
+        }
+        Odd::Colour { favours } => format!("this army wins more as {favours:?}"),
+        Odd::TimedOut {
+            draw,
+            fights: times,
+        } => {
+            let why = if draw == Draw::NoBlows {
+                "no blows for 20 s"
+            } else {
+                "time up"
+            };
+            format!("{times} of {fights} fights drawn, {why}; the best in one of them")
+        }
+    }
+}
+
+fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
+    let of = r.fights;
+    let [blue, red] = r.wins;
+    let mut out = format!(
+        "{name}: {of} fights from seed {}, tuning {tuning}\n",
+        r.first_seed
+    );
+    let mut row = |label: &str, value: String| out += &format!("{label:<16}{value}\n");
+    row("blue wins", share(blue, of));
+    row("red wins", share(red, of));
+    row("draws", share(r.draws, of));
+    row("  no blows 20 s", share(r.no_blows, of));
+    row("  time up", share(r.time_ups, of));
+    row("median seconds", format!("{:.1}", r.median_seconds));
+    row("winner has left", per_cent(r.winner_left));
+    row("lead changes", format!("{:.1} a fight", r.lead_changes));
+    row(
+        "decided at",
+        format!("{} of the fight", per_cent(r.decided)),
+    );
+    if let Some(c) = r.colours {
+        row(
+            "colours swapped",
+            format!(
+                "Blue's army wins {} of {} as Blue, {} as Red",
+                c.as_blue, c.fights, c.as_red
+            ),
+        );
+    }
+    if let Some(top) = r.top {
+        row(
+            "best fighter",
+            format!(
+                "{:.1} times its side's return at the median, {:.1} at the 99th, {:.1} at most (seed {})",
+                top.median, top.p99, top.most, top.seed
+            ),
+        );
+    }
+    out += &format!(
+        "{:<16}{:>9}{:>9}{:>7}{:>9}{:>8}{:>8}\n",
+        "a fight", "fighters", "points", "skill", "output", "return", "own"
+    );
+    for (label, party) in ["blue", "red"].iter().zip(&r.sides) {
+        out += &party_row(label, party);
+    }
+    for (group, party) in &r.groups {
+        out += &party_row(&format!("group {group}"), party);
+    }
+    for (level, party) in &r.levels {
+        out += &party_row(&format!("level {level}"), party);
+    }
+    if r.odd.is_empty() {
+        out += "odd: nothing\n";
+    } else {
+        out += &format!("odd: {}\n", r.odd.len());
+    }
+    for anomaly in r.odd.iter().take(SHOWN) {
+        out += &format!(
+            "  seed {}: {}: {}\n",
+            anomaly.seed,
+            who(r, anomaly),
+            what(anomaly.odd, of)
+        );
+    }
+    if r.odd.len() > SHOWN {
+        out += &format!("  and {} more, all in --format json\n", r.odd.len() - SHOWN);
+    }
+    out
+}
+
+/// A number, or `null` for none.
+fn or_null(value: Option<f32>) -> String {
+    value.map_or_else(|| "null".to_owned(), |v| v.to_string())
+}
+
+fn party_json(party: &Party) -> String {
+    format!(
+        r#""fighters":{},"points":{},"skill":{},"output":{},"return":{},"own":{}"#,
+        party.fighters,
+        party.points,
+        party.skill,
+        party.output,
+        or_null(party.returned()),
+        party.own
+    )
+}
+
+fn odd_json(anomaly: &Anomaly) -> String {
+    let what = match anomaly.odd {
+        Odd::OftenBest { share, expected } => {
+            format!(r#""kind":"often best","share":{share},"expected":{expected}"#)
+        }
+        Odd::Standout { ratio, p99 } => {
+            format!(r#""kind":"standout","ratio":{ratio},"p99":{p99}"#)
+        }
+        Odd::Return {
+            level,
+            returned,
+            rest,
+        } => format!(r#""kind":"return","level":{level},"return":{returned},"rest":{rest}"#),
+        Odd::Untouched { fights } => format!(r#""kind":"never in contact","fights":{fights}"#),
+        Odd::Colour { favours } => {
+            format!(
+                r#""kind":"colour","favours":{}"#,
+                quoted(&format!("{favours:?}"))
+            )
+        }
+        Odd::TimedOut { draw, fights } => {
+            let why = quoted(&format!("{draw:?}"));
+            format!(r#""kind":"timed out","draw":{why},"fights":{fights}"#)
+        }
+    };
+    format!(
+        r#"{{{what},"fighter":{},"seed":{}}}"#,
+        anomaly.fighter.0, anomaly.seed
+    )
+}
+
+fn battle_json(tuning: &str, r: &Report) -> String {
+    let of = r.fights;
+    let list = |items: Vec<String>| format!("[{}]", items.join(","));
+    let sides = ["blue", "red"].iter().zip(&r.sides);
+    let sides = list(
+        sides
+            .map(|(side, p)| format!(r#"{{"side":"{side}",{}}}"#, party_json(p)))
+            .collect(),
+    );
+    let groups = list(
+        r.groups
+            .iter()
+            .map(|(g, p)| format!(r#"{{"group":{},{}}}"#, quoted(g), party_json(p)))
+            .collect(),
+    );
+    let levels = list(
+        r.levels
+            .iter()
+            .map(|(level, p)| format!(r#"{{"level":{level},{}}}"#, party_json(p)))
+            .collect(),
+    );
+    let places = list(r
+        .places
+        .iter()
+        .map(|p| {
+            format!(
+                r#"{{"fighter":{},"side":{},"group":{},"level":{},{},"best":{},"untouched":{}}}"#,
+                p.id.0,
+                quoted(&format!("{:?}", p.side)),
+                quoted(&p.group),
+                p.level,
+                party_json(&p.all),
+                p.best,
+                p.untouched
+            )
+        })
+        .collect());
+    let top = r.top.map_or_else(
+        || "null".to_owned(),
+        |t| {
+            format!(
+                r#"{{"median":{},"p99":{},"most":{},"seed":{}}}"#,
+                t.median, t.p99, t.most, t.seed
+            )
+        },
+    );
+    let colours = r.colours.map_or_else(
+        || "null".to_owned(),
+        |c| {
+            format!(
+                r#"{{"fights":{},"as_blue":{},"as_red":{}}}"#,
+                c.fights, c.as_blue, c.as_red
+            )
+        },
+    );
+    let stopped = match r.stopped {
+        None => "null",
+        Some(Stopped::Cancelled) => r#""cancelled""#,
+        Some(Stopped::StepBudget) => r#""step budget""#,
+    };
+    format!(
+        concat!(
+            r#"{{"tuning":{},"fights":{},"blue_wins":{},"red_wins":{},"draws":{},"#,
+            r#""no_blows":{},"time_ups":{},"median_seconds":{},"winner_left":{},"#,
+            r#""lead_changes":{},"decided":{},"top":{},"colours":{},"sides":{},"#,
+            r#""groups":{},"levels":{},"places":{},"odd":{},"stopped":{}}}"#
+        ),
+        quoted(tuning),
+        of,
+        counted(r.wins[0], of),
+        counted(r.wins[1], of),
+        counted(r.draws, of),
+        counted(r.no_blows, of),
+        counted(r.time_ups, of),
+        r.median_seconds,
+        or_null(r.winner_left),
+        r.lead_changes,
+        or_null(r.decided),
+        top,
+        colours,
+        sides,
+        groups,
+        levels,
+        places,
+        list(r.odd.iter().map(odd_json).collect()),
+        stopped
+    )
 }
 
 fn load(path: &Path) -> Result<Tuning, String> {

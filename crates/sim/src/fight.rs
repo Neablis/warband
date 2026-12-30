@@ -253,11 +253,26 @@ pub fn run_each(
     count: u32,
     control: &Control,
 ) -> (Vec<FightResult>, Option<Stopped>) {
+    in_order(count, control, |i| {
+        let seed = first_seed.wrapping_add(u64::from(i));
+        let result = fight(scenario, tuning, seed, MAX_STEPS, None);
+        (result, result.steps)
+    })
+}
+
+/// Fights numbered from 0 to `count`, shared among the threads `control` asks for
+/// and returned in order, under its budget and its cancel flag. `one` gives what
+/// to keep of a fight and the steps it took.
+pub(crate) fn in_order<T: Send>(
+    count: u32,
+    control: &Control,
+    one: impl Fn(u32) -> (T, u32) + Sync,
+) -> (Vec<T>, Option<Stopped>) {
     control.done.store(0, Ordering::Relaxed);
     let next = AtomicU32::new(0);
     let spent = AtomicU64::new(0);
     let budget = control.step_budget.unwrap_or(u64::MAX);
-    // Seeds are claimed in order and every claimed fight is finished, so what
+    // Numbers are claimed in order and every claimed fight is finished, so what
     // has run is always the first so many.
     let work = || {
         let mut ran = Vec::new();
@@ -266,35 +281,33 @@ pub fn run_each(
             if i >= count {
                 break;
             }
-            let seed = first_seed.wrapping_add(u64::from(i));
-            let result = fight(scenario, tuning, seed, MAX_STEPS, None);
-            spent.fetch_add(u64::from(result.steps), Ordering::Relaxed);
+            let (kept, steps) = one(i);
+            spent.fetch_add(u64::from(steps), Ordering::Relaxed);
             control.done.fetch_add(1, Ordering::Relaxed);
-            ran.push((i, result));
+            ran.push((i, steps, kept));
         }
         ran
     };
     let jobs = control.jobs.min(count as usize).max(1);
-    let mut ran: Vec<(u32, FightResult)> = std::thread::scope(|scope| {
+    let mut ran: Vec<(u32, u32, T)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..jobs).map(|_| scope.spawn(work)).collect();
         workers
             .into_iter()
             .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
             .collect()
     });
-    ran.sort_unstable_by_key(|&(i, _)| i);
-    let mut steps = 0;
-    let within = |&(_, r): &(u32, FightResult)| {
-        steps += u64::from(r.steps);
-        steps <= budget
-    };
-    let results: Vec<FightResult> = ran
-        .iter()
-        .copied()
-        .take_while(within)
-        .map(|(_, r)| r)
+    ran.sort_unstable_by_key(|&(i, _, _)| i);
+    let claimed = ran.len();
+    let mut spent = 0;
+    let results: Vec<T> = ran
+        .into_iter()
+        .take_while(|&(_, steps, _)| {
+            spent += u64::from(steps);
+            spent <= budget
+        })
+        .map(|(_, _, kept)| kept)
         .collect();
-    let stopped = if results.len() < ran.len() {
+    let stopped = if results.len() < claimed {
         Some(Stopped::StepBudget)
     } else if results.len() < count as usize {
         Some(Stopped::Cancelled)
