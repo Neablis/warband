@@ -1619,3 +1619,94 @@ fn a_shover_does_not_give_ground_to_keep_two_enemies_on_one_side() {
     }
     assert!(walked >= 1000, "meant to shove on only {walked} steps");
 }
+
+/// Level 1 Blue and Red of `level` at each spot, Blue first. With `stands` one only
+/// turns and guards.
+fn crowd(spawns: &[(Side, u8, Vec2, bool)]) -> World {
+    let scenario = Scenario {
+        name: "test".to_owned(),
+        spawns: spawns
+            .iter()
+            .map(|&(side, level, pos, stands)| Spawn {
+                side,
+                level,
+                ai_skill: 1.0,
+                pos,
+                stands,
+            })
+            .collect(),
+        player: None,
+    };
+    World::new(&scenario, Tuning::default(), 1)
+}
+
+/// One step with every fighter put back on its spot after it.
+fn held_step(w: &mut World, driver: &mut Driver, spots: &[Vec2]) {
+    driver.step(w, Command::default());
+    for (f, &spot) in w.fighters.iter_mut().zip(spots) {
+        f.pos = spot;
+    }
+}
+
+#[test]
+fn keeps_its_enemy_until_another_is_clearly_closer() {
+    let (first, later) = (FighterId(1), FighterId(2));
+    let mut spots = [Vec2::ZERO, vec2(4.0, 0.0), vec2(0.0, 9.0)];
+    let mut w = crowd(&[
+        (Side::Blue, 1, spots[0], false),
+        (Side::Red, 1, spots[1], true),
+        (Side::Red, 1, spots[2], true),
+    ]);
+    let mut driver = Driver::new(&w, 1);
+    for _ in 0..40 {
+        held_step(&mut w, &mut driver, &spots);
+    }
+    assert_eq!(driver.minds[0].target, Some(first));
+
+    // A little closer than the one it has, and long enough to be seen.
+    spots[2] = vec2(0.0, 3.7);
+    w.fighters[2].pos = spots[2];
+    for _ in 0..40 {
+        held_step(&mut w, &mut driver, &spots);
+    }
+    assert_eq!(driver.minds[0].target, Some(first), "a little closer");
+
+    spots[2] = vec2(0.0, 1.0);
+    w.fighters[2].pos = spots[2];
+    for _ in 0..40 {
+        held_step(&mut w, &mut driver, &spots);
+    }
+    assert_eq!(driver.minds[0].target, Some(later), "clearly closer");
+}
+
+#[test]
+fn leaves_a_champion_with_no_place_for_a_free_enemy() {
+    let (champion, free) = (FighterId(3), FighterId(4));
+    let spots = [
+        vec2(-1.4, 0.0),
+        vec2(0.0, -1.4),
+        vec2(0.0, 2.2),
+        Vec2::ZERO,
+        vec2(0.0, 7.0),
+    ];
+    let mut w = crowd(&[
+        (Side::Blue, 1, spots[0], false),
+        (Side::Blue, 1, spots[1], false),
+        (Side::Blue, 1, spots[2], false),
+        (Side::Red, 9, spots[3], true),
+        (Side::Red, 1, spots[4], true),
+    ]);
+    let mut driver = Driver::new(&w, 1);
+    let mut split = false;
+    for _ in 0..120 {
+        // Its back to all three, which is the opening that lets them at it.
+        w.fighters[3].facing = vec2(1.0, -1.0).normalize();
+        held_step(&mut w, &mut driver, &spots);
+        let going_for = |who| {
+            let three = driver.minds.iter().take(3);
+            three.filter(|m| m.target == Some(who)).count()
+        };
+        split |= going_for(champion) == 2 && going_for(free) == 1;
+    }
+    assert!(split, "the one left out never went for the free one");
+}

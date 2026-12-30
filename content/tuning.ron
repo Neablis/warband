@@ -11,6 +11,7 @@
     dodge_stamina: 20.0,
     stagger_steps: 12,
     turn_rate: 720.0,
+    target_stickiness: 1.0,
     guard_arc_deg: 120.0,
     guard_regen: 20.0,
     guard_regen_delay: 60,

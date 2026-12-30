@@ -52,6 +52,11 @@ impl Driver {
                 (f.id, command)
             })
             .collect();
+        let sticky = world.tuning.target_stickiness > 0.0;
+        for (f, mind) in world.fighters.iter_mut().zip(&self.minds) {
+            let keeps = sticky && f.stance != Stance::Down && self.possessed != Some(f.id);
+            f.target = mind.target.filter(|_| keeps);
+        }
         world.step(&commands)
     }
 }
