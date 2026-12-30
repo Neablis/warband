@@ -16,6 +16,7 @@ Mitchell, the recommendation, and that it was acted on. Any of them can be overt
 | 8 | Can the triangle's numbers be tuned without Mitchell? | Only the design's starting values, each change written down. A rule change waits | Restore the design's table |
 | 9 | Which keys pick troops and give orders? | 1, 2, 3 for the type; Z hold, X advance, C fall back, G fire or hold fire; Q flat or arcing | Change the key table in M4 part 6 |
 | 10 | Mitchell is meant to predict the matchups before seeing results. How, if they are run overnight? | Results go below the questions in the playtest sheet, and are not told in chat | Not applicable |
+| 11 | Row 5 said to build in one session. It is now past the size where the process hands off. Hand off? | Yes, after part 2 was pushed; the next session was started from this one | Not applicable |
 
 ## Waiting for Mitchell
 
