@@ -1,9 +1,11 @@
 //! The fights every change to `sim` is checked against. A change that only makes
-//! them faster leaves every value here alone; a change to a rule moves them.
+//! them faster leaves every value here alone. A change to a rule moves them, and
+//! so does a change to a number in the tuning, with no code touched: then the new
+//! values are recorded here.
 
 use sim::command::Command;
 use sim::driver::Driver;
-use sim::scenario::{builtin, by_name};
+use sim::scenario::{Scenario, builtin, by_name};
 use sim::tuning::Tuning;
 use sim::world::World;
 
@@ -26,6 +28,18 @@ const GOLDEN: [(&str, u32, u64); 8] = [
     ("crowd-500", 3600, 0x57c0_3dc3_d88b_0770),
 ];
 
+/// Steps taken and `state_hash` when the fight is over or out of time.
+fn end_of(scenario: &Scenario, tuning: Tuning) -> (u32, u64) {
+    let mut world = World::new(scenario, tuning, SEED);
+    let mut driver = Driver::new(&world, SEED);
+    let mut events = Vec::new();
+    while !world.is_over() && world.tick < MOST_STEPS {
+        events.clear();
+        driver.step(&mut world, Command::default(), &mut events);
+    }
+    (world.tick, world.state_hash())
+}
+
 #[test]
 fn every_builtin_scenario_is_listed() {
     let listed: Vec<_> = GOLDEN.iter().map(|(name, ..)| *name).collect();
@@ -41,14 +55,7 @@ fn the_same_fights_end_in_the_same_state() {
     let mut wrong = Vec::new();
     for (name, steps, hash) in GOLDEN {
         let scenario = by_name(name).expect("a built-in scenario");
-        let mut world = World::new(&scenario, tuning.clone(), SEED);
-        let mut driver = Driver::new(&world, SEED);
-        let mut events = Vec::new();
-        while !world.is_over() && world.tick < MOST_STEPS {
-            events.clear();
-            driver.step(&mut world, Command::default(), &mut events);
-        }
-        let got = (world.tick, world.state_hash());
+        let got = end_of(&scenario, tuning.clone());
         if got != (steps, hash) {
             wrong.push(format!(
                 "{name}: {} steps, {:016x}; expected {steps} steps, {hash:016x}",
@@ -57,4 +64,23 @@ fn the_same_fights_end_in_the_same_state() {
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+}
+
+/// The eight above come out the same with the system's maths library as with
+/// `libm`, on Linux at least. A turn rate of 700 does not: its turn per step is
+/// an angle the two round differently, so this one notices if glam loses its
+/// `libm` feature. It does not notice `sim`'s own calls leaving `libm`; the bans
+/// in `clippy.toml` do.
+#[test]
+fn a_fight_the_system_maths_would_change_ends_in_the_same_state() {
+    let tuning = Tuning {
+        turn_rate: 700.0,
+        ..Tuning::default()
+    };
+    let scenario = by_name("champion-v-twenty").expect("a built-in scenario");
+    let (steps, hash) = end_of(&scenario, tuning);
+    assert_eq!(
+        (steps, format!("{hash:016x}")),
+        (1800, "0b9c6af4f001817c".to_string())
+    );
 }
