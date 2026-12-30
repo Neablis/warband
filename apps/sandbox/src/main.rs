@@ -733,10 +733,14 @@ impl Stage<'_> {
 
     /// Why no other scenario can be picked just now.
     fn unsaved(&self) -> String {
-        format!(
+        let mut why = format!(
             "`{}` has unsaved edits: Save them or Discard changes to pick another.",
             self.draft.file.name
-        )
+        );
+        if self.draft.replaces_a_change() {
+            why = format!("{why} {}", editor::CHANGED_UNDER);
+        }
+        why
     }
 
     /// The draft has been written to `path`: what was saved is what is played.
@@ -761,7 +765,7 @@ impl Stage<'_> {
     /// The file in play has changed on disk. The fight starts again from it,
     /// unless it says the same as what is being played or was last read.
     fn take_in(&mut self, file: ScenarioFile) {
-        if self.game.0.plays(&file) || self.draft.is_on_disk(&file) {
+        if self.draft.is_on_disk(&file) {
             return;
         }
         self.scenarios.offered = offered(&self.scenarios.folder);
@@ -769,6 +773,9 @@ impl Stage<'_> {
             self.draft.disk_changed(file.clone());
         } else {
             self.draft.reload(file.clone());
+        }
+        if self.game.0.plays(&file) {
+            return;
         }
         self.game.0.choose(file);
         self.start_again();
@@ -2049,13 +2056,66 @@ mod tests {
         let draft = app.world().resource::<Draft>();
         assert_eq!(draft.file.name, "duel", "the edits were thrown away");
         assert!(draft.dirty() && draft.error.is_some());
+        act(&mut app, Action::PlayDraft)?;
+        assert_eq!(level(&app), Some(5));
         act(&mut app, Action::DiscardDraft)?;
         assert!(!app.world().resource::<Draft>().dirty(), "not discarded");
+        assert_eq!(level(&app), Some(1), "the discarded fight runs on");
         act(&mut app, Action::Scenario(other))?;
         assert_eq!(
             app.world().resource::<Draft>().file.name,
             "champion-v-twenty"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_change_on_disk_keeps_the_edits_and_says_save_replaces_it() -> Result<(), String> {
+        let (mut app, folder) = in_a_folder("under")?;
+        set_level(&mut app, 5)?;
+        let path = folder.join("duel.ron");
+        let mut theirs = ScenarioFile::load(&path)?;
+        theirs.groups.first_mut().ok_or("no group")?.levels = vec![4];
+        theirs.save(&folder)?;
+        look(&mut app)?;
+        let draft = app.world().resource::<Draft>();
+        let kept = draft.file.groups.first().map(|g| g.levels.clone());
+        assert_eq!(kept, Some(vec![5]), "the edits were thrown away");
+        assert!(draft.replaces_a_change(), "nothing says Save replaces it");
+        // Neither Play it nor another click on a scenario drops the warning.
+        act(&mut app, Action::PlayDraft)?;
+        let other = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-twenty")?;
+        act(&mut app, Action::Scenario(other))?;
+        let draft = app.world().resource::<Draft>();
+        assert!(draft.replaces_a_change(), "the warning is gone");
+        assert!(
+            draft
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("Save replaces"))
+        );
+        act(&mut app, Action::DiscardDraft)?;
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        assert!(!app.world().resource::<Draft>().replaces_a_change());
+        assert_eq!(level(&app), Some(4), "Discard did not take the file");
+        Ok(())
+    }
+
+    #[test]
+    fn play_it_leaves_out_those_past_the_end_of_a_group() -> Result<(), String> {
+        let mut app = sandbox()?;
+        let crowd = ScenarioFile::find(Path::new(SCENARIOS), "crowd-500")?;
+        act(&mut app, Action::Scenario(crowd))?;
+        {
+            let mut draft = app.world_mut().resource_mut::<Draft>();
+            draft.file.player = None;
+            draft.file.groups.first_mut().ok_or("no group")?.count = 10;
+        }
+        act(&mut app, Action::PlayDraft)?;
+        let error = app.world().resource::<Draft>().error.clone();
+        assert_eq!(error, None, "Play it refused");
+        let fighters = app.world().resource::<SimState>().world.fighters.len();
+        assert_eq!(fighters, 260);
         Ok(())
     }
 
