@@ -12,3 +12,7 @@ Mitchell, the recommendation, and that it was acted on. Any of them can be overt
 | 4 | The "one action over 70%" alarm fires on every scenario if counted by damage. Count it how? | By actions started, guards and dodges included | Part 10 |
 | 5 | The process says a fresh session builds. Hand off, or build here? | Build here, since nobody is awake to start another session | Not applicable |
 | 6 | The process says a milestone waits for the last one's merges. Wait? | No, Mitchell asked for the troops next. Stack them on M3's top; nothing is merged | Close the troops PRs |
+| 7 | The roadmap puts the first group tactics in the troops step. Build them in the same milestone? | No. Get the three types right first; tactics follow as the next step | Add a part to M4 |
+| 8 | Can the triangle's numbers be tuned without Mitchell? | Only the design's starting values, each change written down. A rule change waits | Restore the design's table |
+| 9 | Which keys pick troops and give orders? | 1, 2, 3 for the type; Z hold, X advance, C fall back, G fire or hold fire; Q flat or arcing | Change the key table in M4 part 6 |
+| 10 | Mitchell is meant to predict the matchups before seeing results. How, if they are run overnight? | Results go below the questions in the playtest sheet, and are not told in chat | Not applicable |
