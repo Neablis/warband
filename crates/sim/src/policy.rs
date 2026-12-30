@@ -8,6 +8,7 @@ use std::str::FromStr;
 
 use crate::ai::{self, Mind};
 use crate::command::Command;
+use crate::dice::Dice;
 use crate::fight::PerSeed;
 use crate::fighter::{Fighter, FighterId, Stance};
 use crate::scenario::Scenario;
@@ -23,7 +24,8 @@ pub enum Player {
     Absent,
     /// Walks at the nearest enemy and attacks. Never guards or dodges.
     Reckless,
-    /// Holds its guard up, and attacks only an enemy it sees unable to answer.
+    /// Holds its guard up, and attacks only an enemy it sees unable to answer, or
+    /// whose blow it has just blocked.
     Cautious,
 }
 
@@ -107,6 +109,41 @@ pub(crate) fn command(
     }
 }
 
+// How a scripted player presses, in steps of a sixtieth of a second. These are what
+// a person can do, not what makes it win.
+
+/// An opening is tapped at about five times a second.
+const TAP_EVERY: u32 = 12;
+/// Each tap lands anywhere in this many steps, since nobody times a finger to one:
+/// about a tenth of a second, and so no two are nearer than 7 steps.
+const TAP_SPREAD: u16 = 6;
+/// A blow on one's own guard is answered 150 to 250 ms later: a simple reaction with
+/// one answer ready, quicker than reading what the enemy does, which the slot's
+/// reaction time stands for. A person is told of the block by a flash and a clang
+/// (there is no rumble), so the low end is as fast as a person gets.
+const FELT_AFTER: u16 = 9;
+const FELT_SPREAD: u16 = 7;
+
+/// From 0 up to `spread`, fixed by the seed, the fighter and `of`.
+fn jitter(world: &World, me: FighterId, of: u32, spread: u16) -> u16 {
+    let own = world.seed ^ (u64::from(me.0) + 1).wrapping_mul(0xD1B5_4A32_D192_ED03);
+    let mut dice = Dice::new(own ^ (u64::from(of) + 1).wrapping_mul(0xA24B_AED4_963E_E407));
+    let roll = dice.range(0.0, f32::from(spread));
+    (0..spread).find(|&n| roll < f32::from(n + 1)).unwrap_or(0)
+}
+
+/// Whether the hand, tapping away, comes down on this step.
+fn taps(world: &World, me: FighterId) -> bool {
+    let at = jitter(world, me, world.tick / TAP_EVERY, TAP_SPREAD);
+    world.tick % TAP_EVERY == u32::from(at)
+}
+
+/// Whether this is the step on which the blow last felt on the guard is answered.
+fn answers_the_block(world: &World, me: FighterId, since: u16) -> bool {
+    let blocked_at = world.tick.saturating_sub(u32::from(since));
+    since == FELT_AFTER + jitter(world, me, blocked_at, FELT_SPREAD)
+}
+
 /// The three with one habit each.
 fn scripted(player: Player, world: &World, me: FighterId) -> Command {
     let own = usize::try_from(me.0)
@@ -121,13 +158,9 @@ fn scripted(player: Player, world: &World, me: FighterId) -> Command {
     let face = enemy.pos - own.pos;
     let reach = world.tuning.quick.reach + world.tuning.body_radius - 0.1;
     let in_reach = face.length() <= reach;
-    // A person presses and lets go: not on the step after a press, and again only
-    // when the one the fighter remembers is about to lapse, so not two steps running
-    // while a press is remembered for more than a step.
-    // Never for a swing it cannot pay for.
-    let ready = !matches!(own.stance, Stance::WindUp { elapsed: 0, .. })
-        && own.remembered.is_none_or(|r| r.left <= 1)
-        && own.stamina >= world.tuning.quick.stamina;
+    // Never for a swing it cannot pay for. What the game remembers of a press is not
+    // shown to a player, so it has no part in when the next one comes.
+    let can_pay = own.stamina >= world.tuning.quick.stamina;
     let walk = if in_reach {
         glam::Vec2::ZERO
     } else {
@@ -137,11 +170,19 @@ fn scripted(player: Player, world: &World, me: FighterId) -> Command {
         Player::Reckless => Command {
             face,
             mv: walk,
-            attack_pressed: in_reach && ready,
+            attack_pressed: in_reach && can_pay && taps(world, me),
             ..Command::default()
         },
         Player::Cautious => {
-            let attack = in_reach && ready && unable_to_answer(enemy.stance, enemy.pinned);
+            // Just after a block the one answer is what the hand is doing: a tap
+            // beside it would come sooner after it than a hand can.
+            let quiet = FELT_AFTER + FELT_SPREAD + TAP_SPREAD;
+            let press = if own.since_guard_hit < quiet {
+                answers_the_block(world, me, own.since_guard_hit)
+            } else {
+                unable_to_answer(enemy.stance, enemy.pinned) && taps(world, me)
+            };
+            let attack = in_reach && can_pay && press;
             // While its own swing is under way the guard stays as it was, since a new
             // press would cancel it.
             let swinging = matches!(own.stance, Stance::WindUp { .. });
@@ -201,33 +242,169 @@ mod tests {
     use crate::scenario_file::ScenarioFile;
     use crate::tuning::Tuning;
 
-    /// Cautious's command against an enemy within reach that it has seen pinned for
-    /// long enough, its guard up or not.
-    fn against_the_pinned(guarding: bool) -> Command {
+    /// One against one, within reach, the enemy guarding or not, after time to be
+    /// seen as it now stands.
+    fn face_to_face(tuning: Tuning, guarding: bool, pinned: u16) -> World {
         let file = ScenarioFile::from_ron(&format!(
             "(version: 1, groups: [\
              (id: \"a\", side: Blue, count: 1, at: (-0.5, 0.0)),\
              (id: \"b\", side: Red, count: 1, at: (0.5, 0.0), stands: {guarding})])"
         ))
         .expect("a scenario");
-        let mut world = World::new(&file.expand(1), Tuning::default(), 1);
+        let mut world = World::new(&file.expand(1), tuning, 1);
         for f in world.fighters.iter_mut().skip(1) {
-            f.pinned_left = 200;
+            f.pinned_left = pinned;
         }
-        let enemy = FighterId(1);
-        let hold = Command {
-            guard: guarding,
-            ..Command::default()
-        };
         for _ in 0..40 {
-            world.step(&crate::command::orders([(enemy, hold)]), &mut Vec::new());
+            let orders = crate::command::orders([(FighterId(1), hold(guarding))]);
+            world.step(&orders, &mut Vec::new());
         }
-        scripted(Player::Cautious, &world, FighterId(0))
+        world
+    }
+
+    fn hold(guard: bool) -> Command {
+        Command {
+            guard,
+            ..Command::default()
+        }
+    }
+
+    /// The steps between one press and the next, over 2000 steps against an enemy
+    /// that is always an opening, with health and stamina never running out.
+    fn gaps_between_presses(player: Player, press_memory_steps: u16) -> Vec<u32> {
+        let tuning = Tuning {
+            press_memory_steps,
+            ..Tuning::default()
+        };
+        let mut world = face_to_face(tuning, false, u16::MAX);
+        let mut presses = Vec::new();
+        for _ in 0..2000 {
+            for f in &mut world.fighters {
+                f.health = 100.0;
+                f.stamina = 100.0;
+                f.pinned_left = if f.id == FighterId(1) { u16::MAX } else { 0 };
+                f.pos = f.prev_pos;
+                f.knock_left = 0;
+            }
+            let command = scripted(player, &world, FighterId(0));
+            if command.attack_pressed {
+                presses.push(world.tick);
+            }
+            let orders =
+                crate::command::orders([(FighterId(0), command), (FighterId(1), hold(false))]);
+            world.step(&orders, &mut Vec::new());
+        }
+        presses
+            .windows(2)
+            .filter_map(|w| match w {
+                [a, b] => Some(b - a),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A hand taps about five times a second and does not land on the same step each
+    /// time, whatever the game remembers of a press.
+    #[test]
+    fn presses_come_at_a_hands_pace_whatever_is_remembered() {
+        for player in [Player::Reckless, Player::Cautious] {
+            for memory in [0, 1, 10] {
+                let gaps = gaps_between_presses(player, memory);
+                let low = gaps.iter().min().copied().unwrap_or(0);
+                let high = gaps.iter().max().copied().unwrap_or(0);
+                assert!(low >= 7, "{player}, memory {memory}: {low} steps apart");
+                assert!(high <= 17, "{player}, memory {memory}: {high} steps apart");
+                assert!(low < high, "{player}, memory {memory}: always {low}");
+            }
+        }
+    }
+
+    /// The steps after a blow on its guard at which Cautious presses, against an
+    /// enemy that shows it no opening.
+    fn counters(blocked_at: u32) -> Vec<u16> {
+        let mut world = face_to_face(Tuning::default(), false, 0);
+        (1..=20)
+            .filter(|&since| {
+                world.tick = blocked_at + u32::from(since);
+                if let Some(own) = world.fighters.first_mut() {
+                    own.since_guard_hit = since;
+                }
+                scripted(Player::Cautious, &world, FighterId(0)).attack_pressed
+            })
+            .collect()
+    }
+
+    /// The hundreds of fights behind one rate must not share one hand.
+    #[test]
+    fn each_seed_gives_the_hand_its_own_timing() {
+        let mut world = face_to_face(Tuning::default(), false, 0);
+        let mut tapped = |seed| {
+            world.seed = seed;
+            (0..600)
+                .filter(|&tick| {
+                    world.tick = tick;
+                    taps(&world, FighterId(0))
+                })
+                .collect::<Vec<u32>>()
+        };
+        assert_ne!(tapped(1), tapped(2));
+    }
+
+    #[test]
+    fn a_blocked_blow_is_answered_once_after_a_persons_reaction() {
+        let mut delays = Vec::new();
+        for blocked_at in (100..2000).step_by(37) {
+            let pressed = counters(blocked_at);
+            let [delay] = pressed.as_slice() else {
+                panic!("blocked at {blocked_at}: pressed at {pressed:?}");
+            };
+            assert!((9..=15).contains(delay), "{delay} steps after the block");
+            delays.push(*delay);
+        }
+        delays.sort_unstable();
+        delays.dedup();
+        assert!(delays.len() > 3, "always about the same: {delays:?}");
+    }
+
+    /// Against an opening the answer still comes first, no tap crowds it, and the
+    /// tapping takes up again soon after.
+    #[test]
+    fn tapping_resumes_after_the_answer_to_a_block() {
+        let mut world = face_to_face(Tuning::default(), false, 200);
+        for blocked_at in (100..2000).step_by(37) {
+            let pressed: Vec<u16> = (1..=40)
+                .filter(|&since| {
+                    world.tick = blocked_at + u32::from(since);
+                    if let Some(own) = world.fighters.first_mut() {
+                        own.since_guard_hit = since;
+                    }
+                    scripted(Player::Cautious, &world, FighterId(0)).attack_pressed
+                })
+                .collect();
+            let [answer, next, ..] = pressed.as_slice() else {
+                panic!("blocked at {blocked_at}: pressed at {pressed:?}");
+            };
+            assert!((9..=15).contains(answer), "first press at {answer}");
+            assert!(next - answer >= 7, "pressed at {pressed:?}");
+            assert!(*next <= 39, "no tap again until {next}");
+        }
+    }
+
+    /// Whether Cautious presses, over a second, against an enemy within reach that it
+    /// has seen pinned for long enough, its guard up or not.
+    fn presses_on_the_pinned(guarding: bool) -> bool {
+        let mut world = face_to_face(Tuning::default(), guarding, 200);
+        (0..60).any(|_| {
+            let pressed = scripted(Player::Cautious, &world, FighterId(0)).attack_pressed;
+            let orders = crate::command::orders([(FighterId(1), hold(guarding))]);
+            world.step(&orders, &mut Vec::new());
+            pressed
+        })
     }
 
     #[test]
     fn a_pinned_enemy_behind_its_guard_is_no_opening_for_cautious() {
-        assert!(against_the_pinned(false).attack_pressed);
-        assert!(!against_the_pinned(true).attack_pressed);
+        assert!(presses_on_the_pinned(false));
+        assert!(!presses_on_the_pinned(true));
     }
 }

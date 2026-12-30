@@ -155,6 +155,35 @@ fn cautious_blocks_first() {
     assert!(attacks > 0, "it never answered");
 }
 
+/// It answers a blow felt on its guard before it could have seen an opening there: a
+/// swing 9 to 16 steps after the block, sooner than the reaction time of 15 steps and
+/// more after which it sees the blocked enemy recovering. Tapping alone does not swing
+/// then.
+#[test]
+fn cautious_strikes_back_off_its_own_block() {
+    let duel = shipped("duel");
+    let (mut blocks, mut answered) = (0, 0);
+    for seed in 1..=200 {
+        let trace = trace(&Played(&duel, Player::Cautious), seed);
+        let own = trace.player;
+        for t in &trace.events {
+            if !matches!(t.event, Event::Blocked { who, .. } if Some(who) == own) {
+                continue;
+            }
+            blocks += 1;
+            answered += usize::from(trace.events.iter().any(|a| {
+                matches!(a.event, Event::WindUpStarted { who, .. } if Some(who) == own)
+                    && (t.tick + 9..=t.tick + 16).contains(&a.tick)
+            }));
+        }
+    }
+    assert!(blocks > 0, "it never blocked");
+    assert!(
+        answered * 5 > blocks,
+        "{answered} of {blocks} blocks answered"
+    );
+}
+
 /// The AI stand-in at a fighter's own skill is that fighter, so what differs at
 /// another skill, or with another stand-in, is the player and nothing else.
 #[test]

@@ -1,9 +1,9 @@
 //! The whole-battle report: what it adds up, and what it may and may not name.
 
 use glam::Vec2;
-use sim::battle::{self, Fought, Odd, Report};
+use sim::battle::{self, Check, Fought, Odd, Report, Why};
 use sim::combat::{Caught, Event};
-use sim::fight::{self, Control, Draw, FightResult};
+use sim::fight::{self, Control, Draw, FightResult, Swapped};
 use sim::fighter::{AttackKind, FighterId, Side};
 use sim::policy::{Played, Player};
 use sim::scenario_file::ScenarioFile;
@@ -91,6 +91,9 @@ fn two_mirrored_sides_bring_equal_input() {
     assert!((report.levels[0].1.points - 20.0).abs() < 1e-6);
 }
 
+/// One block of seeds. Measured over many blocks, the share of mirror reports
+/// (10 a side) naming anything was 4 of 200 at 100 fights, 1 of 50 at 400 and
+/// none of 10 at 2000; 3, 6, 20 and 40 a side, and mixed levels, stayed as low.
 #[test]
 fn a_mirror_match_names_nobody_over_400_seeds() {
     let report = report(&mirror(10), 400, 4);
@@ -104,7 +107,9 @@ fn a_fighter_given_ten_times_the_damage_is_named() {
     let file = mirror(10);
     let tuning = Tuning::default();
     let strong = FighterId(13);
-    let fights: Vec<Fought> = (1..=100)
+    // Damage past a victim's health counts for nothing, so ten times the damage
+    // makes it the best of its ten about one fight in four, against one in ten.
+    let fights: Vec<Fought> = (1..=400)
         .map(|seed| {
             let (result, mut trace) = Trace::of(&file, &tuning, seed, fight::MAX_STEPS);
             for timed in &mut trace.events {
@@ -241,7 +246,8 @@ fn anomalies(report: &Report, is: impl Fn(Odd) -> bool) -> Vec<(u32, u64)> {
 }
 
 /// Against twelve the champion takes down less for each point than they do, and
-/// the report says so without being told which is strong.
+/// the report says so without being told which is strong. That it is also the
+/// best of everyone is no oddity: nobody there is like it.
 #[test]
 fn a_level_that_returns_under_its_points_is_named() {
     let twelve = ScenarioFile::from_ron(
@@ -252,12 +258,244 @@ fn a_level_that_returns_under_its_points_is_named() {
     )
     .expect("a scenario");
     let report = report(&twelve, 100, 4);
-    let low = anomalies(&report, |odd| matches!(odd, Odd::Return { level: 9, .. }));
-    assert_eq!(low.len(), 1, "{:?}", report.odd);
+    let low = anomalies(&report, |odd| matches!(odd, Odd::Return { .. }));
+    assert_eq!(low.len(), 1, "one line for the pair: {:?}", report.odd);
     assert_eq!(low[0].0, 0);
     let champion = report.places[0].all.returned().expect("points");
     let recruits = report.sides[1].returned().expect("points");
     assert!(champion < 0.8 * recruits, "{champion} {recruits}");
+    let about_best = anomalies(&report, |odd| matches!(odd, Odd::OftenBest { .. }));
+    assert!(about_best.iter().all(|a| a.0 != 0), "{:?}", report.odd);
+    let (fighter, share, has_peer) = report.most_best.expect("a best");
+    assert_eq!((fighter, has_peer), (FighterId(0), false));
+    assert!(share > 0.5, "{share}");
+}
+
+/// The champion kills the one recruit, all there is, for a quarter of its
+/// points. The recruit takes down more for each point, and could have.
+#[test]
+fn a_side_that_took_down_every_enemy_is_never_under() {
+    let trace = made_up(
+        &[(Side::Blue, 5), RED],
+        &[(1, 1, 0, 12.5), (2, 0, 1, 100.0)],
+    );
+    let fights: Vec<Fought> = (1..=40)
+        .map(|seed| Fought::of(seed, &ended(Some(Side::Blue), 10), &trace))
+        .collect();
+    let report = Report::of(&fights, &[]);
+    let [champion, recruit] = report.sides.map(|s| s.returned().expect("points"));
+    assert!(champion < 0.8 * recruit, "{champion} {recruit}");
+    assert_eq!(anomalies(&report, |o| matches!(o, Odd::Return { .. })), []);
+}
+
+/// A level 3 that takes its one man down one fight in five returns under the
+/// recruit on average, but 30 such fights could easily be luck.
+#[test]
+fn a_level_is_not_named_on_luck() {
+    let fight = |seed: u64| {
+        let mut blows = vec![(1, 0, 1, 100.0 / 15.0)];
+        if seed.is_multiple_of(5) {
+            blows.push((2, 1, 0, 100.0));
+        }
+        let trace = made_up(&[BLUE, (Side::Red, 3)], &blows);
+        Fought::of(seed, &ended(None, 10), &trace)
+    };
+    let report = Report::of(&(0..30).map(fight).collect::<Vec<_>>(), &[]);
+    let [blue, red] = report.sides.map(|s| s.returned().expect("points"));
+    assert!(red < 0.8 * blue, "{red} {blue}");
+    assert_eq!(anomalies(&report, |o| matches!(o, Odd::Return { .. })), []);
+}
+
+/// Everything here would be named over 30 fights: the champion under its points,
+/// and one of the recruits always the best of them.
+#[test]
+fn too_few_fights_are_not_judged_rather_than_clean() {
+    let fighters = [(Side::Blue, 5), RED, RED];
+    let trace = made_up(&fighters, &[(1, 1, 0, 25.0)]);
+    let fights = |n: u64| -> Vec<Fought> {
+        let fight = |seed| Fought::of(seed, &ended(None, 10), &trace);
+        (0..n).map(fight).collect()
+    };
+    let few = Report::of(&fights(29), &fights(29));
+    assert_eq!(few.odd, []);
+    let needs: Vec<(Check, Why)> = few.unjudged.iter().map(|u| (u.check, u.why)).collect();
+    assert_eq!(
+        needs,
+        [
+            (Check::OftenBest, Why::Fewer(30)),
+            (Check::Standout, Why::Fewer(100)),
+            (Check::Return, Why::Fewer(30)),
+            (Check::Untouched, Why::Fewer(30)),
+            (Check::Colour, Why::Fewer(30)),
+            (Check::TimedOut, Why::Fewer(30)),
+        ]
+    );
+    let enough = Report::of(&fights(30), &fights(30));
+    assert!(!enough.odd.is_empty());
+}
+
+/// Fights of ten a side whose best fighter did `ratio` times its side's average.
+fn with_best_of(ratios: impl Iterator<Item = f32>) -> Vec<Fought> {
+    let fighters: Vec<(Side, u8)> = (0..20).map(|i| if i < 10 { BLUE } else { RED }).collect();
+    let trace = made_up(&fighters, &[]);
+    (0u64..)
+        .zip(ratios)
+        .map(|(seed, ratio)| {
+            let mut fought = Fought::of(seed, &ended(None, 10), &trace);
+            for (i, f) in fought.fighters.iter_mut().take(10).enumerate() {
+                f.output = if i == 0 { ratio } else { (10.0 - ratio) / 9.0 };
+                f.in_contact = true;
+            }
+            fought
+        })
+        .collect()
+}
+
+/// Three fights in ten at 2.25, four at 2.5 and three at 2.75, and one at `last`.
+fn usual_and_one(n: u32, last: f32) -> Report {
+    let usual = (0..n - 1).map(|i| match i % 10 {
+        0..3 => 2.25,
+        3..7 => 2.5,
+        _ => 2.75,
+    });
+    Report::of(&with_best_of(usual.chain([last])), &[])
+}
+
+fn standouts(report: &Report) -> usize {
+    anomalies(report, |o| matches!(o, Odd::Standout { .. })).len()
+}
+
+/// The median is 2.5 and the middle half 0.5 wide, so over 100 fights the bar is
+/// 2.5 + 0.5 * (2 + 0.75 ln 100) = 5.23, and over 2000 it is 6.35.
+#[test]
+fn the_bar_for_a_standout_rises_with_the_fights_compared() {
+    assert_eq!(standouts(&usual_and_one(100, 5.1)), 0);
+    assert_eq!(standouts(&usual_and_one(100, 5.4)), 1);
+    assert_eq!(standouts(&usual_and_one(2000, 5.4)), 0);
+    assert_eq!(standouts(&usual_and_one(2000, 6.5)), 1);
+}
+
+/// One man taking the only tenth of an enemy his side got is not domination.
+#[test]
+fn a_side_that_took_down_under_one_fighters_worth_has_no_best_fighter() {
+    let run = |only: f32| {
+        let usual = (0..101).map(|i| match i % 10 {
+            0..3 => 2.25,
+            3..7 => 2.5,
+            _ => 2.75,
+        });
+        let mut fights = with_best_of(usual);
+        for (i, f) in fights[100].fighters.iter_mut().enumerate().take(10) {
+            f.output = if i == 6 { only } else { 0.0 };
+        }
+        standouts(&Report::of(&fights, &[]))
+    };
+    assert_eq!(run(0.9), 0);
+    assert_eq!(run(1.0), 1);
+}
+
+/// Where best fighters vary this much the spread alone would put the bar past
+/// 10, which is all that one of ten can do.
+#[test]
+fn one_fighter_doing_everything_is_named_however_wide_the_usual_spread() {
+    let usual = (0..99).map(|i| match i % 10 {
+        0..3 => 1.8,
+        3..7 => 2.5,
+        _ => 3.2,
+    });
+    let report = Report::of(&with_best_of(usual.chain([10.0])), &[]);
+    assert_eq!(standouts(&report), 1, "{:?}", report.odd);
+}
+
+#[test]
+fn total_domination_is_named_in_one_fight_in_200_and_in_one_in_20() {
+    let file = mirror(10);
+    let tuning = Tuning::default();
+    let fights: Vec<Fought> = (1..=400)
+        .map(|seed| {
+            let (result, trace) = Trace::of(&file, &tuning, seed, fight::MAX_STEPS);
+            Fought::of(seed, &result, &trace)
+        })
+        .collect();
+    for every in [200, 20] {
+        let mut planted = fights.clone();
+        for fought in planted.iter_mut().step_by(every) {
+            for (i, f) in fought.fighters.iter_mut().enumerate().take(10) {
+                f.output = if i == 6 { 9.0 } else { 0.0 };
+            }
+        }
+        let report = Report::of(&planted, &[]);
+        let named: Vec<(u32, u32)> = report
+            .odd
+            .iter()
+            .filter_map(|a| match a.odd {
+                Odd::Standout { fights, .. } => Some((a.fighter.0, fights)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(named, [(6, 400 / every as u32)], "one in {every}");
+    }
+}
+
+/// In a side of three, one doing everything happens without anything being odd.
+#[test]
+fn a_side_too_small_for_a_standout_is_not_judged() {
+    let report = report(&mirror(3), 100, 4);
+    assert_eq!(standouts(&report), 0);
+    let small = report
+        .unjudged
+        .iter()
+        .any(|u| (u.check, u.why) == (Check::Standout, Why::SmallSides));
+    assert!(small, "{:?}", report.unjudged);
+}
+
+/// One starting place in ten is best of its peers in 18 fights in 100. Over 2000
+/// fights that is far beyond chance, even for a place half again as good, and
+/// still not twice its share. At 20 in 100 it is.
+#[test]
+fn a_place_a_little_ahead_of_its_peers_is_not_named() {
+    let named = |lucky| {
+        let report = Report::of(&one_often(2000, lucky, false), &[]);
+        anomalies(&report, |o| matches!(o, Odd::OftenBest { .. })).len()
+    };
+    assert_eq!(named(360), 0);
+    assert_eq!(named(400), 1);
+}
+
+/// Ten alike on Blue: place 3 is the best in `lucky` of the fights, and with
+/// `tie` it shares one more. The other nine take turns at the rest.
+fn one_often(fights: u64, lucky: u64, tie: bool) -> Vec<Fought> {
+    let fighters: Vec<(Side, u8)> = (0..20).map(|i| if i < 10 { BLUE } else { RED }).collect();
+    (0..fights)
+        .map(|seed| {
+            let other = (seed % 9) as u32;
+            let by = if seed < lucky {
+                3
+            } else {
+                other + u32::from(other >= 3)
+            };
+            let mut blows = vec![(1, by, 10, 50.0)];
+            if tie && seed == lucky {
+                blows = vec![(1, by, 10, 50.0), (1, 3, 11, 50.0)];
+            }
+            let trace = made_up(&fighters, &blows);
+            Fought::of(seed, &ended(None, 10), &trace)
+        })
+        .collect()
+}
+
+/// Ten of 40 would happen to a place named alone about five times in a thousand,
+/// but to one of ten far more often. A shared fight counts half: eleven and a
+/// half is not yet twelve.
+#[test]
+fn a_place_is_judged_as_one_of_many() {
+    let best = |odd| matches!(odd, Odd::OftenBest { .. });
+    for (lucky, tie) in [(10, false), (11, true)] {
+        let report = Report::of(&one_often(40, lucky, tie), &[]);
+        assert_eq!(anomalies(&report, best), [], "{lucky} {tie}");
+    }
+    let many = Report::of(&one_often(40, 14, false), &[]);
+    assert_eq!(anomalies(&many, best), [(3, 0)]);
 }
 
 #[test]
@@ -270,11 +508,16 @@ fn a_place_left_out_of_most_fights_is_named() {
     let both = [(1, 0, 2, 10.0), (2, 2, 1, 10.0)];
     let one = [(1, 0, 2, 10.0)];
     let missed = |odd| matches!(odd, Odd::Untouched { .. });
-    let half = Report::of(&[fight(1, &both), fight(2, &one)], &[]);
+    let run = |with_both: u64| {
+        let fights: Vec<Fought> = (1..=40)
+            .map(|seed| fight(seed, if seed <= with_both { &both } else { &one }))
+            .collect();
+        Report::of(&fights, &[])
+    };
+    let half = run(20);
     assert_eq!(anomalies(&half, missed), []);
-    assert_eq!(half.places[1].untouched, 1);
-    let most = Report::of(&[fight(1, &both), fight(2, &one), fight(3, &one)], &[]);
-    assert_eq!(anomalies(&most, missed), [(1, 2)]);
+    assert_eq!(half.places[1].untouched, 20);
+    assert_eq!(anomalies(&run(10), missed), [(1, 11)]);
 }
 
 #[test]
@@ -286,34 +529,37 @@ fn an_army_that_wins_more_as_one_colour_is_named() {
     let colour = |odd| matches!(odd, Odd::Colour { .. });
     // Blue wins whichever army it is, so the army that is Blue as written wins
     // only while it is Blue.
-    let both: Vec<Fought> = (1..=20).map(|s| won(s, Side::Blue, 0, 1)).collect();
+    let both: Vec<Fought> = (1..=30).map(|s| won(s, Side::Blue, 0, 1)).collect();
     let report = Report::of(&both, &both);
     let colours = report.colours.expect("swapped");
-    assert_eq!((colours.as_blue, colours.as_red), (20, 0));
+    assert_eq!((colours.as_blue, colours.as_red), (30, 0));
     assert_eq!(anomalies(&report, colour), [(0, 1)]);
     assert!(report.odd.iter().any(|a| a.odd
         == Odd::Colour {
             favours: Side::Blue
         }));
     // The same army wins in either colour.
-    let red: Vec<Fought> = (1..=20).map(|s| won(s, Side::Red, 1, 0)).collect();
+    let red: Vec<Fought> = (1..=30).map(|s| won(s, Side::Red, 1, 0)).collect();
     let fair = Report::of(&both, &red);
     assert_eq!(anomalies(&fair, colour), []);
 }
 
+/// A draw in a hundred happens to even sides, so only more of them are odd.
 #[test]
-fn draws_by_time_are_named_with_a_fight_to_watch() {
+fn many_draws_by_time_are_named_with_a_fight_to_watch() {
     let trace = made_up(&[BLUE, RED], &[(1, 1, 0, 10.0)]);
-    let won = Fought::of(1, &ended(Some(Side::Red), 10), &trace);
-    let drawn = Fought::of(2, &ended(None, 10), &trace);
-    let report = Report::of(&[won, drawn], &[]);
-    let timed = |odd| {
-        odd == Odd::TimedOut {
-            draw: Draw::TimeUp,
-            fights: 1,
-        }
+    let run = |fights: u64, draws: u64| {
+        let fights: Vec<Fought> = (1..=fights)
+            .map(|seed| {
+                let winner = (seed > draws).then_some(Side::Red);
+                Fought::of(seed, &ended(winner, 10), &trace)
+            })
+            .collect();
+        Report::of(&fights, &[])
     };
-    assert_eq!(anomalies(&report, timed), [(1, 2)]);
+    let timed = |odd| matches!(odd, Odd::TimedOut { .. });
+    assert_eq!(anomalies(&run(400, 1), timed), []);
+    assert_eq!(anomalies(&run(40, 4), timed), [(1, 1)]);
 }
 
 #[test]
@@ -340,43 +586,239 @@ fn an_absent_player_counts_for_nothing() {
     assert!(report.top.is_some_and(|t| t.most.is_finite()));
 }
 
-/// A run cut short reports only on seeds fought both ways.
+/// A run cut short reports only on seeds fought both ways: here the budget lasts
+/// for three fights, so one seed was fought only as written.
 #[test]
 fn a_report_cut_short_says_so() {
     let file = mirror(2);
+    let tuning = Tuning::default();
+    let steps = |seed, swapped: bool| {
+        let (result, _) = if swapped {
+            Trace::of(&Swapped(&file), &tuning, seed, fight::MAX_STEPS)
+        } else {
+            Trace::of(&file, &tuning, seed, fight::MAX_STEPS)
+        };
+        u64::from(result.steps)
+    };
     let control = Control {
-        step_budget: Some(1),
+        step_budget: Some(steps(7, false) + steps(7, true) + steps(8, false)),
         ..Control::default()
     };
-    let report = battle::run(&file, &Tuning::default(), 7, 10, &control);
-    assert_eq!(report.fights, 0);
+    let report = battle::run(&file, &tuning, 7, 10, &control);
+    assert_eq!(report.fights, 1);
+    assert_eq!(report.colours.map(|c| c.fights), Some(1));
     assert_eq!(report.stopped, Some(fight::Stopped::StepBudget));
     assert_eq!(report.first_seed, 7);
 }
 
-/// Seven of 40 for one place in twenty would happen to a place named alone about
-/// three times in a thousand, but to one of twenty far more often.
+/// Blue is ahead by 1 point in 40 after the first blow, which decides nothing.
 #[test]
-fn a_place_is_judged_as_one_of_many() {
-    let fighters: Vec<(Side, u8)> = (0..20).map(|i| if i < 10 { BLUE } else { RED }).collect();
-    // Place 3 is the best in `lucky` fights, and the others take turns.
-    let fights = |lucky: u64| -> Vec<Fought> {
-        (0..40u64)
+fn a_lead_under_one_in_twenty_decides_nothing() {
+    let trace = made_up(
+        &[BLUE, BLUE, RED, RED],
+        &[(10, 0, 2, 10.0), (60, 1, 2, 90.0)],
+    );
+    let fought = Fought::of(1, &ended(Some(Side::Blue), 100), &trace);
+    assert_eq!(fought.decided, Some(0.6));
+}
+
+/// Ten a side with these levels in turn, mirrored.
+#[expect(clippy::expect_used, reason = "a test helper")]
+fn mixed_mirror(groups: &[(&str, u16, &str)]) -> ScenarioFile {
+    let mut text = String::from("(version: 1, groups: [");
+    for (side, x) in [("Blue", -1.0), ("Red", 1.0)] {
+        for (i, (levels, count, at)) in groups.iter().enumerate() {
+            let at: f32 = at.parse().expect("a number");
+            text += &format!(
+                "(id: \"{side}{i}\", side: {side}, count: {count}, levels: [{levels}], \
+                 at: ({:?}, 0.0)),",
+                x * at
+            );
+        }
+    }
+    ScenarioFile::from_ron(&(text + "])")).expect("a scenario")
+}
+
+/// Each side has one level 5 ahead of nine recruits. The level 5 really does
+/// return about 0.85 of what they do, which is over the 0.8 the report calls odd,
+/// so naming it is a false alarm. Measured over seeds in blocks of 30 fights.
+#[test]
+fn a_mirror_of_mixed_levels_raises_few_false_alarms_in_blocks_of_30() {
+    let file = mixed_mirror(&[("5", 1, "5.0"), ("1", 9, "3.0")]);
+    let tuning = Tuning::default();
+    let fights: Vec<Fought> = (1..=1200)
+        .map(|seed| {
+            let (result, trace) = Trace::of(&file, &tuning, seed, fight::MAX_STEPS);
+            Fought::of(seed, &result, &trace)
+        })
+        .collect();
+    let blocks = fights.chunks(30);
+    let flagged = blocks
+        .filter(|b| !Report::of(b, &[]).odd.is_empty())
+        .count();
+    assert!(flagged <= 2, "{flagged} of 40 reports named something");
+}
+
+/// A level at 0.85 of the others is not under by the report's own measure, and
+/// one at 0.7 is.
+#[test]
+fn a_level_is_named_only_when_it_is_under_the_share_the_report_calls_odd() {
+    let trace = made_up(&[BLUE, (Side::Red, 3)], &[]);
+    let run = |share: f32| {
+        let fights: Vec<Fought> = (1..=100)
             .map(|seed| {
-                let other = (seed % 19) as u32;
-                let by = if seed < lucky {
-                    3
-                } else {
-                    other + u32::from(other >= 3)
-                };
-                let trace = made_up(&fighters, &[(1, by, (by + 10) % 20, 100.0)]);
-                Fought::of(seed, &ended(None, 10), &trace)
+                let mut fought = Fought::of(seed, &ended(None, 10), &trace);
+                for f in &mut fought.fighters {
+                    let of = if f.level == 3 { share } else { 1.0 };
+                    f.output = 0.5 * of * f.points;
+                }
+                fought
             })
-            .collect()
+            .collect();
+        anomalies(&Report::of(&fights, &[]), |o| {
+            matches!(o, Odd::Return { .. })
+        })
+        .len()
     };
-    let best = |odd| matches!(odd, Odd::OftenBest { .. });
-    let few = Report::of(&fights(7), &[]);
-    assert_eq!(anomalies(&few, best), []);
-    let many = Report::of(&fights(14), &[]);
-    assert_eq!(anomalies(&many, best), [(3, 0)]);
+    assert_eq!(run(0.85), 0);
+    assert_eq!(run(0.7), 1);
+}
+
+/// 24 bests in 100 for one of ten alike is over twice its share, and could still
+/// be luck for a place that truly takes half again its share.
+#[test]
+fn a_place_is_named_only_when_luck_cannot_explain_it_as_a_little_ahead() {
+    let named = |lucky| {
+        let report = Report::of(&one_often(100, lucky, false), &[]);
+        anomalies(&report, |o| matches!(o, Odd::OftenBest { .. })).len()
+    };
+    assert_eq!(named(24), 0);
+    assert_eq!(named(30), 1);
+}
+
+fn why(report: &Report, check: Check) -> Vec<Why> {
+    let about = report.unjudged.iter().filter(|u| u.check == check);
+    about.map(|u| u.why).collect()
+}
+
+/// Most best fighters doing exactly the same leaves no usual spread: a bar at the
+/// median would name the four fights in a hundred that are a little higher.
+#[test]
+fn best_fighters_with_no_spread_are_not_judged() {
+    let usual = (0..100).map(|i| if i % 25 == 0 { 5.0 } else { 2.5 });
+    let report = Report::of(&with_best_of(usual), &[]);
+    assert_eq!(standouts(&report), 0, "{:?}", report.odd);
+    assert_eq!(why(&report, Check::Standout), [Why::NoSpread]);
+    assert_eq!(report.top.and_then(|t| t.fence), None);
+}
+
+/// The middle half is so wide that one of ten doing everything is not far from
+/// ordinary, so nothing could be named, and the report says that.
+#[test]
+fn everything_done_by_one_is_not_named_where_it_is_near_ordinary() {
+    let usual = (0..99).map(|i| match i % 10 {
+        0..3 => 1.7,
+        3..7 => 2.5,
+        _ => 3.3,
+    });
+    let report = Report::of(&with_best_of(usual.chain([10.0])), &[]);
+    assert_eq!(standouts(&report), 0, "{:?}", report.odd);
+    assert_eq!(why(&report, Check::Standout), [Why::SmallSides]);
+}
+
+/// 120 fights ran, but nothing was taken down past the first `with_blows`.
+#[test]
+fn a_check_with_too_few_usable_fights_is_not_judged() {
+    let run = |with_blows: usize| {
+        let mut fights = with_best_of((0..120).map(|i| match i % 10 {
+            0..3 => 2.25,
+            3..7 => 2.5,
+            _ => 2.75,
+        }));
+        for (n, fought) in fights.iter_mut().enumerate() {
+            for (i, f) in fought.fighters.iter_mut().enumerate() {
+                // Red's ten do an average share each.
+                if i >= 10 {
+                    f.output = 1.0;
+                }
+                if n >= with_blows {
+                    f.output = 0.0;
+                }
+            }
+        }
+        Report::of(&fights, &[])
+    };
+    let few = run(20);
+    assert_eq!(why(&few, Check::Standout), [Why::FewerUsable(100)]);
+    assert_eq!(why(&few, Check::OftenBest), [Why::FewerUsable(30)]);
+    let some = run(60);
+    assert_eq!(why(&some, Check::Standout), [Why::FewerUsable(100)]);
+    assert_eq!(why(&some, Check::OftenBest), []);
+    assert_eq!(why(&run(100), Check::Standout), []);
+}
+
+/// A level 3 whose man is never touched in 29 fights of 100 is all there is to
+/// compare levels by.
+#[test]
+fn levels_with_too_few_usable_fights_are_not_judged() {
+    let fought = |blows: &[(u32, u32, u32, f32)], seed| {
+        let trace = made_up(&[BLUE, (Side::Red, 3)], blows);
+        Fought::of(seed, &ended(None, 10), &trace)
+    };
+    let run = |with_blows: u64| {
+        let fights: Vec<Fought> = (1..=100)
+            .map(|seed| {
+                let blows: &[_] = if seed <= with_blows {
+                    &[(1, 0, 1, 100.0)]
+                } else {
+                    &[]
+                };
+                fought(blows, seed)
+            })
+            .collect();
+        why(&Report::of(&fights, &[]), Check::Return)
+    };
+    assert_eq!(run(29), [Why::FewerUsable(30)]);
+    assert_eq!(run(30), []);
+}
+
+/// Of 30 seeds the two colours disagree on, 21 to 9 could be luck and 23 to 7
+/// is not.
+#[test]
+fn a_colour_is_named_only_past_what_luck_gives() {
+    let trace = made_up(&[BLUE, RED], &[(1, 0, 1, 100.0)]);
+    let won = |seed, side| Fought::of(seed, &ended(Some(side), 10), &trace);
+    let named = |ahead: u64| {
+        // The army that is Blue as written wins as Blue in `ahead` seeds and as
+        // Red in the other ones.
+        let written: Vec<Fought> = (1..=30)
+            .map(|s| won(s, if s <= ahead { Side::Blue } else { Side::Red }))
+            .collect();
+        let swapped: Vec<Fought> = (1..=30)
+            .map(|s| won(s, if s <= ahead { Side::Blue } else { Side::Red }))
+            .collect();
+        let report = Report::of(&written, &swapped);
+        anomalies(&report, |o| matches!(o, Odd::Colour { .. })).len()
+    };
+    assert_eq!(named(21), 0);
+    assert_eq!(named(23), 1);
+}
+
+/// One against one, neither has anyone like it, and that is said.
+#[test]
+fn fighters_with_no_peer_are_not_judged_for_being_best() {
+    let trace = made_up(&[(Side::Blue, 5), RED], &[(1, 0, 1, 50.0)]);
+    let fights: Vec<Fought> = (1..=30)
+        .map(|seed| Fought::of(seed, &ended(None, 10), &trace))
+        .collect();
+    assert_eq!(
+        why(&Report::of(&fights, &[]), Check::OftenBest),
+        [Why::NoPeers]
+    );
+    // Two alike on a side are enough to compare.
+    let trace = made_up(&[BLUE, BLUE, RED], &[(1, 0, 2, 50.0)]);
+    let fights: Vec<Fought> = (1..=30)
+        .map(|seed| Fought::of(seed, &ended(None, 10), &trace))
+        .collect();
+    assert_eq!(why(&Report::of(&fights, &[]), Check::OftenBest), []);
 }
