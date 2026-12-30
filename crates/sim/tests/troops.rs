@@ -1127,3 +1127,227 @@ fn measure_paths_and_line() {
         100,
     );
 }
+
+#[test]
+fn a_shield_turns_for_an_enemy_who_slips_between_it_and_its_archer() {
+    // Shield at origin holding, archer behind it, one enemy in front close
+    // enough to be the generic nearest target, and a second who has slipped
+    // between shield and archer. Protecting means the slipper comes first.
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
+        spawn(Side::Blue, TroopKind::Archer, -4.0, 0.0),
+        spawn(Side::Red, TroopKind::Archer, 8.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, -2.2, 0.7),
+    ]);
+    w.set_order(Side::Blue, TroopKind::Shield, Order::Hold);
+    let mut driver = Driver::new(&w, 7);
+    driver.possessed = Some(FighterId(1)); // archer stands; shield must do it
+    let mut events = Vec::new();
+    let mut ever = false;
+    for _ in 0..240 {
+        driver.step(&mut w, Command::default(), &mut events);
+        ever |= driver.minds[0].protect_threat == Some(FighterId(3));
+    }
+    let shield = &w.fighters[0];
+    assert!(
+        ever,
+        "shield protect threat {:?}, pos {:?} facing {:?}",
+        driver.minds[0].protect_threat, shield.pos, shield.facing
+    );
+    assert!(
+        w.fighters[1].health >= 30.0,
+        "archer was reached: health {}",
+        w.fighters[1].health
+    );
+}
+
+#[test]
+fn protect_assignment_does_not_thrash_between_alternating_threats() {
+    // Two warriors closing on the archer from opposite flanks: the shield
+    // commits to one and does not flip every think step.
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
+        spawn(Side::Blue, TroopKind::Archer, -4.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, -2.0, 4.0),
+        spawn(Side::Red, TroopKind::Warrior, -2.0, -4.0),
+    ]);
+    w.set_order(Side::Blue, TroopKind::Shield, Order::Hold);
+    let mut driver = Driver::new(&w, 7);
+    driver.possessed = Some(FighterId(1));
+    let mut events = Vec::new();
+    for _ in 0..600 {
+        driver.step(&mut w, Command::default(), &mut events);
+    }
+    assert!(
+        driver.minds[0].protect_switches <= 3,
+        "protect target switched {} times in 10s",
+        driver.minds[0].protect_switches
+    );
+}
+
+#[test]
+fn shields_spread_across_protect_threats() {
+    // Three shields, one archer, three warriors closing from three sides:
+    // assignments distribute instead of all piling on one threat.
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Shield, 0.0, -1.4),
+        spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
+        spawn(Side::Blue, TroopKind::Shield, 0.0, 1.4),
+        spawn(Side::Blue, TroopKind::Archer, -4.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, -2.0, 4.5),
+        spawn(Side::Red, TroopKind::Warrior, 3.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, -2.0, -4.5),
+    ]);
+    w.set_order(Side::Blue, TroopKind::Shield, Order::Hold);
+    let mut driver = Driver::new(&w, 7);
+    driver.possessed = Some(FighterId(3));
+    let mut events = Vec::new();
+    let mut threats = Vec::new();
+    for _ in 0..180 {
+        driver.step(&mut w, Command::default(), &mut events);
+        threats.extend(driver.minds[..3].iter().filter_map(|m| m.protect_threat));
+    }
+    threats.sort();
+    threats.dedup();
+    assert!(
+        threats.len() >= 2,
+        "3 shields chose only {} protect threats: {:?}",
+        threats.len(),
+        driver.minds[..3]
+            .iter()
+            .map(|m| m.protect_threat)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Protect-AI measures: archer survival, enemies reaching her, time spent
+/// past the shield line, and protect-target switches per minute (the
+/// thrashing metric Mitchell asked to watch in big fights).
+/// Run: cargo test --release -p sim --test troops measure_protect
+/// -- --ignored --nocapture
+#[test]
+#[ignore = "a measuring run, not a gate"]
+fn measure_protect() {
+    use sim::scenario_file::ScenarioFile;
+    let scenarios: Vec<(&str, &str, u64)> = vec![
+        (
+            "shields-hold-ground",
+            include_str!("../../../content/scenarios/shields-hold-ground.ron"),
+            100,
+        ),
+        (
+            "shields-flank-split",
+            include_str!("../../../content/scenarios/shields-flank-split.ron"),
+            100,
+        ),
+        (
+            "shields-guard-archer",
+            include_str!("../../../content/scenarios/shields-guard-archer.ron"),
+            100,
+        ),
+        (
+            "mixed-40",
+            include_str!("../../../content/scenarios/mixed-40.ron"),
+            40,
+        ),
+        (
+            "mixed-100",
+            include_str!("../../../content/scenarios/mixed-100.ron"),
+            20,
+        ),
+    ];
+    for (name, text, seeds) in scenarios {
+        let file = ScenarioFile::from_ron(text).expect("scenario loads");
+        let (mut blue, mut red, mut draws) = (0u64, 0u64, 0u64);
+        let (mut archer_up, mut archer_all, mut red_down) = (0u64, 0u64, 0u64);
+        let (mut reaching, mut past_steps, mut switches, mut minutes) = (0u64, 0u64, 0u64, 0.0f64);
+        for seed in 1..=seeds {
+            let scenario = file.expand(seed);
+            let mut w = World::new(&scenario, Tuning::default(), seed);
+            let mut driver = Driver::new(&w, seed);
+            let mut events = Vec::new();
+            let mut last_blow = 0u32;
+            let mut was_reaching = false;
+            while !w.is_over() && w.tick < 180 * 60 && w.tick - last_blow < 20 * 60 {
+                events.clear();
+                driver.step(&mut w, Command::default(), &mut events);
+                if events.iter().any(|e| {
+                    matches!(
+                        e,
+                        sim::combat::Event::Hurt { .. } | sim::combat::Event::Fell { .. }
+                    )
+                }) {
+                    last_blow = w.tick;
+                }
+                // Blue shields' centroid x is the line; red melee past it
+                // (smaller x, blue defends the left) counts as past.
+                let shields: Vec<_> = w
+                    .fighters
+                    .iter()
+                    .filter(|f| {
+                        f.side == Side::Blue
+                            && f.troop == TroopKind::Shield
+                            && f.stance != Stance::Down
+                    })
+                    .collect();
+                if !shields.is_empty() {
+                    let line_x =
+                        shields.iter().map(|f| f.pos.x).sum::<f32>() / shields.len() as f32;
+                    let archers: Vec<_> = w
+                        .fighters
+                        .iter()
+                        .filter(|f| {
+                            f.side == Side::Blue
+                                && f.troop == TroopKind::Archer
+                                && f.stance != Stance::Down
+                        })
+                        .collect();
+                    let mut now_reaching = false;
+                    for e in w.fighters.iter().filter(|f| {
+                        f.side == Side::Red
+                            && f.troop != TroopKind::Archer
+                            && f.stance != Stance::Down
+                    }) {
+                        if e.pos.x < line_x {
+                            past_steps += 1;
+                        }
+                        if archers.iter().any(|a| e.pos.distance(a.pos) < 2.5) {
+                            now_reaching = true;
+                        }
+                    }
+                    if now_reaching && !was_reaching {
+                        reaching += 1;
+                    }
+                    was_reaching = now_reaching;
+                }
+            }
+            minutes += f64::from(w.tick) / 3600.0;
+            switches += driver
+                .minds
+                .iter()
+                .map(|m| u64::from(m.protect_switches))
+                .sum::<u64>();
+            match w.winner() {
+                Some(Side::Blue) => blue += 1,
+                Some(Side::Red) => red += 1,
+                None => draws += 1,
+            }
+            for f in &w.fighters {
+                if f.side == Side::Blue && f.troop == TroopKind::Archer {
+                    archer_all += 1;
+                    if f.stance != Stance::Down {
+                        archer_up += 1;
+                    }
+                }
+                if f.side == Side::Red && f.stance == Stance::Down {
+                    red_down += 1;
+                }
+            }
+        }
+        println!(
+            "{name} x{seeds}: blue {blue} red {red} draws {draws} | blue archers up {archer_up}/{archer_all} red-down {red_down} | reaching-archer events {reaching} past-line enemy-seconds {:.1} | protect switches {switches} ({:.2}/min all shields)",
+            past_steps as f64 / 60.0,
+            switches as f64 / minutes.max(0.01)
+        );
+    }
+}

@@ -322,3 +322,35 @@ Measured (release, this Linux VM, 200 seeds paths / 100 line):
   8.3ms budget (was 5.0-8.1 before line fights). Recorded, not hidden;
   nerve sampling and scan cuts helped mean, p99 wants a profile pass
   on the M1 Max.
+
+## Shield protect assignment (2026-12-30, Mitchell playtest)
+
+Mitchell: shields did not care when someone got between them and the
+archer; they should prevent reaching her, not just stay near, without
+thrashing protect targets in big fights.
+
+Built: per-shield protect assignment (archer + threat) scored from
+candidates worked out once a step in Accounts (closing, past the shield
+line, between this shield and her, targeting her, she is being hit);
+commitment 180 steps with renewal, switch only on materially worse
+threat or emergency past-the-line, cap 2 shields per threat, distance
+to post prices suitability, recheck staggered. Urgent protect intercepts
+at full pace and shoves to pin / quick-attacks in range instead of
+guarding beside the fight. Bow cover stays the line's weighted facing
+plus lane interpose; assigning shields to bow threats and clustering
+on the archer measured worse and was reverted. Assignment and switch
+count are public on Mind for measures and a future view tell.
+
+Measured `measure_protect` (release, this VM, before = same harness on
+pre-change head):
+- shields-hold-ground / flank-split / guard-archer x100: unchanged
+  (17/54/29 archer 37/100; 26/54/20 archer 35/100; 0/22/78 archer
+  78/100), no melee reaches the archer in either.
+- mixed-40 x40: blue archers up 127/480 -> 253/480, past-line
+  enemy-seconds 994 -> 652, reaching events 116 -> 113, blue wins
+  18 -> 15 (shields trade line presence for archer survival).
+- mixed-100 x20: blue archers up 175/600 -> 356/600, reaching
+  83 -> 61, past-line 349 -> 341, blue wins 7 -> 11.
+- Protect switches away from a living threat: 42.6/min across all
+  shields in mixed-40, 201/min in mixed-100 (both sides; roughly
+  1-3/min/shield), bounded by the 180-step commitment.

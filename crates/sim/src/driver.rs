@@ -89,7 +89,7 @@ impl Driver {
                 *n = n.saturating_add(1);
             }
         }
-        self.accounts.refresh(world);
+        self.accounts.refresh(world, &self.minds);
         self.commands.clear();
         for (f, mind) in world.fighters.iter().zip(&mut self.minds) {
             let command = if self.possessed == Some(f.id) {
