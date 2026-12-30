@@ -367,7 +367,7 @@ fn what(odd: Odd, fights: u32) -> String {
     }
 }
 
-fn not_judged(unjudged: Unjudged) -> String {
+fn not_judged(report: &Report, unjudged: Unjudged) -> String {
     let check = match unjudged.check {
         Check::OftenBest => "one place often being best",
         Check::Standout => "a fight where one fighter did far more than usual",
@@ -387,7 +387,10 @@ fn not_judged(unjudged: Unjudged) -> String {
             "the sides are so small that one fighter doing everything is ordinary".to_owned()
         }
     };
-    format!("  not judged: {check}: {why}\n")
+    let like = unjudged.like.map_or_else(String::new, |place| {
+        format!(" among those like {}", name_of(report, place))
+    });
+    format!("  not judged: {check}{like}: {why}\n")
 }
 
 fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
@@ -496,7 +499,7 @@ fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
         out += "  to watch one: open the scenario in the sandbox, type the number in the Seed box, press Restart, then V to watch only.\n";
     }
     for &unjudged in &r.unjudged {
-        out += &not_judged(unjudged);
+        out += &not_judged(r, unjudged);
     }
     out
 }
@@ -566,8 +569,11 @@ fn unjudged_json(unjudged: &Unjudged) -> String {
         Why::NoPeers => r#""why":"no peers""#.to_owned(),
         Why::SmallSides => r#""why":"small sides""#.to_owned(),
     };
+    let like = unjudged
+        .like
+        .map_or_else(String::new, |place| format!(r#","like":{}"#, place.0));
     format!(
-        r#"{{"check":{},{why}}}"#,
+        r#"{{"check":{},{why}{like}}}"#,
         quoted(&format!("{:?}", unjudged.check))
     )
 }
