@@ -4,8 +4,8 @@ import { currentBranch, isPartBranch } from "./lib/part-branch.mjs";
 
 // PostToolUse hook (matcher: Bash). After a successful `git push` of a
 // milestone part branch (lib/part-branch.mjs), adds one line of context: the
-// push is to be reported, because the next step in review-a-part is a
-// part-reviewer run that the orchestrator dispatches. The line reaches
+// push is to be reported, because the orchestrator then decides by
+// review-a-part whether it needs a part-reviewer. The line reaches
 // whoever pushed, usually the phase-implementer, not the orchestrator.
 // Advisory only — it never blocks, and it exits 0 on anything it cannot work
 // out.
@@ -41,7 +41,7 @@ try {
       hookSpecificOutput: {
         hookEventName: "PostToolUse",
         additionalContext:
-          `Pushed ${branch}. Report this push; the orchestrator dispatches part-reviewer (review-a-part).`,
+          `Pushed ${branch}. Report this push; the orchestrator decides whether it needs a part-reviewer (review-a-part).`,
       },
     }),
   );
