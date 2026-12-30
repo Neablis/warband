@@ -1,6 +1,8 @@
 //! The four scores. Hand-made traces where one rule decides the answer, and real
 //! fights for what only a whole run can show.
 
+use std::path::Path;
+
 use glam::Vec2;
 use sim::combat::{Caught, Event};
 use sim::command::Command;
@@ -207,4 +209,42 @@ fn every_player_kind_scores_the_same_with_one_job_or_four() {
         (absent.waiting, absent.openings, absent.fairness),
         (None, None, None)
     );
+}
+
+/// The duel is the fight the scores have to put first: above ten times the health,
+/// instant kills and one recruit among forty a side, for the ordinary player. It
+/// is first by 3 points over the slog, which beats it on openings, so this says
+/// the order has not turned and no more.
+#[test]
+fn the_duel_ranks_above_the_slog_instant_kills_and_the_ignored_recruit() {
+    let control = Control {
+        jobs: std::thread::available_parallelism().map_or(1, usize::from),
+        ..Control::default()
+    };
+    // Fewer of the big fight, which costs far more and is far behind.
+    let composite = |name: &str, max_health: f32, fights: u32| {
+        let file = ScenarioFile::find(Path::new("../../content/scenarios"), name).expect(name);
+        let tuning = Tuning {
+            max_health,
+            ..Tuning::default()
+        };
+        let (profiles, _) =
+            fun::run(&file, &[Player::Ai(0.5)], &tuning, 1, fights, &control).expect("a player");
+        profiles[0].composite().expect("all four scores")
+    };
+    let health = Tuning::default().max_health;
+    let duel = composite("duel", health, 400);
+    for (anchor, other) in [
+        (
+            "ten times the health",
+            composite("duel", 10.0 * health, 400),
+        ),
+        ("instant kills", composite("duel", 1.0, 400)),
+        (
+            "one recruit in forty",
+            composite("recruit-in-forty", health, 40),
+        ),
+    ] {
+        assert!(duel > other, "{anchor}: {other:.1}, the duel {duel:.1}");
+    }
 }
