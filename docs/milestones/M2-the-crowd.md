@@ -52,6 +52,15 @@ Told to Mitchell with those, as defaults:
 - Zoom is the mouse wheel and the controller's d-pad up and down.
 - Stamina is not changed before the crowd has been played.
 
+Gate amendments, Mitchell, 2026-12-30, after the balance tests failed:
+
+- **One against three is judged by playing.** The AI won 0 of 400 whether it moved or not
+  (KI-20261229-g). He chose "Judge by playing".
+- **Twelve, not twenty, is the champion's even match.** Champion wins measured: 98 in 100 against six,
+  about 50 against twelve, about 1 against twenty (KI-20261229-h). He chose "Accept 12".
+- **The shove box stands.** Recruits are to shove more cleverly: those in front open the champion up for
+  friends behind. New AI work, added to part 3. He chose "Smarter shoving".
+
 ## Parts
 
 One stack. Files, tests and numbers are in the plan.
@@ -94,8 +103,8 @@ Neither run had nothing else running, so neither ticks the gate box.
 
 ## Exit gate
 
-- [ ] Standing still against three loses; moving well wins far more often (the plan's tests)
-- [ ] A level 9 champion beats five recruits reliably and can lose to twenty (the plan's tests), or the measured break-even is recorded and the points formula corrected with Mitchell
+- [ ] Against three, Mitchell playing `one-v-three` finds that moving well matters: standing still loses, moving well can win
+- [ ] A level 9 champion beats five recruits reliably and is an even match for about twelve (the tests), and the champion's points value is corrected from 16 to match
 - [ ] M1's opponent beats an ordinary soldier at least 70 times in 100 (the plan's test)
 - [ ] Recruits beat a champion more often with the shove than without it (the plan's test)
 - [ ] Falling with allies standing wakes the player as the nearest one, with no input carried over (the plan's tests)

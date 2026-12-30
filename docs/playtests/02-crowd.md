@@ -15,7 +15,8 @@ X on the controller or F on the keyboard shoves. The d-pad or mouse wheel zooms.
 
 ## Questions
 
-1. In 1 v 3, did moving well matter more than swinging well? Did stamina ever stop you?
+1. In 1 v 3, did standing still lose and moving well let you win? Did moving matter more than swinging
+   well? Did stamina ever stop you? (The gate's first box is your answer.)
 2. Did plowing through recruits feel great, and could carelessness still kill you?
 3. As a recruit facing the champion, what did you do that helped, and did shoving matter?
 4. When you fell and woke as someone else, what did you want to do next?
