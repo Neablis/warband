@@ -10,7 +10,7 @@ use sim::command::Command;
 use sim::driver::Driver;
 use sim::fight::{self, Control, Draw, PerSeed, Stopped, Summary, Swapped};
 use sim::fighter::{FighterId, Stance};
-use sim::fun::{self, Profile, Raw, Score};
+use sim::fun::{self, Measure, Profile, Raw};
 use sim::policy::{Played, Player};
 use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
@@ -56,8 +56,9 @@ struct Args {
     /// and what is odd. Each seed is also fought with the colours exchanged.
     #[arg(long, conflicts_with = "timing")]
     battle: bool,
-    /// Scores the player's slot on waiting, what the player's choices change,
-    /// openings and fairness, for each player kind or the one `--player-policy` names.
+    /// Reports raw measures of the player's slot (waiting, what the player's choices
+    /// change, openings and fairness) with ranges, for each player kind or the one
+    /// `--player-policy` names.
     #[arg(long, conflicts_with_all = ["timing", "battle"])]
     fun: bool,
     /// How the results are printed.
@@ -132,7 +133,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     };
     if args.fun {
-        return fun_scores(&args, &scenario, &tunings, seed, fights);
+        return fun_report(&args, &scenario, &tunings, seed, fights);
     }
     if args.battle {
         return whole_battle(&args, &scenario, &tunings, seed, fights);
@@ -294,8 +295,8 @@ fn report(
     }
 }
 
-/// `--fun`: the scores of each player kind under each tuning.
-fn fun_scores(
+/// `--fun`: the measures of each player kind under each tuning.
+fn fun_report(
     args: &Args,
     file: &ScenarioFile,
     tunings: &[(&Path, Tuning)],
@@ -309,13 +310,13 @@ fn fun_scores(
     let mut short = false;
     for (path, tuning) in tunings {
         let control = control(args);
-        let scored = if args.swap_sides {
+        let measured = if args.swap_sides {
             fun::run(&Swapped(file), &players, tuning, seed, fights, &control)
         } else {
             fun::run(file, &players, tuning, seed, fights, &control)
         };
-        let (profiles, stopped) = match scored {
-            Ok(scored) => scored,
+        let (profiles, stopped) = match measured {
+            Ok(measured) => measured,
             Err(error) => {
                 eprintln!("{}: {error}", file.name);
                 return ExitCode::from(2);
@@ -358,13 +359,6 @@ fn fun_scores(
     ExitCode::SUCCESS
 }
 
-fn score_text(score: Option<Score>) -> String {
-    score.map_or_else(
-        || "n/a".to_owned(),
-        |s| format!("{:.0} ({:.0} to {:.0})", s.value, s.low, s.high),
-    )
-}
-
 /// A raw number to `places` decimals, or a dash for none.
 fn number(value: Option<f64>, places: usize) -> String {
     value.map_or_else(|| "-".to_owned(), |v| format!("{v:.places$}"))
@@ -374,82 +368,93 @@ fn rate(value: Option<f64>) -> String {
     value.map_or_else(|| "-".to_owned(), |v| format!("{:.0}%", 100.0 * v))
 }
 
-/// The raw numbers beside each of the four scores.
-fn beside(r: &Raw) -> [String; 4] {
+/// How a measure is written in text.
+#[derive(Clone, Copy)]
+enum Unit {
+    Share,
+    Number(usize),
+}
+
+/// Each ranged measure under the name it has in both formats.
+fn measures(r: &Raw) -> [(&'static str, Unit, Option<Measure>); 19] {
+    use Unit::{Number, Share};
     [
-        format!(
-            "waiting {} of the time, {} actions a minute in reach, {} mop-up, \
-             in reach after {} s, longest lull {:.1} s",
-            rate(r.dead_share),
-            number(r.decisions_a_minute, 1),
-            rate(r.mop_up_share),
-            number(r.seconds_to_contact, 1),
-            r.longest_lull_seconds
-        ),
-        format!(
-            "wins {} (passive {}), margin {} over passive, {} own moments in the median fight",
-            rate(r.win_rate),
-            rate(r.passive_win_rate),
-            number(r.margin_over_passive, 2),
-            number(r.median_moments, 1)
-        ),
-        format!(
-            "{} seen ({} a minute), {} used, {} made, {} used by an ally, \
-             {} of kills on an opening",
-            r.openings,
-            number(r.openings_a_minute, 1),
-            r.openings_used,
-            r.openings_created,
-            r.caddied,
-            rate(r.opening_kill_share)
-        ),
-        format!(
-            "{} deaths, {} unseen, {} bursts, {} of damage unseen, {} steps of warning, \
-             too tired {} and own side's damage {} a fight",
-            r.deaths,
-            r.unseen_deaths,
-            r.burst_deaths,
-            rate(r.unseen_damage_share),
-            number(r.warning_steps, 0),
-            number(r.too_tired_a_fight, 1),
-            number(r.own_damage_a_fight, 1)
-        ),
+        ("dead_share", Share, r.dead_share),
+        ("decisions_a_minute", Number(1), r.decisions_a_minute),
+        ("top_action_share", Share, r.top_action_share),
+        ("mop_up_share", Share, r.mop_up_share),
+        ("seconds_to_contact", Number(1), r.seconds_to_contact),
+        ("win_rate", Share, r.win_rate),
+        ("passive_win_rate", Share, r.passive_win_rate),
+        ("win_over_passive", Share, r.win_over_passive),
+        ("margin_over_passive", Number(2), r.margin_over_passive),
+        ("draw_share", Share, r.draw_share),
+        ("median_moments", Number(1), r.median_moments),
+        ("openings_a_minute", Number(1), r.openings_a_minute),
+        ("openings_used_share", Share, r.openings_used_share),
+        ("opening_kill_share", Share, r.opening_kill_share),
+        ("unseen_death_share", Share, r.unseen_death_share),
+        ("unseen_damage_share", Share, r.unseen_damage_share),
+        ("warning_steps", Number(0), r.warning_steps),
+        ("too_tired_a_fight", Number(1), r.too_tired_a_fight),
+        ("own_damage_a_fight", Number(1), r.own_damage_a_fight),
     ]
 }
 
-/// The four scores of a profile, in the order they are printed.
-fn four(p: &Profile) -> [(&'static str, Option<Score>); 4] {
+fn counts(r: &Raw) -> [(&'static str, u32); 7] {
     [
-        ("waiting", p.waiting),
-        ("what you do", p.matters),
-        ("openings", p.openings),
-        ("fairness", p.fairness),
+        ("openings", r.openings),
+        ("openings_used", r.openings_used),
+        ("openings_created", r.openings_created),
+        ("caddied", r.caddied),
+        ("deaths", r.deaths),
+        ("unseen_deaths", r.unseen_deaths),
+        ("burst_deaths", r.burst_deaths),
     ]
+}
+
+fn measure_text(unit: Unit, measure: Option<Measure>) -> String {
+    measure.map_or_else(
+        || "-".to_owned(),
+        |m| {
+            let of = |v| match unit {
+                Unit::Share => rate(Some(v)),
+                Unit::Number(places) => number(Some(v), places),
+            };
+            format!("{} ({} to {})", of(m.value), of(m.low), of(m.high))
+        },
+    )
 }
 
 fn fun_text(name: &str, tuning: &str, profiles: &[Profile], seed: u64, fights: u32) -> String {
     let mut out = format!(
         "{name}: {fights} fights from seed {seed}, tuning {tuning}\n\
-         Scores from 0 to 100 with 95% ranges. Evidence from scripted players, not a verdict.\n"
+         Raw measures with 95% ranges. Evidence from scripted players, not a verdict.\n"
     );
     for p in profiles {
         out += &format!(
-            "player {}, {} of {fights} fights scored\n",
+            "player {}, {} of {fights} fights measured\n",
             p.player, p.fights
         );
-        for ((label, score), raw) in four(p).into_iter().zip(beside(&p.raw)) {
-            out += &format!("  {label:<13}{:<17}{raw}\n", score_text(score));
+        for (key, unit, measure) in measures(&p.raw) {
+            out += &format!("  {key:<22}{}\n", measure_text(unit, measure));
         }
-        let composite = p.composite().map(f64::from);
         out += &format!(
-            "  {:<13}{:<17}half the lowest score and half the mean, to rank scenarios by\n",
-            "composite",
-            number(composite, 0)
+            "  {:<22}{}\n",
+            "top_action",
+            p.raw.top_action.unwrap_or("-")
         );
+        out += &format!(
+            "  {:<22}{:.1}\n",
+            "longest_lull_seconds", p.raw.longest_lull_seconds
+        );
+        for (key, count) in counts(&p.raw) {
+            out += &format!("  {key:<22}{count}\n");
+        }
     }
     let wins = |player| {
         let found = profiles.iter().find(|p| p.player == player);
-        found.and_then(|p| p.raw.win_rate)
+        found.and_then(|p| p.raw.win_rate).map(|m| m.value)
     };
     if let (Some(low), Some(high)) = (wins(Player::Ai(0.3)), wins(Player::Ai(0.8))) {
         out += &format!(
@@ -461,61 +466,29 @@ fn fun_text(name: &str, tuning: &str, profiles: &[Profile], seed: u64, fights: u
 }
 
 fn profile_json(p: &Profile) -> String {
-    let value = |v: Option<f64>| v.map_or_else(|| "null".to_owned(), |v| v.to_string());
-    let scores: Vec<String> = ["waiting", "matters", "openings", "fairness"]
-        .iter()
-        .zip(four(p))
-        .map(|(key, (_, score))| {
-            let score = score.map_or_else(
-                || "null".to_owned(),
-                |s| {
-                    format!(
-                        r#"{{"value":{},"low":{},"high":{}}}"#,
-                        s.value, s.low, s.high
-                    )
-                },
-            );
-            format!(r#""{key}":{score}"#)
-        })
-        .collect();
-    let r = &p.raw;
-    let shares = [
-        ("dead_share", r.dead_share),
-        ("decisions_a_minute", r.decisions_a_minute),
-        ("mop_up_share", r.mop_up_share),
-        ("seconds_to_contact", r.seconds_to_contact),
-        ("longest_lull_seconds", Some(r.longest_lull_seconds)),
-        ("win_rate", r.win_rate),
-        ("passive_win_rate", r.passive_win_rate),
-        ("margin_over_passive", r.margin_over_passive),
-        ("median_moments", r.median_moments),
-        ("openings_a_minute", r.openings_a_minute),
-        ("opening_kill_share", r.opening_kill_share),
-        ("unseen_damage_share", r.unseen_damage_share),
-        ("warning_steps", r.warning_steps),
-        ("too_tired_a_fight", r.too_tired_a_fight),
-        ("own_damage_a_fight", r.own_damage_a_fight),
+    let ranged = measures(&p.raw).map(|(key, _, measure)| {
+        let measure = measure.map_or_else(
+            || "null".to_owned(),
+            |m| {
+                format!(
+                    r#"{{"value":{},"low":{},"high":{}}}"#,
+                    m.value, m.low, m.high
+                )
+            },
+        );
+        format!(r#""{key}":{measure}"#)
+    });
+    let top = p.raw.top_action.map_or_else(|| "null".to_owned(), quoted);
+    let rest = [
+        format!(r#""top_action":{top}"#),
+        format!(r#""longest_lull_seconds":{}"#, p.raw.longest_lull_seconds),
     ];
-    let counts = [
-        ("openings", r.openings),
-        ("openings_used", r.openings_used),
-        ("openings_created", r.openings_created),
-        ("caddied", r.caddied),
-        ("deaths", r.deaths),
-        ("unseen_deaths", r.unseen_deaths),
-        ("burst_deaths", r.burst_deaths),
-    ];
-    let raw: Vec<String> = shares
-        .iter()
-        .map(|&(key, v)| format!(r#""{key}":{}"#, value(v)))
-        .chain(counts.iter().map(|(key, v)| format!(r#""{key}":{v}"#)))
-        .collect();
+    let counted = counts(&p.raw).map(|(key, count)| format!(r#""{key}":{count}"#));
+    let raw: Vec<String> = ranged.into_iter().chain(rest).chain(counted).collect();
     format!(
-        r#"{{"player":{},"fights":{},{},"composite":{},"raw":{{{}}}}}"#,
+        r#"{{"player":{},"fights":{},"raw":{{{}}}}}"#,
         quoted(&p.player.to_string()),
         p.fights,
-        scores.join(","),
-        value(p.composite().map(f64::from)),
         raw.join(",")
     )
 }
@@ -1202,7 +1175,7 @@ mod tests {
 
     /// A budget can stop each player kind at a different fight.
     #[test]
-    fn a_short_run_says_how_many_fights_each_player_was_scored_on() -> Result<(), String> {
+    fn a_short_run_says_how_many_fights_each_player_was_measured_on() -> Result<(), String> {
         let file = ScenarioFile::from_ron(
             "(version: 1, player: Some((group: \"a\", slot: 0)), groups: [\
              (id: \"a\", side: Blue, count: 1, at: (-3.0, 0.0)),\
@@ -1218,7 +1191,7 @@ mod tests {
         let text = fun_text("pair", "default", &profiles, 1, 100);
         for p in &profiles {
             assert!((1..100).contains(&p.fights), "{}", p.fights);
-            let line = format!("player {}, {} of 100 fights scored\n", p.player, p.fights);
+            let line = format!("player {}, {} of 100 fights measured\n", p.player, p.fights);
             assert!(text.contains(&line), "no {line:?} in {text}");
             let json = profile_json(p);
             assert!(
