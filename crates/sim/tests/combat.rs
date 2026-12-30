@@ -1507,6 +1507,14 @@ fn a_knock_that_outlasts_its_pin_is_still_not_seen_as_moving() {
     let b = &w.fighters[1];
     assert!(b.pinned_left == 0 && b.knock_left > 0, "{b:?}");
     assert_eq!(w.seen(B, 0).map(|s| s.vel), Some(Vec2::ZERO));
+    // Through the last step of the knock, which leaves none still to come.
+    while w.fighters[1].knock_left > 0 {
+        let before = w.fighters[1].pos;
+        play(&mut w, 1, |_| (IDLE, IDLE));
+        let b = &w.fighters[1];
+        assert_ne!(b.pos, before, "{b:?}");
+        assert_eq!(w.seen(B, 0).map(|s| s.vel), Some(Vec2::ZERO), "{b:?}");
+    }
 }
 
 #[test]
