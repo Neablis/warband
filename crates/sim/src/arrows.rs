@@ -2,7 +2,6 @@
 //! straight and the first body stops them; arcing shots fly over everyone and
 //! hit only where they land, scatter included.
 
-use glam::Vec2;
 use crate::combat::{self, Caught, Event};
 use crate::dice::Dice;
 use crate::fighter::{AttackKind, FighterId, Side, Stance};
@@ -10,6 +9,7 @@ use crate::power::stat_mult;
 use crate::troops::troop;
 use crate::tuning::Tuning;
 use crate::world::{STEPS_PER_SECOND, World};
+use glam::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projectile {
@@ -51,7 +51,9 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
         }
         world.fighters[i].stance = Stance::Ready;
         let f = &world.fighters[i];
-        let Some(bow) = troop(f.troop).bow else { continue };
+        let Some(bow) = troop(f.troop).bow else {
+            continue;
+        };
         if f.arrows_left == 0 {
             continue;
         }
@@ -110,7 +112,12 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
 }
 
 /// Moves one arrow a step. False once it has hit or spent its flight.
-fn fly(world: &mut World, tuning: &Tuning, arrow: &mut Projectile, events: &mut Vec<Event>) -> bool {
+fn fly(
+    world: &mut World,
+    tuning: &Tuning,
+    arrow: &mut Projectile,
+    events: &mut Vec<Event>,
+) -> bool {
     if arrow.arcing {
         arrow.left = arrow.left.saturating_sub(1);
         let done = 1.0 - f32::from(arrow.left) / f32::from(arrow.flight.max(1));
@@ -180,11 +187,20 @@ fn land(
         return;
     };
     let friendly = target.side == arrow.side;
-    let share = if friendly { tuning.friendly_damage } else { 1.0 };
+    let share = if friendly {
+        tuning.friendly_damage
+    } else {
+        1.0
+    };
     let mult = stat_mult(arrow.level);
     let stops = target.stance == Stance::Guarding
         && troop(target.troop).guard_stops_arrows
-        && combat::within_arc(target.pos, target.facing, arrow.start, combat::guard_arc(target, tuning));
+        && combat::within_arc(
+            target.pos,
+            target.facing,
+            arrow.start,
+            combat::guard_arc(target, tuning),
+        );
     if friendly {
         world.friendly_hits.push((arrow.by, who));
     }

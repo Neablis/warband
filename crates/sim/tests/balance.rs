@@ -203,7 +203,9 @@ fn scripted(habit: Habit, w: &World, me: &Fighter, them: FighterId, heavy: &mut 
     // throw the quick.
     let (range, cost) = match start {
         Some(AttackKind::Heavy) => (heavy_range, t.heavy.stamina),
-        Some(AttackKind::Quick | AttackKind::Shove | AttackKind::Arrow) | None => (quick_range, t.quick.stamina),
+        Some(AttackKind::Quick | AttackKind::Shove | AttackKind::Arrow) | None => {
+            (quick_range, t.quick.stamina)
+        }
     };
     let mut command = Command {
         face,

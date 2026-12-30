@@ -809,11 +809,13 @@ fn ordered(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
                 TroopKind::Shield => 4.0,
                 TroopKind::Warrior | TroopKind::Archer => return None,
             };
-            (far && strayed > limit && enemy.distance > limit && !feared(own, enemy)).then(|| Command {
-                face,
-                mv: (own.home - own.pos).normalize_or_zero(),
-                guard: own.troop == TroopKind::Shield,
-                ..Command::default()
+            (far && strayed > limit && enemy.distance > limit && !feared(own, enemy)).then(|| {
+                Command {
+                    face,
+                    mv: (own.home - own.pos).normalize_or_zero(),
+                    guard: own.troop == TroopKind::Shield,
+                    ..Command::default()
+                }
             })
         }
     }

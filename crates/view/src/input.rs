@@ -318,9 +318,8 @@ impl InputLatch {
                 part
             }
         };
-        let attack_pressed = self.attack.take_press()
-            | self.pad_quick.take_press()
-            | self.pad_heavy.take_press();
+        let attack_pressed =
+            self.attack.take_press() | self.pad_quick.take_press() | self.pad_heavy.take_press();
         Command {
             mv: Vec2::new(
                 counted(self.mv.x, self.stale.x),

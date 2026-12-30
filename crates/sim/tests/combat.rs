@@ -60,9 +60,9 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
             ai_skill: 0.5,
             pos,
             stands: false,
-        troop: Default::default(),
-        order: None,
-        fire_anyway: false,
+            troop: Default::default(),
+            order: None,
+            fire_anyway: false,
         })
         .collect();
     let scenario = Scenario {

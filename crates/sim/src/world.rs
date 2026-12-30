@@ -361,7 +361,10 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
             hash_vector(dir, hasher);
             left.hash(hasher);
         }
-        Stance::Drawing { left, arcing, aim } => { (left, arcing).hash(hasher); hash_vector(aim, hasher); }
+        Stance::Drawing { left, arcing, aim } => {
+            (left, arcing).hash(hasher);
+            hash_vector(aim, hasher);
+        }
     }
 }
 

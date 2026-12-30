@@ -165,7 +165,11 @@ fn wind_up(
     events: &mut Vec<Event>,
 ) {
     // Holding on at the end of a quick's wind-up makes it a heavy, so a quick is never delayed.
-    if kind == AttackKind::Quick && elapsed == tuning.quick.windup && held && troop(f.troop).heavy.is_some() {
+    if kind == AttackKind::Quick
+        && elapsed == tuning.quick.windup
+        && held
+        && troop(f.troop).heavy.is_some()
+    {
         let difference = (tuning.heavy.stamina - tuning.quick.stamina).max(0.0);
         if f.stamina >= difference {
             pay(f, difference);
@@ -223,7 +227,9 @@ pub(crate) fn apply_commands(
         if matches!(f.stance, Stance::Ready | Stance::Guarding) {
             let remembered = f.remembered.take().map(|r| r.press);
             match pressed.or(remembered) {
-                _ if command.shoot_pressed => start_draw(f, command),
+                _ if command.shoot_pressed && troop(f.troop).bow.is_some() => {
+                    start_draw(f, command)
+                }
                 Some(Press::Attack) => start_attack(f, AttackKind::Quick, tuning, events),
                 Some(Press::Dodge) => start_dodge(f, command.mv, tuning, events),
                 Some(Press::Shove) => start_attack(f, AttackKind::Shove, tuning, events),
@@ -461,7 +467,12 @@ fn force(
     tuning: &Tuning,
 ) -> Force {
     let mult = stat_mult(attacker.level);
-    let in_front = within_arc(target.pos, target.facing, attacker.pos, guard_arc(target, tuning));
+    let in_front = within_arc(
+        target.pos,
+        target.facing,
+        attacker.pos,
+        guard_arc(target, tuning),
+    );
     // A type's damage is its design row scaled by how far the tuning in force
     // sits from the warrior's design row, so M3's numbers stay the baseline.
     let mine = troop(attacker.troop);
@@ -472,7 +483,10 @@ fn force(
         ),
         AttackKind::Heavy => {
             let (h, g) = mine.heavy.unwrap_or((mine.quick_health, mine.quick_guard));
-            (h * numbers.health_damage / 50.0, g * numbers.guard_damage / 60.0)
+            (
+                h * numbers.health_damage / 50.0,
+                g * numbers.guard_damage / 60.0,
+            )
         }
         AttackKind::Shove | AttackKind::Arrow => (numbers.health_damage, numbers.guard_damage),
     };
@@ -688,7 +702,9 @@ pub(crate) fn guard_arc(f: &Fighter, tuning: &Tuning) -> f32 {
 }
 
 fn start_draw(f: &mut Fighter, command: Command) {
-    let Some(bow) = troop(f.troop).bow else { return };
+    let Some(bow) = troop(f.troop).bow else {
+        return;
+    };
     if f.arrows_left == 0 || f.shot_left > 0 {
         return;
     }

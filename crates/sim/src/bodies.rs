@@ -143,7 +143,9 @@ pub(crate) fn move_fighters(
         let velocity = match f.stance {
             _ if pinned => Vec2::ZERO,
             Stance::Ready => mv * walk,
-            Stance::Guarding | Stance::WindUp { .. } => mv * (tuning.guard_speed * walk / tuning.walk_speed.max(0.1)),
+            Stance::Guarding | Stance::WindUp { .. } => {
+                mv * (tuning.guard_speed * walk / tuning.walk_speed.max(0.1))
+            }
             Stance::Dodging { dir, .. } => dir * tuning.dodge_speed,
             Stance::Active { .. }
             | Stance::Recovery { .. }

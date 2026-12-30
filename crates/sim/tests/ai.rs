@@ -1170,8 +1170,8 @@ fn standing_at(level: u8, at: &[Vec2], stands: bool, seed: u64) -> World {
             pos,
             stands: stands && i > 0,
             troop: Default::default(),
-        order: None,
-        fire_anyway: false,
+            order: None,
+            fire_anyway: false,
         })
         .collect();
     let scenario = Scenario {
@@ -1485,9 +1485,9 @@ fn strikes_a_tired_champion_that_is_not_guarding() {
             ai_skill: 0.5,
             pos: vec2(x, 0.0),
             stands: false,
-        troop: Default::default(),
-        order: None,
-        fire_anyway: false,
+            troop: Default::default(),
+            order: None,
+            fire_anyway: false,
         };
         let scenario = Scenario {
             name: "test".to_owned(),
@@ -1539,9 +1539,9 @@ fn shove_scene(levels: [u8; 3], at: [Vec2; 3], seed: u64) -> World {
             ai_skill: 1.0,
             pos,
             stands: false,
-        troop: Default::default(),
-        order: None,
-        fire_anyway: false,
+            troop: Default::default(),
+            order: None,
+            fire_anyway: false,
         })
         .collect();
     let scenario = Scenario {

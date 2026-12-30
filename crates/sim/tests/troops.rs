@@ -99,7 +99,11 @@ fn a_shields_guard_stops_an_arrow_and_a_warriors_does_not() {
     shoot_at(&mut w, 150);
     let shield = &w.fighters[1];
     assert_eq!(shield.health, 100.0, "the arrow reached health");
-    assert!(shield.guard < 150.0 && shield.guard >= 145.0, "guard {}", shield.guard);
+    assert!(
+        shield.guard < 150.0 && shield.guard >= 145.0,
+        "guard {}",
+        shield.guard
+    );
 
     let mut w = world(vec![
         spawn(Side::Blue, TroopKind::Archer, -10.0, 0.0),
@@ -130,8 +134,16 @@ fn arrows_run_out() {
     let mut events = Vec::new();
     for _ in 0..(20 * 160) {
         let commands = vec![
-            Command { face: Vec2::X, shoot_pressed: true, ..Command::default() },
-            Command { face: Vec2::NEG_X, guard: true, ..Command::default() },
+            Command {
+                face: Vec2::X,
+                shoot_pressed: true,
+                ..Command::default()
+            },
+            Command {
+                face: Vec2::NEG_X,
+                guard: true,
+                ..Command::default()
+            },
         ];
         world_step(&mut w, &commands, &mut events);
     }
@@ -195,7 +207,11 @@ fn orders_hold_advance_and_fall_back_move_a_type() {
     for _ in 0..300 {
         driver.step(&mut w, Command::default(), &mut events);
     }
-    assert!(w.fighters[0].pos.x < -8.0, "held warrior chased to {}", w.fighters[0].pos.x);
+    assert!(
+        w.fighters[0].pos.x < -8.0,
+        "held warrior chased to {}",
+        w.fighters[0].pos.x
+    );
     assert_ne!(w.fighters[0].stance, Stance::Down);
 }
 
@@ -207,7 +223,10 @@ fn orders_hold_advance_and_fall_back_move_a_type() {
 fn measure_the_triangle() {
     use sim::fight::{self, Control};
     use sim::scenario_file::ScenarioFile;
-    let control = Control { jobs: 4, ..Control::default() };
+    let control = Control {
+        jobs: 4,
+        ..Control::default()
+    };
     let tuning = Tuning::default();
     let run = |name: &str, text: String| {
         let file = ScenarioFile::from_ron(&text).expect("scenario loads");
@@ -234,7 +253,10 @@ fn measure_the_triangle() {
             ("Warrior", "Warrior"),
             ("Archer", "Archer"),
         ] {
-            run(&format!("{blue} v {red} {count}v{count}"), pair(blue, red, count));
+            run(
+                &format!("{blue} v {red} {count}v{count}"),
+                pair(blue, red, count),
+            );
         }
     }
     // Mixed against each single type, same size (12), and fire-anyway both ways.

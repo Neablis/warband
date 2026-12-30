@@ -114,9 +114,9 @@ fn crowd(name: &str) -> Scenario {
                     ai_skill: if champion { 0.8 } else { ORDINARY_SKILL },
                     pos: Vec2::new(way * (3.0 + 1.2 * f32::from(rank)), 1.2 * place),
                     stands: false,
-        troop: Default::default(),
-        order: None,
-        fire_anyway: false,
+                    troop: Default::default(),
+                    order: None,
+                    fire_anyway: false,
                 });
             }
         }

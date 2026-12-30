@@ -4,8 +4,8 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::fighter::Side;
-use crate::troops::{Order, TroopKind};
 use crate::scenario_file::ScenarioFile;
+use crate::troops::{Order, TroopKind};
 
 /// The skill of an ordinary soldier, who has the habits of one (see `ai`).
 pub const ORDINARY_SKILL: f32 = 0.2;

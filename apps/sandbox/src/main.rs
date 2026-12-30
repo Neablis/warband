@@ -910,7 +910,10 @@ const CONTROLS: [(&str, &str); 19] = [
     ("F", "shove: pins the feet, does no harm"),
     ("Left click (archer)", "draw and loose; Q flat or arcing"),
     ("1 / 2 / 3", "pick shield, warrior or archer for orders"),
-    ("Z / X / C", "order the picked type: hold, advance, fall back"),
+    (
+        "Z / X / C",
+        "order the picked type: hold, advance, fall back",
+    ),
     ("G", "picked type fires anyway, or holds fire again"),
     ("R", "fight again"),
     ("T", "fight again with a new seed"),

@@ -677,6 +677,34 @@ pub(crate) fn camera(
     }
 }
 
+/// Arrows in the air: a dark shadow on the ground and the shaft above it,
+/// higher the higher the arrow flies, so height can be read at a glance.
+pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
+    for arrow in &sim.world.projectiles {
+        let ground = to_pixels(arrow.pos);
+        gizmos.line_2d(
+            ground + Vec2::new(-3.0, 0.0),
+            ground + Vec2::new(3.0, 0.0),
+            Color::srgba(0.0, 0.0, 0.0, 0.45),
+        );
+        let way = if arrow.arcing {
+            (arrow.landing - arrow.start).normalize_or_zero()
+        } else {
+            arrow.vel.normalize_or_zero()
+        };
+        let at = ground
+            + Vec2::new(
+                0.0,
+                AIM_HEIGHT + arrow.height * figure::PIXELS_PER_METRE * 0.6,
+            );
+        gizmos.line_2d(
+            at - way * 5.0,
+            at + way * 5.0,
+            Color::srgb_u8(240, 230, 200),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
@@ -1172,25 +1200,5 @@ mod tests {
     fn level_fighters_have_their_own_depth() {
         let depths = layers([12.25, 12.25].into_iter());
         assert!(depths[0] < depths[1], "two bodies share a depth");
-    }
-}
-
-/// Arrows in the air: a dark shadow on the ground and the shaft above it,
-/// higher the higher the arrow flies, so height can be read at a glance.
-pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
-    for arrow in &sim.world.projectiles {
-        let ground = to_pixels(arrow.pos);
-        gizmos.line_2d(
-            ground + Vec2::new(-3.0, 0.0),
-            ground + Vec2::new(3.0, 0.0),
-            Color::srgba(0.0, 0.0, 0.0, 0.45),
-        );
-        let way = if arrow.arcing {
-            (arrow.landing - arrow.start).normalize_or_zero()
-        } else {
-            arrow.vel.normalize_or_zero()
-        };
-        let at = ground + Vec2::new(0.0, AIM_HEIGHT + arrow.height * figure::PIXELS_PER_METRE * 0.6);
-        gizmos.line_2d(at - way * 5.0, at + way * 5.0, Color::srgb_u8(240, 230, 200));
     }
 }

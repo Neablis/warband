@@ -49,6 +49,10 @@ pub enum Stance {
         dir: Vec2,
         left: u16,
     },
+    Broken {
+        left: u16,
+    },
+    Down,
     /// Drawing a bow. Feet planted; a guard press or a staggering hit cancels it.
     Drawing {
         left: u16,
@@ -56,10 +60,6 @@ pub enum Stance {
         /// Where an arcing shot is aimed.
         aim: Vec2,
     },
-    Broken {
-        left: u16,
-    },
-    Down,
 }
 
 /// A button that can be remembered when pressed too early.

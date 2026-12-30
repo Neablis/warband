@@ -1071,7 +1071,8 @@ fn blow(event: &Event, you: FighterId) -> Option<String> {
         | Event::Dodged { .. }
         | Event::Feinted { .. }
         | Event::Pinned { .. }
-        | Event::ShoveResisted { .. } => None,
+        | Event::ShoveResisted { .. }
+        | Event::Shot { .. } => None,
     }
 }
 
@@ -1080,6 +1081,7 @@ fn kind_name(kind: AttackKind) -> &'static str {
         AttackKind::Quick => "quick",
         AttackKind::Heavy => "heavy",
         AttackKind::Shove => "shove",
+        AttackKind::Arrow => "arrow",
     }
 }
 
@@ -1091,6 +1093,7 @@ fn doing(caught: Caught) -> &'static str {
         Caught::WindingUp(AttackKind::Quick) => "while winding up a quick",
         Caught::WindingUp(AttackKind::Heavy) => "while winding up a heavy",
         Caught::WindingUp(AttackKind::Shove) => "while winding up a shove",
+        Caught::WindingUp(AttackKind::Arrow) => "while drawing a bow",
         Caught::Swinging => "while swinging",
         Caught::Recovering => "while recovering",
         Caught::Staggered => "while staggered",
