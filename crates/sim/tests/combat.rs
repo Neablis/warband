@@ -1111,9 +1111,16 @@ fn pins(events: &[(u32, Event)]) -> Vec<(u32, FighterId, FighterId)> {
 /// The shove's wind-up, after which it lands.
 const LANDS: u32 = 10;
 
+/// A duel whose shoves only pin, for the rules of the pin that need the two to stay in reach.
+fn unmoved_duel() -> World {
+    let mut w = duel();
+    w.tuning.knockback_distance = 0.0;
+    w
+}
+
 #[test]
 fn shove_pins_without_damage() {
-    let mut w = duel();
+    let mut w = unmoved_duel();
     let events = a_shoves(&mut w, LANDS + 1, |_| IDLE);
     assert_eq!(pins(&events), [(LANDS, B, A)]);
     assert!(hurts(&events).is_empty());
@@ -1121,14 +1128,14 @@ fn shove_pins_without_damage() {
     assert_eq!(w.fighters[1].health, 100.0);
     assert_eq!(w.fighters[1].guard, 100.0);
     let (pos, facing) = (w.fighters[1].pos, w.fighters[1].facing);
-    // Walking and turning away, and trying to dodge, on every one of the 30 steps.
+    // Walking and turning away, and trying to dodge, on every step of the pin.
     let flee = Command {
         mv: Vec2::X,
         face: Vec2::Y,
         dodge_pressed: true,
         ..IDLE
     };
-    for step in 0..30 {
+    for step in 0..w.tuning.pin_steps {
         play(&mut w, 1, |_| (IDLE, flee));
         let b = &w.fighters[1];
         assert_eq!((b.pos, b.facing), (pos, facing), "step {step}");
@@ -1148,7 +1155,7 @@ fn shove_pins_a_guarding_champion() {
 
 #[test]
 fn pinned_fighter_can_still_strike_and_guard_forward() {
-    let mut w = duel();
+    let mut w = unmoved_duel();
     let events = a_shoves(&mut w, 40, |s| if s == LANDS + 2 { CLICK } else { IDLE });
     assert_eq!(pins(&events), [(LANDS, B, A)]);
     let struck: Vec<_> = hurts(&events).iter().map(|h| (h.0, h.1, h.2)).collect();
@@ -1162,6 +1169,7 @@ fn pinned_fighter_can_still_strike_and_guard_forward() {
         (Side::Red, 1, vec2(1.2, 0.0)),
         (Side::Blue, 1, beside),
     ]);
+    w.tuning.knockback_distance = 0.0;
     let mut events = Vec::new();
     for step in 0..40 {
         let a = if step == 0 { SHOVE } else { IDLE };
@@ -1224,9 +1232,9 @@ fn pinned_guard_does_not_cover_the_back() {
 
 #[test]
 fn cannot_be_pinned_again_at_once() {
-    let mut w = duel();
-    // The pin ends 30 steps after it lands, and the second shove lands 10 after that.
-    let again = LANDS + 30;
+    let mut w = unmoved_duel();
+    // The pin ends `pin_steps` after it lands, and the second shove lands 10 after that.
+    let again = LANDS + u32::from(w.tuning.pin_steps);
     let events = play(&mut w, again + LANDS + 5, |s| {
         (if s == 0 || s == again { SHOVE } else { IDLE }, IDLE)
     });
@@ -1261,11 +1269,11 @@ fn dodge_avoids_a_shove() {
     assert_eq!(dodged, [LANDS]);
 }
 
-/// The first pin ends at step 40, and the rest after it lasts `pin_immune_steps`, 90.
+/// The first pin ends at step 70, and the rest after it lasts `pin_immune_steps`, 90.
 #[test]
 fn can_be_pinned_again_only_once_the_rest_is_over() {
-    for (again, pinned) in [(119, false), (120, true)] {
-        let mut w = duel();
+    for (again, pinned) in [(149, false), (150, true)] {
+        let mut w = unmoved_duel();
         let events = play(&mut w, again + LANDS + 1, |s| {
             (if s == 0 || s == again { SHOVE } else { IDLE }, IDLE)
         });
@@ -1385,4 +1393,68 @@ fn a_shove_pressed_while_busy_is_remembered() {
         windups(&events, A),
         [(0, AttackKind::Quick), (33, AttackKind::Shove)]
     );
+}
+
+#[test]
+fn a_shove_knocks_its_target_back_by_the_tuned_distance() {
+    let mut w = duel();
+    let steps = u32::from(w.tuning.knockback_steps);
+    let back = w.tuning.knockback_distance;
+    let events = a_shoves(&mut w, LANDS + 1, |_| IDLE);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    play(&mut w, steps, |_| (IDLE, IDLE));
+    let pos = w.fighters[1].pos;
+    assert!(pos.distance(vec2(1.2 + back, 0.0)) < 1e-3, "{pos}");
+    play(&mut w, 10, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[1].pos, pos, "it went on sliding");
+    assert_eq!(w.fighters[0].pos, Vec2::ZERO);
+}
+
+#[test]
+fn the_shover_can_strike_its_own_pin() {
+    let mut w = duel();
+    let mut events = Vec::new();
+    for _ in 0..90 {
+        // Shoves, then walks after them and clicks as soon as it is free and in reach.
+        let (me, them) = (&w.fighters[0], &w.fighters[1]);
+        let gap = them.pos - me.pos;
+        let reach = w.tuning.quick.reach + w.tuning.body_radius - 0.1;
+        let command = Command {
+            mv: if gap.length() > reach {
+                Vec2::X
+            } else {
+                Vec2::ZERO
+            },
+            attack_pressed: w.tick > LANDS && me.stance == Stance::Ready && gap.length() <= reach,
+            shove_pressed: w.tick == 0,
+            ..IDLE
+        };
+        let step = w.tick;
+        let commands = BTreeMap::from([(A, command), (B, IDLE)]);
+        events.extend(w.step(&commands).into_iter().map(|e| (step, e)));
+    }
+    let first = hurts(&events).first().map(|h| h.0);
+    let pin_ends = LANDS + u32::from(w.tuning.pin_steps);
+    assert!(
+        first.is_some_and(|at| at < pin_ends),
+        "{first:?}, {pin_ends}"
+    );
+}
+
+#[test]
+fn a_knocked_fighter_is_not_seen_as_moving() {
+    let mut w = duel();
+    a_shoves(&mut w, LANDS + 3, |_| IDLE);
+    assert!(w.fighters[1].pos.x > 1.2, "{}", w.fighters[1].pos);
+    assert_eq!(w.seen(B, 0).map(|s| s.vel), Some(Vec2::ZERO));
+}
+
+#[test]
+fn a_fall_stops_the_knock() {
+    let mut w = duel();
+    a_shoves(&mut w, LANDS + 3, |_| IDLE);
+    let pos = w.fighters[1].pos;
+    w.fighters[1].stance = Stance::Down;
+    play(&mut w, 5, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[1].pos, pos);
 }
