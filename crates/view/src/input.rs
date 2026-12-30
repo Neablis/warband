@@ -387,10 +387,20 @@ pub(crate) fn zoom(
 ) {
     // Over a panel, the wheel scrolls the panel.
     if !over_panel.0 {
-        *built += match scroll.unit {
+        let turned = match scroll.unit {
+            // macOS scales a wheel's click by how fast it turns, down to about
+            // a tenth of a line, so any part of a line is a whole click.
+            MouseScrollUnit::Line if scroll.delta.y != 0.0 && scroll.delta.y.abs() < 1.0 => {
+                scroll.delta.y.signum()
+            }
             MouseScrollUnit::Line => scroll.delta.y,
             MouseScrollUnit::Pixel => scroll.delta.y / SCROLL_NOTCH,
         };
+        // Part of a notch one way is not to be undone before turning back counts.
+        if turned * *built < 0.0 {
+            *built = 0.0;
+        }
+        *built += turned;
     }
     let whole = built.trunc();
     *built -= whole;
@@ -1288,6 +1298,39 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_slow_click_of_a_wheel_is_a_notch_and_turning_back_is_heard() {
+        let mut world = World::new();
+        world.init_resource::<AccumulatedMouseScroll>();
+        world.init_resource::<PointerOverPanel>();
+        world.init_resource::<Zoom>();
+        let mut frames = Schedule::default();
+        frames.add_systems(zoom);
+        let mut wheel = |world: &mut World, unit, y: f32| {
+            let mut scroll = world.resource_mut::<AccumulatedMouseScroll>();
+            (scroll.unit, scroll.delta) = (unit, Vec2::new(0.0, y));
+            frames.run(world);
+            world.resource::<Zoom>().scale()
+        };
+        // macOS sends about a tenth of a line for one slow click of a mouse wheel.
+        let line = MouseScrollUnit::Line;
+        assert_eq!(
+            wheel(&mut world, line, -0.1),
+            3.0,
+            "a slow click did nothing"
+        );
+        assert_eq!(wheel(&mut world, line, 0.1), 4.0, "nor one back");
+        assert_eq!(wheel(&mut world, line, -1.0), 3.0);
+        // Half a notch one way on a trackpad does not count against the other.
+        let pixel = MouseScrollUnit::Pixel;
+        assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 3.0);
+        assert_eq!(
+            wheel(&mut world, pixel, -SCROLL_NOTCH),
+            2.0,
+            "turning back was lost"
+        );
     }
 
     #[test]
