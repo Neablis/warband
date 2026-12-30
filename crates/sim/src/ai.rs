@@ -46,6 +46,9 @@ const PLACES: u8 = 2;
 const SHARED: f32 = 8.0;
 /// How hard the wish for the target's back pulls, against an ally's push of up to 1.
 const BEHIND: f32 = 0.5;
+/// The most that keeping the other enemies on one side adds to a walk. Below the 1 of a
+/// step toward or from the target, so that it bends such a step and never undoes it.
+const CLEAR: f32 = 0.5;
 
 /// What the AI is trying to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,8 +167,8 @@ struct Around {
     /// positive: away from the allies within `SHARED` of it and toward its back. 0
     /// with none.
     step: f32,
-    /// Added to any walk, to keep the other enemies on one side: round the target away
-    /// from them, and apart from each. Zero with no other enemy near.
+    /// What keeping the other enemies on one side asks of a walk, before `CLEAR` bounds
+    /// it: round the target away from them, and apart from each. Zero with no other enemy near.
     clear: Vec2,
     /// Whether another enemy could hit it where a guard toward the target does not reach.
     flanked: bool,
@@ -221,7 +224,8 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
 }
 
 /// Gives up a place no longer used, and takes one before going at a feared enemy.
-/// First come, first served, in the order of the fighters. With none free it hangs back.
+/// First come, first served: whoever thinks first, then the order of the fighters.
+/// With none free it hangs back.
 fn take_place(own: &Fighter, enemy: &Enemy, mind: &mut Mind, places: &mut [u8]) {
     // A swing under way, or a press that will become one, keeps the place.
     let swinging = own.remembered.is_some()
@@ -680,7 +684,20 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
     }
     // Its own wind-up returns above, and is not walked away with.
     if around.clear != Vec2::ZERO {
-        command.mv += around.clear;
+        let mut clear = around.clear.clamp_length_max(CLEAR);
+        // Meaning to attack, it does not give ground to keep them on one side.
+        if matches!(
+            mind.intent,
+            Intent::Approach
+                | Intent::Strike
+                | Intent::Punish
+                | Intent::Feint
+                | Intent::Block
+                | Intent::Shove
+        ) {
+            clear -= toward * clear.dot(toward).min(0.0);
+        }
+        command.mv += clear;
     }
     command
 }
