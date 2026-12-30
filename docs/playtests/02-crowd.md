@@ -1,7 +1,12 @@
 # The crowd
 
-M2's playtest and the first stop rule. The build's sha and the command to start it go here when it is
-ready.
+M2's playtest and the first stop rule.
+
+**Build:** f5b9abd, the top part (PR #24), CI green (Actions run 52695151803). From a checkout of that
+sha, run `make play SCENARIO=champion-v-twenty`, and change the name for another scenario.
+
+**Known to be unfinished:** a lone fighter rarely has a chance against three (KI-20261229-g), a champion
+almost always falls to twenty (KI-20261229-h), and health bar rules wait for a later redesign.
 
 ## What to play, about twenty minutes
 
@@ -25,3 +30,15 @@ X on the controller or F on the keyboard shoves. The d-pad or mouse wheel zooms.
 Then, asked on its own: **are both the duel and the crowd fun?**
 
 ## Answers
+
+### First trial sitting, 2026-12-29, build 6004d0b
+
+Builders were compiling on the machine during this sitting. Mitchell's words:
+
+- "Getting a bit of lag in the 500 test, we might need to work on more optimizations on large battles before expanding the functionality to really hit the big battle goals"
+- "No issues with changing targets i think, nothing i saw"
+- "When doing champion versus 20, i can tab to an opponent, im assuming you can always tab to other team right now"
+- "When changing between scenarios, corpses/healthbars stay on screen" (later: "it was just the healthbars, no bodies")
+- "Shove doesnt really seem to do anything, and isnt really fun"
+- "The healthbars make the 500 person simulator impossible to see anything, its more of a mess, than fun atm"
+- "We should have a simple MAKE command to build the game"

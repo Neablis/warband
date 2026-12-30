@@ -61,6 +61,15 @@ Gate amendments, Mitchell, 2026-12-30, after the balance tests failed:
 - **The shove box stands.** Recruits are to shove more cleverly: those in front open the champion up for
   friends behind. New AI work, added to part 3. He chose "Smarter shoving".
 
+Mitchell, 2026-12-29, after a first trial sitting (his words are in `docs/playtests/02-crowd.md`):
+
+- **Health bars: "Only the hurt and you".** He later put health bar rules on hold for a redesign that
+  belongs to a later phase.
+- **The shove: "Make it hit harder".** Knockback 1.5 m, pin 1 s, a burst and dust.
+- **M2 is frozen:** "Yes, freeze it". No new changes after the lag fix. The smarter shoving above is not
+  in the playtest build, f5b9abd.
+- **Performance is measured with one copy of the game and nothing else of ours running.**
+
 ## Parts
 
 One stack. Files, tests and numbers are in the plan.
@@ -101,15 +110,38 @@ shove was made stronger:
 
 Neither run had nothing else running, so neither ticks the gate box.
 
+The playtest build, Apple M1 Max, `--release`, `crowd-500`, one 45 s run each, no other sandbox, cargo or
+rustc, load average 3.1 to 3.4, Chrome and other apps open:
+
+| Run | frame, 99th percentile | frames over 16.7 ms |
+|---|---|---|
+| default window, vsync, before the sprite fix | 11.57 ms | 0.17% |
+| maximized, zoom 2, no vsync, after the sprite fix | 8.25 ms | 0.01% |
+
+The two rows differ in window, zoom and vsync as well as the fix. Simulation step, 99th percentile:
+2.5 to 2.7 ms. The lag Mitchell reported was not reproduced.
+
 ## Exit gate
 
 - [ ] Against three, Mitchell playing `one-v-three` finds that moving well matters: standing still loses, moving well can win
+  - Unticked: judged by Mitchell playing. The AI wins 0 of 400 against three (KI-20261229-g).
 - [ ] A level 9 champion beats five recruits reliably and is an even match for about twelve (the tests), and the champion's points value is corrected from 16 to match
-- [ ] M1's opponent beats an ordinary soldier at least 70 times in 100 (the plan's test)
+  - Unticked: five is tested (399 of 400, `champion_beats_a_few`); twelve has no test; the value is still 16.
+- [x] M1's opponent beats an ordinary soldier at least 70 times in 100 (the plan's test)
+  - CI: `veteran_usually_beats_an_ordinary_soldier` (`crates/sim/tests/balance.rs`).
 - [ ] Recruits beat a champion more often with the shove than without it (the plan's test)
-- [ ] Falling with allies standing wakes the player as the nearest one, with no input carried over (the plan's tests)
+  - Unticked: `shoving_helps_recruits` is ignored; recruits win 395 of 400 with the shove, 397 without.
+- [x] Falling with allies standing wakes the player as the nearest one, with no input carried over (the plan's tests)
+  - CI: `falling_wakes_the_nearest_ally`, `an_ally_who_falls_while_waiting_is_skipped`,
+    `falling_alone_still_watches` (`apps/sandbox/src/session.rs`), `held_buttons_do_not_carry_to_the_new_body`
+    (`apps/sandbox/src/main.rs`).
 - [ ] 500 soldiers: 99% of simulation steps take 8.3 ms or less on an M1 Max, measured in `--release` with nothing else running
+  - Unticked: met above (2.5 to 2.7 ms), but other apps were open; Mitchell decides.
 - [ ] 500 soldiers draw at a steady 60 frames per second on the same machine
-- [ ] CI is green on the top part's head
+  - Unticked: met above (99th percentile 8.25 ms), but other apps were open; Mitchell decides.
+- [x] CI is green on the top part's head
+  - f5b9abd, PR #24, Actions run 52695151803.
 - [ ] Mitchell answered the sheet in `docs/playtests/02-crowd.md`
+  - Unticked: only a first trial sitting so far.
 - [ ] **Mitchell says both the duel and the crowd are fun.** This is the stop rule: nothing after M2 starts without it
+  - Unticked: not asked yet.
