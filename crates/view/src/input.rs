@@ -4,6 +4,7 @@
 //! remembered until a step takes it.
 
 use bevy::input::gamepad::{ButtonSettings, GamepadSettings};
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use sim::command::Command;
@@ -11,7 +12,7 @@ use sim::fighter::{AttackKind, Fighter, Press, Stance};
 use sim::world::World as Fight;
 
 use crate::SimState;
-use crate::draw::{AIM_HEIGHT, to_pixels};
+use crate::draw::{AIM_HEIGHT, Zoom, to_pixels};
 use crate::feel::Shake;
 
 /// How far a stick has to lean before it counts: a resting stick is not still.
@@ -21,14 +22,17 @@ const AIM_DEADZONE: f32 = 0.3;
 /// asks for three quarters, and a lighter pull would do nothing, unrecorded.
 const TRIGGER_DOWN: f32 = 0.25;
 const TRIGGER_UP: f32 = 0.15;
+/// Pixels scrolled on a trackpad that count as one notch of a wheel.
+const SCROLL_NOTCH: f32 = 40.0;
 
 /// The keys whose press says the person is at the keyboard.
-const DESK_KEYS: [KeyCode; 5] = [
+const DESK_KEYS: [KeyCode; 6] = [
     KeyCode::KeyW,
     KeyCode::KeyA,
     KeyCode::KeyS,
     KeyCode::KeyD,
     KeyCode::Space,
+    KeyCode::KeyF,
 ];
 
 /// A controller's fighting buttons, each down now or pressed and let go since
@@ -43,6 +47,8 @@ pub struct RawPad {
     pub guard_down: bool,
     /// The bottom face button (A).
     pub dodge_down: bool,
+    /// The left face button (X).
+    pub shove_down: bool,
 }
 
 /// The controls as one drawn frame saw them.
@@ -56,6 +62,8 @@ pub struct RawInput {
     pub attack_down: bool,
     pub guard_down: bool,
     pub dodge_down: bool,
+    /// F.
+    pub shove_down: bool,
     pub focused: bool,
     /// The cursor is over a panel, so a click belongs to the panel.
     pub over_panel: bool,
@@ -172,14 +180,22 @@ pub struct InputLatch {
     attack: Button,
     guard: Button,
     dodge: Button,
+    shove: Button,
     pad_quick: Button,
     pad_heavy: Button,
     pad_guard: Button,
     pad_dodge: Button,
+    pad_shove: Button,
     pull: Pull,
     hands: Hands,
     /// The last frame's window was not in front.
     away: bool,
+    /// The signs of a walk held over from another body. Each part of the walk
+    /// does nothing until it is let go or turned the other way.
+    stale: Vec2,
+    /// The held-over parts that are no more than a stick straying beside the
+    /// other. Such a part also counts again once it is clearly the larger one.
+    strayed: BVec2,
 }
 
 impl InputLatch {
@@ -190,6 +206,8 @@ impl InputLatch {
             *self = InputLatch {
                 away: true,
                 hands: self.hands,
+                stale: self.stale,
+                strayed: self.strayed,
                 ..InputLatch::default()
             };
             return;
@@ -198,6 +216,9 @@ impl InputLatch {
         // window forward, was not meant for the fight.
         let returning = std::mem::take(&mut self.away);
         self.mv = raw.mv;
+        let Vec2 { x, y } = raw.mv;
+        outlive(&mut self.stale.x, &mut self.strayed.x, x, y);
+        outlive(&mut self.stale.y, &mut self.strayed.y, y, x);
         self.aim = raw.aim;
         self.attack
             .frame(raw.attack_down, raw.over_panel || returning);
@@ -210,12 +231,14 @@ impl InputLatch {
         if pulled {
             self.pull = Pull::Waiting;
         }
-        if bumped || pulled || guarded || dodged {
+        let shoved = self.pad_shove.frame(raw.pad.shove_down, returning);
+        if bumped || pulled || guarded || dodged || shoved {
             self.hands.took_pad();
         }
         self.guard
             .frame(raw.guard_down, raw.over_panel || returning);
         self.dodge.frame(raw.dodge_down, returning);
+        self.shove.frame(raw.shove_down, returning);
     }
 
     /// Whatever is pressed now does nothing until it is pressed again. Movement
@@ -224,11 +247,24 @@ impl InputLatch {
         self.attack.swallow();
         self.guard.swallow();
         self.dodge.swallow();
+        self.shove.swallow();
         self.pad_quick.swallow();
         self.pad_heavy.swallow();
         self.pad_guard.swallow();
         self.pad_dodge.swallow();
+        self.pad_shove.swallow();
         self.pull = Pull::Spent;
+    }
+
+    /// As `swallow`, and a walk under way stops too, until the keys or the stick
+    /// are let go. A direction pressed afresh counts.
+    pub fn let_go(&mut self) {
+        self.swallow();
+        // A sliver beside the larger part is the stick straying, not a direction held.
+        let strays = |part: f32, other: f32| part.abs() < STRAY && part.abs() < other.abs();
+        let Vec2 { x, y } = self.mv;
+        self.stale = Vec2::new(sign(x), sign(y));
+        self.strayed = BVec2::new(strays(x, y), strays(y, x));
     }
 
     /// Whether the person last used a controller.
@@ -240,8 +276,21 @@ impl InputLatch {
     pub fn take(&mut self) -> Command {
         // A guard tapped between two steps is still up for one, so that it can feint.
         let guard_tapped = self.guard.take_press() | self.pad_guard.take_press();
+        // While part of a walk is held over, a small other part is the stick
+        // wavering, and a dodge would take it at full speed.
+        let held_over = self.stale != Vec2::ZERO;
+        let counted = |part: f32, stale: f32| {
+            if stale != 0.0 || (held_over && part.abs() < STRAY) {
+                0.0
+            } else {
+                part
+            }
+        };
         Command {
-            mv: self.mv,
+            mv: Vec2::new(
+                counted(self.mv.x, self.stale.x),
+                counted(self.mv.y, self.stale.y),
+            ),
             face: self.aim,
             attack_pressed: self.attack.take_press()
                 | self.pad_quick.take_press()
@@ -251,6 +300,7 @@ impl InputLatch {
             attack_held: self.attack.held() || self.pull != Pull::Spent,
             guard: self.guard.held() || self.pad_guard.held() || guard_tapped,
             dodge_pressed: self.dodge.take_press() | self.pad_dodge.take_press(),
+            shove_pressed: self.shove.take_press() | self.pad_shove.take_press(),
         }
     }
 
@@ -280,6 +330,26 @@ impl InputLatch {
             (Pull::Waiting | Pull::WindingUp, Some(_)) => Pull::Spent,
         };
     }
+}
+
+/// The most of a walk that a stick held another way strays by.
+const STRAY: f32 = 0.2;
+
+/// What a new frame's walk leaves of one held-over part, `other` being the
+/// other part. A part that sinks to a sliver beside it is straying from then on,
+/// until the stick has clearly turned its way.
+fn outlive(stale: &mut f32, strayed: &mut bool, part: f32, other: f32) {
+    if sign(part).total_cmp(stale).is_ne() || (*strayed && part.abs() > other.abs() + STRAY) {
+        *stale = 0.0;
+        *strayed = false;
+    } else if part.abs() < STRAY && other.abs() >= STRAY {
+        *strayed = true;
+    }
+}
+
+/// 1, -1, or 0 for none.
+fn sign(part: f32) -> f32 {
+    if part == 0.0 { 0.0 } else { part.signum() }
 }
 
 /// Lets a controller's right trigger count from a light pull.
@@ -321,6 +391,43 @@ fn down<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
     button: T,
 ) -> bool {
     input.pressed(button) || input.just_pressed(button)
+}
+
+/// Zooms on the mouse wheel and the controller's d-pad, up being closer.
+pub(crate) fn zoom(
+    scroll: Res<AccumulatedMouseScroll>,
+    pads: Query<&Gamepad>,
+    over_panel: Res<PointerOverPanel>,
+    mut zoom: ResMut<Zoom>,
+    // The part of a notch scrolled so far.
+    mut built: Local<f32>,
+) {
+    // Over a panel, the wheel scrolls the panel.
+    if !over_panel.0 {
+        let turned = match scroll.unit {
+            // macOS scales a wheel's click by how fast it turns, down to about
+            // a tenth of a line, so any part of a line is a whole click.
+            MouseScrollUnit::Line if scroll.delta.y != 0.0 && scroll.delta.y.abs() < 1.0 => {
+                scroll.delta.y.signum()
+            }
+            MouseScrollUnit::Line => scroll.delta.y,
+            MouseScrollUnit::Pixel => scroll.delta.y / SCROLL_NOTCH,
+        };
+        // Part of a notch one way is not to be undone before turning back counts.
+        if turned * *built < 0.0 {
+            *built = 0.0;
+        }
+        *built += turned;
+    }
+    let whole = built.trunc();
+    *built -= whole;
+    let pressed = |button| i8::from(pads.iter().any(|p| p.just_pressed(button)));
+    // A float-to-integer `as` stops at the ends of the integer's range.
+    let notches = (whole as i8)
+        .saturating_add(pressed(GamepadButton::DPadUp) - pressed(GamepadButton::DPadDown));
+    let wanted = zoom.stepped(notches);
+    // Only a real change, so that the camera is left alone otherwise.
+    zoom.set_if_neq(wanted);
 }
 
 /// Reads the keyboard, mouse, controllers and window into the latch.
@@ -393,6 +500,7 @@ pub(crate) fn gather(
         attack_down: down(&mouse, MouseButton::Left),
         guard_down: down(&mouse, MouseButton::Right),
         dodge_down: down(&keys, KeyCode::Space),
+        shove_down: down(&keys, KeyCode::KeyF),
         focused: window.focused,
         over_panel: over_panel.0,
         pad: RawPad {
@@ -400,6 +508,7 @@ pub(crate) fn gather(
             heavy_down: pad(GamepadButton::RightTrigger2),
             guard_down: pad(GamepadButton::LeftTrigger),
             dodge_down: pad(GamepadButton::South),
+            shove_down: pad(GamepadButton::West),
         },
     });
 }
@@ -819,6 +928,7 @@ mod tests {
                 heavy_down: true,
                 guard_down: true,
                 dodge_down: true,
+                shove_down: true,
             },
             ..idle()
         };
@@ -849,6 +959,132 @@ mod tests {
         assert!(command.guard && command.attack_pressed);
     }
 
+    fn walking(mv: Vec2) -> RawInput {
+        RawInput { mv, ..idle() }
+    }
+
+    #[test]
+    fn losing_focus_does_not_revive_a_walk_let_go() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::X));
+        latch.let_go();
+        latch.frame(RawInput {
+            focused: false,
+            ..walking(Vec2::X)
+        });
+        latch.frame(walking(Vec2::X));
+        assert_eq!(latch.take().mv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_held_stick_that_wavers_does_not_walk() {
+        // From a little to one side, and from dead straight, to a little to the other.
+        for held in [0.02, 0.0] {
+            let mut latch = InputLatch::default();
+            latch.frame(walking(Vec2::new(held, 1.0)));
+            latch.let_go();
+            latch.frame(walking(Vec2::new(held, 1.0)));
+            latch.frame(walking(Vec2::new(-0.02, 1.0)));
+            assert_eq!(latch.take().mv, Vec2::ZERO, "held at {held}");
+        }
+    }
+
+    #[test]
+    fn a_stick_rolled_from_up_to_right_walks_right() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::new(0.02, 1.0)));
+        latch.let_go();
+        latch.frame(walking(Vec2::new(1.0, 0.02)));
+        assert_eq!(latch.take().mv, Vec2::X);
+    }
+
+    #[test]
+    fn a_gentle_walk_let_go_stays_stopped() {
+        // Past the dead zone, though neither part is as much as a stick strays by.
+        let held = walking(Vec2::new(0.15, 0.18));
+        let mut latch = InputLatch::default();
+        latch.frame(held);
+        latch.let_go();
+        latch.frame(held);
+        assert_eq!(latch.take().mv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_sliver_held_over_stays_stopped_as_it_grows() {
+        // A waver across what a stick strays by, and a gentle walk pushed harder.
+        for (held, then) in [([0.19, 0.98], [0.21, 0.98]), ([0.15, 0.18], [0.64, 0.77])] {
+            let mut latch = InputLatch::default();
+            latch.frame(walking(held.into()));
+            latch.let_go();
+            latch.frame(walking(then.into()));
+            assert_eq!(latch.take().mv, Vec2::ZERO, "held at {held:?}");
+        }
+    }
+
+    #[test]
+    fn a_small_waver_about_the_diagonal_does_not_restart_a_walk() {
+        for path in [
+            [[0.19, 0.21], [0.21, 0.19], [0.19, 0.21]],
+            [[0.17, 0.18], [0.18, 0.17], [0.64, 0.77]],
+            [[0.15, 0.18], [0.15, 0.18], [0.78, 0.62]],
+        ] {
+            let mut latch = InputLatch::default();
+            latch.frame(walking(path[0].into()));
+            latch.let_go();
+            for mv in path {
+                latch.frame(walking(mv.into()));
+                assert_eq!(latch.take().mv, Vec2::ZERO, "at {mv:?} of {path:?}");
+            }
+        }
+    }
+
+    /// Only beside a part that is more than a sliver is a sliver a stick straying.
+    #[test]
+    fn a_stick_eased_off_and_pushed_again_stays_stopped() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::new(0.7, 0.7)));
+        latch.let_go();
+        latch.frame(walking(Vec2::new(0.1, 0.15)));
+        latch.frame(walking(Vec2::new(0.9, 0.1)));
+        assert_eq!(latch.take().mv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_part_that_sinks_to_a_sliver_does_not_come_back_alive() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::new(0.21, 0.98)));
+        latch.let_go();
+        latch.frame(walking(Vec2::new(0.19, 0.98)));
+        latch.frame(walking(Vec2::new(0.21, 0.98)));
+        assert_eq!(latch.take().mv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_stick_rolled_away_and_back_walks_the_old_way_again() {
+        let held = Vec2::new(0.1, 1.0);
+        let mut latch = InputLatch::default();
+        latch.frame(walking(held));
+        latch.let_go();
+        latch.frame(walking(Vec2::new(1.0, 0.1)));
+        latch.frame(walking(held));
+        assert_eq!(latch.take().mv, held);
+    }
+
+    #[test]
+    fn a_direction_pressed_afresh_counts_while_another_is_still_stale() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::Y));
+        latch.let_go();
+        latch.frame(walking(Vec2::Y));
+        assert_eq!(latch.take().mv, Vec2::ZERO, "the old walk carried over");
+        latch.frame(walking(Vec2::ONE));
+        assert_eq!(latch.take().mv, Vec2::X, "the new key was ignored");
+        // The old key let go, with no frame of nothing held, and pressed again.
+        latch.frame(walking(Vec2::X));
+        latch.frame(walking(Vec2::ONE));
+        assert_eq!(latch.take().mv, Vec2::ONE, "pressed again, it was ignored");
+    }
+
     /// `screen`, with a duel the person is in and a controller plugged in.
     fn with_pad() -> Result<(World, Entity), &'static str> {
         let scenario = by_name("duel").ok_or("no duel")?;
@@ -874,6 +1110,90 @@ mod tests {
     fn gathered(world: &mut World) -> Result<Command, String> {
         read(world)?;
         Ok(world.resource_mut::<InputLatch>().take())
+    }
+
+    #[test]
+    fn f_shoves() -> Result<(), String> {
+        let mut world = screen();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyF);
+        let command = gathered(&mut world)?;
+        assert!(command.shove_pressed, "F did not shove");
+        assert!(!command.attack_pressed, "F attacked");
+        Ok(())
+    }
+
+    #[test]
+    fn x_on_the_pad_shoves() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        if let Some(mut pad) = world.get_mut::<Gamepad>(pad) {
+            pad.digital_mut().press(GamepadButton::West);
+        }
+        let command = gathered(&mut world)?;
+        assert!(command.shove_pressed, "X did not shove");
+        assert!(!command.attack_pressed, "X attacked");
+        assert!(world.resource::<InputLatch>().on_pad(), "X is not the pad");
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_press_still_shoves() {
+        let key = RawInput {
+            shove_down: true,
+            ..idle()
+        };
+        let pad = RawInput {
+            pad: RawPad {
+                shove_down: true,
+                ..RawPad::default()
+            },
+            ..idle()
+        };
+        for press in [key, pad] {
+            let mut latch = InputLatch::default();
+            latch.frame(press);
+            latch.frame(idle());
+            assert!(latch.take().shove_pressed, "the press was lost: {press:?}");
+            assert!(!latch.take().shove_pressed, "it shoved twice: {press:?}");
+        }
+    }
+
+    /// As after a pause or a change of fighter.
+    #[test]
+    fn a_swallowed_press_does_not_shove() {
+        let key = RawInput {
+            shove_down: true,
+            ..idle()
+        };
+        let pad = RawInput {
+            pad: RawPad {
+                shove_down: true,
+                ..RawPad::default()
+            },
+            ..idle()
+        };
+        for press in [key, pad] {
+            let mut latch = InputLatch::default();
+            latch.frame(press);
+            latch.swallow();
+            assert!(!latch.take().shove_pressed, "it shoved: {press:?}");
+        }
+    }
+
+    #[test]
+    fn the_shove_key_says_the_hands_are_at_the_desk() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        set_down(&mut world, pad, GamepadButton::South, true);
+        gathered(&mut world)?;
+        assert!(world.resource::<InputLatch>().on_pad(), "not on the pad");
+        set_down(&mut world, pad, GamepadButton::South, false);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyF);
+        gathered(&mut world)?;
+        assert!(!world.resource::<InputLatch>().on_pad(), "F was not heard");
+        Ok(())
     }
 
     #[test]
@@ -1036,6 +1356,79 @@ mod tests {
             assert_eq!(gathered(&mut world)?.mv, Vec2::X, "{pushed} was not heard");
         }
         Ok(())
+    }
+
+    #[test]
+    fn zoom_stays_between_two_and_four() -> Result<(), String> {
+        let mut world = World::new();
+        world.init_resource::<AccumulatedMouseScroll>();
+        world.init_resource::<PointerOverPanel>();
+        world.init_resource::<Zoom>();
+        let pad = world.spawn(Gamepad::default()).id();
+        let mut frames = Schedule::default();
+        frames.add_systems(zoom);
+        let mut wheel = |world: &mut World, unit, y: f32| {
+            let mut scroll = world.resource_mut::<AccumulatedMouseScroll>();
+            (scroll.unit, scroll.delta) = (unit, Vec2::new(0.0, y));
+            frames.run(world);
+            world.resource::<Zoom>().scale()
+        };
+        let line = MouseScrollUnit::Line;
+        assert_eq!(wheel(&mut world, line, 0.0), 4.0, "not as it was");
+        assert_eq!(wheel(&mut world, line, 1.0), 4.0, "closer than four");
+        assert_eq!(wheel(&mut world, line, -1.0), 3.0);
+        assert_eq!(wheel(&mut world, line, -5.0), 2.0, "further than two");
+        assert_eq!(wheel(&mut world, line, 1.0), 3.0);
+        // A trackpad sends a notch in pieces.
+        let pixel = MouseScrollUnit::Pixel;
+        assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 3.0);
+        assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 4.0);
+        world.resource_mut::<PointerOverPanel>().0 = true;
+        assert_eq!(wheel(&mut world, line, -1.0), 4.0, "scrolled a panel");
+        for (button, levels) in [
+            (GamepadButton::DPadDown, [3.0, 2.0, 2.0]),
+            (GamepadButton::DPadUp, [3.0, 4.0, 4.0]),
+        ] {
+            for level in levels {
+                set_down(&mut world, pad, button, false);
+                set_down(&mut world, pad, button, true);
+                assert_eq!(wheel(&mut world, line, 0.0), level, "{button:?}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_slow_click_of_a_wheel_is_a_notch_and_turning_back_is_heard() {
+        let mut world = World::new();
+        world.init_resource::<AccumulatedMouseScroll>();
+        world.init_resource::<PointerOverPanel>();
+        world.init_resource::<Zoom>();
+        let mut frames = Schedule::default();
+        frames.add_systems(zoom);
+        let mut wheel = |world: &mut World, unit, y: f32| {
+            let mut scroll = world.resource_mut::<AccumulatedMouseScroll>();
+            (scroll.unit, scroll.delta) = (unit, Vec2::new(0.0, y));
+            frames.run(world);
+            world.resource::<Zoom>().scale()
+        };
+        // macOS sends about a tenth of a line for one slow click of a mouse wheel.
+        let line = MouseScrollUnit::Line;
+        assert_eq!(
+            wheel(&mut world, line, -0.1),
+            3.0,
+            "a slow click did nothing"
+        );
+        assert_eq!(wheel(&mut world, line, 0.1), 4.0, "nor one back");
+        assert_eq!(wheel(&mut world, line, -1.0), 3.0);
+        // Half a notch one way on a trackpad does not count against the other.
+        let pixel = MouseScrollUnit::Pixel;
+        assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 3.0);
+        assert_eq!(
+            wheel(&mut world, pixel, -SCROLL_NOTCH),
+            2.0,
+            "turning back was lost"
+        );
     }
 
     #[test]

@@ -117,10 +117,12 @@ Point value doubles every two levels: `points = 2^((level - 1) / 2)`.
 |---|---|---|
 | 1 | Recruit | 1 |
 | 5 | Veteran | 4 |
-| 9 | Famous champion | 16 |
+| 9 | Famous champion | about 12, as measured |
 | 13 | Hero of the realm | 64 |
 | 17 | Archmage, ancient vampire | 256 |
 | 20 | Near-god | about 700 |
+
+The other rows are the formula's. At level 9 it gives 16; simulated fights against recruits put a champion's worth at about 12, and the game still computes 16 (`crates/sim/src/power.rs`).
 
 Points are a prediction of worth, not a stat. As a first guess, offense and durability each grow by the **square root** of points, so a level 9 champion is about 4x a recruit in each, not 16x. Automatic battles then correct the guess.
 
@@ -173,7 +175,7 @@ Every action has a wind-up, an active moment and a recovery. Wind-ups must be re
 
 A clean hit knocks its target out of step for a moment, so striking first is worth something. A blow too small for its target, like a recruit's on a champion, does not.
 
-**The shove** is how a weak soldier makes an opening for others. How it works is (my call): it does no damage. It pins the target for a moment: they can't walk, turn or dodge, though they can still strike and guard to the front. Alone it gains little, because the target still faces you. With a friend at the target's side or back, it gets past their guard. It works on a fighter of any level, guarding or not; a dodge avoids it, and someone just pinned can't be pinned again at once. Everyone has it, player and AI alike.
+**The shove** is how a weak soldier makes an opening for others. How it works is (my call): it does no damage. It knocks the target about 1.5 m straight back and pins it for a moment: they can't walk, turn or dodge, though they can still strike and guard to the front. Alone it gains little, because the target still faces you. With a friend at the target's side or back, it gets past their guard, though the knock moves the target and the friend may have to follow. It works on a fighter of any level, guarding or not; a dodge avoids it, and someone just pinned can't be pinned again at once. Everyone has it, player and AI alike.
 
 ### Controls (my call)
 | Input | Action |

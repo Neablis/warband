@@ -6,7 +6,9 @@
 mod log;
 mod session;
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
 use bevy::ecs::system::SystemParam;
@@ -34,6 +36,8 @@ const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.
 /// Where the fight logs go, however the program is started.
 const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 const SEED: u64 = 1;
+/// Drawn frames the frame-time readout looks back over: two seconds at 60 a second.
+const FRAMES_TOLD: usize = 120;
 /// What is shown while the fight is held for a controller that dropped out.
 const PAD_LOST: &str = "The controller disconnected. A button or key goes on with the fight.";
 
@@ -42,6 +46,34 @@ struct Game(Session);
 
 #[derive(Resource)]
 struct Logs(LogBook);
+
+/// How long the latest frames took.
+#[derive(Default)]
+struct FrameTimes(VecDeque<Duration>);
+
+impl FrameTimes {
+    fn add(&mut self, frame: Duration) {
+        if self.0.len() >= FRAMES_TOLD {
+            self.0.pop_front();
+        }
+        self.0.push_back(frame);
+    }
+
+    fn told(&self) -> String {
+        let total: Duration = self.0.iter().sum();
+        let worst = self.0.iter().max().copied().unwrap_or_default();
+        let mean = total.as_secs_f64() / self.0.len().max(1) as f64;
+        if mean <= 0.0 {
+            return "Frame: -".to_owned();
+        }
+        format!(
+            "Frame: {:.1} ms ({:.0} a second), worst {:.1} ms",
+            mean * 1000.0,
+            1.0 / mean,
+            worst.as_secs_f64() * 1000.0
+        )
+    }
+}
 
 /// The line shown once the person's fighter has fallen.
 #[derive(Resource, Default)]
@@ -77,8 +109,13 @@ const NOT_A_START: [KeyCode; 17] = [
 ];
 
 /// The controller's own buttons that do not start the fight: Menu, which fights
-/// again, and the Xbox button, which is the computer's.
-const PAD_NOT_A_START: [GamepadButton; 2] = [GamepadButton::Start, GamepadButton::Mode];
+/// again, the Xbox button, which is the computer's, and the d-pad's zoom.
+const PAD_NOT_A_START: [GamepadButton; 4] = [
+    GamepadButton::Start,
+    GamepadButton::Mode,
+    GamepadButton::DPadUp,
+    GamepadButton::DPadDown,
+];
 
 fn main() -> AppExit {
     let mut args = std::env::args().skip(1);
@@ -86,7 +123,7 @@ fn main() -> AppExit {
     if first.as_deref() == Some("log") {
         return tell(args.next().map(PathBuf::from));
     }
-    let session = match load(first) {
+    let mut session = match load(first) {
         Ok(session) => session,
         Err(message) => {
             eprintln!("{message}");
@@ -215,10 +252,17 @@ fn log_buttons(
             keys.just_released(KeyCode::Space),
             false,
         ),
+        desk(
+            log::Button::Shove,
+            keys.just_pressed(KeyCode::KeyF),
+            keys.just_released(KeyCode::KeyF),
+            false,
+        ),
         pad(log::Button::Attack, GamepadButton::RightTrigger),
         pad(log::Button::Heavy, GamepadButton::RightTrigger2),
         pad(log::Button::Guard, GamepadButton::LeftTrigger),
         pad(log::Button::Dodge, GamepadButton::South),
+        pad(log::Button::Shove, GamepadButton::West),
     ];
     let ms = since_start(&time);
     for (button, device, pressed, released, over_panel) in changes {
@@ -356,7 +400,15 @@ fn step(
         if let Some(complaint) = records.logs.0.take_complaint() {
             game.0.message = Some(complaint);
         }
-        game.0.after_step(world, driver);
+        if game.0.after_step(world, driver) {
+            // Nothing said about the old body is about the new one.
+            records.fallen.0 = None;
+        }
+        if playing.is_some() && driver.possessed.is_none() {
+            // What is held as a body falls is not the next one's. What is pressed
+            // while waiting to wake is.
+            latch.let_go();
+        }
         for event in events.iter() {
             if let Event::Fell {
                 who, kind, caught, ..
@@ -384,6 +436,7 @@ enum Action {
     Speed(f32),
     NextFighter,
     Watch,
+    WakeAsAlly(bool),
     Overlays,
     Tune(Tuning),
     Save,
@@ -443,9 +496,10 @@ impl Stage<'_> {
                 self.changed_hands();
             }
             Action::Watch => {
-                self.sim.driver.possessed = None;
+                session.watch(&mut self.sim.driver);
                 self.changed_hands();
             }
+            Action::WakeAsAlly(on) => session.wake_as_ally = on,
             Action::Overlays => self.overlays.0 = !self.overlays.0,
             Action::Tune(tuning) => {
                 session.set_tuning(tuning);
@@ -535,12 +589,13 @@ fn hotkeys(
     }
 }
 
-const CONTROLS: [(&str, &str); 13] = [
+const CONTROLS: [(&str, &str); 15] = [
     ("W A S D", "move"),
     ("Mouse", "aim"),
     ("Left click", "quick attack; hold for a heavy"),
     ("Right click", "guard; during your wind-up, feint"),
     ("Space", "dodge"),
+    ("F", "shove: pins the feet, does no harm"),
     ("R", "fight again"),
     ("T", "fight again with a new seed"),
     ("P", "pause"),
@@ -549,15 +604,18 @@ const CONTROLS: [(&str, &str); 13] = [
     ("Tab", "control the next fighter"),
     ("V", "watch only"),
     ("O", "overlays"),
+    ("Mouse wheel", "zoom"),
 ];
 
-const PAD_CONTROLS: [(&str, &str); 7] = [
+const PAD_CONTROLS: [(&str, &str); 9] = [
     ("Left stick", "move"),
     ("Right stick", "aim; let go to face the enemy"),
     ("RB", "quick attack"),
     ("RT", "heavy attack"),
     ("LB", "guard; during your wind-up, feint"),
     ("A", "dodge"),
+    ("X", "shove"),
+    ("D-pad up / down", "zoom"),
     ("Menu", "fight again"),
 ];
 
@@ -566,7 +624,10 @@ fn panel(
     mut stage: Stage,
     mut over_panel: ResMut<PointerOverPanel>,
     mut typing: ResMut<Typing>,
+    time: Res<Time<Real>>,
+    mut frames: Local<FrameTimes>,
 ) -> Result {
+    frames.add(time.delta());
     let context = contexts.ctx_mut()?;
     egui::Window::new("Controls")
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
@@ -591,6 +652,7 @@ fn panel(
         .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
         .resizable(false)
         .show(context, |ui| {
+            ui.label(frames.told());
             if let Some(message) = &stage.game.0.message {
                 ui.colored_label(egui::Color32::RED, message);
             }
@@ -670,7 +732,8 @@ fn pointer_is_the_panels(context: &egui::Context) -> bool {
 /// The tools panel. It only says what was asked for; `Stage::act` does it.
 fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<Action>) {
     ui.strong("Scenario");
-    for scenario in builtin() {
+    // One with no one to control is for tests and `batch`.
+    for scenario in builtin().into_iter().filter(|s| s.player.is_some()) {
         let chosen = scenario.name == session.scenario.name;
         if ui.selectable_label(chosen, &scenario.name).clicked() {
             actions.push(Action::Scenario(scenario));
@@ -716,6 +779,13 @@ fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<
             actions.push(Action::Overlays);
         }
     });
+    let mut wake = session.wake_as_ally;
+    if ui
+        .checkbox(&mut wake, "Wake as an ally when you fall")
+        .changed()
+    {
+        actions.push(Action::WakeAsAlly(wake));
+    }
     let mut feel = *stage.feel;
     ui.horizontal(|ui| {
         ui.checkbox(&mut feel.shake, "Shake");
@@ -788,7 +858,7 @@ mod tests {
 
     /// The sandbox's fight systems, with no window on screen.
     fn sandbox() -> Result<App, String> {
-        let session = load(None)?;
+        let mut session = load(None)?;
         let (world, driver) = session.restart();
         let mut app = App::new();
         app.insert_resource(SimState {
@@ -849,6 +919,21 @@ mod tests {
     }
 
     #[test]
+    fn the_readout_tells_the_mean_and_the_worst_of_late() {
+        let mut frames = FrameTimes::default();
+        // One long ago, which is forgotten.
+        frames.add(Duration::from_millis(500));
+        for _ in 1..FRAMES_TOLD {
+            frames.add(Duration::from_millis(10));
+        }
+        frames.add(Duration::from_millis(130));
+        assert_eq!(
+            frames.told(),
+            "Frame: 11.0 ms (91 a second), worst 130.0 ms"
+        );
+    }
+
+    #[test]
     fn the_fight_waits_for_a_press() -> Result<(), String> {
         let mut app = sandbox()?;
         for _ in 0..5 {
@@ -877,6 +962,11 @@ mod tests {
         pad_press(&mut app, GamepadButton::Mode);
         frame(&mut app);
         assert_eq!(frame(&mut app), 0, "the Xbox button started the fight");
+        pad_press(&mut app, GamepadButton::DPadUp);
+        frame(&mut app);
+        pad_press(&mut app, GamepadButton::DPadDown);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "zooming started the fight");
         pad_press(&mut app, GamepadButton::RightTrigger2);
         frame(&mut app);
         assert!(frame(&mut app) > 0, "the trigger did not start the fight");
@@ -942,6 +1032,92 @@ mod tests {
                 .attack_held,
             "the step did not let the trigger go"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn held_buttons_do_not_carry_to_the_new_body() -> Result<(), String> {
+        let mut app = sandbox()?;
+        let recruits = by_name("champion-v-twenty").ok_or("no crowd")?;
+        act(&mut app, Action::Scenario(recruits))?;
+        start(&mut app);
+        act(&mut app, Action::NextFighter)?;
+        let held = RawInput {
+            focused: true,
+            mv: Vec2::X,
+            attack_down: true,
+            guard_down: true,
+            ..RawInput::default()
+        };
+        let hold = |app: &mut App, raw| app.world_mut().resource_mut::<InputLatch>().frame(raw);
+        hold(&mut app, held);
+        frame(&mut app);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let body = sim.driver.possessed.ok_or("nobody to fall")?;
+        let at = usize::try_from(body.0).map_err(|e| e.to_string())?;
+        sim.world.fighters.get_mut(at).ok_or("no body")?.stance = sim::fighter::Stance::Down;
+        // No blow felled it, so the line a blow would have left is put there.
+        app.world_mut().resource_mut::<FallLine>().0 = Some("Felled".to_owned());
+        for _ in 0..61 {
+            hold(&mut app, held);
+            frame(&mut app);
+        }
+        let woke = app.world().resource::<SimState>().driver.possessed;
+        assert!(
+            woke.is_some_and(|who| who != body),
+            "did not wake: {woke:?}"
+        );
+        assert_eq!(app.world().resource::<FallLine>().0, None, "still fallen");
+        hold(&mut app, held);
+        let command = app.world_mut().resource_mut::<InputLatch>().take();
+        assert_eq!(command.mv, Vec2::ZERO, "the walk carried over");
+        assert!(!command.guard && !command.attack_held && !command.attack_pressed);
+        // Let go and pressed again, they count.
+        hold(
+            &mut app,
+            RawInput {
+                focused: true,
+                ..RawInput::default()
+            },
+        );
+        hold(&mut app, held);
+        let command = app.world_mut().resource_mut::<InputLatch>().take();
+        assert_eq!(command.mv, Vec2::X, "the walk never came back");
+        assert!(command.guard && command.attack_pressed);
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_pressed_while_waiting_to_wake_counts() -> Result<(), String> {
+        let mut app = sandbox()?;
+        let recruits = by_name("champion-v-twenty").ok_or("no crowd")?;
+        act(&mut app, Action::Scenario(recruits))?;
+        start(&mut app);
+        act(&mut app, Action::NextFighter)?;
+        let hold = |app: &mut App, mv| {
+            app.world_mut()
+                .resource_mut::<InputLatch>()
+                .frame(RawInput {
+                    focused: true,
+                    mv,
+                    ..RawInput::default()
+                });
+        };
+        frame(&mut app);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let body = sim.driver.possessed.ok_or("nobody to fall")?;
+        let at = usize::try_from(body.0).map_err(|e| e.to_string())?;
+        sim.world.fighters.get_mut(at).ok_or("no body")?.stance = sim::fighter::Stance::Down;
+        // Nothing held as the body falls; the walk is pressed half a second on.
+        for step in 0..61 {
+            hold(&mut app, if step < 30 { Vec2::ZERO } else { Vec2::Y });
+            frame(&mut app);
+        }
+        let woke = app.world().resource::<SimState>().driver.possessed;
+        assert!(woke.is_some(), "did not wake");
+        hold(&mut app, Vec2::Y);
+        let command = app.world_mut().resource_mut::<InputLatch>().take();
+        assert_eq!(command.mv, Vec2::Y, "the walk was ignored");
         Ok(())
     }
 
@@ -1458,6 +1634,7 @@ mod tests {
                 (GamepadButton::RightTrigger2, pad.heavy_down),
                 (GamepadButton::LeftTrigger, pad.guard_down),
                 (GamepadButton::South, pad.dodge_down),
+                (GamepadButton::West, pad.shove_down),
             ] {
                 if down {
                     on.digital_mut().press(button);
@@ -1478,6 +1655,7 @@ mod tests {
         heavy_down: false,
         guard_down: false,
         dodge_down: false,
+        shove_down: false,
     };
     const RT: RawPad = RawPad {
         quick_down: false,
@@ -1532,6 +1710,26 @@ mod tests {
                 "press: quick button (right bumper) held 16 ms -> started nothing, you were busy",
             ],
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_shove_buttons_are_logged() -> Result<(), String> {
+        let (mut app, folder, _) = with_a_pad("shove")?;
+        let x = RawPad {
+            shove_down: true,
+            ..RawPad::default()
+        };
+        pad_taps(&mut app, x, 5);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyF);
+        timed_frame(&mut app);
+        let path = log::latest(&folder)?;
+        let written = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        for device in ["Pad", "Desk"] {
+            let line = format!("button:Shove,device:{device},down:true");
+            assert!(written.contains(&line), "no `{line}` in:\n{written}");
+        }
         Ok(())
     }
 

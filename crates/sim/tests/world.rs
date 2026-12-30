@@ -20,6 +20,7 @@ fn spawn(side: Side, level: u8, pos: Vec2) -> Spawn {
         level,
         ai_skill: 0.5,
         pos,
+        stands: false,
     }
 }
 
@@ -483,4 +484,8 @@ fn the_hash_sees_any_change() {
     assert_ne!(changed(|w| w.fighters[1].struck.push(FighterId(0))), base);
     assert_ne!(changed(|w| w.fighters[1].slipped.push(FighterId(0))), base);
     assert_ne!(changed(|w| w.fighters[1].recoil = 8), base);
+    assert_ne!(changed(|w| w.fighters[1].target = Some(FighterId(0))), base);
+    assert_ne!(changed(|w| w.fighters[1].knock.x = 0.1), base);
+    assert_ne!(changed(|w| w.fighters[1].knock.y = 0.1), base);
+    assert_ne!(changed(|w| w.fighters[1].knock_left = 3), base);
 }

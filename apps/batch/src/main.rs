@@ -5,9 +5,16 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::Parser;
+use sim::command::Command;
+use sim::driver::Driver;
 use sim::fight::{self, Summary};
+use sim::fighter::Stance;
 use sim::scenario::{self, Scenario};
 use sim::tuning::Tuning;
+use sim::world::{STEPS_PER_SECOND, World};
+
+/// Steps `--timing` times: the first 60 seconds of a fight.
+const TIMED_STEPS: u32 = 60 * STEPS_PER_SECOND as u32;
 
 #[derive(Parser)]
 struct Args {
@@ -15,11 +22,14 @@ struct Args {
     #[arg(long)]
     scenario: String,
     /// How many to run.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-    fights: u32,
-    /// The first fight's seed. Each later fight takes the next one.
-    #[arg(long)]
-    seed: u64,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..), required_unless_present = "timing")]
+    fights: Option<u32>,
+    /// The first fight's seed. Each later fight takes the next one. 1 with `--timing`.
+    #[arg(long, required_unless_present = "timing")]
+    seed: Option<u64>,
+    /// Times each step of one fight's first 60 seconds instead of running many.
+    #[arg(long, conflicts_with_all = ["fights", "compare"])]
+    timing: bool,
     /// The combat numbers.
     #[arg(long, default_value = "content/tuning.ron")]
     tuning: PathBuf,
@@ -48,7 +58,15 @@ fn main() -> ExitCode {
         .collect();
     match tunings {
         Ok(tunings) => {
-            report(&scenario, &tunings, args.seed, args.fights);
+            let seed = args.seed.unwrap_or(1);
+            match args.fights {
+                Some(fights) => report(&scenario, &tunings, seed, fights),
+                None => {
+                    for (path, tuning) in tunings {
+                        time_steps(&scenario, path, tuning, seed);
+                    }
+                }
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -62,6 +80,54 @@ fn load(path: &Path) -> Result<Tuning, String> {
     let shown = path.display();
     let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
     Tuning::from_ron(&text).map_err(|e| format!("{shown}: {e}"))
+}
+
+/// Prints how long the steps of one fight took.
+fn time_steps(scenario: &Scenario, path: &Path, tuning: Tuning, seed: u64) {
+    let mut world = World::new(scenario, tuning, seed);
+    let mut driver = Driver::new(&world, seed);
+    let mut times = Vec::new();
+    while !world.is_over() && world.tick < TIMED_STEPS {
+        let start = Instant::now();
+        driver.step(&mut world, Command::default());
+        times.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    let standing = world.fighters.iter().filter(|f| f.stance != Stance::Down);
+    println!(
+        "{}: {} steps from seed {seed}, {} of {} standing at the end, tuning {}",
+        scenario.name,
+        times.len(),
+        standing.count(),
+        world.fighters.len(),
+        path.display()
+    );
+    let Some(spread) = Spread::of(&mut times) else {
+        return;
+    };
+    println!("mean step       {:.3} ms", spread.mean);
+    println!("99th percentile {:.3} ms", spread.p99);
+    println!("worst step      {:.3} ms", spread.worst);
+    println!("final state     {:016x}", world.state_hash());
+}
+
+/// What a list of times comes to.
+struct Spread {
+    mean: f64,
+    /// The smallest time that 99 in 100 are at or under.
+    p99: f64,
+    worst: f64,
+}
+
+impl Spread {
+    /// `None` for no times. Sorts them.
+    fn of(times: &mut [f64]) -> Option<Spread> {
+        times.sort_unstable_by(f64::total_cmp);
+        let worst = *times.last()?;
+        let rank = (times.len() * 99).div_ceil(100);
+        let p99 = *times.get(rank.saturating_sub(1))?;
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        Some(Spread { mean, p99, worst })
+    }
 }
 
 /// Prints one column of results for each tuning.
@@ -90,4 +156,19 @@ fn report(scenario: &Scenario, tunings: &[(&Path, Tuning)], seed: u64, fights: u
     row("draws", &|r| share(r.1.draws));
     row("median seconds", &|r| format!("{:.1}", r.1.median_seconds));
     row("fights/second", &|r| format!("{:.0}", r.2));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_99th_percentile_leaves_one_in_a_hundred_above() -> Result<(), &'static str> {
+        let mut times: Vec<f64> = (1..=200).rev().map(f64::from).collect();
+        let spread = Spread::of(&mut times).ok_or("no times")?;
+        assert!((spread.p99 - 198.0).abs() < 1e-9, "{}", spread.p99);
+        assert!((spread.worst - 200.0).abs() < 1e-9, "{}", spread.worst);
+        assert!((spread.mean - 100.5).abs() < 1e-9, "{}", spread.mean);
+        Ok(())
+    }
 }

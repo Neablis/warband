@@ -74,6 +74,15 @@ pub enum Event {
     Feinted {
         who: FighterId,
     },
+    Pinned {
+        who: FighterId,
+        by: FighterId,
+    },
+    /// A shove connected with one who cannot be pinned again yet.
+    ShoveResisted {
+        who: FighterId,
+        by: FighterId,
+    },
 }
 
 /// A blow on its way, worked out before any blow of the step has had an effect.
@@ -88,7 +97,12 @@ struct Blow {
 #[derive(Clone, Copy)]
 enum Force {
     Guard(f32),
-    Health { amount: f32, caught: Caught },
+    Health {
+        amount: f32,
+        caught: Caught,
+    },
+    /// Pins. Guard, level and the numbers for damage play no part.
+    Shove,
 }
 
 /// Moves every timed stance on by a step.
@@ -189,19 +203,23 @@ pub(crate) fn apply_commands(
             f.remembered = None;
             events.push(Event::Feinted { who: f.id });
         }
-        // Both on one step: the dodge, which is the safer mistake.
-        let pressed = if command.dodge_pressed {
+        // Both on one step: the dodge, which is the safer mistake. The pinned cannot
+        // dodge, and a press for one is lost.
+        let pressed = if command.dodge_pressed && f.pinned_left == 0 {
             Some(Press::Dodge)
         } else if command.attack_pressed {
             Some(Press::Attack)
+        } else if command.shove_pressed {
+            Some(Press::Shove)
         } else {
             None
         };
         if matches!(f.stance, Stance::Ready | Stance::Guarding) {
             let remembered = f.remembered.take().map(|r| r.press);
             match pressed.or(remembered) {
-                Some(Press::Attack) => start_attack(f, tuning, events),
+                Some(Press::Attack) => start_attack(f, AttackKind::Quick, tuning, events),
                 Some(Press::Dodge) => start_dodge(f, command.mv, tuning, events),
+                Some(Press::Shove) => start_attack(f, AttackKind::Shove, tuning, events),
                 None => {}
             }
             if matches!(f.stance, Stance::Ready | Stance::Guarding) {
@@ -223,13 +241,14 @@ pub(crate) fn apply_commands(
     }
 }
 
-fn start_attack(f: &mut Fighter, tuning: &Tuning, events: &mut Vec<Event>) {
-    let kind = AttackKind::Quick;
-    if f.stamina < tuning.quick.stamina {
+/// Starts a quick or a shove. A heavy is only ever a quick held on.
+fn start_attack(f: &mut Fighter, kind: AttackKind, tuning: &Tuning, events: &mut Vec<Event>) {
+    let cost = attack(tuning, kind).stamina;
+    if f.stamina < cost {
         events.push(Event::TooTired { who: f.id });
         return;
     }
-    pay(f, tuning.quick.stamina);
+    pay(f, cost);
     f.stance = Stance::WindUp { kind, elapsed: 0 };
     events.push(Event::WindUpStarted { who: f.id, kind });
 }
@@ -264,6 +283,63 @@ pub(crate) fn resolve_hits(fighters: &mut [Fighter], tuning: &Tuning, events: &m
     for on_one in blows.chunk_by(|a, b| a.on == b.on) {
         apply_to_body(fighters, on_one, tuning, events);
     }
+    // Last, so that no one is pinned who the step's blows have felled.
+    for on_one in blows.chunk_by(|a, b| a.on == b.on) {
+        apply_pins(fighters, on_one, tuning, events);
+    }
+}
+
+/// Pins and knocks back one target for the first shove to reach them, and reports the
+/// rest as resisted.
+fn apply_pins(fighters: &mut [Fighter], blows: &[Blow], tuning: &Tuning, events: &mut Vec<Event>) {
+    if tuning.pin_steps == 0 {
+        return;
+    }
+    for blow in blows {
+        if !matches!(blow.force, Force::Shove) {
+            continue;
+        }
+        let Some((by, from, ahead)) = fighters.get(blow.by).map(|f| (f.id, f.pos, f.facing)) else {
+            continue;
+        };
+        let Some(target) = fighters.get_mut(blow.on) else {
+            continue;
+        };
+        let who = target.id;
+        if target.stance == Stance::Down {
+            continue;
+        }
+        if target.pinned_left > 0 || target.pin_immune_left > 0 {
+            events.push(Event::ShoveResisted { who, by });
+            continue;
+        }
+        target.pinned_left = tuning.pin_steps;
+        // Straight away from the shover. From the very same spot, the way it faces.
+        let away = (target.pos - from).try_normalize().unwrap_or(ahead);
+        let steps = tuning.knock_steps();
+        target.knock = away * (tuning.knockback_distance / f32::from(steps));
+        target.knock_left = steps;
+        // A dodge under way stops, and one waiting its turn is forgotten.
+        if matches!(target.stance, Stance::Dodging { .. }) {
+            target.stance = Stance::Ready;
+        }
+        target.remembered = target.remembered.filter(|r| r.press != Press::Dodge);
+        events.push(Event::Pinned { who, by });
+    }
+}
+
+/// Moves every pin, and the rest that follows it, on by a step.
+pub(crate) fn advance_pins(fighters: &mut [Fighter], tuning: &Tuning) {
+    for f in fighters {
+        if f.pinned_left > 0 {
+            f.pinned_left -= 1;
+            if f.pinned_left == 0 {
+                f.pin_immune_left = tuning.pin_immune_steps;
+            }
+        } else {
+            f.pin_immune_left = f.pin_immune_left.saturating_sub(1);
+        }
+    }
 }
 
 /// The blows of this step. Notes on each attacker who their swing has now reached.
@@ -275,7 +351,8 @@ fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Eve
     {
         return blows;
     }
-    let longest = tuning.quick.reach.max(tuning.heavy.reach) + tuning.body_radius;
+    let reach = tuning.quick.reach.max(tuning.heavy.reach);
+    let longest = reach.max(tuning.shove.reach) + tuning.body_radius;
     let grid = Grid::build(fighters, longest);
     for by in 0..fighters.len() {
         let Some(attacker) = fighters.get(by) else {
@@ -293,7 +370,7 @@ fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Eve
                 let target = fighters.get(on)?;
                 let fresh = !attacker.struck.contains(&id) && !attacker.slipped.contains(&id);
                 let reached = target.side != attacker.side
-                    && within_arc(attacker, target.pos, numbers.arc_deg);
+                    && within_arc(attacker.pos, attacker.facing, target.pos, numbers.arc_deg);
                 (fresh && reached).then(|| (attacker.pos.distance(target.pos), on, target))
             })
             .collect();
@@ -318,7 +395,12 @@ fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Eve
                 by,
                 on,
                 kind,
-                force: force(attacker, target, numbers, tuning),
+                force: match kind {
+                    AttackKind::Quick | AttackKind::Heavy => {
+                        force(attacker, target, numbers, tuning)
+                    }
+                    AttackKind::Shove => Force::Shove,
+                },
             });
         }
         if let Some(attacker) = fighters.get_mut(by) {
@@ -332,7 +414,12 @@ fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Eve
 /// What a blow does to this target: drains the guard, or hurts.
 fn force(attacker: &Fighter, target: &Fighter, numbers: &AttackTuning, tuning: &Tuning) -> Force {
     let mult = stat_mult(attacker.level);
-    let in_front = within_arc(target, attacker.pos, tuning.guard_arc_deg);
+    let in_front = within_arc(
+        target.pos,
+        target.facing,
+        attacker.pos,
+        tuning.guard_arc_deg,
+    );
     if target.stance == Stance::Guarding && in_front {
         return Force::Guard(numbers.guard_damage * mult);
     }
@@ -373,7 +460,7 @@ fn apply_to_guard(
     let guarded = || {
         blows.iter().filter_map(|b| match b.force {
             Force::Guard(lost) => Some((b, lost)),
-            Force::Health { .. } => None,
+            Force::Health { .. } | Force::Shove => None,
         })
     };
     let total: f32 = guarded().map(|(_, lost)| lost).sum();
@@ -433,6 +520,7 @@ fn apply_to_body(
     let mut hurts = Vec::new();
     for blow in blows {
         match blow.force {
+            Force::Shove => {}
             Force::Guard(lost) => {
                 broke |= target.guard <= 0.0;
                 let stagger = attack(tuning, blow.kind).block_stagger;
@@ -469,6 +557,7 @@ fn apply_to_body(
     {
         target.stance = Stance::Down;
         target.remembered = None;
+        target.pinned_left = 0;
         events.push(Event::Fell {
             who,
             by,
@@ -530,6 +619,7 @@ fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
     match kind {
         AttackKind::Quick => &tuning.quick,
         AttackKind::Heavy => &tuning.heavy,
+        AttackKind::Shove => &tuning.shove,
     }
 }
 
@@ -568,12 +658,12 @@ fn committed_steps(f: &Fighter, tuning: &Tuning) -> u16 {
 }
 
 /// Whether `point` lies within the arc of `arc_deg` degrees centred on `f`'s facing.
-fn within_arc(f: &Fighter, point: Vec2, arc_deg: f32) -> bool {
+pub(crate) fn within_arc(pos: Vec2, facing: Vec2, point: Vec2, arc_deg: f32) -> bool {
     // Someone on the very same spot is in front.
-    let Some(toward) = (point - f.pos).try_normalize() else {
+    let Some(toward) = (point - pos).try_normalize() else {
         return true;
     };
-    let angle = f.facing.perp_dot(toward).atan2(f.facing.dot(toward)).abs();
+    let angle = facing.perp_dot(toward).atan2(facing.dot(toward)).abs();
     angle <= arc_deg.to_radians() * 0.5 + 1e-4
 }
 

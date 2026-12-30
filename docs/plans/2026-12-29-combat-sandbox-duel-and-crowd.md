@@ -586,7 +586,7 @@ Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at 
 
 **Interfaces:**
 - Produces: `AttackKind::Shove`; `Command.shove_pressed: bool`; `RawInput.shove_down: bool` (F); `Fighter.pinned_left: u16`, `Fighter.pin_immune_left: u16`; `Event::Pinned { who, by }`; poses for shoving and for being pinned
-- Tuning, all starting guesses: `pin_steps` 30 (slider from 0, which switches pinning off), `pin_immune_steps` 90, and
+- Tuning: `pin_steps` 60 (slider from 0, which switches the shove off), `knockback_distance` 1.5 m over `knockback_steps` 10 (30 and no knock until Mitchell played it on 2026-12-29), `pin_immune_steps` 90, and
 
 | AttackTuning | windup | active | recovery | reach | arc_deg | guard_damage | health_damage | stamina | max_targets |
 |---|---|---|---|---|---|---|---|---|---|
@@ -595,7 +595,7 @@ Approved 2026-12-29. Mouse and keyboard keep working, and either can be used at 
 Its `block_recoil` and `block_stagger` are 0.
 
 **Rules**
-- A shove that connects pins the target for `pin_steps`: it cannot walk, turn or dodge. It can still attack and guard in the direction it faces. A wind-up already started continues.
+- A shove that connects knocks the target straight back and pins it for `pin_steps`: it cannot walk, turn or dodge. It can still attack and guard in the direction it faces. A wind-up already started continues.
 - It works from any side, through guard, and at any level difference. `stat_mult` does not change it. Dodging avoids it as it avoids a blow.
 - When a pin ends, the target cannot be pinned again for `pin_immune_steps`.
 - It is not a blow: no `Hurt`, `Blocked` or `Staggered`, and no block recoil. A hit that interrupts a wind-up interrupts a shove's too.
@@ -604,7 +604,7 @@ Its `block_recoil` and `block_stagger` are 0.
 - [ ] **Step 1: Write the failing tests**
 
 ```rust
-#[test] fn shove_pins_without_damage()              // Pinned; health and guard unchanged; target cannot walk, turn or dodge for 30 steps
+#[test] fn shove_pins_without_damage()              // Pinned; health and guard unchanged; target cannot walk, turn or dodge for `pin_steps`
 #[test] fn shove_pins_a_guarding_champion()         // level 1 on level 9
 #[test] fn pinned_fighter_can_still_strike_and_guard_forward()
 #[test] fn pinned_guard_does_not_cover_the_back()   // an ally's quick from behind: Hurt, no Blocked

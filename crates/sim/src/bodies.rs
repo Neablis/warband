@@ -72,17 +72,21 @@ fn cell_of(pos: Vec2, cell: f32) -> (i32, i32) {
     (index.x as i32, index.y as i32)
 }
 
-/// Turns and walks everyone by one step.
+/// Turns and walks everyone by one step. Returns those a knock carried, in list order.
 pub(crate) fn move_fighters(
     fighters: &mut [Fighter],
     commands: &BTreeMap<FighterId, Command>,
     tuning: &Tuning,
-) {
+) -> Vec<FighterId> {
+    // Empty, and so never allocated, unless a knock is under way.
+    let mut knocked = Vec::new();
     let seconds = 1.0 / f32::from(STEPS_PER_SECOND);
     let max_turn = tuning.turn_rate.to_radians() * seconds;
     for f in fighters {
         let command = commands.get(&f.id).copied().unwrap_or_default();
+        let pinned = f.pinned_left > 0;
         match f.stance {
+            _ if pinned => {}
             Stance::Ready
             | Stance::Guarding
             | Stance::WindUp { .. }
@@ -100,6 +104,7 @@ pub(crate) fn move_fighters(
             Vec2::ZERO
         };
         let velocity = match f.stance {
+            _ if pinned => Vec2::ZERO,
             Stance::Ready => mv * tuning.walk_speed,
             Stance::Guarding | Stance::WindUp { .. } => mv * tuning.guard_speed,
             Stance::Dodging { dir, .. } => dir * tuning.dodge_speed,
@@ -110,7 +115,14 @@ pub(crate) fn move_fighters(
             | Stance::Down => Vec2::ZERO,
         };
         f.pos += velocity * seconds;
+        // Whatever they are doing, unless a blow has felled them on the way.
+        if f.knock_left > 0 && f.stance != Stance::Down {
+            f.pos += f.knock;
+            f.knock_left -= 1;
+            knocked.push(f.id);
+        }
     }
+    knocked
 }
 
 /// `facing` turned toward `face` by at most `max` radians.

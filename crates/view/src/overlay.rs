@@ -8,7 +8,7 @@ use sim::ai::Intent;
 use sim::fighter::{AttackKind, Fighter, FighterId, Stance};
 
 use crate::SimState;
-use crate::draw::{AIM_HEIGHT, feet, to_pixels};
+use crate::draw::{AIM_HEIGHT, Zoom, feet, snapped, to_pixels};
 
 /// Art pixels above the feet that an intent is written.
 const INTENT_HEIGHT: f32 = 24.0;
@@ -38,6 +38,7 @@ fn words(intent: Intent) -> &'static str {
         Intent::Punish => "punish",
         Intent::Feint => "feint",
         Intent::HangBack => "hang back",
+        Intent::Shove => "shove",
     }
 }
 
@@ -76,7 +77,7 @@ fn arc(gizmos: &mut Gizmos, centre: Vec2, facing: Vec2, degrees: f32, radius: f3
 pub(crate) fn arcs(
     on: Res<Overlays>,
     sim: Res<SimState>,
-    time: Res<Time<Fixed>>,
+    (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
     mut gizmos: Gizmos,
 ) {
     if !on.0 {
@@ -88,10 +89,12 @@ pub(crate) fn arcs(
             continue;
         }
         // Around the body's middle on screen, where aim is taken from.
-        let centre = feet(f, time.overstep_fraction()) + Vec2::new(0.0, AIM_HEIGHT);
+        let at = snapped(feet(f, time.overstep_fraction()), *zoom);
+        let centre = at + Vec2::new(0.0, AIM_HEIGHT);
         let numbers = match shown(f) {
             AttackKind::Quick => &tuning.quick,
             AttackKind::Heavy => &tuning.heavy,
+            AttackKind::Shove => &tuning.shove,
         };
         // A blow lands on a body whose edge is inside this.
         let reach = to_pixels(Vec2::new(numbers.reach, 0.0)).x;
@@ -118,7 +121,7 @@ pub(crate) fn intents(
     mut commands: Commands,
     on: Res<Overlays>,
     sim: Res<SimState>,
-    time: Res<Time<Fixed>>,
+    (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
     camera: Single<&Projection, With<Camera2d>>,
     mut texts: Query<(&IntentText, &mut Text2d, &mut Transform, &mut Visibility)>,
     mut written: Local<usize>,
@@ -162,7 +165,9 @@ pub(crate) fn intents(
         if text.0 != said {
             said.clone_into(&mut text.0);
         }
-        let at = feet(f, time.overstep_fraction()) + Vec2::new(0.0, INTENT_HEIGHT);
+        // Letters between screen pixels lose their shapes as the fighter walks.
+        let at = snapped(feet(f, time.overstep_fraction()), *zoom);
+        let at = at + Vec2::new(0.0, INTENT_HEIGHT);
         transform.translation = at.extend(600.0);
         transform.scale = Vec3::splat(scale);
     }
@@ -193,6 +198,7 @@ mod tests {
         });
         world.insert_resource(Overlays(true));
         world.init_resource::<Time<Fixed>>();
+        world.init_resource::<Zoom>();
         world.spawn((Camera2d, Projection::default()));
         let mut schedule = Schedule::default();
         schedule.add_systems(intents);
@@ -241,6 +247,27 @@ mod tests {
             before,
             "the same words were laid out again"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn intents_are_written_on_whole_pixels() -> Result<(), &'static str> {
+        let (mut world, mut schedule) = watched()?;
+        // Between screen pixels both ways, as a soldier part way through a walk is.
+        let at = Vec2::new(1.0137, 0.0213);
+        for f in &mut world.resource_mut::<SimState>().world.fighters {
+            (f.pos, f.prev_pos) = (at, at);
+        }
+        schedule.run(&mut world);
+        let scale = world.resource::<Zoom>().scale();
+        let mut texts = world.query_filtered::<&Transform, With<IntentText>>();
+        for transform in texts.iter(&world) {
+            let screen = transform.translation.truncate() * scale;
+            assert!(
+                screen.distance(screen.round()) < 1e-3,
+                "written at screen pixel {screen}"
+            );
+        }
         Ok(())
     }
 

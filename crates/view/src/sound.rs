@@ -17,16 +17,19 @@ pub enum Sound {
     Fall,
     /// A blow cutting air.
     Whoosh,
+    /// A shove pinning its target.
+    Thump,
 }
 
 impl Sound {
-    pub const ALL: [Sound; 6] = [
+    pub const ALL: [Sound; 7] = [
         Sound::Creak,
         Sound::Thud,
         Sound::Clang,
         Sound::Crack,
         Sound::Fall,
         Sound::Whoosh,
+        Sound::Thump,
     ];
 
     /// Seconds it lasts.
@@ -38,6 +41,7 @@ impl Sound {
             Sound::Crack => 0.3,
             Sound::Fall => 0.4,
             Sound::Whoosh => 0.22,
+            Sound::Thump => 0.14,
         }
     }
 }
@@ -78,6 +82,8 @@ fn sample(sound: Sound, t: f32, along: f32, noise: f32, soft: f32) -> f32 {
         }
         Sound::Fall => (slide(95.0, 35.0).sin() * 0.9 + soft * 0.4) * fade * fade,
         Sound::Whoosh => soft * (PI * along).sin().powi(2) * 0.9,
+        // Low and short, with none of a blow's noise.
+        Sound::Thump => slide(110.0, 70.0).sin() * fade,
     }
 }
 

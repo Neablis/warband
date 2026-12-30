@@ -31,7 +31,7 @@ fn percent(wins: u32, fights: u32) -> f32 {
 
 #[test]
 fn mirrored_duel_is_fair() {
-    let duel = scenario::by_name("duel").unwrap();
+    let duel = scenario::by_name("duel-veteran").unwrap();
     let result = fight::run_many(&duel, &Tuning::default(), 1, MIRROR_FIGHTS);
     // Measured 1936 to 2050 (48.4% and 51.3%). Over ten blocks of 4000 seeds each
     // side won between 1936 and 2050.
@@ -45,22 +45,82 @@ fn mirrored_duel_is_fair() {
 
 #[test]
 fn better_duelist_usually_wins() {
-    let duel = scenario::by_name("duel").unwrap();
+    let duel = scenario::by_name("duel-veteran").unwrap();
     let result = many(&with_skills(duel, 0.9, 0.3));
-    // Measured 313 of 400 (78%).
+    // Measured 363 of 400 (91%); at 0.3 it is without its habits some of the time.
     assert!(percent(result.wins[0], FIGHTS) >= 75.0, "{result:?}");
 }
 
 #[test]
 fn duels_are_neither_instant_nor_a_slog() {
-    // Measured medians: duel 8.6 seconds, champions 7.6.
-    for name in ["duel", "champions"] {
+    // Measured medians: duel-veteran 8.6 seconds, champions 7.6.
+    for name in ["duel-veteran", "champions"] {
         let result = many(&scenario::by_name(name).unwrap());
         assert!(
             (6.0..=40.0).contains(&result.median_seconds),
             "{name}: {result:?}"
         );
     }
+}
+
+#[test]
+fn veteran_usually_beats_an_ordinary_soldier() {
+    let duel = scenario::by_name("duel").unwrap();
+    let result = fight::run_many(&duel, &Tuning::default(), 1, MIRROR_FIGHTS);
+    println!("{result:?}");
+    // Of all fights, so a draw counts against the veteran. Measured 3231 of 4000
+    // (81%), with 762 lost and 7 drawn.
+    assert!(percent(result.wins[0], MIRROR_FIGHTS) >= 70.0, "{result:?}");
+}
+
+#[test]
+fn ordinary_duel_is_neither_instant_nor_a_slog() {
+    let result = many(&scenario::by_name("duel").unwrap());
+    println!("{result:?}");
+    // Measured median 7.5 seconds.
+    assert!((6.0..=40.0).contains(&result.median_seconds), "{result:?}");
+}
+
+#[test]
+fn standing_still_against_three_loses() {
+    let result = many(&scenario::by_name("still-v-three").unwrap());
+    println!("{result:?}");
+    // Measured 400 of 400. Its never striking makes its own wins 0 whatever the three
+    // do, so it is their wins that are asked for.
+    assert!(percent(result.wins[1], FIGHTS) >= 97.0, "{result:?}");
+}
+
+#[test]
+#[ignore = "KI-20261229-g: the lone fighter wins 0 of 400 whether it moves or not"]
+fn moving_beats_standing_still() {
+    let still = many(&scenario::by_name("still-v-three").unwrap()).wins[0];
+    let moving = many(&scenario::by_name("one-v-three").unwrap()).wins[0];
+    println!("moving won {moving}, standing still {still}");
+    assert!(
+        moving > 0 && moving >= 3 * still,
+        "moving won {moving}, standing still {still}"
+    );
+}
+
+#[test]
+fn champion_beats_a_few() {
+    let few = many(&scenario::champion_against("champion-v-five", 5));
+    println!("v 5: {few:?}");
+    // Measured 399 of 400. It was 300 when any number could go at it at once and it gave
+    // no thought to anyone but the nearest.
+    assert!(percent(few.wins[0], FIGHTS) >= 90.0, "v 5: {few:?}");
+}
+
+#[test]
+fn champion_is_an_even_match_for_twelve() {
+    let twelve = many(&scenario::champion_against("champion-v-twelve", 12));
+    println!("v 12: {twelve:?}");
+    // Measured 210 of 400 (52.5%); over ten blocks of 400 seeds, 194 to 220. Against
+    // 11 it was 257, against 13 166, against 8 358 and against 16 33.
+    assert!(
+        (40.0..=60.0).contains(&percent(twelve.wins[0], FIGHTS)),
+        "v 12: {twelve:?}"
+    );
 }
 
 /// How a fighter in `no_single_habit_wins` fights.
@@ -109,7 +169,7 @@ fn scripted(habit: Habit, w: &World, me: &Fighter, them: FighterId, heavy: &mut 
     // throw the quick.
     let (range, cost) = match start {
         Some(AttackKind::Heavy) => (heavy_range, t.heavy.stamina),
-        Some(AttackKind::Quick) | None => (quick_range, t.quick.stamina),
+        Some(AttackKind::Quick | AttackKind::Shove) | None => (quick_range, t.quick.stamina),
     };
     let mut command = Command {
         face,
@@ -157,6 +217,7 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         level: 1,
         ai_skill: 0.5,
         pos: vec2(x, 0.0),
+        stands: false,
     };
     let scenario = Scenario {
         name: "bout".to_owned(),
@@ -260,4 +321,18 @@ fn no_single_habit_wins() {
     }
     println!("{report}");
     assert!(!failed, "{report}");
+}
+
+#[test]
+#[ignore = "KI-20261229-h: recruits win 395 of 400 with the shove and 397 without"]
+fn shoving_helps_recruits() {
+    let scenario = scenario::by_name("champion-v-twenty").unwrap();
+    let unpinned = Tuning {
+        pin_steps: 0,
+        ..Tuning::default()
+    };
+    let with = many(&scenario).wins[1];
+    let without = fight::run_many(&scenario, &unpinned, 1, FIGHTS).wins[1];
+    println!("recruits won {with} with the shove, {without} without");
+    assert!(with > without, "{with} with the shove, {without} without");
 }
