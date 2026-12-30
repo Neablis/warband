@@ -5,11 +5,11 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Parser, ValueEnum};
-use sim::battle::{self, Anomaly, Odd, Party, Report};
+use sim::battle::{self, Anomaly, Check, Odd, Party, Report, Unjudged, Why};
 use sim::command::Command;
 use sim::driver::Driver;
 use sim::fight::{self, Control, Draw, PerSeed, Stopped, Summary, Swapped};
-use sim::fighter::Stance;
+use sim::fighter::{FighterId, Stance};
 use sim::policy::{Played, Player};
 use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
@@ -293,20 +293,22 @@ fn per_cent(share: Option<f32>) -> String {
     share.map_or_else(|| "-".to_owned(), |s| format!("{:.0}%", 100.0 * s))
 }
 
-fn party_row(label: &str, party: &Party) -> String {
+/// `most` is the most that each point could return, where that is known.
+fn party_row(label: &str, party: &Party, most: Option<f32>) -> String {
     let returned = party
         .returned()
         .map_or_else(|| "-".to_owned(), |r| format!("{r:.2}"));
+    let most = most.map_or_else(|| "-".to_owned(), |m| format!("{m:.2}"));
     format!(
-        "{label:<16}{:>9.0}{:>9.1}{:>7.2}{:>9.1}{returned:>8}{:>8.1}\n",
+        "{label:<16}{:>9.0}{:>9.1}{:>7.2}{:>9.1}{returned:>8}{most:>9}{:>8.1}\n",
         party.fighters, party.points, party.skill, party.output, party.own
     )
 }
 
 /// Who an anomaly is about.
-fn who(report: &Report, anomaly: &Anomaly) -> String {
-    let id = anomaly.fighter.0;
-    let Some(place) = report.places.iter().find(|p| p.id == anomaly.fighter) else {
+fn name_of(report: &Report, fighter: FighterId) -> String {
+    let id = fighter.0;
+    let Some(place) = report.places.iter().find(|p| p.id == fighter) else {
         return format!("fighter {id}");
     };
     let group = if place.group.is_empty() {
@@ -323,36 +325,65 @@ fn who(report: &Report, anomaly: &Anomaly) -> String {
 fn what(odd: Odd, fights: u32) -> String {
     match odd {
         Odd::OftenBest { share, expected } => format!(
-            "takes down the most in {} of fights, where its points would give it {}",
+            "took down the most of those like it (same side, group and level) in {} of fights; by chance it would be {}",
             per_cent(Some(share)),
             per_cent(Some(expected))
         ),
-        Odd::Standout { ratio, p99 } => {
-            format!("did {ratio:.1} times its side's mean; 99 fights in 100 stay under {p99:.1}")
-        }
+        Odd::Standout {
+            ratio,
+            fence,
+            fights: times,
+        } => format!(
+            "in {times} of {fights} fights did far more than a best fighter usually does: up to {ratio:.1} times its side's average for each point, where over {fence:.1} is unusual"
+        ),
         Odd::Return {
             level,
             returned,
             rest,
+            reached,
         } => format!(
-            "level {level} returns {returned:.2} for each point, the other levels {rest:.2}"
+            "level {level} took down {returned:.2} points of enemy for each point it brought, the other levels {rest:.2}; that is {} of what was there for it",
+            per_cent(Some(reached))
         ),
         Odd::Untouched { fights: missed } => {
-            format!("was never in contact in {missed} of {fights} fights")
+            format!("never struck an enemy nor was struck by one in {missed} of {fights} fights")
         }
-        Odd::Colour { favours } => format!("this army wins more as {favours:?}"),
+        Odd::Colour { favours } => {
+            format!("its army wins more when it is {favours:?} than when it is the other colour")
+        }
         Odd::TimedOut {
             draw,
             fights: times,
         } => {
             let why = if draw == Draw::NoBlows {
-                "no blows for 20 s"
+                "no blow for 20 s"
             } else {
-                "time up"
+                "time ran out"
             };
-            format!("{times} of {fights} fights drawn, {why}; the best in one of them")
+            format!(
+                "{times} of {fights} fights were drawn because {why}; this is who did best in one of them"
+            )
         }
     }
+}
+
+fn not_judged(unjudged: Unjudged) -> String {
+    let check = match unjudged.check {
+        Check::OftenBest => "one place often being best",
+        Check::Standout => "a fight where one fighter did far more than usual",
+        Check::Return => "a level taking down little for its points",
+        Check::Untouched => "a fighter never in the fighting",
+        Check::Colour => "one colour winning more",
+        Check::TimedOut => "too many fights running out of time",
+    };
+    let why = match unjudged.why {
+        Why::Fewer(needs) => format!("needs {needs} fights"),
+        Why::NoPeers => "no two fighters are alike".to_owned(),
+        Why::SmallSides => {
+            "the sides are so small that one fighter doing everything is ordinary".to_owned()
+        }
+    };
+    format!("  not judged: {check}: {why}\n")
 }
 
 fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
@@ -368,12 +399,29 @@ fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
     row("draws", share(r.draws, of));
     row("  no blows 20 s", share(r.no_blows, of));
     row("  time up", share(r.time_ups, of));
-    row("median seconds", format!("{:.1}", r.median_seconds));
-    row("winner has left", per_cent(r.winner_left));
-    row("lead changes", format!("{:.1} a fight", r.lead_changes));
+    row(
+        "length",
+        format!("{:.1} s (the middle fight)", r.median_seconds),
+    );
+    row(
+        "winner has left",
+        format!(
+            "{} of its strength (points times health), in the middle fight; draws are left out",
+            per_cent(r.winner_left)
+        ),
+    );
+    let changes = if of == 0 {
+        "-".to_owned()
+    } else {
+        format!("{:.1} a fight on average", r.lead_changes)
+    };
+    row("lead changes", changes);
     row(
         "decided at",
-        format!("{} of the fight", per_cent(r.decided)),
+        format!(
+            "{} of the way through, in the middle fight; draws are left out. From then on the winner stayed ahead by over 5% of all the strength still standing",
+            per_cent(r.decided)
+        ),
     );
     if let Some(c) = r.colours {
         row(
@@ -388,39 +436,63 @@ fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
         row(
             "best fighter",
             format!(
-                "{:.1} times its side's return at the median, {:.1} at the 99th, {:.1} at most (seed {})",
+                "took down {:.1} times its side's average for each point in the middle fight; 99 fights in 100 stay under {:.1}; the most was {:.1} (seed {})",
                 top.median, top.p99, top.most, top.seed
             ),
         );
     }
+    if let Some((fighter, share, has_peer)) = r.most_best {
+        let alone = if has_peer {
+            ""
+        } else {
+            "; nobody is like it, so this is not judged as odd"
+        };
+        out += &format!(
+            "{:<16}{}, in {} of fights{alone}\n",
+            "most often best",
+            name_of(r, fighter),
+            per_cent(Some(share))
+        );
+    }
     out += &format!(
-        "{:<16}{:>9}{:>9}{:>7}{:>9}{:>8}{:>8}\n",
-        "a fight", "fighters", "points", "skill", "output", "return", "own"
+        "{:<16}{:>9}{:>9}{:>7}{:>9}{:>8}{:>9}{:>8}\n",
+        "a fight", "fighters", "points", "skill", "output", "return", "at most", "own"
     );
-    for (label, party) in ["blue", "red"].iter().zip(&r.sides) {
-        out += &party_row(label, party);
+    let [b, r_side] = r.sides;
+    for (label, party, enemy) in [("blue", b, r_side), ("red", r_side, b)] {
+        let most = (party.points > 0.0).then_some(enemy.points / party.points);
+        out += &party_row(label, &party, most);
     }
     for (group, party) in &r.groups {
-        out += &party_row(&format!("group {group}"), party);
+        out += &party_row(&format!("group {group}"), party, None);
     }
     for (level, party) in &r.levels {
-        out += &party_row(&format!("level {level}"), party);
+        out += &party_row(&format!("level {level}"), party, None);
     }
-    if r.odd.is_empty() {
+    out += "  points: what it brought. output: points of enemy it took down. return: output for each point.\n  at most: the return if it took down every enemy. own: points of its own side it took down.\n  skill: how well its AI fights, 0 to 1. All are averages for one fight.\n";
+    if !r.odd.is_empty() {
+        out += &format!("odd: {}\n", r.odd.len());
+    } else if r.unjudged.is_empty() {
         out += "odd: nothing\n";
     } else {
-        out += &format!("odd: {}\n", r.odd.len());
+        out += "odd: nothing in what was judged\n";
     }
     for anomaly in r.odd.iter().take(SHOWN) {
         out += &format!(
             "  seed {}: {}: {}\n",
             anomaly.seed,
-            who(r, anomaly),
+            name_of(r, anomaly.fighter),
             what(anomaly.odd, of)
         );
     }
     if r.odd.len() > SHOWN {
         out += &format!("  and {} more, all in --format json\n", r.odd.len() - SHOWN);
+    }
+    if !r.odd.is_empty() {
+        out += "  to watch one: open the scenario in the sandbox, type the number in the Seed box, press Restart, then V to watch only.\n";
+    }
+    for &unjudged in &r.unjudged {
+        out += &not_judged(unjudged);
     }
     out
 }
@@ -447,14 +519,21 @@ fn odd_json(anomaly: &Anomaly) -> String {
         Odd::OftenBest { share, expected } => {
             format!(r#""kind":"often best","share":{share},"expected":{expected}"#)
         }
-        Odd::Standout { ratio, p99 } => {
-            format!(r#""kind":"standout","ratio":{ratio},"p99":{p99}"#)
+        Odd::Standout {
+            ratio,
+            fence,
+            fights,
+        } => {
+            format!(r#""kind":"standout","ratio":{ratio},"fence":{fence},"fights":{fights}"#)
         }
         Odd::Return {
             level,
             returned,
             rest,
-        } => format!(r#""kind":"return","level":{level},"return":{returned},"rest":{rest}"#),
+            reached,
+        } => format!(
+            r#""kind":"return","level":{level},"return":{returned},"rest":{rest},"reached":{reached}"#
+        ),
         Odd::Untouched { fights } => format!(r#""kind":"never in contact","fights":{fights}"#),
         Odd::Colour { favours } => {
             format!(
@@ -470,6 +549,18 @@ fn odd_json(anomaly: &Anomaly) -> String {
     format!(
         r#"{{{what},"fighter":{},"seed":{}}}"#,
         anomaly.fighter.0, anomaly.seed
+    )
+}
+
+fn unjudged_json(unjudged: &Unjudged) -> String {
+    let why = match unjudged.why {
+        Why::Fewer(needs) => format!(r#""why":"too few fights","needs":{needs}"#),
+        Why::NoPeers => r#""why":"no peers""#.to_owned(),
+        Why::SmallSides => r#""why":"small sides""#.to_owned(),
+    };
+    format!(
+        r#"{{"check":{},{why}}}"#,
+        quoted(&format!("{:?}", unjudged.check))
     )
 }
 
@@ -514,8 +605,12 @@ fn battle_json(tuning: &str, r: &Report) -> String {
         || "null".to_owned(),
         |t| {
             format!(
-                r#"{{"median":{},"p99":{},"most":{},"seed":{}}}"#,
-                t.median, t.p99, t.most, t.seed
+                r#"{{"median":{},"p99":{},"most":{},"seed":{},"fence":{}}}"#,
+                t.median,
+                t.p99,
+                t.most,
+                t.seed,
+                or_null(t.fence)
             )
         },
     );
@@ -538,7 +633,7 @@ fn battle_json(tuning: &str, r: &Report) -> String {
             r#"{{"tuning":{},"fights":{},"blue_wins":{},"red_wins":{},"draws":{},"#,
             r#""no_blows":{},"time_ups":{},"median_seconds":{},"winner_left":{},"#,
             r#""lead_changes":{},"decided":{},"top":{},"colours":{},"sides":{},"#,
-            r#""groups":{},"levels":{},"places":{},"odd":{},"stopped":{}}}"#
+            r#""groups":{},"levels":{},"places":{},"odd":{},"not_judged":{},"stopped":{}}}"#
         ),
         quoted(tuning),
         of,
@@ -558,6 +653,7 @@ fn battle_json(tuning: &str, r: &Report) -> String {
         levels,
         places,
         list(r.odd.iter().map(odd_json).collect()),
+        list(r.unjudged.iter().map(unjudged_json).collect()),
         stopped
     )
 }
@@ -859,6 +955,39 @@ mod tests {
         assert!(swapped.wins[1] > swapped.wins[0], "{swapped:?}");
         let short = summary(&["--step-budget", "1"])?;
         assert_eq!(short.stopped, Some(Stopped::StepBudget), "{short:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_battle_text_says_what_was_left_out() -> Result<(), String> {
+        let file = ScenarioFile::from_ron(
+            "(version: 1, groups: [\
+             (id: \"a\", side: Blue, count: 2, at: (-3.0, 0.0)),\
+             (id: \"b\", side: Red, count: 2, at: (3.0, 0.0))])",
+        )?;
+        let few = battle::run(&file, &Tuning::default(), 1, 4, &Control::default());
+        let text = battle_text("pairs", "default", &few);
+        for part in [
+            "draws are left out",
+            "if it took down every enemy",
+            "needs 30 fights",
+            "needs 100 fights",
+            "odd: nothing in what was judged",
+        ] {
+            assert!(text.contains(part), "no {part:?} in {text}");
+        }
+        let none = battle::run(
+            &file,
+            &Tuning::default(),
+            1,
+            4,
+            &Control {
+                step_budget: Some(1),
+                ..Control::default()
+            },
+        );
+        let text = battle_text("pairs", "default", &none);
+        assert!(!text.contains("-0.0"), "{text}");
         Ok(())
     }
 }
