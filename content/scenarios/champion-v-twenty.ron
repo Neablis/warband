@@ -1,0 +1,9 @@
+// A level 9 champion against twenty ordinary soldiers in ranks of five.
+(
+    version: 1,
+    groups: [
+        (id: "champion", side: Blue, count: 1, levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0)),
+        (id: "recruits", side: Red, count: 20, at: (3.0, 0.0), shape: Column(files: 5, spacing: 1.2)),
+    ],
+    player: Some((group: "champion", slot: 0)),
+)

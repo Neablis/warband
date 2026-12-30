@@ -43,8 +43,8 @@ docs/             design, decisions, milestones, plans, playtests, known issues
 - **Milestones run in the order of `TODO.md`'s rows.** One at a time: a new one does not start while
   the last still has open PRs.
 - **Building is delegated.** The main session orchestrates and never writes code
-  (`build-a-milestone`). `phase-implementer` builds one part, `part-reviewer` reviews every push. If
-  you do work directly instead, say so and why.
+  (`build-a-milestone`). `phase-implementer` builds one part, `part-reviewer` reviews each
+  part, and again after a serious finding. If you do work directly instead, say so and why.
 - **A milestone is one stack of draft PRs.** The top one lands them all, after one full CI run and
   Mitchell's playtest (`docs/guidelines/stacked-prs.md`).
 - **Discuss before building.** Challenge ideas that look weak. Show anything visual as a picture.
@@ -115,3 +115,5 @@ Mitchell amends a gate.
 | `cargo test --profile sim-test -p sim` | test `sim` as CI does |
 | `node scripts/milestone.mjs close <M>` | the gate-close edits, as a preview until `--confirm` |
 | `node scripts/session-metrics.mjs --milestone <transcript>` | the Spend block for a retro |
+| `node scripts/brief.mjs <M> <part> [--fix <file>]` | the brief for one part, from its plan |
+| `node scripts/mutants.mjs <base>` | edits to the branch's `sim` lines that no test catches |

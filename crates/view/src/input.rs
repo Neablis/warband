@@ -518,6 +518,7 @@ mod tests {
     use bevy::camera::RenderTargetInfo;
     use bevy::ecs::system::RunSystemOnce;
     use sim::combat::Event;
+    use sim::command::orders;
     use sim::driver::Driver;
     use sim::fighter::FighterId;
     use sim::scenario::by_name;
@@ -769,8 +770,9 @@ mod tests {
 
         /// One step as the sandbox takes it: the command, then the settling.
         fn step(&mut self, latch: &mut InputLatch) -> Vec<Event> {
-            let commands = [(FighterId(0), latch.take())].into();
-            let events = self.0.step(&commands);
+            let commands = orders([(FighterId(0), latch.take())]);
+            let mut events = Vec::new();
+            self.0.step(&commands, &mut events);
             latch.settle(self.0.fighters.first());
             events
         }

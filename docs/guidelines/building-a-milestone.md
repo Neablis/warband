@@ -20,12 +20,22 @@ last. The planning session ends with a hand-off.
 ## 2. Build
 
 One theme per part, one branch, one draft PR on the part below. The builder starts with a failing test
-and runs only checks for the packages it touched. A new reviewer reads every push; a new builder fixes
-what it finds. The next part starts as soon as the one below it is pushed, so at most two are in
+and runs only checks for the packages it touched. A new reviewer reads each part once, and again only
+after a serious finding; a new builder fixes what it finds. Minor findings are fixed together at the end,
+because every fix is merged up through each part above it. The next part starts as soon as the one below it is pushed, so at most two are in
 flight. See `stacked-prs.md`.
 
 Builders share this machine. Two Bevy builds at once are slower than one after the other, and any
-timing taken meanwhile is worthless.
+timing taken meanwhile is worthless. A new worktree also starts with nothing built: on a cloud machine
+with 4 cores, alone, on 2026-12-30, the tests outside `sim` took 134 seconds to build from nothing and 51
+with the dependencies already there. So a milestone keeps two worktrees and reuses them.
+
+A part that waits on Mitchell is parked, and the others go on. In M3 the fun score was fixed, reviewed
+and finally removed over an afternoon, when it was already known to miss a gate box only Mitchell could
+change.
+
+Builders run unattended, so a hook refuses them a history rewrite instead of asking. In M3 one waited 80
+minutes at that question overnight.
 
 ## 3. Test and play
 

@@ -5,6 +5,7 @@ use std::path::Path;
 use sim::driver::Driver;
 use sim::fighter::{Fighter, FighterId, Stance};
 use sim::scenario::Scenario;
+use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
 use sim::world::World;
 
@@ -14,7 +15,10 @@ pub const SPEEDS: [f32; 4] = [0.1, 0.25, 0.5, 1.0];
 const WAKE_STEPS: u16 = 60;
 
 pub struct Session {
+    /// The fight as it was last started.
     pub scenario: Scenario,
+    /// What each start is expanded from. Without one, `scenario` stays as it is.
+    file: Option<ScenarioFile>,
     /// Only ever numbers that pass `Tuning::validate`.
     pub tuning: Tuning,
     pub seed: u64,
@@ -41,6 +45,7 @@ impl Session {
     pub fn new(scenario: Scenario, tuning: Tuning, seed: u64) -> Session {
         Session {
             scenario,
+            file: None,
             tuning,
             seed,
             speed: 1.0,
@@ -55,9 +60,29 @@ impl Session {
         }
     }
 
+    pub fn from_file(file: ScenarioFile, tuning: Tuning, seed: u64) -> Session {
+        let mut session = Session::new(file.expand(seed), tuning, seed);
+        session.file = Some(file);
+        session
+    }
+
+    /// The next start is of `file`.
+    pub fn choose(&mut self, file: ScenarioFile) {
+        self.scenario.name.clone_from(&file.name);
+        self.file = Some(file);
+    }
+
+    /// Whether the next start is of exactly `file`.
+    pub fn plays(&self, file: &ScenarioFile) -> bool {
+        self.file.as_ref() == Some(file)
+    }
+
     /// The fight from its start, with the person in control of the scenario's player.
     pub fn restart(&mut self) -> (World, Driver) {
         self.waking = None;
+        if let Some(file) = &self.file {
+            self.scenario = file.expand(self.seed);
+        }
         let world = World::new(&self.scenario, self.tuning.clone(), self.seed);
         let mut driver = Driver::new(&world, self.seed);
         driver.possessed = self.player();
@@ -299,7 +324,7 @@ mod tests {
     fn play(session: &mut Session) -> u64 {
         let (mut world, mut driver) = session.restart();
         for _ in 0..600 {
-            driver.step(&mut world, Command::default());
+            driver.step(&mut world, Command::default(), &mut Vec::new());
             session.after_step(&world, &mut driver);
         }
         world.state_hash()
@@ -444,6 +469,61 @@ mod tests {
         let chosen = driver.possessed;
         assert!(!wait(&mut session, &world, &mut driver, 200), "woke");
         assert_eq!(driver.possessed, chosen);
+        Ok(())
+    }
+
+    #[test]
+    fn each_start_expands_the_chosen_file_for_its_seed() -> Result<(), String> {
+        let file = ScenarioFile::from_ron(
+            "(version: 1, groups: [(id: \"a\", side: Blue, count: 1, at: (0.0, 0.0), \
+             skill: (0.0, 1.0)), \
+             (id: \"b\", side: Red, count: 1, at: (9.0, 0.0))])",
+        )?;
+        let mut session = session()?;
+        session.choose(file);
+        let mut skill = |seed| {
+            session.seed = seed;
+            let (world, _) = session.restart();
+            assert_eq!(world.fighters.len(), 2, "not the chosen file's fight");
+            world.fighters.first().map(|f| f.ai_skill.to_bits())
+        };
+        let (one, two) = (skill(1), skill(2));
+        assert_ne!(one, two, "both seeds gave the same draw");
+        assert_eq!(skill(1), one);
+        Ok(())
+    }
+
+    #[test]
+    fn the_sandbox_starts_the_fight_a_headless_run_would() -> Result<(), String> {
+        let file = ScenarioFile::from_ron(
+            "(version: 1, groups: [\
+             (id: \"a\", side: Blue, count: 4, at: (-4.0, 0.0), skill: (0.0, 1.0), \
+              shape: Scatter(spacing: 1.5)),\
+             (id: \"b\", side: Red, count: 4, at: (4.0, 0.0), skill: (0.0, 1.0), \
+              shape: Scatter(spacing: 1.5))], \
+             player: Some((group: \"a\", slot: 1)))",
+        )?;
+        let commands = |step: u32| Command {
+            mv: bevy::math::Vec2::X.to_array().into(),
+            attack_pressed: step % 40 == 0,
+            ..Command::default()
+        };
+        let mut session = session()?;
+        session.choose(file.clone());
+        for seed in [1, 2] {
+            session.seed = seed;
+            let (mut world, mut driver) = session.restart();
+            let scenario = file.expand(seed);
+            assert_eq!(session.scenario, scenario, "seed {seed}");
+            let mut headless = World::new(&scenario, Tuning::default(), seed);
+            let mut other = Driver::new(&headless, seed);
+            other.possessed = Some(FighterId(1));
+            for step in 0..300 {
+                driver.step(&mut world, commands(step), &mut Vec::new());
+                other.step(&mut headless, commands(step), &mut Vec::new());
+            }
+            assert_eq!(world.state_hash(), headless.state_hash(), "seed {seed}");
+        }
         Ok(())
     }
 

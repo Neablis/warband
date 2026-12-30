@@ -1,67 +1,89 @@
 //! Walking, turning, and keeping bodies out of each other.
 
-use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
 use glam::Vec2;
 
-use crate::command::Command;
+use crate::command::{self, Command};
 use crate::fighter::{Fighter, FighterId, Stance};
+use crate::maths;
 use crate::tuning::Tuning;
 use crate::world::STEPS_PER_SECOND;
 
+/// A square of the grid: its column, then its row.
+type Cell = (i32, i32);
+
 /// Standing fighters sorted into square cells, to find neighbours without asking everyone.
+#[derive(Default)]
 pub struct Grid {
     cell: f32,
-    cells: BTreeMap<(i32, i32), Vec<(FighterId, Vec2)>>,
+    /// One list, sorted by cell and then id, so that a column's cells lie end to
+    /// end and filling it again allocates nothing.
+    entries: Vec<(Cell, FighterId, Vec2)>,
 }
 
 impl Grid {
     /// `cell` is the side of a square in metres. The fallen are left out.
     pub fn build(fighters: &[Fighter], cell: f32) -> Grid {
+        let mut grid = Grid::default();
+        grid.rebuild(fighters, cell);
+        grid
+    }
+
+    /// As `build`, in the room this grid already has.
+    pub(crate) fn rebuild(&mut self, fighters: &[Fighter], cell: f32) {
         // A cell of no size, or NaN, would put everyone nowhere.
-        let cell = cell.max(0.1);
-        let mut cells: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for f in fighters.iter().filter(|f| f.stance != Stance::Down) {
-            cells
-                .entry(cell_of(f.pos, cell))
-                .or_default()
-                .push((f.id, f.pos));
-        }
-        Grid { cell, cells }
+        self.cell = cell.max(0.1);
+        self.entries.clear();
+        let standing = fighters.iter().filter(|f| f.stance != Stance::Down);
+        self.entries
+            .extend(standing.map(|f| (cell_of(f.pos, self.cell), f.id, f.pos)));
+        // No two have the same id, so an unstable sort has only one answer.
+        self.entries
+            .sort_unstable_by_key(|&(cell, id, _)| (cell, id));
     }
 
     /// Those whose centre is within `radius` metres of `pos`, in ascending id order.
     pub fn near(&self, pos: Vec2, radius: f32) -> impl Iterator<Item = FighterId> {
-        self.within(pos, radius).into_iter().map(|(id, _)| id)
+        let mut found = Vec::new();
+        self.within(pos, radius, &mut found);
+        found.into_iter().map(|(id, _)| id)
     }
 
-    fn within(&self, pos: Vec2, radius: f32) -> Vec<(FighterId, Vec2)> {
-        let mut found = Vec::new();
-        // A backwards range of cells would end the program.
+    /// As `near`, with where each is, filling `found` with them.
+    pub(crate) fn within(&self, pos: Vec2, radius: f32, found: &mut Vec<(FighterId, Vec2)>) {
+        found.clear();
+        // A backwards range of cells would find nothing sensible.
         if !(pos.is_finite() && radius >= 0.0) {
-            return found;
+            return;
         }
         let (min_x, min_y) = cell_of(pos - Vec2::splat(radius), self.cell);
         let (max_x, max_y) = cell_of(pos + Vec2::splat(radius), self.cell);
-        let near = |bucket: &[(FighterId, Vec2)], found: &mut Vec<_>| {
-            found.extend(bucket.iter().filter(|(_, p)| p.distance(pos) <= radius));
+        let mut take = |id: FighterId, at: Vec2| {
+            if at.distance(pos) <= radius {
+                found.push((id, at));
+            }
         };
         let columns = i64::from(max_x) - i64::from(min_x);
-        // A huge radius spans billions of columns, nearly all empty. Ask every cell instead.
-        if usize::try_from(columns).is_ok_and(|columns| columns <= self.cells.len()) {
+        // A huge radius spans billions of columns, nearly all empty. Ask everyone instead.
+        if usize::try_from(columns).is_ok_and(|columns| columns <= self.entries.len()) {
             for x in min_x..=max_x {
-                for (_, bucket) in self.cells.range((x, min_y)..=(x, max_y)) {
-                    near(bucket, &mut found);
+                let start = self
+                    .entries
+                    .partition_point(|&(cell, ..)| cell < (x, min_y));
+                for &(cell, id, at) in self.entries.iter().skip(start) {
+                    if cell > (x, max_y) {
+                        break;
+                    }
+                    take(id, at);
                 }
             }
         } else {
-            for bucket in self.cells.values() {
-                near(bucket, &mut found);
+            for &(_, id, at) in &self.entries {
+                take(id, at);
             }
         }
         found.sort_unstable_by_key(|(id, _)| *id);
-        found
     }
 }
 
@@ -72,18 +94,29 @@ fn cell_of(pos: Vec2, cell: f32) -> (i32, i32) {
     (index.x as i32, index.y as i32)
 }
 
-/// Turns and walks everyone by one step. Returns those a knock carried, in list order.
+/// Lists that moving and shoving fill afresh each step, kept so that they are
+/// allocated once a fight rather than once a step.
+#[derive(Default)]
+pub(crate) struct Buffers {
+    grid: Grid,
+    found: Vec<(FighterId, Vec2)>,
+    pushes: Vec<Vec2>,
+    /// Those a knock carried on the last step, in list order.
+    pub(crate) knocked: Vec<FighterId>,
+}
+
+/// Turns and walks everyone by one step, and notes those a knock carried.
 pub(crate) fn move_fighters(
     fighters: &mut [Fighter],
-    commands: &BTreeMap<FighterId, Command>,
+    commands: &[Command],
     tuning: &Tuning,
-) -> Vec<FighterId> {
-    // Empty, and so never allocated, unless a knock is under way.
-    let mut knocked = Vec::new();
+    knocked: &mut Vec<FighterId>,
+) {
+    knocked.clear();
     let seconds = 1.0 / f32::from(STEPS_PER_SECOND);
     let max_turn = tuning.turn_rate.to_radians() * seconds;
     for f in fighters {
-        let command = commands.get(&f.id).copied().unwrap_or_default();
+        let command = command::of(commands, f.id);
         let pinned = f.pinned_left > 0;
         match f.stance {
             _ if pinned => {}
@@ -122,7 +155,6 @@ pub(crate) fn move_fighters(
             knocked.push(f.id);
         }
     }
-    knocked
 }
 
 /// `facing` turned toward `face` by at most `max` radians.
@@ -130,7 +162,7 @@ fn turn(facing: Vec2, face: Vec2, max: f32) -> Vec2 {
     let Some(target) = face.try_normalize() else {
         return facing;
     };
-    let mut angle = facing.perp_dot(target).atan2(facing.dot(target));
+    let mut angle = maths::atan2(facing.perp_dot(target), facing.dot(target));
     // Straight behind, rounding noise would pick the side. Always pick the same one.
     if angle.abs() > PI - 1e-4 {
         angle = PI;
@@ -148,47 +180,52 @@ fn turn(facing: Vec2, face: Vec2, max: f32) -> Vec2 {
 const PASSES: u8 = 4;
 
 /// Pushes overlapping bodies apart.
-pub(crate) fn separate(fighters: &mut [Fighter], radius: f32) {
+pub(crate) fn separate(fighters: &mut [Fighter], radius: f32, buffers: &mut Buffers) {
     for _ in 0..PASSES {
-        push_apart(fighters, radius);
+        push_apart(fighters, radius, buffers);
     }
 }
 
 /// Moves everyone by the mean of what each neighbour asks of them, half the overlap each.
 /// The sum overshoots in a crowd and never dies down. A pair with different numbers of
 /// neighbours therefore does not move equally.
-fn push_apart(fighters: &mut [Fighter], radius: f32) {
+fn push_apart(fighters: &mut [Fighter], radius: f32, buffers: &mut Buffers) {
     let apart = 2.0 * radius;
-    let grid = Grid::build(fighters, apart);
+    let Buffers {
+        grid,
+        found,
+        pushes,
+        ..
+    } = buffers;
+    grid.rebuild(fighters, apart);
     // Every push is worked out before any is made, so list order favours no one.
-    let pushes: Vec<Vec2> = fighters
-        .iter()
-        .map(|f| {
-            if f.stance == Stance::Down {
-                return Vec2::ZERO;
-            }
-            let (sum, count) = grid
-                .within(f.pos, apart)
-                .into_iter()
-                // Those only touching ask nothing, and would water down the mean.
-                .filter(|&(other, pos)| other != f.id && f.pos.distance(pos) < apart)
-                .map(|(other, pos)| {
-                    let gap = f.pos - pos;
-                    let distance = gap.length();
-                    let away = if distance > 1e-6 {
-                        gap / distance
-                    } else {
-                        out_of_one_spot(f.id, other)
-                    };
-                    away * (apart - distance) * 0.5
-                })
-                .fold((Vec2::ZERO, 0.0), |(sum, count), push| {
-                    (sum + push, count + 1.0)
-                });
-            if count > 0.0 { sum / count } else { sum }
-        })
-        .collect();
-    for (f, push) in fighters.iter_mut().zip(pushes) {
+    pushes.clear();
+    pushes.extend(fighters.iter().map(|f| {
+        if f.stance == Stance::Down {
+            return Vec2::ZERO;
+        }
+        grid.within(f.pos, apart, found);
+        let (sum, count) = found
+            .iter()
+            .copied()
+            // Those only touching ask nothing, and would water down the mean.
+            .filter(|&(other, pos)| other != f.id && f.pos.distance(pos) < apart)
+            .map(|(other, pos)| {
+                let gap = f.pos - pos;
+                let distance = gap.length();
+                let away = if distance > 1e-6 {
+                    gap / distance
+                } else {
+                    out_of_one_spot(f.id, other)
+                };
+                away * (apart - distance) * 0.5
+            })
+            .fold((Vec2::ZERO, 0.0), |(sum, count), push| {
+                (sum + push, count + 1.0)
+            });
+        if count > 0.0 { sum / count } else { sum }
+    }));
+    for (f, &push) in fighters.iter_mut().zip(pushes.iter()) {
         f.pos += push;
     }
 }

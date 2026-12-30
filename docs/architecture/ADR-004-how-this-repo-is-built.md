@@ -3,7 +3,8 @@
 Status: accepted by Mitchell, 2026-12-29
 
 **Decision.** Work goes in milestones with a written exit gate. A main session orchestrates and never
-writes code; cheaper subagents build one part each from a brief, and a fresh reviewer reads every push.
+writes code; cheaper subagents build one part each from a brief, and a fresh reviewer reads each part
+(every push, until Mitchell approved the change on 2026-12-30).
 A milestone is one stack of draft pull requests with one full CI run and one playtest at the top.
 Process rules are hooks and scripts where they can be. The scripts are plain Node with no packages.
 

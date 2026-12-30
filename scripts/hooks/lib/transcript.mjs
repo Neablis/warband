@@ -55,3 +55,28 @@ export function lastCall(file) {
   }
   return { lastAt, context };
 }
+
+/**
+ * The `SubagentHandback` calls in the transcript at `file`, oldest first, as
+ * `{ id, message }`. Throws when the file cannot be read.
+ */
+export function handbacks(file) {
+  const out = [];
+  for (const line of tailLines(file)) {
+    if (!line.includes("SubagentHandback")) continue;
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const content = rec?.type === "assistant" ? rec?.message?.content : null;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (block?.type === "tool_use" && block.name === "SubagentHandback" && typeof block.input?.message === "string") {
+        out.push({ id: block.id, message: block.input.message });
+      }
+    }
+  }
+  return out;
+}
