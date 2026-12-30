@@ -72,7 +72,7 @@ fn ai_commands(seed: u64, start: u32, foe: fn(u32) -> Command) -> Vec<Command> {
     let mut mind = Mind::new(seed, AI);
     (0u32..60)
         .map(|step| {
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
             let theirs = step.checked_sub(start).map_or_else(Command::default, foe);
             w.step(&orders([(AI, command), (FOE, theirs)]), &mut Vec::new());
             // Held where it started, or it would walk into reach and be hit.
@@ -522,7 +522,7 @@ fn commands_round_a_block(seed: u64, away: bool) -> (Vec<Command>, Option<usize>
     let mut blocked = None;
     let commands = (0usize..90)
         .map(|step| {
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
             let mut theirs = facing_ai(
                 &w,
                 Command {
@@ -737,7 +737,7 @@ fn aims_where_a_walking_enemy_has_got_to() {
         ..Command::default()
     };
     for step in 0..60 {
-        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
         // Once what it sees is of an enemy already walking.
         if step >= 30 {
             let there = w.fighters[1].pos - w.fighters[0].pos;
@@ -1124,7 +1124,7 @@ fn shoves_for_an_ally_behind_the_enemy() {
         let mut w = World::new(&scenario, Tuning::default(), seed);
         let mut mind = Mind::new(seed, AI);
         shoved += u32::from((0..12).any(|_| {
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3]);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3], &ai::Accounts::default());
             w.step(&Vec::new(), &mut Vec::new());
             command.shove_pressed
         }));
@@ -1143,7 +1143,7 @@ fn hang_back_ends_when_the_champion_is_pinned() {
         for _ in 0..30 {
             w.step(&Vec::new(), &mut Vec::new());
         }
-        ai::decide(&w, FOE, &mut mind, &mut [0; 2]);
+        ai::decide(&w, FOE, &mut mind, &mut [0; 2], &ai::Accounts::default());
         assert_ne!(mind.intent, Intent::HangBack, "seed {seed}");
     }
 }
@@ -1195,7 +1195,7 @@ fn share_striking(at: &[Vec2]) -> f32 {
             for f in &mut w.fighters {
                 f.stance = Stance::Ready;
             }
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3]);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3], &ai::Accounts::default());
             w.step(&orders([(AI, command)]), &mut Vec::new());
             striking += u16::from(step >= 60 && mind.intent == Intent::Strike);
         }
@@ -1416,7 +1416,7 @@ fn never_steps_back_from_the_one_it_means_to_attack() {
             if recovering {
                 w.fighters[1].stance = Stance::Recovery { left: 200 };
             }
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4]);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4], &ai::Accounts::default());
             if matches!(
                 mind.intent,
                 Intent::Approach | Intent::Strike | Intent::Punish | Intent::Feint | Intent::Block
@@ -1452,7 +1452,7 @@ fn dodges_away_from_a_heavy_with_foes_behind() {
         let mut mind = Mind::new(seed, AI);
         for step in 0..120 {
             hold(&mut w, &at);
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 5]);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 5], &ai::Accounts::default());
             if command.dodge_pressed {
                 dodges += 1;
                 let toward = command.face.normalize();
@@ -1520,7 +1520,7 @@ fn fighters_on_one_spot_still_walk() {
     let at = [Vec2::ZERO, vec2(4.0, 0.0), Vec2::ZERO];
     let mut w = standing_at(1, &at, false, 1);
     // The attacker is the second; the third, on its side, stands on the target.
-    let command = ai::decide(&w, FOE, &mut Mind::new(1, FOE), &mut [0; 3]);
+    let command = ai::decide(&w, FOE, &mut Mind::new(1, FOE), &mut [0; 3], &ai::Accounts::default());
     assert!(command.mv.is_finite(), "{:?}", command.mv);
     w.step(&orders([(FOE, command)]), &mut Vec::new());
     assert_ne!(w.fighters[1].pos, at[1], "it did not walk");
@@ -1572,7 +1572,7 @@ fn means_to_shove(mut w: World, seed: u64, places: [u8; 3], set: fn(&mut World))
     }
     (0..30).any(|_| {
         held(&mut w);
-        let command = ai::decide(&w, AI, &mut mind, &mut places.clone());
+        let command = ai::decide(&w, AI, &mut mind, &mut places.clone(), &ai::Accounts::default());
         w.step(&Vec::new(), &mut Vec::new());
         command.shove_pressed || mind.intent == Intent::Shove
     })
@@ -1654,7 +1654,7 @@ fn a_shover_does_not_give_ground_to_keep_two_enemies_on_one_side() {
         for _ in 0..60 {
             hold(&mut w, &at);
             w.fighters[1].facing = Vec2::NEG_X;
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4]);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4], &ai::Accounts::default());
             w.step(&Vec::new(), &mut Vec::new());
             if mind.intent == Intent::Shove {
                 let forward = command.mv.x;

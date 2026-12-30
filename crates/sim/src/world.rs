@@ -28,6 +28,7 @@ pub struct Seen {
     pub facing: Vec2,
     pub stance: Stance,
     pub stamina: f32,
+    pub health: f32,
     pub pinned: bool,
     /// Neither pinned nor resting from a pin.
     pub pinnable: bool,
@@ -169,6 +170,7 @@ impl World {
             facing: f.facing,
             stance: f.stance,
             stamina: f.stamina,
+            health: f.health,
             pinned: f.pinned_left > 0,
             pinnable: f.pinned_left == 0 && f.pin_immune_left == 0,
         }));

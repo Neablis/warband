@@ -207,6 +207,18 @@ pub(crate) fn apply_commands(
             f.remembered = None;
             continue;
         }
+        // A draw is re-aimed while it lasts: tracking a moving target is
+        // the archer's job, player and AI alike. The shot kind is chosen
+        // when the draw starts and does not change under it.
+        if let Stance::Drawing { left, arcing, .. } = f.stance
+            && command.aim != Vec2::ZERO
+        {
+            f.stance = Stance::Drawing {
+                left,
+                arcing,
+                aim: command.aim,
+            };
+        }
         if new_guard && matches!(f.stance, Stance::WindUp { .. } | Stance::Drawing { .. }) {
             f.stance = Stance::Guarding;
             // The guard is newer than anything pressed during the wind-up.

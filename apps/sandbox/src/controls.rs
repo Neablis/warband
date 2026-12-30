@@ -21,7 +21,6 @@ pub struct Shown {
     pub device: Device,
     pub fighter: Option<TroopKind>,
     pub picked: TroopKind,
-    pub arcing: bool,
     pub order: Option<Order>,
     pub fire_anyway: bool,
 }
@@ -74,10 +73,9 @@ struct Buttons {
     bottom: &'static str,
     right: &'static str,
     left: &'static str,
-    top: &'static str,
     lb: &'static str,
     rb: &'static str,
-    rt: &'static str,
+    lt: &'static str,
     menu: &'static str,
     view: &'static str,
 }
@@ -88,10 +86,9 @@ fn buttons(kind: PadKind) -> Buttons {
             bottom: "A",
             right: "B",
             left: "X",
-            top: "Y",
             lb: "LB",
             rb: "RB",
-            rt: "RT",
+            lt: "LT",
             menu: "Menu",
             view: "View",
         },
@@ -99,10 +96,9 @@ fn buttons(kind: PadKind) -> Buttons {
             bottom: "Cross",
             right: "Circle",
             left: "Square",
-            top: "Triangle",
             lb: "L1",
             rb: "R1",
-            rt: "R2",
+            lt: "L2",
             menu: "Options",
             view: "Create",
         },
@@ -111,10 +107,9 @@ fn buttons(kind: PadKind) -> Buttons {
             bottom: "B",
             right: "A",
             left: "Y",
-            top: "X",
             lb: "L",
             rb: "R",
-            rt: "ZR",
+            lt: "ZL",
             menu: "+",
             view: "−",
         },
@@ -122,10 +117,9 @@ fn buttons(kind: PadKind) -> Buttons {
             bottom: "Bottom button",
             right: "Right button",
             left: "Left button",
-            top: "Top button",
             lb: "Left bumper",
             rb: "Right bumper",
-            rt: "Right trigger",
+            lt: "Left trigger",
             menu: "Menu",
             view: "Select",
         },
@@ -136,7 +130,6 @@ fn buttons(kind: PadKind) -> Buttons {
 pub fn groups(shown: &Shown) -> Vec<Group> {
     let archer = shown.fighter == Some(TroopKind::Archer);
     let watching = shown.fighter.is_none();
-    let shot = if shown.arcing { "arcing" } else { "flat" };
     let picked = kind_name(shown.picked);
     let orders_now = format!(
         "{} are {} · {}",
@@ -154,22 +147,15 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
             if watching {
                 fight.push(("Tab", "take control of the next fighter"));
             } else if archer {
-                fight.push(("Hold left click", "draw the bow, let go to loose"));
-                fight.push((
-                    "Q",
-                    if shown.arcing {
-                        "shots are arcing (gold, raised bow): switch to flat"
-                    } else {
-                        "shots are flat: switch to arcing (gold, raised bow)"
-                    },
-                ));
-                fight.push(("Right click", "guard"));
+                fight.push(("Left click", "flat shot: fast, first body stops it"));
+                fight.push(("Right click", "arcing shot: gold, over the line"));
+                fight.push(("Shift", "guard"));
                 fight.push(("Space", "dodge"));
                 fight.push(("F", "shove: pins the feet, does no harm"));
             } else {
                 fight.push(("Left click", "quick attack"));
-                fight.push(("Hold left click", "heavy attack: breaks guards"));
-                fight.push(("Right click", "guard; during your wind-up, feint"));
+                fight.push(("Right click", "heavy attack: breaks guards"));
+                fight.push(("Shift", "guard; during your wind-up, feint"));
                 fight.push(("Space", "dodge"));
                 fight.push(("F", "shove: pins the feet, does no harm"));
             }
@@ -211,26 +197,18 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
             if watching {
                 row(b.menu, "fight again");
             } else if archer {
-                row(b.rb, "hold to draw the bow, let go to loose");
-                row(
-                    b.top,
-                    if shown.arcing {
-                        "shots are arcing (gold, raised bow): switch to flat"
-                    } else {
-                        "shots are flat: switch to arcing (gold, raised bow)"
-                    },
-                );
-                row(b.lb, "guard");
+                row(b.lb, "flat shot: fast, first body stops it");
+                row(b.rb, "arcing shot: gold, over the line");
+                row(b.lt, "guard");
                 row(b.bottom, "dodge");
                 row(b.left, "shove: pins the feet, does no harm");
             } else {
-                row(b.rb, "quick attack");
-                row(b.rt, "heavy attack: breaks guards");
-                row(b.lb, "guard; during your wind-up, feint");
+                row(b.lb, "quick attack");
+                row(b.rb, "heavy attack: breaks guards");
+                row(b.lt, "guard; during your wind-up, feint");
                 row(b.bottom, "dodge");
                 row(b.left, "shove: pins the feet, does no harm");
             }
-            let _ = shot;
             vec![
                 group(
                     "Move",
@@ -269,7 +247,6 @@ mod tests {
             device,
             fighter,
             picked: TroopKind::Archer,
-            arcing: true,
             order: Some(Order::Advance),
             fire_anyway: false,
         }
@@ -305,15 +282,18 @@ mod tests {
     fn an_archer_sees_no_melee_and_a_warrior_sees_no_bow() {
         for device in [Device::Desk, Device::Pad(PadKind::Xbox)] {
             let archer = text(&groups(&shown(device, Some(TroopKind::Archer))));
-            assert!(archer.contains("draw"), "archer cannot draw:\n{archer}");
-            assert!(archer.contains("arcing"), "no shot mode:\n{archer}");
+            assert!(
+                archer.contains("flat shot"),
+                "archer cannot shoot:\n{archer}"
+            );
+            assert!(archer.contains("arcing shot"), "no arcing shot:\n{archer}");
             assert!(!archer.contains("quick attack"), "melee shown:\n{archer}");
             assert!(!archer.contains("heavy attack"), "melee shown:\n{archer}");
             let warrior = text(&groups(&shown(device, Some(TroopKind::Warrior))));
             assert!(warrior.contains("quick attack"), "no quick:\n{warrior}");
             assert!(warrior.contains("heavy attack"), "no heavy:\n{warrior}");
-            assert!(!warrior.contains("draw the bow"), "bow shown:\n{warrior}");
-            assert!(!warrior.contains("shots are"), "shots shown:\n{warrior}");
+            assert!(!warrior.contains("arcing shot"), "bow shown:\n{warrior}");
+            assert!(!warrior.contains("flat shot"), "shots shown:\n{warrior}");
         }
     }
 
@@ -333,7 +313,7 @@ mod tests {
             Device::Pad(PadKind::PlayStation),
             Some(TroopKind::Archer),
         )));
-        assert!(ps.contains("Triangle"), "no Triangle:\n{ps}");
+        assert!(ps.contains("L2"), "no L2 guard:\n{ps}");
         assert!(ps.contains("R1"), "no R1:\n{ps}");
         assert!(!ps.contains("RB"), "Xbox names on a PlayStation pad:\n{ps}");
         let nintendo = text(&groups(&shown(

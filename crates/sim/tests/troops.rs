@@ -374,3 +374,336 @@ fn advance_does_not_repeal_fear_of_a_champion() {
         "advance piled {mean_near:.1} recruits onto the champion at once"
     );
 }
+
+/// Archer/shield AI measurements: hit rate, concentration, shield outcomes.
+/// Run: cargo test --release -p sim --test troops measure_ai -- --ignored --nocapture
+#[test]
+#[ignore = "a measuring run, not a gate"]
+fn measure_ai_in_bulk() {
+    use sim::combat::Event;
+    use sim::fighter::AttackKind;
+    use sim::scenario_file::ScenarioFile;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+    for (name, seeds) in [
+        ("shield-v-archer", 40u64),
+        ("archer-v-warrior", 40),
+        ("mixed-40", 40),
+        ("mixed-100", 20),
+        ("mixed-500", 4),
+    ] {
+        let file = ScenarioFile::find(std::path::Path::new(folder), name).expect(name);
+        let (mut shots, mut hits, mut blocked, mut arrow_kills, mut breaks) = (0, 0, 0, 0, 0);
+        let (mut conc_sum, mut conc_n) = (0.0f64, 0u64);
+        let (mut blue, mut red, mut draws) = (0, 0, 0);
+        let (mut shields_up, mut shields_all, mut cohesion, mut coh_n) = (0u64, 0u64, 0.0f64, 0u64);
+        for seed in 1..=seeds {
+            let scenario = file.expand(seed);
+            let mut w = World::new(&scenario, Tuning::default(), seed);
+            let mut driver = Driver::new(&w, seed);
+            let mut events = Vec::new();
+            let mut last_blow = 0u32;
+            while !w.is_over() && w.tick < 120 * 60 && w.tick - last_blow < 20 * 60 {
+                events.clear();
+                driver.step(&mut w, Command::default(), &mut events);
+                for e in &events {
+                    match e {
+                        Event::Shot { .. } => shots += 1,
+                        Event::Hurt {
+                            kind: AttackKind::Arrow,
+                            ..
+                        } => hits += 1,
+                        Event::Blocked {
+                            kind: AttackKind::Arrow,
+                            ..
+                        } => blocked += 1,
+                        Event::Fell {
+                            kind: AttackKind::Arrow,
+                            ..
+                        } => arrow_kills += 1,
+                        Event::GuardBroke { .. } => breaks += 1,
+                        Event::Hurt { .. } | Event::Fell { .. } => last_blow = w.tick,
+                        _ => {}
+                    }
+                    if matches!(e, Event::Hurt { .. } | Event::Fell { .. }) {
+                        last_blow = w.tick;
+                    }
+                }
+                if w.tick % 60 == 0 {
+                    // Concentration: largest share of one side's archers on one target.
+                    for side in [Side::Blue, Side::Red] {
+                        let targets: Vec<_> = w
+                            .fighters
+                            .iter()
+                            .filter(|f| {
+                                f.side == side
+                                    && f.troop == TroopKind::Archer
+                                    && f.stance != Stance::Down
+                            })
+                            .filter_map(|f| f.target)
+                            .collect();
+                        if targets.len() >= 4 {
+                            let mut counts = std::collections::BTreeMap::new();
+                            for t in &targets {
+                                *counts.entry(t.0).or_insert(0u32) += 1;
+                            }
+                            let most = *counts.values().max().unwrap_or(&0);
+                            conc_sum += f64::from(most) / targets.len() as f64;
+                            conc_n += 1;
+                        }
+                    }
+                    // Shield cohesion: mean distance to nearest shield ally.
+                    let shields: Vec<_> = w
+                        .fighters
+                        .iter()
+                        .filter(|f| f.troop == TroopKind::Shield && f.stance != Stance::Down)
+                        .collect();
+                    for s in &shields {
+                        let near = shields
+                            .iter()
+                            .filter(|o| o.id != s.id && o.side == s.side)
+                            .map(|o| o.pos.distance(s.pos))
+                            .fold(f32::MAX, f32::min);
+                        if near < f32::MAX {
+                            cohesion += f64::from(near);
+                            coh_n += 1;
+                        }
+                    }
+                }
+            }
+            match w.winner() {
+                Some(Side::Blue) => blue += 1,
+                Some(Side::Red) => red += 1,
+                None => draws += 1,
+            }
+            shields_up += w
+                .fighters
+                .iter()
+                .filter(|f| f.troop == TroopKind::Shield && f.stance != Stance::Down)
+                .count() as u64;
+            shields_all += w
+                .fighters
+                .iter()
+                .filter(|f| f.troop == TroopKind::Shield)
+                .count() as u64;
+        }
+        println!(
+            "{name} x{seeds}: blue {blue} red {red} draws {draws} | shots {shots} arrow-hits {hits} ({:.1}%) blocked {blocked} arrow-kills {arrow_kills} arrows/kill {:.1} guard-breaks {breaks} | concentration {:.2} | shields up {shields_up}/{shields_all} cohesion {:.2}m",
+            100.0 * hits as f64 / shots.max(1) as f64,
+            shots as f64 / arrow_kills.max(1) as f64,
+            conc_sum / conc_n.max(1) as f64,
+            cohesion / coh_n.max(1) as f64
+        );
+    }
+}
+
+#[test]
+fn archers_in_bulk_spread_their_targets() {
+    let mut spawns = Vec::new();
+    for i in 0..8 {
+        spawns.push(spawn(
+            Side::Blue,
+            TroopKind::Archer,
+            -15.0,
+            i as f32 * 2.0 - 7.0,
+        ));
+    }
+    for i in 0..8 {
+        spawns.push(spawn(
+            Side::Red,
+            TroopKind::Warrior,
+            0.0,
+            i as f32 * 2.0 - 7.0,
+        ));
+    }
+    let mut w = world(spawns);
+    for f in w.fighters.iter_mut().skip(8) {
+        f.stands = true;
+    }
+    let mut driver = Driver::new(&w, 7);
+    let mut events = Vec::new();
+    for _ in 0..30 {
+        driver.step(&mut w, Command::default(), &mut events);
+    }
+    let mut targets: Vec<_> = w.fighters[..8].iter().filter_map(|f| f.target).collect();
+    targets.sort();
+    targets.dedup();
+    assert!(
+        targets.len() >= 5,
+        "8 archers chose only {} targets",
+        targets.len()
+    );
+}
+
+#[test]
+fn an_archer_leads_a_crossing_target() {
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Archer, -15.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, 0.0, -6.0),
+    ]);
+    let mut driver = Driver::new(&w, 7);
+    driver.possessed = Some(FighterId(1));
+    let mut events = Vec::new();
+    for _ in 0..300 {
+        driver.step(
+            &mut w,
+            Command {
+                mv: Vec2::Y,
+                face: Vec2::NEG_X,
+                ..Command::default()
+            },
+            &mut events,
+        );
+        if w.fighters[1].health < 100.0 {
+            break;
+        }
+    }
+    assert!(
+        w.fighters[1].health < 100.0,
+        "archer never hit a crossing warrior, arrows left {}",
+        w.fighters[0].arrows_left
+    );
+}
+
+#[test]
+fn shields_advance_as_a_line_behind_their_guards() {
+    let mut spawns = Vec::new();
+    for i in 0..10 {
+        spawns.push(spawn(
+            Side::Blue,
+            TroopKind::Shield,
+            -12.5,
+            i as f32 * 1.2 - 5.4,
+        ));
+    }
+    for i in 0..10 {
+        spawns.push(spawn(
+            Side::Red,
+            TroopKind::Archer,
+            12.5,
+            i as f32 * 1.2 - 5.4,
+        ));
+    }
+    let mut w = world(spawns);
+    w.set_order(Side::Blue, TroopKind::Shield, Order::Advance);
+    w.set_order(Side::Red, TroopKind::Archer, Order::Advance);
+    let mut driver = Driver::new(&w, 7);
+    let mut events = Vec::new();
+    let mut guarding = 0usize;
+    let mut samples = 0usize;
+    for step in 0..1800 {
+        driver.step(&mut w, Command::default(), &mut events);
+        if step > 300 && step % 30 == 0 {
+            let up: Vec<_> = w.fighters[..10]
+                .iter()
+                .filter(|f| f.stance != Stance::Down)
+                .collect();
+            if !up.is_empty() {
+                guarding += up.iter().filter(|f| f.stance == Stance::Guarding).count();
+                samples += up.len();
+            }
+        }
+    }
+    let up = w.fighters[..10]
+        .iter()
+        .filter(|f| f.stance != Stance::Down)
+        .count();
+    assert!(up >= 5, "only {up} shields standing");
+    assert!(
+        samples > 0 && guarding as f32 / samples as f32 > 0.35,
+        "shields guarded only {guarding}/{samples} samples under fire"
+    );
+}
+
+/// Mitchell's strategem criteria, measured: few archers vs more charging
+/// warriors, and shields defending one archer vs many archers. Ratios sweep
+/// to the break-even. Run: cargo test --release -p sim --test troops
+/// measure_strategems -- --ignored --nocapture
+#[test]
+#[ignore = "a measuring run, not a gate"]
+fn measure_strategems() {
+    use sim::combat::Event;
+    use sim::fighter::AttackKind;
+    use sim::scenario_file::ScenarioFile;
+    let run = |name: &str, text: String, seeds: u64| {
+        let file = ScenarioFile::from_ron(&text).expect("scenario loads");
+        let (mut blue, mut red, mut draws) = (0, 0, 0);
+        let (mut shots, mut hits, mut blocked, mut breaks) = (0, 0, 0, 0);
+        let (mut archer_up, mut archer_all) = (0u64, 0u64);
+        for seed in 1..=seeds {
+            let scenario = file.expand(seed);
+            let mut w = World::new(&scenario, Tuning::default(), seed);
+            let mut driver = Driver::new(&w, seed);
+            let mut events = Vec::new();
+            let mut last_blow = 0u32;
+            while !w.is_over() && w.tick < 120 * 60 && w.tick - last_blow < 20 * 60 {
+                events.clear();
+                driver.step(&mut w, Command::default(), &mut events);
+                for e in &events {
+                    match e {
+                        Event::Shot { .. } => shots += 1,
+                        Event::Hurt {
+                            kind: AttackKind::Arrow,
+                            ..
+                        } => hits += 1,
+                        Event::Blocked {
+                            kind: AttackKind::Arrow,
+                            ..
+                        } => blocked += 1,
+                        Event::GuardBroke { .. } => breaks += 1,
+                        _ => {}
+                    }
+                    if matches!(e, Event::Hurt { .. } | Event::Fell { .. }) {
+                        last_blow = w.tick;
+                    }
+                }
+            }
+            match w.winner() {
+                Some(Side::Blue) => blue += 1,
+                Some(Side::Red) => red += 1,
+                None => draws += 1,
+            }
+            // The protected archer is blue's only archer in the shield test;
+            // in the charge test this counts all blue archers.
+            archer_up += w
+                .fighters
+                .iter()
+                .filter(|f| {
+                    f.side == Side::Blue && f.troop == TroopKind::Archer && f.stance != Stance::Down
+                })
+                .count() as u64;
+            archer_all += w
+                .fighters
+                .iter()
+                .filter(|f| f.side == Side::Blue && f.troop == TroopKind::Archer)
+                .count() as u64;
+        }
+        println!(
+            "{name} x{seeds}: blue {blue} ({:.0}%) red {red} draws {draws} | shots {shots} hits {hits} ({:.1}%) blocked {blocked} guard-breaks {breaks} | blue archers up {archer_up}/{archer_all}",
+            100.0 * blue as f64 / seeds as f64,
+            100.0 * hits as f64 / shots.max(1) as f64
+        );
+    };
+    for (archers, warriors) in [(3u16, 5u16), (5, 8), (5, 10), (5, 12), (3, 8)] {
+        run(
+            &format!("{archers} archers v {warriors} charging warriors"),
+            format!(
+                "(version: 1, groups: [\
+                 (id: \"ba\", side: Blue, count: {archers}, class: Archer, order: Some(Hold), at: (-15.0, 0.0), shape: Line(ranks: 1, spacing: 1.6)), \
+                 (id: \"rw\", side: Red, count: {warriors}, class: Warrior, order: Some(Advance), at: (10.0, 0.0), shape: Line(ranks: 2, spacing: 1.2))])"
+            ),
+            100,
+        );
+    }
+    for (shields, attackers) in [(3u16, 6u16), (3, 8), (3, 10), (3, 12), (2, 10), (4, 12)] {
+        run(
+            &format!("{shields} shields + 1 archer v {attackers} archers"),
+            format!(
+                "(version: 1, groups: [\
+                 (id: \"bs\", side: Blue, count: {shields}, class: Shield, order: Some(Advance), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)), \
+                 (id: \"ba\", side: Blue, count: 1, class: Archer, order: Some(Hold), at: (-13.0, 0.0)), \
+                 (id: \"ra\", side: Red, count: {attackers}, class: Archer, order: Some(Advance), at: (12.0, 0.0), shape: Line(ranks: 2, spacing: 1.4))])"
+            ),
+            100,
+        );
+    }
+}

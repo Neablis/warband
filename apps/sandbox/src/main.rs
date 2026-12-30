@@ -1049,37 +1049,24 @@ fn panel(
                 });
             });
     }
-    // Which shot is set, always on screen: a toggle nobody can see is a
-    // toggle nobody finds. Orders' picked type rides along.
+    // The picked type for orders, always on screen. Shot kind is chosen
+    // per shot by the bumper or click, so there is no mode to show.
     {
         let latch = &stage.latch;
-        let archer_in_hand = sim
-            .driver
-            .possessed
-            .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
-            .is_some_and(|f| f.troop == sim::troops::TroopKind::Archer);
-        let shot = if latch.arcing() {
-            "Arcing shots"
-        } else {
-            "Flat shots"
-        };
-        let toggle = if latch.on_pad() { "Y" } else { "Q" };
         let picked = match latch.picked() {
             sim::troops::TroopKind::Shield => "shield",
             sim::troops::TroopKind::Warrior => "warrior",
             sim::troops::TroopKind::Archer => "archer",
         };
-        egui::Area::new(egui::Id::new("shot-mode"))
+        egui::Area::new(egui::Id::new("orders-picked"))
             .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0])
             .interactable(false)
             .show(context, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    let line = if archer_in_hand {
-                        format!("{shot} ({toggle} to switch) · orders: {picked}")
-                    } else {
-                        format!("Orders: {picked}")
-                    };
-                    ui.label(egui::RichText::new(line).color(egui::Color32::WHITE));
+                    ui.label(
+                        egui::RichText::new(format!("Orders: {picked}"))
+                            .color(egui::Color32::WHITE),
+                    );
                 });
             });
     }
@@ -1121,7 +1108,6 @@ fn controls(ui: &mut egui::Ui, stage: &Stage) {
         device: stage.latch.device(),
         fighter: me.map(|f| f.troop),
         picked,
-        arcing: stage.latch.arcing(),
         // Orders are read for the side in hand; watching, the blue side's.
         order: sim.world.order(me.map_or(Side::Blue, |f| f.side), picked),
         fire_anyway: sim
@@ -1432,11 +1418,11 @@ mod tests {
         let mut app = sandbox()?;
         start(&mut app);
         let mut latch = app.world_mut().resource_mut::<InputLatch>();
-        for heavy_down in [true, false] {
+        for secondary_down in [true, false] {
             latch.frame(RawInput {
                 focused: true,
                 pad: RawPad {
-                    heavy_down,
+                    secondary_down,
                     ..RawPad::default()
                 },
                 ..RawInput::default()
@@ -1477,7 +1463,7 @@ mod tests {
         let held = RawInput {
             focused: true,
             mv: Vec2::X,
-            attack_down: true,
+            primary_down: true,
             guard_down: true,
             ..RawInput::default()
         };
@@ -1597,7 +1583,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<InputLatch>()
             .frame(RawInput {
-                attack_down: true,
+                primary_down: true,
                 focused: true,
                 ..RawInput::default()
             });
@@ -1763,7 +1749,7 @@ mod tests {
         };
         latch.frame(guarding);
         latch.frame(RawInput {
-            attack_down: true,
+            primary_down: true,
             over_panel,
             ..guarding
         });
@@ -2055,7 +2041,7 @@ mod tests {
                 ..RawInput::default()
             });
             latch.frame(RawInput {
-                attack_down: true,
+                primary_down: true,
                 focused: true,
                 ..RawInput::default()
             });
@@ -2434,7 +2420,7 @@ mod tests {
             mouse.release(MouseButton::Left);
         }
         world.resource_mut::<InputLatch>().frame(RawInput {
-            attack_down: down,
+            primary_down: down,
             focused: true,
             ..RawInput::default()
         });
@@ -2455,7 +2441,7 @@ mod tests {
         }
         let account = account_in(&folder)?;
         assert!(
-            account.contains("attack: button held 128 ms (8 steps) -> quick"),
+            account.contains("attack: button held 128 ms (0 steps"),
             "{account}"
         );
         Ok(())
@@ -2515,8 +2501,8 @@ mod tests {
         let mut pads = world.query::<&mut Gamepad>();
         for mut on in pads.iter_mut(world) {
             for (button, down) in [
-                (GamepadButton::RightTrigger, pad.quick_down),
-                (GamepadButton::RightTrigger2, pad.heavy_down),
+                (GamepadButton::RightTrigger, pad.primary_down),
+                (GamepadButton::RightTrigger2, pad.secondary_down),
                 (GamepadButton::LeftTrigger, pad.guard_down),
                 (GamepadButton::South, pad.dodge_down),
                 (GamepadButton::West, pad.shove_down),
@@ -2536,20 +2522,19 @@ mod tests {
     }
 
     const RB: RawPad = RawPad {
-        quick_down: true,
-        heavy_down: false,
+        primary_down: true,
+        secondary_down: false,
         guard_down: false,
         dodge_down: false,
         shove_down: false,
-        arc_down: false,
         pick_prev_down: false,
         pick_next_down: false,
         order_down: false,
         fire_down: false,
     };
     const RT: RawPad = RawPad {
-        quick_down: false,
-        heavy_down: true,
+        primary_down: false,
+        secondary_down: true,
         ..RB
     };
 
@@ -2634,7 +2619,7 @@ mod tests {
             pad.digital_mut().clear();
         }
         let both = RawPad {
-            quick_down: true,
+            primary_down: true,
             ..RT
         };
         pad_taps(&mut app, both, 100);

@@ -82,6 +82,8 @@
         (name: "mixed-40", reason: "M4 performance battle: 400 fights of 80 soldiers is not a CI fun baseline."),
         (name: "mixed-100", reason: "M4 performance battle: 400 fights of 200 soldiers is not a CI fun baseline."),
         (name: "mixed-500", reason: "M4 performance battle: 400 fights of 500 soldiers is over an hour of CPU, as crowd-500."),
+        (name: "archers-v-charge", reason: "M4 strategem test: measured in the troops strategem run, not yet in the fun baselines."),
+        (name: "shields-guard-archer", reason: "M4 strategem test: measured in the troops strategem run, not yet in the fun baselines."),
 
     ],
 )

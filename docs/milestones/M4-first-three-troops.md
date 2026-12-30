@@ -135,6 +135,85 @@ archer-v-warrior inverts in groups, shield-v-archer inverts at 40v40, and
 warrior-v-shield is a rout at every size. Archer 1v1 mirror is mutual death every
 time. These are tuning-time questions, recorded, not fixed by retuning here.
 
+## Unified controls and bulk AI (2026-12-30, Mitchell's notes)
+
+One scheme for every type, same buttons same verbs; shot kind is chosen
+per shot by the button, there is no toggle and no mode to forget:
+
+| Verb | Controller | Keyboard/mouse | Warrior/shield | Archer |
+|---|---|---|---|---|
+| Primary | LB (L1) | Left click | Quick attack | Flat shot |
+| Secondary | RB (R1) | Right click | Heavy attack | Arcing shot |
+| Guard | LT (L2) | Shift | Guard / feint | Guard |
+| Dodge | A (Cross) | Space | Dodge | Dodge |
+| Shove | X (Square) | F | Shove | Shove |
+| Orders | D-pad, B, View | 1/2/3, Z/X/C, G | pick, order, fire-anyway | same |
+
+The sim command already carried the shot kind per press (`arcing` beside
+`shoot_pressed`), so no persistent toggle exists in the sim; the latch
+records which button asked. A draw is re-aimed while it lasts, player
+and AI alike; the kind is fixed when the draw starts.
+
+Archer AI in bulk: targets scored by exposure, threat (counter-archers,
+closing warriors), and value, penalised per ally already committed past
+the arrows a kill needs (arrows in flight counted in the account, cap
+two bows per ordinary target, three on a closing warrior or champion).
+Aim leads the target by draw plus flight time from reaction-delayed
+sight, re-aimed through the draw, with per-shot skill/distance/movement
+error. Flat with a clear lane, arcing over friends; hold-fire preserved.
+Shoot-and-scoot: ground is bought back while recovering, and no draw
+starts with a warrior inside 5.5 m. Archers keep spacing and stay
+behind their shield line when there is one.
+
+Shield AI in battles: face the weighted threat (drawing bows, closing
+melee, arrows in flight), stay abreast of the shield line, plug gaps,
+interpose between danger (melee or bows) and friendly archers, and
+spend the guard only against arrows in flight or a close draw, so pace
+and guard both recover between volleys. A worn guard rests unless an
+arrow is about to land. Melee contact hands back to the duel brain.
+
+Measured before/after (`measure_ai_in_bulk`, release, this VM; before =
+the pre-change head in a clean worktree):
+
+| Scenario | Concentration | Arrow hits | Arrows/kill | Shields standing |
+|---|---|---|---|---|
+| shield-v-archer x40 | 0.72 -> 0.41 | 26.3% -> 2.1% | - | 121/400 -> 370/400, 37/40 draws |
+| archer-v-warrior x40 | 0.64 -> 0.46 | 49.2% -> 64.4% | 14.7 -> 7.2 | archers win 40/40 (was 2/40) |
+| mixed-40 x40 | 0.90 -> 0.57 | 30.5% -> 25.6% | 12.8 -> 21.2 | 3/1280 -> 294/1280 |
+| mixed-100 x20 | 0.83 -> 0.53 | 31.3% -> 40.7% | 14.5 -> 12.3 | 0/1600 -> 396/1600 |
+| mixed-500 x4 | 0.77 -> 0.47 | 28.0% -> 56.9% | 17.1 -> 8.6 | 0/800 -> 91/800 |
+
+Shield cohesion tightened at every size (e.g. mixed-40 2.27 m -> 1.67 m
+mean nearest shield ally). Mixed-40 arrows/kill worsened while shields
+started surviving: more arrows are spent on guarded shields, which is
+the shield doing its job; recorded, not tuned away.
+
+### Strategem criteria (Mitchell, 2026-12-30)
+
+Scenarios `archers-v-charge` (5 archers v 8 warriors) and
+`shields-guard-archer` (3 shields + 1 archer v 10 archers) ship as data;
+`measure_strategems` sweeps ratios, 100 seeds each. Before: blue won 0%
+at every ratio in both tests. After:
+
+| Test | Before | After |
+|---|---|---|
+| 3 archers v 5 warriors | 0% | 38% |
+| 5 archers v 8 warriors | 0% | 51% |
+| 5 archers v 10 warriors | 0% | 4% |
+| 3 shields + 1 archer v 6 archers | 0% (lost 100) | 3% won, 66 draws, protected archer up 48/100 |
+| 3 shields + 1 archer v 10 archers | 0% (lost 100) | 0% won, 49 draws, protected up 14/100, 6447 arrows blocked |
+
+Honest read: the archer criterion is half-met. A few archers now beat a
+larger charge about half the time at 5v8 (break-even near there, not
+>=70% consistent), and 5v10 still collapses: the gap bought per volley
+is bounded by draw time planted against equal walk speeds. The shield
+criterion's defense now works (overwhelming fights draw instead of
+losing, thousands of arrows stopped) but the win does not: one archer's
+20 arrows kill at most ~4, and shields at 2.4 m/s cannot run down
+archers at 3.0 m/s who refuse to stand. That is structural in the
+numbers, not the AI; no damage number was tuned to force it. Both are
+gate boxes below for Mitchell.
+
 ## Exit gate
 
 From the design's section 10. Numbers hold, or Mitchell accepts the measured ones.
@@ -155,4 +234,6 @@ From the design's section 10. Numbers hold, or Mitchell accepts the measured one
 - [x] 500-soldier speed target still holds with archers on both sides (batch --timing, release, this Linux VM not Mitchell's M1 Max: mixed 500 with 150 archers mean step 1.38 ms, 99th percentile 4.69 ms, under the 8.3 ms budget; crowd-500 unchanged, hash identical)
 - [ ] 500 soldiers with archers on both sides stay within M2's speed targets on the M1 Max
 - [ ] CI is green on the top part's head
+- [ ] Strategem: a few archers win consistently (>=70%) against a larger charge (5v8 measured 51%)
+- [ ] Strategem: shields defend 1 archer against many archers and win (defense draws; win blocked by arrow economy and shield speed)
 - [ ] **Mitchell says each of the three is fun to play and does what he expects when commanded**

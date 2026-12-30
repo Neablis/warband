@@ -1,6 +1,6 @@
 // A mixed army each side: shields in front, warriors behind, archers at the back.
 // Keys 1/2/3 pick a type; Z hold, X advance, C fall back, G fire anyway or hold
-// fire, Q flat or arcing. You are a warrior.
+// fire, left click flat shot, right click arcing. You are a warrior.
 (
     version: 1,
     groups: [

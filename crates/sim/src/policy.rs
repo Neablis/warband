@@ -101,9 +101,10 @@ pub(crate) fn command(
     me: FighterId,
     mind: &mut Mind,
     places: &mut [u8],
+    accounts: &ai::Accounts,
 ) -> Command {
     match player {
-        Player::Ai(_) => ai::decide(world, me, mind, places),
+        Player::Ai(_) => ai::decide(world, me, mind, places, accounts),
         Player::Passive | Player::Reckless | Player::Cautious => scripted(player, world, me),
         Player::Absent => Command::default(),
     }
