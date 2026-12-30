@@ -259,7 +259,15 @@ impl InputLatch {
     /// are let go. A direction pressed afresh counts.
     pub fn let_go(&mut self) {
         self.swallow();
-        self.stale = Vec2::new(sign(self.mv.x), sign(self.mv.y));
+        // A sliver beside the larger part is the stick straying, not a direction held.
+        let mark = |part: f32, other: f32| {
+            if part.abs() >= STRAY || part.abs() >= other.abs() {
+                sign(part)
+            } else {
+                0.0
+            }
+        };
+        self.stale = Vec2::new(mark(self.mv.x, self.mv.y), mark(self.mv.y, self.mv.x));
     }
 
     /// Whether the person last used a controller.
@@ -970,6 +978,26 @@ mod tests {
             latch.frame(walking(Vec2::new(-0.02, 1.0)));
             assert_eq!(latch.take().mv, Vec2::ZERO, "held at {held}");
         }
+    }
+
+    #[test]
+    fn a_stick_rolled_from_up_to_right_walks_right() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::new(0.02, 1.0)));
+        latch.let_go();
+        latch.frame(walking(Vec2::new(1.0, 0.02)));
+        assert_eq!(latch.take().mv, Vec2::X);
+    }
+
+    #[test]
+    fn a_gentle_walk_let_go_stays_stopped() {
+        // Past the dead zone, though neither part is as much as a stick strays by.
+        let held = walking(Vec2::new(0.15, 0.18));
+        let mut latch = InputLatch::default();
+        latch.frame(held);
+        latch.let_go();
+        latch.frame(held);
+        assert_eq!(latch.take().mv, Vec2::ZERO);
     }
 
     #[test]
