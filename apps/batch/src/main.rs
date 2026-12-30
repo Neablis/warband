@@ -48,8 +48,8 @@ struct Args {
     /// or ai:SKILL. Not given, that fighter's own AI fights it.
     #[arg(long, conflicts_with = "timing")]
     player_policy: Option<Player>,
-    /// Most steps the fights of one tuning may take together. Past it, what fit
-    /// is printed and batch fails.
+    /// Most steps the fights of one tuning may take together, or with `--fun` the
+    /// fights of each player kind. Past it, what fit is printed and batch fails.
     #[arg(long, conflicts_with = "timing")]
     step_budget: Option<u64>,
     /// Reports on the whole battle: how even, what each side got for its points
@@ -433,7 +433,10 @@ fn fun_text(name: &str, tuning: &str, profiles: &[Profile], seed: u64, fights: u
          Scores from 0 to 100 with 95% ranges. Evidence from scripted players, not a verdict.\n"
     );
     for p in profiles {
-        out += &format!("player {}\n", p.player);
+        out += &format!(
+            "player {}, {} of {fights} fights scored\n",
+            p.player, p.fights
+        );
         for ((label, score), raw) in four(p).into_iter().zip(beside(&p.raw)) {
             out += &format!("  {label:<13}{:<17}{raw}\n", score_text(score));
         }
@@ -508,8 +511,9 @@ fn profile_json(p: &Profile) -> String {
         .chain(counts.iter().map(|(key, v)| format!(r#""{key}":{v}"#)))
         .collect();
     format!(
-        r#"{{"player":{},{},"composite":{},"raw":{{{}}}}}"#,
+        r#"{{"player":{},"fights":{},{},"composite":{},"raw":{{{}}}}}"#,
         quoted(&p.player.to_string()),
+        p.fights,
         scores.join(","),
         value(p.composite().map(f64::from)),
         raw.join(",")
@@ -1185,6 +1189,35 @@ mod tests {
         assert!(swapped.wins[1] > swapped.wins[0], "{swapped:?}");
         let short = summary(&["--step-budget", "1"])?;
         assert_eq!(short.stopped, Some(Stopped::StepBudget), "{short:?}");
+        Ok(())
+    }
+
+    /// A budget can stop each player kind at a different fight.
+    #[test]
+    fn a_short_run_says_how_many_fights_each_player_was_scored_on() -> Result<(), String> {
+        let file = ScenarioFile::from_ron(
+            "(version: 1, player: Some((group: \"a\", slot: 0)), groups: [\
+             (id: \"a\", side: Blue, count: 1, at: (-3.0, 0.0)),\
+             (id: \"b\", side: Red, count: 1, at: (3.0, 0.0))])",
+        )?;
+        let control = Control {
+            step_budget: Some(1500),
+            ..Control::default()
+        };
+        let players = [Player::Passive, Player::Reckless];
+        let (profiles, stopped) = fun::run(&file, &players, &Tuning::default(), 1, 100, &control)?;
+        assert_eq!(stopped, Some(Stopped::StepBudget));
+        let text = fun_text("pair", "default", &profiles, 1, 100);
+        for p in &profiles {
+            assert!((1..100).contains(&p.fights), "{}", p.fights);
+            let line = format!("player {}, {} of 100 fights scored\n", p.player, p.fights);
+            assert!(text.contains(&line), "no {line:?} in {text}");
+            let json = profile_json(p);
+            assert!(
+                json.contains(&format!(r#""fights":{},"#, p.fights)),
+                "{json}"
+            );
+        }
         Ok(())
     }
 
