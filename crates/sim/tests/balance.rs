@@ -112,7 +112,7 @@ fn champion_beats_a_few() {
 }
 
 #[test]
-#[ignore = "KI-20261229-h: the champion wins 0 of 400 against 20, not 20% to 80%"]
+#[ignore = "KI-20261229-h: the champion wins 10 of 400 against 20, not 20% to 80%"]
 fn champion_can_lose_to_twenty_but_need_not() {
     let twenty = many(&scenario::by_name("champion-v-twenty").unwrap());
     println!("v 20: {twenty:?}");
@@ -323,7 +323,7 @@ fn no_single_habit_wins() {
 }
 
 #[test]
-#[ignore = "KI-20261229-h: recruits win 400 of 400 with the shove and 399 without, too near all of them to show a gain"]
+#[ignore = "KI-20261229-h: recruits win 390 of 400 with the shove and 397 without"]
 fn shoving_helps_recruits() {
     let scenario = scenario::by_name("champion-v-twenty").unwrap();
     let unpinned = Tuning {
