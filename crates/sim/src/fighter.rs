@@ -3,6 +3,7 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::skills::Skill;
 use crate::troops::TroopKind;
 
 /// A fighter's index into `World::fighters`.
@@ -59,6 +60,9 @@ pub enum Stance {
         arcing: bool,
         /// Where an arcing shot is aimed.
         aim: Vec2,
+        /// Steps spent drawing, then holding at full draw.
+        drawn: u16,
+        held: u16,
     },
 }
 
@@ -128,4 +132,10 @@ pub struct Fighter {
     /// The enemy its AI is keeping to. Always `None` for one a person holds, and with
     /// `target_stickiness` at 0.
     pub target: Option<FighterId>,
+    pub skills: Vec<Skill>,
+    /// 0..100 in line fights; 100 and inert elsewhere.
+    pub nerve: f32,
+    pub routed: bool,
+    pub engaged: bool,
+    pub opportunity_left: u16,
 }

@@ -48,6 +48,8 @@ fn order_name(order: Option<Order>) -> &'static str {
         Some(Order::Hold) => "holding",
         Some(Order::Advance) => "advancing",
         Some(Order::FallBack) => "falling back",
+        Some(Order::Reserve) => "in reserve",
+        Some(Order::Commit) => "committed",
         None => "no order yet",
     }
 }

@@ -355,6 +355,7 @@ fn editing(session: &Session, scenarios: &Scenarios, wanted: Option<&str>) -> (D
         groups: Vec::new(),
         player: None,
         stalemate_draw: true,
+        line_fight: false,
         objective: Default::default(),
         player_policy: Default::default(),
     });

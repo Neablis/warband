@@ -24,6 +24,7 @@ fn spawn(side: Side, level: u8, pos: Vec2) -> Spawn {
         order: None,
         fire_anyway: false,
         arrows: None,
+        skills: Vec::new(),
     }
 }
 
@@ -33,6 +34,8 @@ fn world_of(spawns: Vec<Spawn>) -> World {
         spawns,
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), 1)
 }

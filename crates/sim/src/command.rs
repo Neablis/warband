@@ -20,6 +20,8 @@ pub struct Command {
     pub shove_pressed: bool,
     /// Start drawing a bow, if this fighter carries one.
     pub shoot_pressed: bool,
+    /// Keep drawing/holding; releasing looses at the current draw fraction.
+    pub shoot_held: bool,
     /// The shot being drawn arcs to `aim` instead of flying flat along `face`.
     pub arcing: bool,
     /// Where an arcing shot is aimed, as an offset from the shooter in metres.

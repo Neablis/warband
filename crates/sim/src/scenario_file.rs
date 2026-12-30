@@ -15,7 +15,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::dice::Dice;
 use crate::fighter::Side;
 use crate::maths;
-use crate::scenario::{ORDINARY_SKILL, Scenario, SideData, Spawn};
+use crate::scenario::{ORDINARY_SKILL, Objective, Scenario, SideData, Spawn};
+use crate::skills::{self, Skill};
 use crate::troops::{Order, TroopKind};
 use crate::tuning::Tuning;
 
@@ -46,9 +47,10 @@ pub struct ScenarioFile {
     /// lets it run to the time limit.
     #[serde(default = "yes")]
     pub stalemate_draw: bool,
-    /// Not yet: must be left out.
-    #[serde(default, skip_serializing)]
-    pub objective: NotYet,
+    #[serde(default)]
+    pub line_fight: bool,
+    #[serde(default)]
+    pub objective: Objective,
     /// Not yet: must be left out.
     #[serde(default, skip_serializing)]
     pub player_policy: NotYet,
@@ -402,13 +404,8 @@ impl ScenarioFile {
         if self.terrain != Terrain::Flat {
             return refuse(format!("terrain: {:?}, not yet: only Flat", self.terrain));
         }
-        for (field, given) in [
-            ("objective", self.objective),
-            ("player_policy", self.player_policy),
-        ] {
-            if given != NotYet::default() {
-                return refuse(format!("{field}, not yet"));
-            }
+        if self.player_policy != NotYet::default() {
+            return refuse("player_policy, not yet".to_owned());
         }
         let total: usize = self.groups.iter().map(|g| usize::from(g.count)).sum();
         if total == 0 || total > MOST_FIGHTERS {
@@ -518,6 +515,11 @@ impl ScenarioFile {
                     order: group.order,
                     fire_anyway: group.fire_anyway,
                     arrows: group.arrows,
+                    skills: group
+                        .skills
+                        .iter()
+                        .filter_map(|n| Skill::from_name(n))
+                        .collect(),
                 });
             }
         }
@@ -526,6 +528,8 @@ impl ScenarioFile {
             spawns,
             player,
             stalemate_draw: self.stalemate_draw,
+            line_fight: self.line_fight,
+            objective: self.objective,
         }
     }
 }
@@ -538,8 +542,14 @@ fn check(group: &Group) -> Result<(), String> {
     if !group.gear.is_empty() {
         return Err("gear, not yet".to_owned());
     }
-    if !group.skills.is_empty() {
-        return Err("skills, not yet".to_owned());
+    let parsed: Result<Vec<Skill>, String> = group
+        .skills
+        .iter()
+        .map(|n| Skill::from_name(n).ok_or_else(|| format!("unknown skill {n}")))
+        .collect();
+    let parsed = parsed?;
+    for level in &group.levels {
+        skills::validate(&parsed, *level)?;
     }
     if group.levels.is_empty() {
         return Err("levels is empty".to_owned());

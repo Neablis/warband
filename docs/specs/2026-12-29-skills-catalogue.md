@@ -222,3 +222,20 @@ Per class-roles §6/§8: try in sandbox, answer six questions, check chances /
 skill pays / plain useful / hands-on, ultimates last. Price check first with
 proxy (budget lint ±10%), then matchup matrix, then substitution test. A skill
 that can't state its opening, counterplay, and point value doesn't enter sandbox.
+
+## Archer paths (built 2026-12-30, PR #42)
+
+Foundation: partial draw (damage/speed/spread scale with draw fraction),
+hold-at-full-draw stamina drain and shake, move-while-drawn at a
+path-dependent share, accuracy by calm/pressure/stamina. Release looses;
+player and AI use the same `shoot_held` command.
+
+Exclusive tiers, same points each side (1.08 / 1.12 / 1.15 multipliers):
+L3 Steady Hands vs Quick Fingers, L5 Piercing Shot vs Moving Draw,
+L7 Patience vs Rhythm. Deadeye: long draw, enormous pierced arrow, few
+arrows, stillness accuracy, cheap hold. Skirmisher: partials at near-full
+value, moving draw, many arrows, stamina refund on hit. Synergy compounds
+within a path; a hybrid pays full points and gets anti-synergy, by design.
+Counters differ: Deadeye is rushed and dodged; Skirmisher plinks on
+shields and is cornered. Skills are data (`crates/sim/src/skills.rs`),
+scenario groups name them in `skills: [...]`.

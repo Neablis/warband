@@ -748,6 +748,8 @@ mod tests {
                 left: 10,
                 arcing: false,
                 aim: glam::Vec2::X,
+                drawn: 40,
+                held: 0,
             },
             &tuning,
         );
@@ -756,6 +758,8 @@ mod tests {
                 left: 10,
                 arcing: true,
                 aim: glam::Vec2::X,
+                drawn: 40,
+                held: 0,
             },
             &tuning,
         );

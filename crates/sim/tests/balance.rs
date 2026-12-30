@@ -258,6 +258,7 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         order: None,
         fire_anyway: false,
         arrows: None,
+        skills: Vec::new(),
     };
     let scenario = Scenario {
         name: "bout".to_owned(),
@@ -267,6 +268,8 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         ],
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     let mut w = World::new(&scenario, Tuning::default(), seed);
     let mut driver = Driver::new(&w, seed);

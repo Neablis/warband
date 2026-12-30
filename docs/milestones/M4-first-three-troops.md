@@ -295,3 +295,30 @@ From the design's section 10. Numbers hold, or Mitchell accepts the measured one
 - [ ] Strategem: a few archers win consistently (>=70%) against a larger charge (3v5 measured 81% with knock/slow experiment; 5v8 48%)
 - [ ] Strategem: shields defending 1 archer measurably reward the role vs naive baseline (37% vs 0% hold-ground; overwhelming win still blocked by arrow economy and shield speed)
 - [ ] **Mitchell says each of the three is fun to play and does what he expects when commanded**
+
+## Archer paths and line fights (2026-12-30, Mitchell: "take a shot at all of this")
+
+Built: partial draw, hold stamina/shake, move-while-drawn, calm/pressure
+accuracy; exclusive L3/L5/L7 Deadeye vs Skirmisher tiers as data with
+same-points pricing and hybrid anti-synergy; Deadeye/Skirmisher AI profiles;
+engagement pinning, nerve-lite rout/rally, hold-ground objective,
+Reserve/Commit orders. Scenarios: archer-mirror, deadeye-v-skirmisher,
+mixed-40-hold-ground; mixed-40/100/500 are line fights. Design:
+`docs/specs/2026-12-30-line-fights.md`, skills catalogue archer tree.
+
+Measured (release, this Linux VM, 200 seeds paths / 100 line):
+- Archer mirror 1v1: blue 71 red 61 draws 68. Mutual death is gone.
+- Deadeye v Skirmisher 5v5: 34/166; reversed 187/13 for Skirmisher.
+  Skirmisher is favored in the archer duel; Deadeye favored vs shields
+  (100/0 v shield7, Skirmisher 0/0/100 draws v shield7); both crush
+  warrior7 5v5 (100/0, level scaling dominates). Hybrid loses to
+  Skirmisher 0/200 and roughly trades Deadeye 106/70/24.
+  Gate open: paths are distinct and countered differently, not yet
+  priced even in the mirror.
+- Mixed-40: no-line blue 62-64, line all-in 58-63, line reserve
+  warriors 75-80 (reserve beats all-in), hold-ground 50/48/2 median
+  21.5s vs ~70s annihilation. Rout/objective endings shorten fights.
+- Perf mixed-500: mean 3.51ms, p99 10.3-12.5ms on this VM, over the
+  8.3ms budget (was 5.0-8.1 before line fights). Recorded, not hidden;
+  nerve sampling and scan cuts helped mean, p99 wants a profile pass
+  on the M1 Max.

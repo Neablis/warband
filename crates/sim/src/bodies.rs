@@ -151,13 +151,28 @@ pub(crate) fn move_fighters(
                 mv * (tuning.guard_speed * walk / tuning.walk_speed.max(0.1))
             }
             Stance::Dodging { dir, .. } => dir * tuning.dodge_speed,
+            Stance::Drawing { .. } => {
+                let share = crate::skills::profile(&f.skills, f.level).move_draw_share;
+                mv * walk * share
+            }
             Stance::Active { .. }
             | Stance::Recovery { .. }
             | Stance::Staggered { .. }
-            | Stance::Drawing { .. }
             | Stance::Broken { .. }
             | Stance::Down => Vec2::ZERO,
         };
+        let mut velocity = velocity;
+        if f.engaged && !f.routed && mv.dot(f.facing) < -0.25 {
+            // Giving ground in contact is slow and invites a hit.
+            velocity *= 0.42;
+            if f.opportunity_left == 0 && mv.length() > 0.4 {
+                f.health = (f.health - 4.0).max(0.0);
+                f.opportunity_left = 45;
+                if f.health <= 0.0 {
+                    f.stance = Stance::Down;
+                }
+            }
+        }
         f.pos += velocity * seconds;
         // Whatever they are doing, unless a blow has felled them on the way.
         if f.knock_left > 0 && f.stance != Stance::Down {

@@ -21,6 +21,7 @@ fn spawn(side: Side, kind: TroopKind, x: f32, y: f32) -> Spawn {
         order: None,
         fire_anyway: false,
         arrows: None,
+        skills: Vec::new(),
     }
 }
 
@@ -30,6 +31,8 @@ fn world(spawns: Vec<Spawn>) -> World {
         spawns,
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), 7)
 }
@@ -47,6 +50,7 @@ fn shoot_at(world: &mut World, steps: u32) {
                     Command {
                         face: Vec2::X,
                         shoot_pressed: step == 0,
+                        shoot_held: step < 90,
                         ..Command::default()
                     }
                 } else {
@@ -1001,4 +1005,125 @@ fn measure_shield_role() {
             );
         }
     }
+}
+
+#[test]
+fn archer_paths_are_exclusive_synergies_not_free_power() {
+    use sim::skills::{ArcherPath, Skill, profile};
+    let deadeye = profile(
+        &[Skill::SteadyHands, Skill::PiercingShot, Skill::Patience],
+        7,
+    );
+    let skirmisher = profile(&[Skill::QuickFingers, Skill::MovingDraw, Skill::Rhythm], 7);
+    let hybrid = profile(&[Skill::SteadyHands, Skill::MovingDraw, Skill::Rhythm], 7);
+    assert_eq!(deadeye.path, ArcherPath::Deadeye);
+    assert_eq!(skirmisher.path, ArcherPath::Skirmisher);
+    assert_eq!(hybrid.path, ArcherPath::Hybrid);
+    assert!(deadeye.full_damage_mult > skirmisher.full_damage_mult * 3.0);
+    assert!(skirmisher.draw_steps < deadeye.draw_steps);
+    assert!((hybrid.points() - deadeye.points()).abs() < 0.001);
+    assert!(hybrid.synergy < deadeye.synergy && hybrid.synergy < skirmisher.synergy);
+}
+
+/// Archer paths + line fights, measured. Run release ignored measure_paths_line.
+#[test]
+#[ignore = "a measuring run, not a gate"]
+fn measure_paths_and_line() {
+    use sim::fight::{self, Control};
+    use sim::scenario_file::ScenarioFile;
+    let control = Control {
+        jobs: 4,
+        ..Control::default()
+    };
+    let run = |name: &str, text: String, fights: u32| {
+        let file = ScenarioFile::from_ron(&text).expect(name);
+        let s = fight::run_many(&file, &Tuning::default(), 1, fights, &control);
+        println!(
+            "{name}: blue {} red {} draws {} median {:.1}s",
+            s.wins[0], s.wins[1], s.draws, s.median_seconds
+        );
+    };
+    let archers = |skills: &str| format!("skills: [{skills}], levels: [7], skill: (0.6, 0.6),");
+    let pair = |blue: &str, red: &str, count: u16, class_red: &str| {
+        format!(
+            "(version: 1, groups: [(id: \"blue\", side: Blue, count: {count}, class: Archer, {blue} order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 2, spacing: 1.4)), (id: \"red\", side: Red, count: {count}, class: {class_red}, {red} order: Some(Advance), at: (12.5, 0.0), shape: Line(ranks: 2, spacing: 1.4))])"
+        )
+    };
+    let dead = archers("\"SteadyHands\", \"PiercingShot\", \"Patience\"");
+    let skir = archers("\"QuickFingers\", \"MovingDraw\", \"Rhythm\"");
+    let hyb = archers("\"SteadyHands\", \"MovingDraw\", \"Rhythm\"");
+    run(
+        "archer mirror 1v1 plain",
+        pair(
+            "levels: [3], skill: (0.6,0.6),",
+            "levels: [3], skill: (0.6,0.6),",
+            1,
+            "Archer",
+        ),
+        200,
+    );
+    run(
+        "deadeye v skirmisher 5v5",
+        pair(&dead, &skir, 5, "Archer"),
+        200,
+    );
+    run(
+        "skirmisher v deadeye 5v5",
+        pair(&skir, &dead, 5, "Archer"),
+        200,
+    );
+    run("hybrid v deadeye 5v5", pair(&hyb, &dead, 5, "Archer"), 200);
+    run(
+        "hybrid v skirmisher 5v5",
+        pair(&hyb, &skir, 5, "Archer"),
+        200,
+    );
+    run(
+        "deadeye v warrior7 5v5",
+        pair(&dead, "levels: [7],", 5, "Warrior"),
+        100,
+    );
+    run(
+        "skirmisher v warrior7 5v5",
+        pair(&skir, "levels: [7],", 5, "Warrior"),
+        100,
+    );
+    run(
+        "deadeye v shield7 5v5",
+        pair(&dead, "levels: [7],", 5, "Shield"),
+        100,
+    );
+    run(
+        "skirmisher v shield7 5v5",
+        pair(&skir, "levels: [7],", 5, "Shield"),
+        100,
+    );
+    // Line strategems: reserve, flank, hold-ground vs frontal charge.
+    let mixed = |blue_order: &str, line: bool, objective: &str| {
+        format!(
+            "(version: 1, line_fight: {line}, {objective} groups: [\
+         (id: \"bs\", side: Blue, count: 16, class: Shield, order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 2, spacing: 1.2)), \
+         (id: \"bw\", side: Blue, count: 12, class: Warrior, order: Some({blue_order}), at: (-17.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)), \
+         (id: \"ba\", side: Blue, count: 12, class: Archer, order: Some(Advance), at: (-20.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)), \
+         (id: \"rs\", side: Red, count: 16, class: Shield, order: Some(Advance), at: (12.5, 0.0), shape: Line(ranks: 2, spacing: 1.2)), \
+         (id: \"rw\", side: Red, count: 12, class: Warrior, order: Some(Advance), at: (15.9, 0.0), shape: Line(ranks: 2, spacing: 1.2)), \
+         (id: \"ra\", side: Red, count: 12, class: Archer, order: Some(Advance), at: (19.3, 0.0), shape: Line(ranks: 2, spacing: 1.2))])"
+        )
+    };
+    run("mixed40 no-line all-in", mixed("Advance", false, ""), 100);
+    run("mixed40 line all-in", mixed("Advance", true, ""), 100);
+    run(
+        "mixed40 line reserve warriors",
+        mixed("Reserve", true, ""),
+        100,
+    );
+    run(
+        "mixed40 hold-ground",
+        mixed(
+            "Advance",
+            true,
+            "objective: HoldGround(center: (0.0,0.0), radius: 7.0, hold_steps: 1800),",
+        ),
+        100,
+    );
 }

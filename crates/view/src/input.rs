@@ -345,7 +345,9 @@ impl InputLatch {
                     None => Order::Hold,
                     Some(Order::Hold) => Order::Advance,
                     Some(Order::Advance) => Order::FallBack,
-                    Some(Order::FallBack) => Order::Hold,
+                    Some(Order::FallBack) => Order::Reserve,
+                    Some(Order::Reserve) => Order::Commit,
+                    Some(Order::Commit) => Order::Hold,
                 };
                 self.sent_order[at] = Some(next);
                 self.pending_order = Some((self.picked, next));
@@ -459,6 +461,10 @@ impl InputLatch {
             shove_pressed: self.shove.take_press() | self.pad_shove.take_press(),
             // The attack button draws a bow too; the sim ignores it for the rest.
             shoot_pressed: attack_pressed,
+            shoot_held: self.primary.held()
+                || self.secondary.held()
+                || self.pad_primary.held()
+                || self.pad_secondary.held(),
             arcing: self.next_arcing,
             aim: self.aim / crate::figure::PIXELS_PER_METRE,
             order: self.pending_order.take(),
@@ -1490,7 +1496,14 @@ mod tests {
         assert_eq!(latch.picked(), TroopKind::Archer);
         assert_eq!(command.order, None);
         // B cycles the picked type's order: hold, advance, fall back, hold.
-        for want in [Order::Hold, Order::Advance, Order::FallBack, Order::Hold] {
+        for want in [
+            Order::Hold,
+            Order::Advance,
+            Order::FallBack,
+            Order::Reserve,
+            Order::Commit,
+            Order::Hold,
+        ] {
             let command = press(
                 &mut latch,
                 RawPad {

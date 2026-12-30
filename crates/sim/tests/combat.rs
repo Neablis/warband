@@ -24,6 +24,7 @@ const IDLE: Command = Command {
     dodge_pressed: false,
     shove_pressed: false,
     shoot_pressed: false,
+    shoot_held: false,
     arcing: false,
     aim: Vec2::ZERO,
     order: None,
@@ -64,6 +65,7 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
             order: None,
             fire_anyway: false,
             arrows: None,
+            skills: Vec::new(),
         })
         .collect();
     let scenario = Scenario {
@@ -71,6 +73,8 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
         spawns,
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), 1)
 }

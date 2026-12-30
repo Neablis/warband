@@ -27,6 +27,7 @@ fn world(skill: f32, distance: f32, seed: u64) -> World {
         order: None,
         fire_anyway: false,
         arrows: None,
+        skills: Vec::new(),
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -36,6 +37,8 @@ fn world(skill: f32, distance: f32, seed: u64) -> World {
         ],
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), seed)
 }
@@ -875,6 +878,7 @@ fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
         order: None,
         fire_anyway: false,
         arrows: None,
+        skills: Vec::new(),
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -884,6 +888,8 @@ fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
         ],
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), seed)
 }
@@ -973,6 +979,7 @@ fn recruits_commit_on_an_opening() {
                 order: None,
                 fire_anyway: false,
                 arrows: None,
+                skills: Vec::new(),
             };
             let mut spawns = vec![
                 spawn(Side::Blue, 9, Vec2::ZERO, true),
@@ -993,6 +1000,8 @@ fn recruits_commit_on_an_opening() {
                 spawns,
                 player: None,
                 stalemate_draw: true,
+                line_fight: false,
+                objective: Default::default(),
             };
             let mut w = World::new(&scenario, Tuning::default(), seed);
             let mut driver = Driver::new(&w, seed);
@@ -1034,6 +1043,7 @@ fn counters_from_a_block_against_two() {
                 order: None,
                 fire_anyway: false,
                 arrows: None,
+                skills: Vec::new(),
             };
             let beside = [vec2(1.3, 0.6), vec2(1.3, -0.6)];
             let scenario = Scenario {
@@ -1045,6 +1055,8 @@ fn counters_from_a_block_against_two() {
                 ],
                 player: None,
                 stalemate_draw: true,
+                line_fight: false,
+                objective: Default::default(),
             };
             let mut w = World::new(&scenario, Tuning::default(), seed);
             let mut driver = Driver::new(&w, seed);
@@ -1112,6 +1124,7 @@ fn shoves_for_an_ally_behind_the_enemy() {
         order: None,
         fire_anyway: false,
         arrows: None,
+        skills: Vec::new(),
     };
     // The AI in front of the enemy, and its ally at the enemy's back.
     let scenario = Scenario {
@@ -1123,6 +1136,8 @@ fn shoves_for_an_ally_behind_the_enemy() {
         ],
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     let mut shoved = 0;
     for seed in 0..100 {
@@ -1178,6 +1193,7 @@ fn standing_at(level: u8, at: &[Vec2], stands: bool, seed: u64) -> World {
             order: None,
             fire_anyway: false,
             arrows: None,
+            skills: Vec::new(),
         })
         .collect();
     let scenario = Scenario {
@@ -1185,6 +1201,8 @@ fn standing_at(level: u8, at: &[Vec2], stands: bool, seed: u64) -> World {
         spawns,
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), seed)
 }
@@ -1495,12 +1513,15 @@ fn strikes_a_tired_champion_that_is_not_guarding() {
             order: None,
             fire_anyway: false,
             arrows: None,
+            skills: Vec::new(),
         };
         let scenario = Scenario {
             name: "test".to_owned(),
             spawns: vec![spawn(Side::Blue, 9, 0.0), spawn(Side::Red, 1, 2.6)],
             player: None,
             stalemate_draw: true,
+            line_fight: false,
+            objective: Default::default(),
         };
         let mut w = World::new(&scenario, Tuning::default(), seed);
         let mut driver = Driver::new(&w, seed);
@@ -1556,6 +1577,7 @@ fn shove_scene(levels: [u8; 3], at: [Vec2; 3], seed: u64) -> World {
             order: None,
             fire_anyway: false,
             arrows: None,
+            skills: Vec::new(),
         })
         .collect();
     let scenario = Scenario {
@@ -1563,6 +1585,8 @@ fn shove_scene(levels: [u8; 3], at: [Vec2; 3], seed: u64) -> World {
         spawns,
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), seed)
 }
@@ -1703,10 +1727,13 @@ fn crowd(spawns: &[(Side, u8, Vec2, bool)]) -> World {
                 order: None,
                 fire_anyway: false,
                 arrows: None,
+                skills: Vec::new(),
             })
             .collect(),
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), 1)
 }

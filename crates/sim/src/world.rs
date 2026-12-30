@@ -10,7 +10,8 @@ use crate::combat::{self, Event};
 use crate::command::Command;
 use crate::fighter::{Fighter, FighterId, Side, Stance};
 use crate::power::stat_mult;
-use crate::scenario::Scenario;
+use crate::scenario::{Objective, Scenario};
+use crate::skills;
 use crate::troops::{Order, TroopKind, troop};
 use crate::tuning::Tuning;
 
@@ -49,6 +50,12 @@ pub struct World {
     fire_anyway: [[bool; 3]; 2],
     /// Arrows loosed so far; part of each arrow's dice seed.
     pub(crate) shots: u64,
+    pub line_fight: bool,
+    pub objective: Objective,
+    pub hold_ticks: [u32; 2],
+    pub objective_winner: Option<Side>,
+    pub rout_winner: Option<Side>,
+    pub(crate) commands_snapshot: Vec<Command>,
     /// Steps taken so far.
     pub tick: u32,
     pub seed: u64,
@@ -78,9 +85,13 @@ impl World {
                     },
                     troop: spawn.troop,
                     home: spawn.pos,
-                    arrows_left: spawn
-                        .arrows
-                        .unwrap_or_else(|| troop(spawn.troop).bow.map_or(0, |bow| bow.arrows)),
+                    arrows_left: spawn.arrows.unwrap_or_else(|| {
+                        if spawn.skills.is_empty() {
+                            troop(spawn.troop).bow.map_or(0, |b| b.arrows)
+                        } else {
+                            skills::profile(&spawn.skills, spawn.level).arrows
+                        }
+                    }),
                     shot_left: 0,
                     health: troop(spawn.troop).health * (tuning.max_health / 100.0) * mult,
                     guard: troop(spawn.troop).guard * (tuning.max_guard / 100.0) * mult,
@@ -99,6 +110,11 @@ impl World {
                     pin_immune_left: 0,
                     slowed_left: 0,
                     target: None,
+                    skills: spawn.skills.clone(),
+                    nerve: 100.0,
+                    routed: false,
+                    engaged: false,
+                    opportunity_left: 0,
                 }
             })
             .collect();
@@ -121,6 +137,12 @@ impl World {
             orders,
             fire_anyway,
             shots: 0,
+            line_fight: scenario.line_fight,
+            objective: scenario.objective,
+            hold_ticks: [0; 2],
+            objective_winner: None,
+            rout_winner: None,
+            commands_snapshot: Vec::new(),
             tick: 0,
             seed,
             moving: bodies::Buffers::default(),
@@ -201,6 +223,8 @@ impl World {
     }
 
     pub fn step(&mut self, commands: &[Command], events: &mut Vec<Event>) {
+        self.commands_snapshot.clear();
+        self.commands_snapshot.extend_from_slice(commands);
         // Orders ride on commands, so a player and the AI give them the same way.
         for f in &self.fighters {
             let command = crate::command::of(commands, f.id);
@@ -227,6 +251,7 @@ impl World {
         combat::advance_pins(&mut self.fighters, &self.tuning);
         combat::resolve_hits(&mut self.fighters, &self.tuning, events, &mut self.striking);
         crate::arrows::loose_and_fly(self, events);
+        crate::line::update(self, events);
         combat::regenerate(&mut self.fighters, &self.tuning);
         self.tick = self.tick.saturating_add(1);
         // Lent out, as `remember` needs the whole world, and put back.
@@ -238,6 +263,9 @@ impl World {
     /// The side still standing once the other has no one. `None` while both
     /// stand, and when neither does.
     pub fn winner(&self) -> Option<Side> {
+        if let Some(w) = self.objective_winner.or(self.rout_winner) {
+            return Some(w);
+        }
         match (self.stands(Side::Blue), self.stands(Side::Red)) {
             (true, false) => Some(Side::Blue),
             (false, true) => Some(Side::Red),
@@ -247,7 +275,7 @@ impl World {
 
     /// True once either side, or both, has no one standing.
     pub fn is_over(&self) -> bool {
-        !(self.stands(Side::Blue) && self.stands(Side::Red))
+        self.winner().is_some() || !(self.stands(Side::Blue) && self.stands(Side::Red))
     }
 
     fn stands(&self, side: Side) -> bool {
@@ -274,6 +302,12 @@ impl World {
             seed: _,
             moving: _,
             striking: _,
+            line_fight,
+            objective: _,
+            hold_ticks,
+            objective_winner,
+            rout_winner,
+            commands_snapshot: _,
         } = self;
         let mut hasher = DefaultHasher::new();
         tick.hash(&mut hasher);
@@ -298,6 +332,9 @@ impl World {
         {
             orders.hash(&mut hasher);
             fire_anyway.hash(&mut hasher);
+        }
+        if *line_fight {
+            (hold_ticks, objective_winner, rout_winner).hash(&mut hasher);
         }
         hasher.finish()
     }
@@ -336,6 +373,11 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         pin_immune_left,
         slowed_left,
         target,
+        skills,
+        nerve,
+        routed,
+        engaged,
+        opportunity_left,
     } = fighter;
     // Only when there is one, so that a fight without stickiness hashes as it did.
     if let Some(target) = target {
@@ -350,6 +392,12 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     // Only while slowed, so fights without the arrow slow hash as they did.
     if *slowed_left > 0 {
         slowed_left.hash(hasher);
+    }
+    if !skills.is_empty() {
+        skills.hash(hasher);
+    }
+    if *routed || *engaged || *nerve < 99.9 {
+        (nerve.to_bits(), routed, engaged, opportunity_left).hash(hasher);
     }
     hash_vector(*knock, hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
@@ -371,8 +419,14 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
             hash_vector(dir, hasher);
             left.hash(hasher);
         }
-        Stance::Drawing { left, arcing, aim } => {
-            (left, arcing).hash(hasher);
+        Stance::Drawing {
+            left,
+            arcing,
+            aim,
+            drawn,
+            held,
+        } => {
+            (left, arcing, drawn, held).hash(hasher);
             hash_vector(aim, hasher);
         }
     }

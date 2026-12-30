@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fighter::Side;
 use crate::scenario_file::ScenarioFile;
+use crate::skills::Skill;
 use crate::troops::{Order, TroopKind};
 
 /// The skill of an ordinary soldier, who has the habits of one (see `ai`).
@@ -38,17 +39,33 @@ pub struct Spawn {
     /// Arrows carried, where the scenario gives fewer (or more) than the bow's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrows: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<Skill>,
 }
 
 fn is_warrior(kind: &TroopKind) -> bool {
     *kind == TroopKind::Warrior
 }
 
+fn is_none_objective(value: &Objective) -> bool {
+    *value == Objective::None
+}
 fn is_no(value: &bool) -> bool {
     !*value
 }
 
 /// A fight as it starts: what a `ScenarioFile` expands to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Objective {
+    #[default]
+    None,
+    HoldGround {
+        center: Vec2,
+        radius: f32,
+        hold_steps: u32,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Scenario {
     pub name: String,
@@ -58,6 +75,10 @@ pub struct Scenario {
     /// A fight in a batch with no blow landed for 20 seconds is a draw.
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     pub stalemate_draw: bool,
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub line_fight: bool,
+    #[serde(default, skip_serializing_if = "is_none_objective")]
+    pub objective: Objective,
 }
 
 fn yes() -> bool {
@@ -124,6 +145,8 @@ pub fn champion_against(name: &str, recruits: u16) -> Scenario {
             spawns: Vec::new(),
             player: None,
             stalemate_draw: true,
+            line_fight: false,
+            objective: Objective::None,
         },
         |file| file.expand(0),
     )

@@ -4,7 +4,7 @@
 // C fall back, G fire anyway or hold fire, LB flat shot, RB arcing. You are
 // a warrior.
 (
-    version: 1,
+    version: 1, line_fight: true,
     groups: [
         (id: "blue-shields", side: Blue, count: 100, class: Shield, order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 5, spacing: 1.2)),
         (id: "blue-warriors", side: Blue, count: 75, class: Warrior, order: Some(Advance), at: (-19.5, 0.0), shape: Line(ranks: 5, spacing: 1.2)),

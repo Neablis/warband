@@ -61,13 +61,13 @@ fn what_is_not_built_is_refused_by_name() {
         (
             "count: 10,",
             "count: 10, skills: [\"rally\"],",
-            "skills, not yet",
+            "unknown skill rally",
         ),
         ("version: 1,", "version: 2,", "version is 2"),
         (
             "version: 1,",
             "version: 1, objective: Eliminate,",
-            "objective, not yet",
+            "Eliminate",
         ),
         (
             "version: 1,",

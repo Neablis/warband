@@ -88,6 +88,12 @@ pub enum Event {
         who: FighterId,
         arcing: bool,
     },
+    Routed {
+        who: FighterId,
+    },
+    Rallied {
+        who: FighterId,
+    },
 }
 
 /// A blow on its way, worked out before any blow of the step has had an effect.
@@ -210,13 +216,21 @@ pub(crate) fn apply_commands(
         // A draw is re-aimed while it lasts: tracking a moving target is
         // the archer's job, player and AI alike. The shot kind is chosen
         // when the draw starts and does not change under it.
-        if let Stance::Drawing { left, arcing, .. } = f.stance
+        if let Stance::Drawing {
+            left,
+            arcing,
+            drawn,
+            held,
+            ..
+        } = f.stance
             && command.aim != Vec2::ZERO
         {
             f.stance = Stance::Drawing {
                 left,
                 arcing,
                 aim: command.aim,
+                drawn,
+                held,
             };
         }
         if new_guard && matches!(f.stance, Stance::WindUp { .. } | Stance::Drawing { .. }) {
@@ -714,16 +728,19 @@ pub(crate) fn guard_arc(f: &Fighter, tuning: &Tuning) -> f32 {
 }
 
 fn start_draw(f: &mut Fighter, command: Command) {
-    let Some(bow) = troop(f.troop).bow else {
+    let Some(_bow) = troop(f.troop).bow else {
         return;
     };
     if f.arrows_left == 0 || f.shot_left > 0 {
         return;
     }
+    let profile = crate::skills::profile(&f.skills, f.level);
     f.stance = Stance::Drawing {
-        left: bow.draw_steps,
+        left: profile.draw_steps,
         arcing: command.arcing,
         aim: command.aim,
+        drawn: 0,
+        held: 0,
     };
 }
 

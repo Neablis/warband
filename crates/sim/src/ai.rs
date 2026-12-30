@@ -283,6 +283,83 @@ pub fn decide(
     // where they go, never what type they are. The circling step is worked
     // out first, so an advance arrives spread round its enemy like an
     // approach does, instead of in a straight radial line.
+    if own.routed {
+        // Rout: run for home ground, rally there; no fighting on the way.
+        let home = own.home - own.pos;
+        return Command {
+            face: enemy.pos - own.pos,
+            mv: if home.length() > 1.0 {
+                home.normalize_or_zero()
+            } else {
+                -(enemy.pos - own.pos).normalize_or_zero()
+            },
+            ..Command::default()
+        };
+    }
+    // Reserve: hold behind the line until committed by order, contact, or
+    // the line in front breaking (friends routing nearby).
+    if world.order(own.side, own.troop) == Some(Order::Reserve) && !own.engaged {
+        let line_broken = world
+            .fighters
+            .iter()
+            .any(|f| f.side == own.side && f.routed && f.pos.distance(own.pos) < 14.0);
+        if !line_broken && enemy.distance > 7.0 {
+            let home = own.home - own.pos;
+            return Command {
+                face: enemy.pos - own.pos,
+                mv: if home.length() > 1.2 {
+                    home.normalize_or_zero()
+                } else {
+                    Vec2::ZERO
+                },
+                guard: enemy.distance < 18.0,
+                ..Command::default()
+            };
+        }
+    }
+    // Objective: in a hold-ground fight, ground is a destination.
+    if let crate::scenario::Objective::HoldGround { center, radius, .. } = world.objective {
+        let dist = own.pos.distance(center);
+        let contested = world.fighters.iter().any(|f| {
+            f.side != own.side && f.stance != Stance::Down && f.pos.distance(center) <= radius
+        });
+        if dist > radius * 0.75 && !own.engaged && enemy.distance > 4.0 {
+            return Command {
+                face: enemy.pos - own.pos,
+                mv: (center - own.pos).normalize_or_zero(),
+                ..Command::default()
+            };
+        }
+        if dist <= radius && contested && own.troop == TroopKind::Shield {
+            // Shields plant on the ground; others fight as usual.
+            return Command {
+                face: enemy.pos - own.pos,
+                mv: (center - own.pos).normalize_or_zero() * 0.3,
+                guard: true,
+                ..Command::default()
+            };
+        }
+    }
+    // Archer mirror: a drawing enemy archer is a tell. Skilled archers
+    // step/dodge off the line instead of trading mutual death.
+    if own.troop == TroopKind::Archer
+        && !matches!(own.stance, Stance::Drawing { .. })
+        && world.fighters.iter().any(|f| {
+            f.side != own.side
+                && f.troop == TroopKind::Archer
+                && matches!(f.stance, Stance::Drawing { drawn, .. } if drawn > 30)
+                && f.pos.distance(own.pos) < 24.0
+        })
+        && own.stamina >= world.tuning.dodge_stamina
+        && mind.dice.chance(0.08 + skill * 0.32)
+    {
+        return Command {
+            face: enemy.pos - own.pos,
+            mv: (enemy.pos - own.pos).normalize_or_zero().perp() * mind.turn,
+            dodge_pressed: true,
+            ..Command::default()
+        };
+    }
     let around = around(world, own, &enemy, reaction_steps(skill), mind.turn);
     if let Some(command) = shield_act(world, own, &enemy) {
         mind.intent = Intent::Block;
@@ -1005,7 +1082,7 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
         }
     }
     match order {
-        Some(Order::Advance) => {
+        Some(Order::Advance) | Some(Order::Commit) => {
             // Advance together: the front rank waits guarded for the line,
             // the rear catches up at full pace with guard down.
             let mut step = front + mv + interpose;
@@ -1036,7 +1113,7 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
             guard: true,
             ..Command::default()
         }),
-        Some(Order::Hold) | None => {
+        Some(Order::Hold) | Some(Order::Reserve) | None => {
             // Hold ground (the default too: a shield does not chase), plug
             // gaps along the line, step out only to interpose.
             let home = own.home - own.pos;
@@ -1084,7 +1161,7 @@ fn ordered(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> Opti
         // An advance does not repeal fear: against a feared enemy the
         // ordinary brain decides, so the ring and the two-attacker cap
         // hold until an opening, exactly as without the order.
-        Some(Order::Advance)
+        Some(Order::Advance) | Some(Order::Commit)
             if far
                 && !feared(own, enemy)
                 && troop(own.troop)
@@ -1180,7 +1257,8 @@ fn archer_shoot(
         // Rolled once per shot: worse at range, against movement, and
         // without skill. Held through the draw, so re-aiming tracks
         // the target, not the error.
-        let spread = 0.004 + 0.02 * (1.0 - skill) + vel.length() * 0.002;
+        let spread = (0.004 + 0.02 * (1.0 - skill) + vel.length() * 0.002)
+            * crate::skills::profile(&own.skills, own.level).spread_mult;
         mind.aim_error = mind.dice.range(-spread, spread);
     }
     let draw_left = match own.stance {
@@ -1225,10 +1303,27 @@ fn archer_shoot(
         Vec2::ZERO
     } + spacing(world, own)
         + behind_shields(accounts, own, pos);
+    let profile = crate::skills::profile(&own.skills, own.level);
+    let drawn = match own.stance {
+        Stance::Drawing { drawn, .. } => drawn,
+        _ => 0,
+    };
+    // Deadeye waits for full draw and a held beat; Skirmisher looses
+    // partials on the move; plain archers loose at full draw.
+    let want = match profile.path {
+        crate::skills::ArcherPath::Deadeye => profile.draw_steps + 4,
+        crate::skills::ArcherPath::Skirmisher => profile.draw_steps * 3 / 5,
+        _ => profile.draw_steps,
+    };
     Some(Command {
         face: aim_at - own.pos,
-        mv,
+        mv: if drawing && profile.move_draw_share < 0.3 {
+            Vec2::ZERO
+        } else {
+            mv
+        },
         shoot_pressed: ready && !scoot,
+        shoot_held: drawing && drawn < want,
         arcing,
         aim: aim_at - own.pos,
         ..Command::default()

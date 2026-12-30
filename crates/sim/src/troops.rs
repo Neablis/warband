@@ -42,6 +42,8 @@ pub enum Order {
     Hold,
     Advance,
     FallBack,
+    Reserve,
+    Commit,
 }
 
 /// A bow, as data. Any type carrying one shoots the same way.

@@ -823,7 +823,9 @@ fn drops(event: &Event, you: Option<FighterId>) -> bool {
         | Event::Dodged { .. }
         | Event::Pinned { .. }
         | Event::ShoveResisted { .. }
-        | Event::Shot { .. } => None,
+        | Event::Shot { .. }
+        | Event::Routed { .. }
+        | Event::Rallied { .. } => None,
     };
     whose.is_some() && whose == you
 }
@@ -925,7 +927,9 @@ fn attack(
                 | Event::Dodged { .. }
                 | Event::Pinned { .. }
                 | Event::ShoveResisted { .. }
-                | Event::Shot { .. } => {}
+                | Event::Shot { .. }
+                | Event::Routed { .. }
+                | Event::Rallied { .. } => {}
             }
         }
     }
@@ -1071,7 +1075,9 @@ fn blow(event: &Event, you: FighterId) -> Option<String> {
         | Event::Feinted { .. }
         | Event::Pinned { .. }
         | Event::ShoveResisted { .. }
-        | Event::Shot { .. } => None,
+        | Event::Shot { .. }
+        | Event::Routed { .. }
+        | Event::Rallied { .. } => None,
     }
 }
 
