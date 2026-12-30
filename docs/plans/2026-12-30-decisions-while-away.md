@@ -17,6 +17,8 @@ Mitchell, the recommendation, and that it was acted on. Any of them can be overt
 | 9 | Which keys pick troops and give orders? | 1, 2, 3 for the type; Z hold, X advance, C fall back, G fire or hold fire; Q flat or arcing | Change the key table in M4 part 6 |
 | 10 | Mitchell is meant to predict the matchups before seeing results. How, if they are run overnight? | Results go below the questions in the playtest sheet, and are not told in chat | Not applicable |
 | 11 | Row 5 said to build in one session. It is now past the size where the process hands off. Hand off? | Yes, after part 2 was pushed; the next session was started from this one | Not applicable |
+| 12 | The shared `libm` maths keeps every built-in scenario the same, but changes some fights at other slider values (turn rate 700, for one). Keep it? | Yes. The condition in row 2 was the built-in fights, and they hold | As row 2 |
+| 13 | The 20 second no-blow draw turns some champion wins into draws (52 of 400 against 5 recruits), because the last recruit backs away for ever. Change the rule, or the AI? | Neither. No shipped scenario loses more than 1 fight in 400 to it. The AI is the real fault, but fixing it changes existing fights, so it waits for Mitchell (KI-20261230-a) | `stalemate_draw: false` in a scenario file |
 
 ## Waiting for Mitchell
 
