@@ -26,6 +26,10 @@ pub struct Seen {
     pub vel: Vec2,
     pub facing: Vec2,
     pub stance: Stance,
+    pub stamina: f32,
+    pub pinned: bool,
+    /// Neither pinned nor resting from a pin.
+    pub pinnable: bool,
 }
 
 pub struct World {
@@ -50,6 +54,7 @@ impl World {
                     side: spawn.side,
                     level: spawn.level,
                     ai_skill: spawn.ai_skill,
+                    stands: spawn.stands,
                     pos: spawn.pos,
                     prev_pos: spawn.pos,
                     facing: match spawn.side {
@@ -67,6 +72,11 @@ impl World {
                     struck: Vec::new(),
                     slipped: Vec::new(),
                     recoil: 0,
+                    pinned_left: 0,
+                    knock: Vec2::ZERO,
+                    knock_left: 0,
+                    pin_immune_left: 0,
+                    target: None,
                 }
             })
             .collect();
@@ -77,7 +87,7 @@ impl World {
             tick: 0,
             seed,
         };
-        world.remember();
+        world.remember(&[]);
         world
     }
 
@@ -89,7 +99,8 @@ impl World {
         self.history.get(back)?.get(index)
     }
 
-    fn remember(&mut self) {
+    /// `knocked` are those a knock carried on this step, in list order.
+    fn remember(&mut self, knocked: &[FighterId]) {
         // The oldest list is filled again, so a long fight allocates nothing.
         let mut now = if self.history.len() >= HISTORY {
             self.history.pop_back().unwrap_or_default()
@@ -99,9 +110,19 @@ impl World {
         now.clear();
         now.extend(self.fighters.iter().map(|f| Seen {
             pos: f.pos,
-            vel: (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND),
+            // The pinned go nowhere of their own, and a knock soon stops: leading
+            // either would put them metres from where they will be.
+            // A knock can outlast its pin, and its last part leaves none still to come.
+            vel: if f.pinned_left > 0 || knocked.binary_search(&f.id).is_ok() {
+                Vec2::ZERO
+            } else {
+                (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND)
+            },
             facing: f.facing,
             stance: f.stance,
+            stamina: f.stamina,
+            pinned: f.pinned_left > 0,
+            pinnable: f.pinned_left == 0 && f.pin_immune_left == 0,
         }));
         self.history.push_front(now);
     }
@@ -114,12 +135,14 @@ impl World {
         let mut events = Vec::new();
         combat::advance_stances(&mut self.fighters, commands, &self.tuning, &mut events);
         combat::apply_commands(&mut self.fighters, commands, &self.tuning, &mut events);
-        bodies::move_fighters(&mut self.fighters, commands, &self.tuning);
+        let knocked = bodies::move_fighters(&mut self.fighters, commands, &self.tuning);
         bodies::separate(&mut self.fighters, self.tuning.body_radius);
+        // Before the blows, so that a new pin holds for its full count of steps.
+        combat::advance_pins(&mut self.fighters, &self.tuning);
         combat::resolve_hits(&mut self.fighters, &self.tuning, &mut events);
         combat::regenerate(&mut self.fighters, &self.tuning);
         self.tick = self.tick.saturating_add(1);
-        self.remember();
+        self.remember(&knocked);
         events
     }
 
@@ -172,6 +195,8 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         side,
         level,
         ai_skill,
+        // Like the tuning, what a fighter is given, and nothing changes it.
+        stands: _,
         pos,
         prev_pos,
         facing,
@@ -186,9 +211,20 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         struck,
         slipped,
         recoil,
+        pinned_left,
+        knock,
+        knock_left,
+        pin_immune_left,
+        target,
     } = fighter;
+    // Only when there is one, so that a fight without stickiness hashes as it did.
+    if let Some(target) = target {
+        target.hash(hasher);
+    }
     (id, side, level, remembered).hash(hasher);
     (struck, slipped, recoil).hash(hasher);
+    (pinned_left, pin_immune_left, knock_left).hash(hasher);
+    hash_vector(*knock, hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
     for number in [ai_skill, health, guard, stamina] {
         number.to_bits().hash(hasher);

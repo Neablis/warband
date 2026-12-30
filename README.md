@@ -4,8 +4,7 @@ A single-player, top-down, 16-pixel warband simulator in a classic fantasy world
 in a chain of command: a raw recruit, a mercenary leader, a noble with money and no experience. The
 world and its wars run with or without you.
 
-**Nothing is playable yet.** The design is approved and the first milestone, a testing sandbox for
-combat, is planned.
+**Playable today: the combat sandbox**, a testing ground for fights.
 
 - [Design](docs/specs/2026-12-29-warband-game-design.md)
 - [Roadmap](TODO.md) and [milestones](docs/milestones/README.md)
@@ -23,3 +22,13 @@ scripts/setup.sh --check   # changes nothing, says what is missing
 
 The Rust version is pinned in `rust-toolchain.toml`. From a cloud session:
 [docs/guidelines/cloud.md](docs/guidelines/cloud.md).
+
+## Play
+
+```sh
+make build                      # builds the sandbox (release)
+make play                       # champion against twenty
+make play SCENARIO=crowd-500    # any other scenario
+```
+
+`make` alone lists these.

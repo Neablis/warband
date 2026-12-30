@@ -51,6 +51,9 @@ docs/             design, decisions, milestones, plans, playtests, known issues
 - **A process rule should be a hook or a check**, with the outcome it should cause and a way to
   measure it. Prose is for what a machine cannot judge.
 
+**A class, troop type, skill or ultimate** starts from `docs/specs/2026-12-29-class-roles-design.md`,
+"How to use this guide".
+
 ## Definition of done
 
 **Verification scales to the change**, judged by everything the branch changes, not the last commit:

@@ -17,6 +17,8 @@ pub enum Side {
 pub enum AttackKind {
     Quick,
     Heavy,
+    /// Pins instead of hurting.
+    Shove,
 }
 
 /// What a fighter is doing. `elapsed` and `left` are steps.
@@ -54,6 +56,7 @@ pub enum Stance {
 pub enum Press {
     Attack,
     Dodge,
+    Shove,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,6 +73,8 @@ pub struct Fighter {
     pub level: u8,
     /// 0 to 1.
     pub ai_skill: f32,
+    /// Its AI only turns to face and holds its guard up.
+    pub stands: bool,
     pub pos: Vec2,
     /// Where `pos` was a step ago, for blending between steps when drawing.
     pub prev_pos: Vec2,
@@ -93,4 +98,14 @@ pub struct Fighter {
     pub slipped: Vec<FighterId>,
     /// Steps a block has added to the current swing's recovery.
     pub recoil: u16,
+    /// Steps a shove still holds the feet: no walking, turning or dodging.
+    pub pinned_left: u16,
+    /// Metres a step a shove's knock carries them, for `knock_left` more steps.
+    pub knock: Vec2,
+    pub knock_left: u16,
+    /// Steps after a pin in which another cannot take.
+    pub pin_immune_left: u16,
+    /// The enemy its AI is keeping to. Always `None` for one a person holds, and with
+    /// `target_stickiness` at 0.
+    pub target: Option<FighterId>,
 }

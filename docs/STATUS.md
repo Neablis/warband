@@ -17,7 +17,7 @@ merges last. The gate, with what is ticked and why the rest is not, is in
 2. Merging: the parts are a GitHub stack with merge commits, which GitHub's web merge refuses without a
    rebase. The plan is to Unstack PR #24, retarget it to `main`, then merge it with a merge commit.
 
-Not tried yet: a real cloud session (`docs/guidelines/cloud.md`).
+Cloud sessions: use the **warband** environment (`docs/guidelines/cloud.md`).
 
 ## Where the history went
 

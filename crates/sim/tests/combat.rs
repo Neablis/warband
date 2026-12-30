@@ -24,6 +24,7 @@ const IDLE: Command = Command {
     attack_held: false,
     guard: false,
     dodge_pressed: false,
+    shove_pressed: false,
 };
 /// Down and up again within the step.
 const CLICK: Command = Command {
@@ -36,6 +37,10 @@ const HOLD: Command = Command {
 };
 const GUARD: Command = Command {
     guard: true,
+    ..IDLE
+};
+const SHOVE: Command = Command {
+    shove_pressed: true,
     ..IDLE
 };
 const DODGE: Command = Command {
@@ -51,6 +56,7 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
             level,
             ai_skill: 0.5,
             pos,
+            stands: false,
         })
         .collect();
     let scenario = Scenario {
@@ -1051,6 +1057,7 @@ fn stamina_never_goes_negative() {
                 attack_held: dice.chance(0.8),
                 guard: dice.chance(0.3),
                 dodge_pressed: dice.chance(0.05),
+                shove_pressed: false,
             };
             commands.insert(f.id, command);
         }
@@ -1084,4 +1091,438 @@ fn stamina_never_goes_negative() {
         }
     }
     assert!(tired > 0, "nobody ever ran short");
+}
+
+/// `A` shoves on step 0, which lands at the end of its wind-up.
+fn a_shoves(w: &mut World, steps: u32, b: impl Fn(u32) -> Command) -> Vec<(u32, Event)> {
+    play(w, steps, |s| (if s == 0 { SHOVE } else { IDLE }, b(s)))
+}
+
+fn pins(events: &[(u32, Event)]) -> Vec<(u32, FighterId, FighterId)> {
+    events
+        .iter()
+        .filter_map(|&(step, e)| match e {
+            Event::Pinned { who, by } => Some((step, who, by)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The shove's wind-up, after which it lands.
+const LANDS: u32 = 10;
+
+/// A duel whose shoves only pin, for the rules of the pin that need the two to stay in reach.
+fn unmoved_duel() -> World {
+    let mut w = duel();
+    w.tuning.knockback_distance = 0.0;
+    w
+}
+
+#[test]
+fn shove_pins_without_damage() {
+    let mut w = unmoved_duel();
+    let events = a_shoves(&mut w, LANDS + 1, |_| IDLE);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    assert!(hurts(&events).is_empty());
+    assert!(staggers(&events).is_empty());
+    assert_eq!(w.fighters[1].health, 100.0);
+    assert_eq!(w.fighters[1].guard, 100.0);
+    let (pos, facing) = (w.fighters[1].pos, w.fighters[1].facing);
+    // Walking and turning away, and trying to dodge, on every step of the pin.
+    let flee = Command {
+        mv: Vec2::X,
+        face: Vec2::Y,
+        dodge_pressed: true,
+        ..IDLE
+    };
+    for step in 0..w.tuning.pin_steps {
+        play(&mut w, 1, |_| (IDLE, flee));
+        let b = &w.fighters[1];
+        assert_eq!((b.pos, b.facing), (pos, facing), "step {step}");
+        assert!(!matches!(b.stance, Stance::Dodging { .. }), "step {step}");
+    }
+    play(&mut w, 1, |_| (IDLE, flee));
+    assert!(w.fighters[1].pos != pos);
+}
+
+#[test]
+fn shove_pins_a_guarding_champion() {
+    let mut w = duel_of(1, 9, 1.2);
+    let events = a_shoves(&mut w, LANDS + 1, |_| GUARD);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    assert_eq!(w.fighters[1].guard, 400.0);
+}
+
+#[test]
+fn pinned_fighter_can_still_strike_and_guard_forward() {
+    let mut w = unmoved_duel();
+    let events = a_shoves(&mut w, 40, |s| if s == LANDS + 2 { CLICK } else { IDLE });
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    let struck: Vec<_> = hurts(&events).iter().map(|h| (h.0, h.1, h.2)).collect();
+    assert_eq!(struck, [(LANDS + 2 + 14, A, B)]);
+
+    // A second attacker, in front of B and off to one side.
+    let c = FighterId(2);
+    let beside = vec2(0.3, 0.7);
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+        (Side::Blue, 1, beside),
+    ]);
+    w.tuning.knockback_distance = 0.0;
+    let mut events = Vec::new();
+    for step in 0..40 {
+        let a = if step == 0 { SHOVE } else { IDLE };
+        let b = if step > LANDS { GUARD } else { IDLE };
+        let other = Command {
+            face: vec2(1.2, 0.0) - beside,
+            attack_pressed: step == 12,
+            ..IDLE
+        };
+        let commands = BTreeMap::from([(A, a), (B, b), (c, other)]);
+        events.extend(w.step(&commands).into_iter().map(|e| (step, e)));
+    }
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    assert!(hurts(&events).is_empty(), "{events:?}");
+    let blocked = steps_of(
+        &events,
+        |e| matches!(e, Event::Blocked { who, by, .. } if *who == B && *by == c),
+    );
+    assert_eq!(blocked, [12 + 14]);
+}
+
+#[test]
+fn pinned_guard_does_not_cover_the_back() {
+    let c = FighterId(2);
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+        (Side::Blue, 1, vec2(2.4, 0.0)),
+    ]);
+    let mut events = Vec::new();
+    for step in 0..40 {
+        let a = if step == 0 { SHOVE } else { IDLE };
+        // Turns to the one behind as soon as the shove has landed.
+        let b = Command {
+            face: if step > LANDS { Vec2::X } else { Vec2::ZERO },
+            ..GUARD
+        };
+        let behind = Command {
+            face: Vec2::NEG_X,
+            attack_pressed: step == 12,
+            ..IDLE
+        };
+        events.extend(w.step(&BTreeMap::from([(A, a), (B, b), (c, behind)])));
+    }
+    assert!(
+        events.iter().any(|e| matches!(e, Event::Pinned { .. })),
+        "{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Hurt { who: B, by, .. } if *by == c)),
+        "{events:?}"
+    );
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Blocked { .. })),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn cannot_be_pinned_again_at_once() {
+    let mut w = unmoved_duel();
+    // The pin ends `pin_steps` after it lands, and the second shove lands 10 after that.
+    let again = LANDS + u32::from(w.tuning.pin_steps);
+    let events = play(&mut w, again + LANDS + 5, |s| {
+        (if s == 0 || s == again { SHOVE } else { IDLE }, IDLE)
+    });
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    let resisted = steps_of(
+        &events,
+        |e| matches!(e, Event::ShoveResisted { who, by } if *who == B && *by == A),
+    );
+    assert_eq!(resisted, [again + LANDS]);
+}
+
+#[test]
+fn dodge_avoids_a_shove() {
+    let mut w = duel();
+    // Toward the shover, so it stays in reach.
+    let dodge = Command {
+        mv: Vec2::NEG_X,
+        ..DODGE
+    };
+    let events = a_shoves(
+        &mut w,
+        LANDS + 3,
+        |s| {
+            if s == LANDS - 4 { dodge } else { IDLE }
+        },
+    );
+    assert!(pins(&events).is_empty(), "{events:?}");
+    let dodged = steps_of(
+        &events,
+        |e| matches!(e, Event::Dodged { who, .. } if *who == B),
+    );
+    assert_eq!(dodged, [LANDS]);
+}
+
+/// The first pin ends at step 70, and the rest after it lasts `pin_immune_steps`, 90.
+#[test]
+fn can_be_pinned_again_only_once_the_rest_is_over() {
+    for (again, pinned) in [(149, false), (150, true)] {
+        let mut w = unmoved_duel();
+        let events = play(&mut w, again + LANDS + 1, |s| {
+            (if s == 0 || s == again { SHOVE } else { IDLE }, IDLE)
+        });
+        let landed: Vec<_> = pins(&events).iter().map(|p| p.0).collect();
+        let expected = if pinned {
+            vec![LANDS, again + LANDS]
+        } else {
+            vec![LANDS]
+        };
+        assert_eq!(landed, expected, "second shove on step {again}");
+    }
+}
+
+/// A dodge already past its safe part, and another waiting its turn.
+#[test]
+fn a_pin_stops_a_dodge_and_forgets_the_next() {
+    let mut w = duel();
+    let dodge = Command {
+        mv: Vec2::NEG_X,
+        ..DODGE
+    };
+    let events = a_shoves(&mut w, LANDS + 1, |s| {
+        if s == 1 || s == LANDS - 1 {
+            dodge
+        } else {
+            IDLE
+        }
+    });
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    for step in 0..20 {
+        let b = &w.fighters[1];
+        assert!(
+            !matches!(b.stance, Stance::Dodging { .. }),
+            "{step} steps after the pin: {:?}",
+            b.stance
+        );
+        play(&mut w, 1, |_| (IDLE, IDLE));
+    }
+}
+
+#[test]
+fn a_fall_ends_the_pin() {
+    let c = FighterId(2);
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+        (Side::Blue, 1, vec2(2.4, 0.0)),
+    ]);
+    w.fighters[1].health = 1.0;
+    // Turning round to face B takes a few steps.
+    let turned = Command {
+        face: Vec2::NEG_X,
+        ..IDLE
+    };
+    let behind = Command {
+        face: Vec2::NEG_X,
+        ..CLICK
+    };
+    for step in 0..40 {
+        let a = if step == 0 { SHOVE } else { IDLE };
+        let other = if step == 15 { behind } else { turned };
+        w.step(&BTreeMap::from([(A, a), (c, other)]));
+    }
+    assert_eq!(w.fighters[1].stance, Stance::Down);
+    assert_eq!(w.fighters[1].pinned_left, 0);
+}
+
+/// The blow and the shove land on the same step.
+#[test]
+fn a_shove_does_not_pin_one_felled_on_that_step() {
+    let mut w = world_of(&[
+        (Side::Blue, 1, Vec2::ZERO),
+        (Side::Red, 1, vec2(1.2, 0.0)),
+        (Side::Blue, 1, vec2(2.4, 0.0)),
+    ]);
+    w.fighters[1].health = 1.0;
+    // Turning round to face B takes a few steps.
+    let turned = Command {
+        face: Vec2::NEG_X,
+        ..IDLE
+    };
+    let behind = Command {
+        face: Vec2::NEG_X,
+        ..CLICK
+    };
+    let mut events = Vec::new();
+    for step in 0..40 {
+        let a = if step == 19 { SHOVE } else { IDLE };
+        let other = if step == 15 { behind } else { turned };
+        events.extend(w.step(&BTreeMap::from([(A, a), (FighterId(2), other)])));
+    }
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Fell { who: B, .. })),
+        "{events:?}"
+    );
+    assert!(
+        !events.iter().any(|e| matches!(e, Event::Pinned { .. })),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_shove_pressed_while_busy_is_remembered() {
+    let mut w = duel();
+    // The quick ends on step 33, so a press on step 25 is still held then.
+    let events = play(&mut w, 40, |s| {
+        let a = match s {
+            0 => CLICK,
+            25 => SHOVE,
+            _ => IDLE,
+        };
+        (a, IDLE)
+    });
+    assert_eq!(
+        windups(&events, A),
+        [(0, AttackKind::Quick), (33, AttackKind::Shove)]
+    );
+}
+
+#[test]
+fn a_shove_knocks_its_target_back_by_the_tuned_distance() {
+    let mut w = duel();
+    let steps = u32::from(w.tuning.knockback_steps);
+    let back = w.tuning.knockback_distance;
+    let events = a_shoves(&mut w, LANDS + 1, |_| IDLE);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    play(&mut w, steps, |_| (IDLE, IDLE));
+    let pos = w.fighters[1].pos;
+    assert!(pos.distance(vec2(1.2 + back, 0.0)) < 1e-3, "{pos}");
+    play(&mut w, 10, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[1].pos, pos, "it went on sliding");
+    assert_eq!(w.fighters[0].pos, Vec2::ZERO);
+}
+
+#[test]
+fn a_shove_knocks_back_a_guarding_target() {
+    let mut w = duel();
+    let steps = u32::from(w.tuning.knockback_steps);
+    let back = w.tuning.knockback_distance;
+    let events = a_shoves(&mut w, LANDS + 1, |_| GUARD);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    play(&mut w, steps, |_| (IDLE, GUARD));
+    assert_eq!(w.fighters[1].stance, Stance::Guarding);
+    let pos = w.fighters[1].pos;
+    assert!(pos.distance(vec2(1.2 + back, 0.0)) < 1e-3, "{pos}");
+}
+
+/// Off the line the shover faces, the knock follows the line between the two.
+#[test]
+fn a_shove_knocks_straight_away_from_the_shover() {
+    let start = vec2(1.1, 0.5);
+    let mut w = world_of(&[(Side::Blue, 1, Vec2::ZERO), (Side::Red, 1, start)]);
+    w.fighters[0].facing = Vec2::X;
+    let steps = u32::from(w.tuning.knockback_steps);
+    let back = w.tuning.knockback_distance;
+    let events = a_shoves(&mut w, LANDS + 1, |_| IDLE);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    play(&mut w, steps, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[0].facing, Vec2::X);
+    let pos = w.fighters[1].pos;
+    let expected = start + start.normalize() * back;
+    assert!(pos.distance(expected) < 1e-3, "{pos}, not {expected}");
+}
+
+/// A longer step than a body's radius could jump past whoever stands behind.
+#[test]
+fn a_hurried_knock_takes_as_many_steps_as_it_needs() {
+    let mut w = duel();
+    w.tuning.knockback_distance = 5.0;
+    w.tuning.knockback_steps = 1;
+    let radius = w.tuning.body_radius;
+    let events = a_shoves(&mut w, LANDS + 1, |_| IDLE);
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    for step in 0..60 {
+        let before = w.fighters[1].pos;
+        play(&mut w, 1, |_| (IDLE, IDLE));
+        let moved = w.fighters[1].pos.distance(before);
+        assert!(moved <= radius, "{moved} m on step {step}");
+    }
+    let pos = w.fighters[1].pos;
+    assert!(pos.distance(vec2(6.2, 0.0)) < 1e-3, "{pos}");
+}
+
+#[test]
+fn the_shover_can_strike_its_own_pin() {
+    let mut w = duel();
+    let mut events = Vec::new();
+    for _ in 0..90 {
+        // Shoves, then walks after them and clicks as soon as it is free and in reach.
+        let (me, them) = (&w.fighters[0], &w.fighters[1]);
+        let gap = them.pos - me.pos;
+        let reach = w.tuning.quick.reach + w.tuning.body_radius - 0.1;
+        let command = Command {
+            mv: if gap.length() > reach {
+                Vec2::X
+            } else {
+                Vec2::ZERO
+            },
+            attack_pressed: w.tick > LANDS && me.stance == Stance::Ready && gap.length() <= reach,
+            shove_pressed: w.tick == 0,
+            ..IDLE
+        };
+        let step = w.tick;
+        let commands = BTreeMap::from([(A, command), (B, IDLE)]);
+        events.extend(w.step(&commands).into_iter().map(|e| (step, e)));
+    }
+    assert_eq!(pins(&events), [(LANDS, B, A)]);
+    let first = hurts(&events).first().map(|h| h.0);
+    let pin_ends = LANDS + u32::from(w.tuning.pin_steps);
+    assert!(
+        first.is_some_and(|at| at < pin_ends),
+        "{first:?}, {pin_ends}"
+    );
+}
+
+#[test]
+fn a_knocked_fighter_is_not_seen_as_moving() {
+    let mut w = duel();
+    a_shoves(&mut w, LANDS + 3, |_| IDLE);
+    assert!(w.fighters[1].pos.x > 1.2, "{}", w.fighters[1].pos);
+    assert_eq!(w.seen(B, 0).map(|s| s.vel), Some(Vec2::ZERO));
+}
+
+#[test]
+fn a_knock_that_outlasts_its_pin_is_still_not_seen_as_moving() {
+    let mut w = duel();
+    w.tuning.pin_steps = 5;
+    a_shoves(&mut w, LANDS + 8, |_| IDLE);
+    let b = &w.fighters[1];
+    assert!(b.pinned_left == 0 && b.knock_left > 0, "{b:?}");
+    assert_eq!(w.seen(B, 0).map(|s| s.vel), Some(Vec2::ZERO));
+    // Through the last step of the knock, which leaves none still to come.
+    while w.fighters[1].knock_left > 0 {
+        let before = w.fighters[1].pos;
+        play(&mut w, 1, |_| (IDLE, IDLE));
+        let b = &w.fighters[1];
+        assert_ne!(b.pos, before, "{b:?}");
+        assert_eq!(w.seen(B, 0).map(|s| s.vel), Some(Vec2::ZERO), "{b:?}");
+    }
+}
+
+#[test]
+fn a_fall_stops_the_knock() {
+    let mut w = duel();
+    a_shoves(&mut w, LANDS + 3, |_| IDLE);
+    let pos = w.fighters[1].pos;
+    w.fighters[1].stance = Stance::Down;
+    play(&mut w, 5, |_| (IDLE, IDLE));
+    assert_eq!(w.fighters[1].pos, pos);
 }

@@ -20,13 +20,19 @@ No milestone numbers until each is planned, because playing M1 and M2 will chang
 
 1. The first three troops: shield, warrior and archer, each countering the next, with arrows and reduced
    friendly fire. The design and its tests: `docs/specs/2026-12-29-basic-troops-design.md`
+   Before planning: `docs/specs/2026-12-29-class-roles-design.md`, "How to use this guide"
+   First group tactics: `docs/specs/2026-12-29-group-tactics-design.md`, section 7
 2. First command: three linked battles, a doubtful order, a report and a small muster after each, played
    as a commander and as a soldier (spec section 9)
+
+   Veterans and recruits at the muster: the group tactics design, section 7
 
    **Stop rule 2:** nothing below starts until Mitchell has played it both ways and wants to take the
    force into the next battle as a commander, and wants the next job as a soldier.
 3. Ability primitives: content files, live reload, and one relic, the cleric and the mage as proof
+   Before planning: the same guide
 4. The ford: squads, orders, nerve, terrain
+   Tactic orders and fear: the group tactics design, section 7
 5. The lines: 40 v 40 with all five basic troops, and support roles that are worth playing
 6. Balance tools: batch comparisons, role swaps, replays
 7. Ultimates: one per class, once every basic class is fun without one

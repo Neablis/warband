@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sim::combat::{Caught, Event};
 use sim::command::Command;
 use sim::driver::Driver;
-use sim::fighter::{AttackKind, FighterId};
+use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use sim::scenario::by_name;
 use sim::tuning::Tuning;
 use sim::world::{STEPS_PER_SECOND, World};
@@ -30,6 +30,8 @@ pub enum Button {
     Heavy,
     Guard,
     Dodge,
+    /// F, or a controller's X.
+    Shove,
 }
 
 /// What a button is on.
@@ -342,6 +344,9 @@ struct Replayed {
     world: World,
     /// Every step's events and the recorded end came out as written.
     same: bool,
+    /// For each logged step, whether the person's fighter was pinned as its
+    /// command was read.
+    pinned: Vec<bool>,
 }
 
 fn replay(lines: &[Line]) -> Result<Replayed, String> {
@@ -357,6 +362,7 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
     let mut world = World::new(&scenario, tuning.as_ref().clone(), *seed);
     let mut driver = Driver::new(&world, *seed);
     let mut same = true;
+    let mut pinned = Vec::new();
     for line in lines {
         match line {
             Line::Tune { tuning, .. } => world.tuning = tuning.as_ref().clone(),
@@ -367,13 +373,23 @@ fn replay(lines: &[Line]) -> Result<Replayed, String> {
                 ..
             } => {
                 driver.possessed = *possessed;
+                pinned.push(
+                    world
+                        .fighters
+                        .iter()
+                        .any(|f| Some(f.id) == *possessed && f.pinned_left > 0),
+                );
                 same &= driver.step(&mut world, *command) == *events;
             }
             Line::End { hash, .. } => same &= *hash == world.state_hash(),
             Line::Start { .. } | Line::Button { .. } | Line::PadLost { .. } => {}
         }
     }
-    Ok(Replayed { world, same })
+    Ok(Replayed {
+        world,
+        same,
+        pinned,
+    })
 }
 
 struct Step<'a> {
@@ -385,6 +401,8 @@ struct Step<'a> {
     windup: u16,
     /// Steps a press made while busy is kept, under the same numbers.
     memory: u16,
+    /// The fight ignores a dodge press from a pinned fighter.
+    pinned: bool,
 }
 
 struct Change {
@@ -433,6 +451,7 @@ fn account(lines: &[Line]) -> Result<String, String> {
                 events,
                 windup,
                 memory,
+                pinned: replayed.pinned.get(steps.len()) == Some(&true),
             }),
             Line::Button {
                 ms,
@@ -468,7 +487,8 @@ fn account(lines: &[Line]) -> Result<String, String> {
     told.extend(folded(&steps, &changes));
     let mut answered = vec![false; steps.len()];
     let (mut quicks, mut heavies) = (0, 0);
-    let mut fell = false;
+    // The side of the latest body of yours that fell.
+    let mut fell = None;
     let mut controlled = None;
     for (at, step) in steps.iter().enumerate() {
         if step.possessed != controlled {
@@ -518,13 +538,18 @@ fn account(lines: &[Line]) -> Result<String, String> {
                 match kind {
                     AttackKind::Quick => quicks += 1,
                     AttackKind::Heavy => heavies += 1,
+                    // Told by `blow`; no attack press begins one.
+                    AttackKind::Shove => {}
                 }
                 told.push((step.step, said));
             }
             if let Some(said) = blow(event, you) {
                 told.push((step.step, said));
             }
-            fell |= matches!(*event, Event::Fell { who, .. } if who == you);
+            if matches!(*event, Event::Fell { who, .. } if who == you) {
+                let body = replayed.world.fighters.iter().find(|f| f.id == you);
+                fell = body.map(|f| f.side);
+            }
         }
     }
     for (at, step) in steps.iter().enumerate() {
@@ -587,16 +612,37 @@ fn account(lines: &[Line]) -> Result<String, String> {
         .last()
         .and_then(|s| s.possessed)
         .and_then(|you| world.fighters.iter().find(|f| f.id == you));
-    let ended = match end {
-        Some(Why::Over) if fell => "you fell",
-        Some(Why::Over) if yours.is_some_and(|f| world.winner() == Some(f.side)) => "you won",
+    let ended = ended(end, yours, world.winner(), fell);
+    writeln!(out, "\nEnded: {ended}").map_err(|why| why.to_string())?;
+    Ok(out)
+}
+
+/// How the fight ended for the person. `yours` is the body they ended in, and
+/// `fell` the side of the last of theirs that fell.
+fn ended(
+    end: Option<Why>,
+    yours: Option<&Fighter>,
+    winner: Option<Side>,
+    fell: Option<Side>,
+) -> &'static str {
+    match end {
+        // Having fallen is not the end of it for one who woke as an ally. It is
+        // for one who has since taken a body on the other side.
+        Some(Why::Over)
+            if yours.is_some_and(|f| {
+                f.stance != Stance::Down
+                    && winner == Some(f.side)
+                    && fell.is_none_or(|side| side == f.side)
+            }) =>
+        {
+            "you won"
+        }
+        Some(Why::Over) if fell.is_some() => "you fell",
         Some(Why::Over) => "one side had no one left",
         Some(Why::Restarted) => "restarted before it was over",
         Some(Why::Quit) => "the sandbox was closed before it was over",
         None => "the log stops here: the sandbox was closed, or is still running",
-    };
-    writeln!(out, "\nEnded: {ended}").map_err(|why| why.to_string())?;
-    Ok(out)
+    }
 }
 
 fn seconds(step: u32) -> String {
@@ -612,7 +658,7 @@ fn nothing_because(steps: &[Step], at: usize) -> &'static str {
     let Some(click) = steps.get(at) else {
         return "you were busy";
     };
-    if click.command.dodge_pressed {
+    if click.command.dodge_pressed && !click.pinned {
         return "the dodge pressed on the same step was taken instead";
     }
     // A click made while busy is kept, and can fail for stamina steps later.
@@ -622,7 +668,7 @@ fn nothing_because(steps: &[Step], at: usize) -> &'static str {
         .skip(at)
         .take(usize::from(click.memory) + 1)
         .enumerate()
-        .take_while(|&(i, s)| i == 0 || !(s.command.attack_pressed || s.command.dodge_pressed))
+        .take_while(|&(i, s)| i == 0 || !(s.command.attack_pressed || replaces(s)))
         .flat_map(|(_, s)| s.events)
         .any(|e| matches!(*e, Event::TooTired { who } if Some(who) == click.possessed));
     if tired {
@@ -630,6 +676,13 @@ fn nothing_because(steps: &[Step], at: usize) -> &'static str {
     } else {
         "you were busy"
     }
+}
+
+/// Whether a press on `step` takes the place of a kept attack. On one step with
+/// an attack, the attack is taken before a shove.
+fn replaces(step: &Step) -> bool {
+    let command = step.command;
+    (command.dodge_pressed && !step.pinned) || (command.shove_pressed && !command.attack_pressed)
 }
 
 /// The steps from `from` that the button stayed down, up to the next click.
@@ -707,9 +760,9 @@ fn owner(steps: &[Step], changes: &[Change], press: usize) -> usize {
         let kept = steps
             .get(from)
             .is_some_and(|s| between.len() <= usize::from(s.memory))
-            && between.iter().all(|s| {
-                !s.command.dodge_pressed && !s.events.iter().any(|e| drops(e, s.possessed))
-            });
+            && between
+                .iter()
+                .all(|s| !replaces(s) && !s.events.iter().any(|e| drops(e, s.possessed)));
         if !kept {
             break;
         }
@@ -726,7 +779,7 @@ fn drops(event: &Event, you: Option<FighterId>) -> bool {
     let whose = match *event {
         Event::WindUpStarted {
             who,
-            kind: AttackKind::Quick,
+            kind: AttackKind::Quick | AttackKind::Shove,
         }
         | Event::TooTired { who }
         | Event::Feinted { who }
@@ -737,7 +790,9 @@ fn drops(event: &Event, you: Option<FighterId>) -> bool {
         | Event::Fell { .. }
         | Event::Blocked { .. }
         | Event::GuardBroke { .. }
-        | Event::Dodged { .. } => None,
+        | Event::Dodged { .. }
+        | Event::Pinned { .. }
+        | Event::ShoveResisted { .. } => None,
     };
     whose.is_some() && whose == you
 }
@@ -836,13 +891,16 @@ fn attack(
                 | Event::TooTired { .. }
                 | Event::Blocked { .. }
                 | Event::GuardBroke { .. }
-                | Event::Dodged { .. } => {}
+                | Event::Dodged { .. }
+                | Event::Pinned { .. }
+                | Event::ShoveResisted { .. } => {}
             }
         }
     }
     let name = match kind {
         AttackKind::Quick => "quick",
         AttackKind::Heavy => "HEAVY",
+        AttackKind::Shove => "shove",
     };
     let Some(press) = press else {
         let said = format!("attack: no click recorded -> {name}, {fate}");
@@ -956,6 +1014,18 @@ fn blow(event: &Event, you: FighterId) -> Option<String> {
             doing(caught)
         )),
         Event::TooTired { who } if who == you => Some("you were too tired".to_owned()),
+        Event::WindUpStarted {
+            who,
+            kind: AttackKind::Shove,
+        } if who == you => Some("you began a shove".to_owned()),
+        Event::Pinned { who, by } if involved(who, by) => {
+            Some(format!("{} pinned {} with a shove", name(by), name(who)))
+        }
+        Event::ShoveResisted { who, by } if involved(who, by) => Some(format!(
+            "{} could not be pinned again yet by a shove from {}",
+            name(who),
+            name(by)
+        )),
         Event::WindUpStarted { .. }
         | Event::Swung { .. }
         | Event::Hurt { .. }
@@ -965,7 +1035,9 @@ fn blow(event: &Event, you: FighterId) -> Option<String> {
         | Event::Blocked { .. }
         | Event::GuardBroke { .. }
         | Event::Dodged { .. }
-        | Event::Feinted { .. } => None,
+        | Event::Feinted { .. }
+        | Event::Pinned { .. }
+        | Event::ShoveResisted { .. } => None,
     }
 }
 
@@ -973,6 +1045,7 @@ fn kind_name(kind: AttackKind) -> &'static str {
     match kind {
         AttackKind::Quick => "quick",
         AttackKind::Heavy => "heavy",
+        AttackKind::Shove => "shove",
     }
 }
 
@@ -983,6 +1056,7 @@ fn doing(caught: Caught) -> &'static str {
         Caught::FromBehind => "from behind",
         Caught::WindingUp(AttackKind::Quick) => "while winding up a quick",
         Caught::WindingUp(AttackKind::Heavy) => "while winding up a heavy",
+        Caught::WindingUp(AttackKind::Shove) => "while winding up a shove",
         Caught::Swinging => "while swinging",
         Caught::Recovering => "while recovering",
         Caught::Staggered => "while staggered",
@@ -994,6 +1068,7 @@ fn doing(caught: Caught) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::Session;
 
     /// An empty folder of this test's own.
     fn folder(test: &str) -> PathBuf {
@@ -1025,6 +1100,63 @@ mod tests {
             book.step(&world, possessed, command, &events);
         }
         world
+    }
+
+    /// A recruit of `champion-v-twenty` who walks at the champion until they
+    /// fall, and then stands. Returns the world, and who woke.
+    fn fall_and_wake(book: &mut LogBook, seed: u64) -> (World, Option<FighterId>) {
+        let scenario = by_name("champion-v-twenty").unwrap();
+        let mut session = Session::new(scenario, Tuning::default(), seed);
+        let (mut world, mut driver) = session.restart();
+        session.possess_next(&world, &mut driver);
+        book.begin("champion-v-twenty", seed, &world.tuning);
+        let mut woke = None;
+        while !world.is_over() && world.tick < 20_000 {
+            let possessed = driver.possessed;
+            let mut command = Command::default();
+            if let (None, Some(FighterId(1))) = (woke, possessed) {
+                let to = world.fighters[0].pos - world.fighters[1].pos;
+                (command.mv, command.face) = (to.normalize_or_zero(), to);
+            }
+            let events = driver.step(&mut world, command);
+            book.step(&world, possessed, command, &events);
+            if session.after_step(&world, &mut driver) {
+                woke = driver.possessed;
+            }
+        }
+        (world, woke)
+    }
+
+    #[test]
+    fn a_fight_with_a_wake_replays_to_the_same_state() {
+        let folder = folder("wake");
+        let mut book = LogBook::new(Some(folder.clone()));
+        let (world, woke) = fall_and_wake(&mut book, 2);
+        let woke = woke.expect("nobody woke");
+        let text = std::fs::read_to_string(latest(&folder).unwrap()).unwrap();
+        let replayed = replay(&parse(&text).unwrap()).unwrap();
+        assert_eq!(replayed.world.state_hash(), world.state_hash());
+        assert!(replayed.same, "an event or the end came out differently");
+        let account = read(&latest(&folder).unwrap()).unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        let said = format!("you control #{}", woke.0);
+        assert!(account.contains(&said), "no `{said}` in {account}");
+        assert!(account.contains("Ended: you won"), "{account}");
+    }
+
+    #[test]
+    fn falling_and_then_tabbing_to_the_enemy_is_not_winning() {
+        let world = World::new(&by_name("duel").unwrap(), Tuning::default(), 7);
+        let red = world.fighters.get(1);
+        for (fell, told) in [
+            (None, "you won"),
+            // Woke as an ally, or never changed sides.
+            (Some(Side::Red), "you won"),
+            (Some(Side::Blue), "you fell"),
+        ] {
+            let said = ended(Some(Why::Over), red, Some(Side::Red), fell);
+            assert_eq!(said, told, "fell: {fell:?}");
+        }
     }
 
     /// A click down at step `from` and let go at step `to`.
@@ -1340,6 +1472,225 @@ mod tests {
         let account = read(&latest(&folder).unwrap()).unwrap();
         std::fs::remove_dir_all(folder).unwrap();
         account
+    }
+
+    #[test]
+    fn pins_and_resisted_shoves_are_told() {
+        let (you, them) = (FighterId(0), FighterId(1));
+        let said = |event| blow(&event, you);
+        for (who, by, pinned, resisted) in [
+            (
+                them,
+                you,
+                "you pinned #1 with a shove",
+                "#1 could not be pinned again yet by a shove from you",
+            ),
+            (
+                you,
+                them,
+                "#1 pinned you with a shove",
+                "you could not be pinned again yet by a shove from #1",
+            ),
+        ] {
+            assert_eq!(said(Event::Pinned { who, by }).as_deref(), Some(pinned));
+            assert_eq!(
+                said(Event::ShoveResisted { who, by }).as_deref(),
+                Some(resisted)
+            );
+        }
+        let began = Event::WindUpStarted {
+            who: you,
+            kind: AttackKind::Shove,
+        };
+        assert_eq!(said(began).as_deref(), Some("you began a shove"));
+    }
+
+    #[test]
+    fn a_shove_uses_up_a_remembered_press() {
+        let you = FighterId(0);
+        let began = Event::WindUpStarted {
+            who: you,
+            kind: AttackKind::Shove,
+        };
+        assert!(drops(&began, Some(you)), "the press was still kept");
+    }
+
+    #[test]
+    fn a_shortage_after_a_shove_press_is_not_the_clicks() {
+        let you = Some(FighterId(0));
+        let tired = [Event::TooTired { who: FighterId(0) }];
+        let step = |step, command, events| Step {
+            step,
+            possessed: you,
+            command,
+            events,
+            windup: 14,
+            memory: 10,
+            pinned: false,
+        };
+        let click = Command {
+            attack_pressed: true,
+            ..Command::default()
+        };
+        let shove = Command {
+            shove_pressed: true,
+            ..Command::default()
+        };
+        let steps = [
+            step(0, click, &[]),
+            step(1, shove, &[]),
+            step(2, Command::default(), &tired),
+        ];
+        assert_eq!(nothing_because(&steps, 0), "you were busy");
+    }
+
+    /// Steps as `nothing_because` and `owner` read them, with no events.
+    fn pressed(commands: &[(Command, bool)]) -> Vec<Step<'static>> {
+        (0..)
+            .zip(commands)
+            .map(|(step, &(command, pinned))| Step {
+                step,
+                possessed: Some(FighterId(0)),
+                command,
+                events: &[],
+                windup: 14,
+                memory: 10,
+                pinned,
+            })
+            .collect()
+    }
+
+    /// One press each.
+    fn attacking() -> Command {
+        Command {
+            attack_pressed: true,
+            ..Command::default()
+        }
+    }
+
+    fn shoving() -> Command {
+        Command {
+            shove_pressed: true,
+            ..Command::default()
+        }
+    }
+
+    fn dodging() -> Command {
+        Command {
+            dodge_pressed: true,
+            ..Command::default()
+        }
+    }
+
+    /// The trigger on step 0, and the bumper on every later attack.
+    fn trigger_then_bumper(steps: &[Step]) -> Vec<Change> {
+        steps
+            .iter()
+            .filter(|s| s.command.attack_pressed)
+            .map(|s| Change {
+                ms: 0,
+                step: s.step,
+                button: if s.step == 0 {
+                    Button::Heavy
+                } else {
+                    Button::Attack
+                },
+                device: Device::Pad,
+                down: true,
+                over_panel: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_a_press_the_fight_takes_replaces_a_kept_trigger() {
+        let both = Command {
+            shove_pressed: true,
+            ..attacking()
+        };
+        let cases = [
+            ("a shove", (shoving(), false), 2),
+            ("a shove with an attack", (both, false), 0),
+            ("a dodge", (dodging(), false), 2),
+            ("a dodge while pinned", (dodging(), true), 0),
+        ];
+        for (what, between, owned_by) in cases {
+            let steps = pressed(&[(attacking(), false), between, (attacking(), false)]);
+            let changes = trigger_then_bumper(&steps);
+            assert_eq!(owner(&steps, &changes, 2), owned_by, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_dodge_pressed_while_pinned_does_not_end_a_kept_click() {
+        let tired = [Event::TooTired { who: FighterId(0) }];
+        for (pinned, why) in [(true, "you were too tired"), (false, "you were busy")] {
+            let mut steps = pressed(&[
+                (attacking(), false),
+                (dodging(), pinned),
+                (Command::default(), false),
+            ]);
+            steps[2].events = &tired;
+            assert_eq!(nothing_because(&steps, 0), why, "pinned: {pinned}");
+        }
+    }
+
+    /// Records `steps` steps of one against three, the person doing what `play`
+    /// says. From step `dear` an attack costs more than anyone has.
+    fn outnumbered(
+        folder: &Path,
+        seed: u64,
+        steps: u32,
+        dear: u32,
+        play: impl Fn(u32) -> Command,
+    ) -> Vec<(u32, Event)> {
+        let mut book = LogBook::new(Some(folder.to_path_buf()));
+        let scenario = by_name("one-v-three").unwrap();
+        let mut world = World::new(&scenario, Tuning::default(), seed);
+        let mut driver = Driver::new(&world, seed);
+        driver.possessed = Some(FighterId(0));
+        book.begin("one-v-three", seed, &world.tuning);
+        let mut seen = Vec::new();
+        for step in 0..steps {
+            if step == dear {
+                world.tuning.quick.stamina = 2.0 * world.tuning.max_stamina;
+            }
+            let command = play(step);
+            let events = driver.step(&mut world, command);
+            book.step(&world, Some(FighterId(0)), command, &events);
+            seen.extend(events.into_iter().map(|e| (step, e)));
+        }
+        seen
+    }
+
+    #[test]
+    fn space_pressed_while_pinned_is_not_told_as_the_dodge_taking_the_click() {
+        let guarding = || Command {
+            guard: true,
+            ..Command::default()
+        };
+        // The first fight in which someone shoves a person who only guards.
+        let (seed, pinned, scouted) = (1..50)
+            .find_map(|seed| {
+                let scouted = folder("pin-scout");
+                let events = outnumbered(&scouted, seed, 900, u32::MAX, |_| guarding());
+                let pinned = events.iter().find_map(|&(step, e)| {
+                    matches!(e, Event::Pinned { who, .. } if who == FighterId(0)).then_some(step)
+                });
+                pinned.map(|step| (seed, step, scouted))
+            })
+            .unwrap();
+        let told = folder("pin-space");
+        outnumbered(&told, seed, pinned + 30, pinned + 1, |step| Command {
+            attack_pressed: step == pinned + 1,
+            dodge_pressed: step == pinned + 1,
+            ..guarding()
+        });
+        let account = read(&latest(&told).unwrap()).unwrap();
+        std::fs::remove_dir_all(scouted).unwrap();
+        std::fs::remove_dir_all(told).unwrap();
+        assert!(!account.contains("the dodge pressed"), "{account}");
+        assert!(account.contains("you were too tired"), "{account}");
     }
 
     #[test]

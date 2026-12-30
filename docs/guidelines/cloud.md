@@ -6,33 +6,64 @@ check it if a screen looks different.
 
 ## Start one
 
-1. Open [claude.ai/code](https://claude.ai/code) and connect GitHub if it asks.
-2. In the row under the message box, open the environment selector. Add an environment, or edit yours
-   with its settings icon.
-3. **Network access:** leave the default, **Limited** with **Allow package managers** checked. Its
-   allowlist covers crates.io, Ubuntu's packages and `static.rust-lang.org`, where the script gets
-   rustup and the toolchain.
-4. **Setup script:** select **Choose file** and pick `scripts/setup.sh` from your copy of this repo
-   (or paste its text). Save. Upload it again when the script changes.
-5. Pick this repo and branch, then send your prompt.
+Open [claude.ai/code](https://claude.ai/code), pick this repo and branch, choose the **warband**
+environment in the selector under the message box, then send your prompt. The tools are installed
+before the session starts.
 
-If you skip step 4, ask the session to run `bash scripts/setup.sh`. `bash scripts/setup.sh --check`
-says what is missing. Node 22 is the default there; for 24, put `/opt/node24/bin` first on `PATH`.
+`bash scripts/setup.sh --check` says what is missing. In a session on another environment, run
+`bash scripts/setup.sh`. Node 22 is the default there and runs every script here; for 24, put
+`/opt/node24/bin` first on `PATH`.
+
+## The environment
+
+**warband** is a personal environment, made on 2026-12-30. To make it again, use these settings:
+
+- **Network access:** **Limited** with **Allow package managers** checked and no extra hosts. That
+  covers crates.io, Ubuntu's packages and the Rust toolchain.
+- **Setup script:**
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -f warband/scripts/setup.sh ]; then
+  bash warband/scripts/setup.sh
+  apt-get install -y -q libxkbcommon-x11-0 xdotool
+fi
+```
+
+It runs the checkout's own `scripts/setup.sh`, so a change there needs no change to the environment.
+The last line is only for screenshots of the sandbox. A script that fails stops the session from
+starting.
 
 ## What works
 
 | Works | Does not |
 |---|---|
-| `sim` and `batch`: build, run, test | Seeing the sandbox window: there is no screen |
+| `sim` and `batch`: build, run, test | Playing the sandbox yourself: there is no screen or sound |
 | Tests and clippy for any package, `node scripts/lint.mjs` | Judging feel or looks: that is a playtest on your machine |
-| Pushing branches, reading and opening PRs | Speed measurements: a shared VM proves nothing |
-| `gh api` | `gh pr` and `gh issue`: ask Claude to use its GitHub tools |
+| Screenshots of the sandbox, for checking that it draws (below) | Speed measurements: a shared VM proves nothing |
+| Pushing branches; PRs through `gh api` | `gh pr` and `gh issue` |
+
+## A screenshot of the sandbox
+
+The cloud image has a software graphics driver. After `cargo build --profile ci -p sandbox`:
+
+```bash
+VK_DRIVER_FILES=/opt/lavapipe/lvp_icd.json xvfb-run -a -s "-screen 0 1280x720x24" bash -c '
+  timeout 12 target/ci/sandbox & sleep 6
+  xdotool search --name "Warband Sandbox" windowfocus --sync; sleep 1
+  xdotool keydown d; sleep 0.3; xdotool keyup d; sleep 2
+  import -window root target/shot.png; wait'
+```
+
+That starts the duel and catches it 2 seconds in. Without `windowfocus`, or with a key pressed the
+moment it returns, the press is lost. It shows whether things draw, not how they feel.
 
 ## The first build
 
-`sim` and `batch` need no Bevy and build in seconds. `view` and `sandbox` build all of it: with the
-`ci` profile that took under 2 minutes on Mitchell's Mac; a cloud VM has not been measured and is
-likely slower. A new session starts with nothing built, and GitHub's CI cache does not reach it.
+A new session starts with nothing built, and GitHub's CI cache does not reach it. Measured on a cloud
+machine with 4 cores on 2026-12-30, from nothing: clippy for the whole workspace with the `ci` profile
+took 50 seconds, then the tests outside `sim` 82 seconds and `sim`'s 13.
 
 To keep it short:
 
@@ -40,7 +71,6 @@ To keep it short:
 - For anything with Bevy, add `--profile ci`: `cargo clippy --profile ci -p view --all-targets`.
 - Run a long build in the background.
 - A commit that touches `crates/sim` or the root manifest makes a hook check the whole workspace,
-  which builds Bevy in the `dev` profile the first time.
+  which builds Bevy in the `dev` profile the first time: 2 minutes.
 
-The setup script installs tools only. The environment saves its result for later sessions if it
-finishes in about five minutes, for about two days; a Bevy build does not belong in it.
+The setup script installs tools only, in about 15 seconds. A Bevy build does not belong in it.

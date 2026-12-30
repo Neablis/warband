@@ -3,13 +3,15 @@
 use std::path::Path;
 
 use sim::driver::Driver;
-use sim::fighter::{FighterId, Stance};
+use sim::fighter::{Fighter, FighterId, Stance};
 use sim::scenario::Scenario;
 use sim::tuning::Tuning;
 use sim::world::World;
 
 /// The speeds on offer, slowest first.
 pub const SPEEDS: [f32; 4] = [0.1, 0.25, 0.5, 1.0];
+/// Steps the view stays on a fallen body before the person wakes in another.
+const WAKE_STEPS: u16 = 60;
 
 pub struct Session {
     pub scenario: Scenario,
@@ -19,6 +21,10 @@ pub struct Session {
     /// Simulation steps to each sixtieth of a second: one of `SPEEDS`.
     pub speed: f32,
     pub paused: bool,
+    /// A person who falls goes on as the nearest standing ally.
+    pub wake_as_ally: bool,
+    /// The person's fallen body, and the steps left before they wake.
+    waking: Option<(FighterId, u16)>,
     /// What last went wrong with the numbers.
     pub message: Option<String>,
     /// The part of a step built up towards the next one.
@@ -39,6 +45,8 @@ impl Session {
             seed,
             speed: 1.0,
             paused: false,
+            wake_as_ally: true,
+            waking: None,
             message: None,
             carried: 0.0,
             asked: false,
@@ -48,7 +56,8 @@ impl Session {
     }
 
     /// The fight from its start, with the person in control of the scenario's player.
-    pub fn restart(&self) -> (World, Driver) {
+    pub fn restart(&mut self) -> (World, Driver) {
+        self.waking = None;
         let world = World::new(&self.scenario, self.tuning.clone(), self.seed);
         let mut driver = Driver::new(&world, self.seed);
         driver.possessed = self.player();
@@ -61,19 +70,34 @@ impl Session {
         u32::try_from(index).ok().map(FighterId)
     }
 
-    /// After a step: whoever has fallen is no longer anyone's to control.
-    pub fn after_step(&self, world: &World, driver: &mut Driver) {
-        let standing = |id: &FighterId| {
-            world
+    /// After a step: whoever has fallen is no longer anyone's to control, and in
+    /// time the person wakes as an ally. True when they have just done so.
+    pub fn after_step(&mut self, world: &World, driver: &mut Driver) -> bool {
+        if let Some(id) = driver.possessed {
+            let standing = world
                 .fighters
                 .iter()
-                .any(|f| f.id == *id && f.stance != Stance::Down)
+                .any(|f| f.id == id && f.stance != Stance::Down);
+            self.waking = (!standing).then_some((id, WAKE_STEPS));
+            driver.possessed = standing.then_some(id);
+            return false;
+        }
+        let Some((body, left)) = self.waking else {
+            return false;
         };
-        driver.possessed = driver.possessed.filter(standing);
+        if left > 1 {
+            self.waking = Some((body, left - 1));
+            return false;
+        }
+        self.waking = None;
+        if self.wake_as_ally {
+            driver.possessed = nearest_ally(world, body);
+        }
+        driver.possessed.is_some()
     }
 
     /// Hands control to the next fighter standing, of either side.
-    pub fn possess_next(&self, world: &World, driver: &mut Driver) {
+    pub fn possess_next(&mut self, world: &World, driver: &mut Driver) {
         let count = world.fighters.len();
         // With nobody in control, the search begins at the first.
         let from = driver
@@ -88,6 +112,12 @@ impl Session {
             .take(count)
             .find(|f| f.stance != Stance::Down)
             .map(|f| f.id);
+    }
+
+    /// Takes control from everyone, a person waiting to wake included.
+    pub fn watch(&mut self, driver: &mut Driver) {
+        self.waking = None;
+        driver.possessed = None;
     }
 
     /// Puts `tuning` in place if it is possible, and says why not otherwise.
@@ -200,6 +230,19 @@ impl Session {
     }
 }
 
+/// The standing fighter of `body`'s side nearest to it; of equals, the lowest id.
+fn nearest_ally(world: &World, body: FighterId) -> Option<FighterId> {
+    let body = world.fighters.iter().find(|f| f.id == body)?;
+    let from = |f: &&Fighter| f.pos.distance_squared(body.pos);
+    world
+        .fighters
+        .iter()
+        .filter(|f| f.side == body.side && f.stance != Stance::Down)
+        // `fighters` is in order of id, and `min_by` keeps the first of equals.
+        .min_by(|a, b| from(a).total_cmp(&from(b)))
+        .map(|f| f.id)
+}
+
 /// Whether the fight runs. It waits for the person's first press, and stops
 /// while the window is not in front.
 #[derive(Clone, Copy, Debug, Default)]
@@ -253,7 +296,7 @@ mod tests {
     }
 
     /// Ten seconds with nothing pressed, so the opponent does as it likes.
-    fn play(session: &Session) -> u64 {
+    fn play(session: &mut Session) -> u64 {
         let (mut world, mut driver) = session.restart();
         for _ in 0..600 {
             driver.step(&mut world, Command::default());
@@ -272,12 +315,144 @@ mod tests {
         assert!(gate.frame(true, true), "the next press did not start it");
     }
 
+    /// Blue #0 the person's at the origin, Blue #1 five metres off, Blue #2 two
+    /// metres off, Red #3 one metre off, and Blue #4 as near as #2.
+    fn company() -> Result<Session, &'static str> {
+        let mut session = session()?;
+        let spawns = &mut session.scenario.spawns;
+        let blue = spawns.first().ok_or("no spawns")?.clone();
+        let red = spawns.get(1).ok_or("no enemy")?.clone();
+        let at = |spawn: &Spawn, x: f32, y: f32| {
+            let mut spawn = spawn.clone();
+            (spawn.pos.x, spawn.pos.y) = (x, y);
+            spawn
+        };
+        *spawns = vec![
+            at(&blue, 0.0, 0.0),
+            at(&blue, 5.0, 0.0),
+            at(&blue, 0.0, 2.0),
+            at(&red, 1.0, 0.0),
+            at(&blue, -2.0, 0.0),
+        ];
+        Ok(session)
+    }
+
+    fn fell(world: &mut World, who: usize) -> Result<(), &'static str> {
+        world.fighters.get_mut(who).ok_or("too few")?.stance = Stance::Down;
+        Ok(())
+    }
+
+    /// `steps` calls of `after_step`, and whether any of them woke the person.
+    fn wait(session: &mut Session, world: &World, driver: &mut Driver, steps: u32) -> bool {
+        (0..steps).fold(false, |woke, _| session.after_step(world, driver) || woke)
+    }
+
+    #[test]
+    fn falling_wakes_the_nearest_ally() -> Result<(), &'static str> {
+        let mut session = company()?;
+        let (mut world, mut driver) = session.restart();
+        fell(&mut world, 0)?;
+        // The step of the fall, and 59 more.
+        assert!(!wait(&mut session, &world, &mut driver, 60), "too soon");
+        assert_eq!(
+            driver.possessed, None,
+            "someone is controlled while waiting"
+        );
+        assert!(session.after_step(&world, &mut driver), "nobody woke");
+        // #2, not the Red nearer still, nor #4 as near with a higher id.
+        assert_eq!(driver.possessed, Some(FighterId(2)));
+        assert!(!session.after_step(&world, &mut driver), "woke twice");
+        Ok(())
+    }
+
+    #[test]
+    fn an_ally_who_falls_while_waiting_is_skipped() -> Result<(), &'static str> {
+        let mut session = company()?;
+        let (mut world, mut driver) = session.restart();
+        fell(&mut world, 0)?;
+        wait(&mut session, &world, &mut driver, 30);
+        fell(&mut world, 2)?;
+        wait(&mut session, &world, &mut driver, 31);
+        assert_eq!(driver.possessed, Some(FighterId(4)));
+        Ok(())
+    }
+
+    #[test]
+    fn falling_alone_still_watches() -> Result<(), &'static str> {
+        let mut session = session()?;
+        let (mut world, mut driver) = session.restart();
+        fell(&mut world, 0)?;
+        assert!(!wait(&mut session, &world, &mut driver, 200), "woke");
+        assert_eq!(driver.possessed, None, "an enemy was taken over");
+        Ok(())
+    }
+
+    #[test]
+    fn switch_off_watches_instead() -> Result<(), &'static str> {
+        let mut session = company()?;
+        session.wake_as_ally = false;
+        let (mut world, mut driver) = session.restart();
+        fell(&mut world, 0)?;
+        assert!(!wait(&mut session, &world, &mut driver, 200), "woke");
+        assert_eq!(driver.possessed, None);
+        Ok(())
+    }
+
+    #[test]
+    fn restart_returns_to_the_first_body() -> Result<(), &'static str> {
+        let mut session = company()?;
+        let (mut world, mut driver) = session.restart();
+        fell(&mut world, 0)?;
+        wait(&mut session, &world, &mut driver, 61);
+        assert_eq!(driver.possessed, Some(FighterId(2)));
+        let (_, driver) = session.restart();
+        assert_eq!(driver.possessed, Some(FighterId(0)), "not the first body");
+        // Restarted while still waiting, and then only watching.
+        let (mut world, mut driver) = session.restart();
+        fell(&mut world, 0)?;
+        wait(&mut session, &world, &mut driver, 30);
+        let (world, mut driver) = session.restart();
+        driver.possessed = None;
+        assert!(
+            !wait(&mut session, &world, &mut driver, 200),
+            "the last fight's fall woke someone in this one"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn choosing_to_watch_ends_the_wait() -> Result<(), &'static str> {
+        let mut session = company()?;
+        let (mut world, mut driver) = session.restart();
+        fell(&mut world, 0)?;
+        wait(&mut session, &world, &mut driver, 30);
+        session.watch(&mut driver);
+        assert!(
+            !wait(&mut session, &world, &mut driver, 200),
+            "V was undone"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn tab_while_waiting_keeps_the_one_chosen() -> Result<(), &'static str> {
+        let mut session = company()?;
+        let (mut world, mut driver) = session.restart();
+        fell(&mut world, 0)?;
+        wait(&mut session, &world, &mut driver, 30);
+        session.possess_next(&world, &mut driver);
+        let chosen = driver.possessed;
+        assert!(!wait(&mut session, &world, &mut driver, 200), "woke");
+        assert_eq!(driver.possessed, chosen);
+        Ok(())
+    }
+
     #[test]
     fn restart_repeats_exactly() -> Result<(), &'static str> {
-        let session = session()?;
+        let mut session = session()?;
         assert_eq!(
-            play(&session),
-            play(&session),
+            play(&mut session),
+            play(&mut session),
             "a restart played differently"
         );
         Ok(())
@@ -285,7 +460,7 @@ mod tests {
 
     #[test]
     fn fallen_player_becomes_a_watcher() -> Result<(), &'static str> {
-        let session = session()?;
+        let mut session = session()?;
         let (mut world, mut driver) = session.restart();
         session.after_step(&world, &mut driver);
         assert_eq!(driver.possessed, Some(FighterId(0)));
@@ -297,7 +472,7 @@ mod tests {
 
     #[test]
     fn restart_gives_control_back() -> Result<(), &'static str> {
-        let session = session()?;
+        let mut session = session()?;
         let (mut world, mut driver) = session.restart();
         world.fighters.first_mut().ok_or("no fighters")?.stance = Stance::Down;
         session.after_step(&world, &mut driver);

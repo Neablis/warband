@@ -17,6 +17,15 @@ pub const WEAPON_TIP: f32 = 22.0;
 pub const WEAPON_TURNS: u8 = 32;
 pub const SHIELD_WIDTH: u32 = 8;
 pub const SHIELD_HEIGHT: u32 = 10;
+pub const RING_WIDTH: u32 = 28;
+pub const RING_HEIGHT: u32 = 12;
+pub const PUFF_WIDTH: u32 = 14;
+pub const PUFF_HEIGHT: u32 = 9;
+pub const ARROW_WIDTH: u32 = 9;
+pub const ARROW_HEIGHT: u32 = 7;
+pub const BURST_SIZE: u32 = 36;
+/// The pictures a shove's burst goes through as it spreads.
+pub const BURST_FRAMES: u8 = 3;
 
 pub type Rgb = [u8; 3];
 
@@ -38,6 +47,8 @@ pub enum Pose {
     Staggered,
     Broken,
     Down,
+    Shove,
+    Pinned,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -139,6 +150,10 @@ fn parts(pose: Pose) -> Parts {
         Pose::Dodge => ((3, 2), (4, 3), [[3, 14, 3, 2], [7, 14, 3, 2]], (1, 1)),
         Pose::Staggered => ((-1, 0), (-3, 1), [[4, 13, 2, 3], [11, 13, 2, 3]], (3, 3)),
         Pose::Broken => ((0, 3), (2, 5), [[3, 15, 4, 1], [9, 14, 3, 2]], (-2, -2)),
+        // Weight thrown forward off the back leg.
+        Pose::Shove => ((2, 1), (2, 2), [[2, 13, 3, 3], [10, 13, 2, 3]], (0, 3)),
+        // Feet held wide, arms out for balance.
+        Pose::Pinned => ((0, 2), (0, 2), [[2, 15, 3, 1], [11, 15, 3, 1]], (2, 2)),
     };
     Parts {
         torso,
@@ -172,6 +187,11 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
     paint(12 + tx, 9 + ty - front, 1, 3, skin);
     if pose == Pose::Guard {
         paint(12 + tx, 9 + ty, 3, 2, skin);
+    }
+    // Both hands out in front.
+    if pose == Pose::Shove {
+        paint(12 + tx, 7 + ty, 4, 2, skin);
+        paint(12 + tx, 10 + ty, 4, 2, skin);
     }
     if look.champion {
         paint(4 + tx, 8 + ty, 2, 1, GOLD);
@@ -274,6 +294,75 @@ pub fn shield(look: Look) -> Vec<u8> {
     canvas.outlined()
 }
 
+/// The thick yellow ring that lies round the feet of one who is pinned, wide enough
+/// to show either side of the bars under them.
+pub fn ring() -> Vec<u8> {
+    let mut canvas = Canvas::new(RING_WIDTH, RING_HEIGHT);
+    let (across, down) = (
+        RING_WIDTH as f32 / 2.0 - 2.0,
+        RING_HEIGHT as f32 / 2.0 - 2.0,
+    );
+    for step in 0..128u8 {
+        let (sin, cos) = (f32::from(step) / 128.0 * std::f32::consts::TAU).sin_cos();
+        // Two pixels thick.
+        for inward in [0.0, 1.0] {
+            // Inside the image, so the casts cannot wrap.
+            let column = (RING_WIDTH as f32 / 2.0 + cos * (across - inward)).floor() as i32;
+            let row = (RING_HEIGHT as f32 / 2.0 + sin * (down - inward)).floor() as i32;
+            canvas.put(column, row, [248, 216, 64]);
+        }
+    }
+    canvas.outlined()
+}
+
+/// The star where a shove lands, wider and emptier with each `frame`.
+pub fn burst(frame: u8) -> Vec<u8> {
+    let mut canvas = Canvas::new(BURST_SIZE, BURST_SIZE);
+    let middle = BURST_SIZE as f32 / 2.0;
+    let frame = f32::from(frame.min(BURST_FRAMES - 1));
+    let (from, to) = (frame * 5.0, 8.0 + frame * 4.0);
+    for spoke in 0..12u8 {
+        let (sin, cos) = (f32::from(spoke) / 12.0 * std::f32::consts::TAU).sin_cos();
+        // Every other spoke is short, which makes it a star.
+        let end = if spoke % 2 == 0 { to } else { to - 3.0 };
+        let mut out = from;
+        while out <= end {
+            // Inside the image, so the casts cannot wrap.
+            let column = (middle + cos * out).floor() as i32;
+            let row = (middle + sin * out).floor() as i32;
+            let colour = if out < from + 3.0 {
+                [255, 255, 255]
+            } else {
+                [255, 208, 64]
+            };
+            canvas.put(column, row, colour);
+            canvas.put(column + 1, row, colour);
+            canvas.put(column, row + 1, colour);
+            out += 0.5;
+        }
+    }
+    canvas.outlined()
+}
+
+/// The grey puff of a shove that found no hold.
+pub fn puff() -> Vec<u8> {
+    const GREY: Rgb = [176, 176, 184];
+    let mut canvas = Canvas::new(PUFF_WIDTH, PUFF_HEIGHT);
+    canvas.rect(1, 4, 5, 4, GREY);
+    canvas.rect(5, 1, 5, 5, GREY);
+    canvas.rect(9, 4, 4, 4, GREY);
+    canvas.outlined()
+}
+
+/// The gold arrow that points down at the person's own soldier.
+pub fn arrow() -> Vec<u8> {
+    let mut canvas = Canvas::new(ARROW_WIDTH, ARROW_HEIGHT);
+    for row in 0..5 {
+        canvas.rect(1 + row, 1 + row, 7 - 2 * row, 1, GOLD);
+    }
+    canvas.outlined()
+}
+
 /// Where a stance puts the weapon and shield.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hold {
@@ -308,6 +397,24 @@ pub fn hold(stance: &Stance, tuning: &Tuning) -> Hold {
         Stance::Guarding => Hold {
             weapon_angle: 1.5,
             shield_out: 0.6,
+            ..rest
+        },
+        // The weapon is kept out of the way, and the shield is drawn in and
+        // then driven out.
+        Stance::WindUp {
+            kind: AttackKind::Shove,
+            elapsed,
+        } => Hold {
+            weapon_angle: between(REST_ANGLE, -1.6, fraction(elapsed, tuning.shove.windup)),
+            shield_out: between(0.3, 0.1, fraction(elapsed, tuning.shove.windup)),
+            ..rest
+        },
+        Stance::Active {
+            kind: AttackKind::Shove,
+            ..
+        } => Hold {
+            weapon_angle: -1.6,
+            shield_out: tuning.shove.reach,
             ..rest
         },
         Stance::WindUp {
@@ -377,6 +484,7 @@ fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
     match kind {
         AttackKind::Quick => &tuning.quick,
         AttackKind::Heavy => &tuning.heavy,
+        AttackKind::Shove => &tuning.shove,
     }
 }
 
@@ -384,7 +492,7 @@ fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
 mod tests {
     use super::*;
 
-    const POSES: [Pose; 8] = [
+    const POSES: [Pose; 10] = [
         Pose::Stand,
         Pose::Walk,
         Pose::Lunge,
@@ -393,6 +501,8 @@ mod tests {
         Pose::Staggered,
         Pose::Broken,
         Pose::Down,
+        Pose::Shove,
+        Pose::Pinned,
     ];
 
     #[test]
@@ -419,6 +529,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn every_frame_of_the_burst_has_something_in_it() {
+        for frame in 0..BURST_FRAMES {
+            let picture = burst(frame);
+            assert!(picture.chunks(4).any(|p| p[3] != 0), "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn a_shove_drives_the_shield_out() {
+        let tuning = Tuning::default();
+        let shove = Stance::Active {
+            kind: AttackKind::Shove,
+            left: 1,
+        };
+        let driven = hold(&shove, &tuning).shield_out;
+        let resting = hold(&Stance::Ready, &tuning).shield_out;
+        assert!(driven > resting, "driven {driven}, resting {resting}");
     }
 
     #[test]
