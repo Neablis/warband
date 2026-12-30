@@ -121,6 +121,9 @@ pub struct Group {
     /// Archers may fire with a friend at risk. Default: hold fire.
     #[serde(default, skip_serializing_if = "is_no")]
     pub fire_anyway: bool,
+    /// Arrows each of the group carries, overriding the bow's count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrows: Option<u16>,
     /// Fighters who differ from the rest of the group.
     #[serde(default)]
     pub except: Vec<Exception>,
@@ -514,6 +517,7 @@ impl ScenarioFile {
                     troop: group.class.troop(),
                     order: group.order,
                     fire_anyway: group.fire_anyway,
+                    arrows: group.arrows,
                 });
             }
         }

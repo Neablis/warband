@@ -78,7 +78,9 @@ impl World {
                     },
                     troop: spawn.troop,
                     home: spawn.pos,
-                    arrows_left: troop(spawn.troop).bow.map_or(0, |bow| bow.arrows),
+                    arrows_left: spawn
+                        .arrows
+                        .unwrap_or_else(|| troop(spawn.troop).bow.map_or(0, |bow| bow.arrows)),
                     shot_left: 0,
                     health: troop(spawn.troop).health * (tuning.max_health / 100.0) * mult,
                     guard: troop(spawn.troop).guard * (tuning.max_guard / 100.0) * mult,
@@ -95,6 +97,7 @@ impl World {
                     knock: Vec2::ZERO,
                     knock_left: 0,
                     pin_immune_left: 0,
+                    slowed_left: 0,
                     target: None,
                 }
             })
@@ -331,6 +334,7 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         knock,
         knock_left,
         pin_immune_left,
+        slowed_left,
         target,
     } = fighter;
     // Only when there is one, so that a fight without stickiness hashes as it did.
@@ -343,6 +347,10 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     }
     (struck, slipped, recoil).hash(hasher);
     (pinned_left, pin_immune_left, knock_left).hash(hasher);
+    // Only while slowed, so fights without the arrow slow hash as they did.
+    if *slowed_left > 0 {
+        slowed_left.hash(hasher);
+    }
     hash_vector(*knock, hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
     for number in [ai_skill, health, guard, stamina] {

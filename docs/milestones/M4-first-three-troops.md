@@ -214,6 +214,64 @@ archers at 3.0 m/s who refuse to stand. That is structural in the
 numbers, not the AI; no damage number was tuned to force it. Both are
 gate boxes below for Mitchell.
 
+### Arrow knock/slow experiment and shield-role measure (Mitchell, 2026-12-30)
+
+Mitchell proposed: a little knockback or slow on arrow hit, or warriors
+worse at blocking arrows. Implemented as tuning values
+(`arrow_knockback`, `arrow_slow_speed`, `arrow_slow_steps`,
+`arrow_vs_guard_mult`), all inert at baseline. Knock and slow ride hits
+that land in health only: a guard that stops arrows takes neither, which
+is the shield/warrior differentiation by mechanism, no class bonus.
+Slow refreshes, never stacks; friendly hits scale by the friendly share.
+`measure_arrow_variants`, 100 seeds per charge ratio:
+
+| Variant | 3v5 | 5v8 | 5v10 |
+|---|---|---|---|
+| baseline | 34% | 18% | 1% |
+| knock 0.3 m | 39% | 14% | 0% |
+| knock 0.6 m | 48% | 18% | 3% |
+| slow 0.6x, 1.0 s | 77% | 20% | 10% |
+| slow 0.5x, 1.5 s | 75% | 52% | 27% |
+| knock 0.3 + slow 0.6x/1.0 s | 81% | 48% | 13% |
+| knock 0.6 + slow 0.5x/1.5 s | 78% | 52% | 21% |
+| guard-mult 1.5 / 2.0 | 34-35% | 19% | 1-2% |
+
+Guard-mult is inert: charging warriors almost never guard against arrows,
+so "worse at blocking" has nothing to act on. Knockback alone is weak.
+Slow is the lever. Shipped as the experiment value: **knock 0.3 m + slow
+0.6x for 1.0 s** (smallest combined change clearing >=70% at 3v5, best
+3v5, near-best 5v8; slow 0.5x/1.5 s alone is the alternative if knockback
+feels wrong in play). Counterplay: dodge negates the hit entirely, the
+20-arrow economy bounds kiting, slow does not stack. Side effects:
+archer-v-warrior 10v10 and 40v40, shield-v-archer (all draws),
+warrior-v-shield unchanged in every variant; mixed-40 blue 48% -> 44%
+(100 fights, intervals overlap). Note this sweep's baseline differs from
+the strategem table above (34/18/1 vs 38/51/4): same scenario text,
+re-measured after the unified-controls commit; the relative ordering is
+the evidence, and the grid wants re-measure at tuning time regardless.
+
+Shield criterion redesigned to reward playing the role, per Mitchell:
+success is role AI beating the naive no-role baseline (shields stand and
+guard, archer exposed) by a large margin on outcome, trade, protected
+archer survival, and arrows blocked, in scenario shapes where the role
+matters. Scenarios `shields-hold-ground` (attackers carry 6 arrows, must
+spend well or close) and `shields-flank-split` (3+3 flank attackers, 8
+arrows) ship as data; groups gained an `arrows` override. 100 seeds,
+`measure_shield_role`, shipped tuning:
+
+| Scenario | Role AI | Naive baseline |
+|---|---|---|
+| hold-ground 3S+1A v 6A(6) | 37% won, trade 412/347, archer up 37/100 | 0% won, trade 59/400, archer up 0/100 |
+| flank split 3S+1A v 3A+3A(8) | 35% won, trade 386/351, archer up 34/100 | 0% won, trade 62/400, archer up 0/100 |
+| advance 3S+1A v 6A(8) | 5% won, 63 draws, archer up 68/100 | 0% won, archer up 0/100 |
+| old overwhelming v 6A(20) | 1% won, 94 draws, archer up 94/100 | 1% won, 96 lost, archer up 1/100 |
+
+The role is worth ~35 points of win rate, a 7x trade, and the archer's
+life. Winning overwhelming odds outright remains blocked by the
+20-arrow economy and shield speed, as recorded above; that is now a
+numbers question for Mitchell, not the AI measure.
+
+
 ## Exit gate
 
 From the design's section 10. Numbers hold, or Mitchell accepts the measured ones.
@@ -234,6 +292,6 @@ From the design's section 10. Numbers hold, or Mitchell accepts the measured one
 - [x] 500-soldier speed target still holds with archers on both sides (batch --timing, release, this Linux VM not Mitchell's M1 Max: mixed 500 with 150 archers mean step 1.38 ms, 99th percentile 4.69 ms, under the 8.3 ms budget; crowd-500 unchanged, hash identical)
 - [ ] 500 soldiers with archers on both sides stay within M2's speed targets on the M1 Max
 - [ ] CI is green on the top part's head
-- [ ] Strategem: a few archers win consistently (>=70%) against a larger charge (5v8 measured 51%)
-- [ ] Strategem: shields defend 1 archer against many archers and win (defense draws; win blocked by arrow economy and shield speed)
+- [ ] Strategem: a few archers win consistently (>=70%) against a larger charge (3v5 measured 81% with knock/slow experiment; 5v8 48%)
+- [ ] Strategem: shields defending 1 archer measurably reward the role vs naive baseline (37% vs 0% hold-ground; overwhelming win still blocked by arrow economy and shield speed)
 - [ ] **Mitchell says each of the three is fun to play and does what he expects when commanded**

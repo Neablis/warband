@@ -35,6 +35,9 @@ pub struct Spawn {
     pub order: Option<Order>,
     #[serde(default, skip_serializing_if = "is_no")]
     pub fire_anyway: bool,
+    /// Arrows carried, where the scenario gives fewer (or more) than the bow's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrows: Option<u16>,
 }
 
 fn is_warrior(kind: &TroopKind) -> bool {

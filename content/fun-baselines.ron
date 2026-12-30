@@ -84,6 +84,8 @@
         (name: "mixed-500", reason: "M4 performance battle: 400 fights of 500 soldiers is over an hour of CPU, as crowd-500."),
         (name: "archers-v-charge", reason: "M4 strategem test: measured in the troops strategem run, not yet in the fun baselines."),
         (name: "shields-guard-archer", reason: "M4 strategem test: measured in the troops strategem run, not yet in the fun baselines."),
+        (name: "shields-hold-ground", reason: "M4 shield-role measure: role AI vs naive baseline in measure_shield_role, not yet in the fun baselines."),
+        (name: "shields-flank-split", reason: "M4 shield-role measure: role AI vs naive baseline in measure_shield_role, not yet in the fun baselines."),
 
     ],
 )

@@ -66,4 +66,8 @@
         block_stagger: 0,
     ),
     friendly_damage: 0.5,
+    arrow_knockback: 0.3,
+    arrow_slow_speed: 0.6,
+    arrow_slow_steps: 60,
+    arrow_vs_guard_mult: 1.0,
 )

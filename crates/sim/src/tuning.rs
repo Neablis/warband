@@ -72,6 +72,19 @@ pub struct Tuning {
     pub shove: AttackTuning,
     /// The share of damage a projectile does to a friend. Melee never hurts friends.
     pub friendly_damage: f32,
+    /// Metres an arrow that lands in health knocks its target back, away from
+    /// the shooter. A guard that stops arrows takes none of it. 0 is off.
+    /// Mitchell-proposed experiment, 2026-12-30; shipped value set by measure.
+    pub arrow_knockback: f32,
+    /// Share of walk speed kept while slowed by an arrow hit. 1 is no slow.
+    pub arrow_slow_speed: f32,
+    /// Steps an arrow hit slows for. Refreshes, never stacks. 0 is off.
+    pub arrow_slow_steps: u16,
+    /// Multiplier on arrow health damage against a guard raised in the arc
+    /// that does not stop arrows: guarding against a blade leaves a warrior
+    /// exposed to arrows, where a shield's guard stops them outright.
+    /// 1 is no difference. Mitchell-proposed experiment, 2026-12-30.
+    pub arrow_vs_guard_mult: f32,
 }
 
 impl Default for Tuning {
@@ -145,6 +158,10 @@ impl Default for Tuning {
                 block_stagger: 0,
             },
             friendly_damage: 0.5,
+            arrow_knockback: 0.3,
+            arrow_slow_speed: 0.6,
+            arrow_slow_steps: 60,
+            arrow_vs_guard_mult: 1.0,
         }
     }
 }
@@ -255,6 +272,10 @@ static FIELDS: &[Field] = &[
     whole!(0.0, 120.0, shove.block_recoil),
     whole!(0.0, 120.0, shove.block_stagger),
     real!(0.0, 1.0, friendly_damage),
+    real!(0.0, 2.0, arrow_knockback),
+    real!(0.1, 1.0, arrow_slow_speed),
+    whole!(0.0, 300.0, arrow_slow_steps),
+    real!(0.5, 3.0, arrow_vs_guard_mult),
 ];
 
 impl Tuning {

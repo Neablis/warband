@@ -20,6 +20,7 @@ fn spawn(side: Side, kind: TroopKind, x: f32, y: f32) -> Spawn {
         troop: kind,
         order: None,
         fire_anyway: false,
+        arrows: None,
     }
 }
 
@@ -111,6 +112,33 @@ fn a_shields_guard_stops_an_arrow_and_a_warriors_does_not() {
     ]);
     shoot_at(&mut w, 150);
     assert_eq!(w.fighters[1].health, 75.0);
+}
+
+#[test]
+fn an_arrow_hit_knocks_and_slows_but_a_stopping_guard_takes_neither() {
+    // Mitchell's experiment, 2026-12-30: knock 0.3 m, slow to 0.6x for 1 s.
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Archer, -10.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, 0.0, 0.0),
+    ]);
+    shoot_at(&mut w, 150);
+    let warrior = &w.fighters[1];
+    assert_eq!(warrior.health, 75.0);
+    assert!(warrior.slowed_left > 0, "arrow hit did not slow");
+    assert!(
+        warrior.pos.x > 0.1,
+        "arrow hit did not knock: {}",
+        warrior.pos.x
+    );
+
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Archer, -10.0, 0.0),
+        spawn(Side::Red, TroopKind::Shield, 0.0, 0.0),
+    ]);
+    shoot_at(&mut w, 150);
+    let shield = &w.fighters[1];
+    assert_eq!(shield.slowed_left, 0, "blocked arrow slowed the shield");
+    assert_eq!(shield.pos.x, 0.0, "blocked arrow knocked the shield");
 }
 
 #[test]
@@ -705,5 +733,272 @@ fn measure_strategems() {
             ),
             100,
         );
+    }
+}
+
+/// Shared measuring harness for the arrow experiments and shield-role
+/// measures below. Returns blue/red/draws, shots, arrow hits, blocked,
+/// blue archers up / all, red down, blue down.
+#[allow(clippy::too_many_arguments, clippy::expect_used)]
+fn measure(
+    text: &str,
+    tuning: Tuning,
+    seeds: u64,
+    naive_shields: bool,
+) -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u64) {
+    use sim::combat::Event;
+    use sim::fighter::AttackKind;
+    use sim::scenario_file::ScenarioFile;
+    let file = ScenarioFile::from_ron(text).expect("scenario loads");
+    let (mut blue, mut red, mut draws) = (0, 0, 0);
+    let (mut shots, mut hits, mut blocked) = (0, 0, 0);
+    let (mut archer_up, mut archer_all, mut red_down, mut blue_down) = (0, 0, 0, 0);
+    for seed in 1..=seeds {
+        let mut scenario = file.expand(seed);
+        if naive_shields {
+            // The no-role baseline: shields only face and hold guard, the
+            // archer is as exposed as the role AI leaves her.
+            for spawn in scenario.spawns.iter_mut() {
+                if spawn.side == Side::Blue && spawn.troop == TroopKind::Shield {
+                    spawn.stands = true;
+                    spawn.order = None;
+                }
+            }
+        }
+        let mut w = World::new(&scenario, tuning.clone(), seed);
+        let mut driver = Driver::new(&w, seed);
+        let mut events = Vec::new();
+        let mut last_blow = 0u32;
+        while !w.is_over() && w.tick < 180 * 60 && w.tick - last_blow < 20 * 60 {
+            events.clear();
+            driver.step(&mut w, Command::default(), &mut events);
+            for e in &events {
+                match e {
+                    Event::Shot { .. } => shots += 1,
+                    Event::Hurt {
+                        kind: AttackKind::Arrow,
+                        ..
+                    } => hits += 1,
+                    Event::Blocked {
+                        kind: AttackKind::Arrow,
+                        ..
+                    } => blocked += 1,
+                    _ => {}
+                }
+                if matches!(e, Event::Hurt { .. } | Event::Fell { .. }) {
+                    last_blow = w.tick;
+                }
+            }
+        }
+        match w.winner() {
+            Some(Side::Blue) => blue += 1,
+            Some(Side::Red) => red += 1,
+            None => draws += 1,
+        }
+        for f in &w.fighters {
+            if f.side == Side::Blue && f.troop == TroopKind::Archer {
+                archer_all += 1;
+                if f.stance != Stance::Down {
+                    archer_up += 1;
+                }
+            }
+            if f.stance == Stance::Down {
+                if f.side == Side::Red {
+                    red_down += 1;
+                } else {
+                    blue_down += 1;
+                }
+            }
+        }
+    }
+    (
+        blue, red, draws, shots, hits, blocked, archer_up, archer_all, red_down, blue_down,
+    )
+}
+
+fn charge_text(archers: u16, warriors: u16) -> String {
+    format!(
+        "(version: 1, groups: [\
+         (id: \"ba\", side: Blue, count: {archers}, class: Archer, order: Some(Hold), at: (-15.0, 0.0), shape: Line(ranks: 1, spacing: 1.6)), \
+         (id: \"rw\", side: Red, count: {warriors}, class: Warrior, order: Some(Advance), at: (10.0, 0.0), shape: Line(ranks: 2, spacing: 1.2))])"
+    )
+}
+
+fn versus_text(a: &str, b: &str, n: u16, m: u16) -> String {
+    format!(
+        "(version: 1, groups: [\
+         (id: \"ba\", side: Blue, count: {n}, class: {a}, order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 2, spacing: 1.4)), \
+         (id: \"rb\", side: Red, count: {m}, class: {b}, order: Some(Advance), at: (12.5, 0.0), shape: Line(ranks: 2, spacing: 1.4))])"
+    )
+}
+
+/// Mitchell-proposed arrow experiments, 2026-12-30: knockback, slow, and a
+/// guard that does not stop arrows being worse than none. Run: cargo test
+/// --release -p sim --test troops measure_arrow_variants -- --ignored --nocapture
+#[test]
+#[ignore = "a measuring run, not a gate"]
+fn measure_arrow_variants() {
+    let variants: Vec<(&str, Tuning)> = vec![
+        ("baseline", Tuning::default()),
+        (
+            "knock 0.3",
+            Tuning {
+                arrow_knockback: 0.3,
+                ..Tuning::default()
+            },
+        ),
+        (
+            "knock 0.6",
+            Tuning {
+                arrow_knockback: 0.6,
+                ..Tuning::default()
+            },
+        ),
+        (
+            "slow 0.6x 1.0s",
+            Tuning {
+                arrow_slow_speed: 0.6,
+                arrow_slow_steps: 60,
+                ..Tuning::default()
+            },
+        ),
+        (
+            "slow 0.5x 1.5s",
+            Tuning {
+                arrow_slow_speed: 0.5,
+                arrow_slow_steps: 90,
+                ..Tuning::default()
+            },
+        ),
+        (
+            "knock0.3+slow0.6/1s",
+            Tuning {
+                arrow_knockback: 0.3,
+                arrow_slow_speed: 0.6,
+                arrow_slow_steps: 60,
+                ..Tuning::default()
+            },
+        ),
+        (
+            "knock0.6+slow0.5/1.5s",
+            Tuning {
+                arrow_knockback: 0.6,
+                arrow_slow_speed: 0.5,
+                arrow_slow_steps: 90,
+                ..Tuning::default()
+            },
+        ),
+        (
+            "guard-mult 1.5",
+            Tuning {
+                arrow_vs_guard_mult: 1.5,
+                ..Tuning::default()
+            },
+        ),
+        (
+            "guard-mult 2.0",
+            Tuning {
+                arrow_vs_guard_mult: 2.0,
+                ..Tuning::default()
+            },
+        ),
+    ];
+    for (name, tuning) in &variants {
+        for (a, w) in [(3u16, 5u16), (5, 8), (5, 10)] {
+            let (blue, red, draws, ..) = measure(&charge_text(a, w), tuning.clone(), 100, false);
+            println!("{name:22} {a}v{w} charge: blue {blue}% red {red} draws {draws}");
+        }
+        // Side effects on the triangle.
+        for (label, text, seeds) in [
+            (
+                "archer10vwarrior10",
+                versus_text("Archer", "Warrior", 10, 10),
+                100,
+            ),
+            (
+                "archer40vwarrior40",
+                versus_text("Archer", "Warrior", 40, 40),
+                40,
+            ),
+            (
+                "shield10varcher10",
+                versus_text("Shield", "Archer", 10, 10),
+                100,
+            ),
+            (
+                "warrior10vshield10",
+                versus_text("Warrior", "Shield", 10, 10),
+                100,
+            ),
+        ] {
+            let (blue, red, draws, ..) = measure(&text, tuning.clone(), seeds, false);
+            println!(
+                "{name:22} {label}: blue {blue}/{seeds} ({:.0}%) red {red} draws {draws}",
+                100.0 * blue as f64 / seeds as f64
+            );
+        }
+    }
+}
+
+/// Shield-role measures redesigned to reward playing the role: role AI
+/// against the naive no-role baseline (shields stand and guard, archer
+/// exposed), scored on outcome, trade, survival and arrows blocked.
+/// Run: cargo test --release -p sim --test troops measure_shield_role
+/// -- --ignored --nocapture
+#[test]
+#[ignore = "a measuring run, not a gate"]
+fn measure_shield_role() {
+    let scenarios: Vec<(&str, String)> = vec![
+        (
+            "hold-ground 3S+1A v 6A(6 arrows)",
+            "(version: 1, groups: [\
+             (id: \"bs\", side: Blue, count: 3, class: Shield, order: Some(Hold), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)), \
+             (id: \"ba\", side: Blue, count: 1, class: Archer, order: Some(Hold), at: (-13.0, 0.0)), \
+             (id: \"ra\", side: Red, count: 6, class: Archer, arrows: Some(6), order: Some(Advance), at: (12.0, 0.0), shape: Line(ranks: 2, spacing: 1.4))])"
+                .into(),
+        ),
+        (
+            "hold-ground resupply 3S+1A(40) v 6A(6)",
+            "(version: 1, groups: [\
+             (id: \"bs\", side: Blue, count: 3, class: Shield, order: Some(Hold), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)), \
+             (id: \"ba\", side: Blue, count: 1, class: Archer, arrows: Some(40), order: Some(Hold), at: (-13.0, 0.0)), \
+             (id: \"ra\", side: Red, count: 6, class: Archer, arrows: Some(6), order: Some(Advance), at: (12.0, 0.0), shape: Line(ranks: 2, spacing: 1.4))])"
+                .into(),
+        ),
+        (
+            "advance 3S+1A v 6A(8 arrows)",
+            "(version: 1, groups: [\
+             (id: \"bs\", side: Blue, count: 3, class: Shield, order: Some(Advance), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)), \
+             (id: \"ba\", side: Blue, count: 1, class: Archer, order: Some(Hold), at: (-13.0, 0.0)), \
+             (id: \"ra\", side: Red, count: 6, class: Archer, arrows: Some(8), order: Some(Advance), at: (12.0, 0.0), shape: Line(ranks: 2, spacing: 1.4))])"
+                .into(),
+        ),
+        (
+            "flank split 3S+1A v 3A+3A",
+            "(version: 1, groups: [\
+             (id: \"bs\", side: Blue, count: 3, class: Shield, order: Some(Hold), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)), \
+             (id: \"ba\", side: Blue, count: 1, class: Archer, order: Some(Hold), at: (-13.0, 0.0)), \
+             (id: \"ra\", side: Red, count: 3, class: Archer, arrows: Some(8), order: Some(Advance), at: (12.0, 10.0), shape: Line(ranks: 1, spacing: 1.4)), \
+             (id: \"rb\", side: Red, count: 3, class: Archer, arrows: Some(8), order: Some(Advance), at: (12.0, -10.0), shape: Line(ranks: 1, spacing: 1.4))])"
+                .into(),
+        ),
+        (
+            "old overwhelming 3S+1A v 6A(20 arrows)",
+            "(version: 1, groups: [\
+             (id: \"bs\", side: Blue, count: 3, class: Shield, order: Some(Advance), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)), \
+             (id: \"ba\", side: Blue, count: 1, class: Archer, order: Some(Hold), at: (-13.0, 0.0)), \
+             (id: \"ra\", side: Red, count: 6, class: Archer, order: Some(Advance), at: (12.0, 0.0), shape: Line(ranks: 2, spacing: 1.4))])"
+                .into(),
+        ),
+    ];
+    for (name, text) in &scenarios {
+        for (label, naive) in [("role AI", false), ("naive  ", true)] {
+            let (blue, red, draws, shots, hits, blocked, up, all, red_down, blue_down) =
+                measure(text, Tuning::default(), 100, naive);
+            println!(
+                "{name} [{label}]: blue {blue}% red {red} draws {draws} | trade red-down {red_down} blue-down {blue_down} | archer up {up}/{all} | shots {shots} hits {hits} blocked {blocked} ({:.1}/shield/fight)",
+                blocked as f64 / 300.0
+            );
+        }
     }
 }

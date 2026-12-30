@@ -230,7 +230,24 @@ fn land(
         1.0
     };
     // Bow damage is the design's 25, scaled with the tuning as melee damage is.
-    let amount = tuning.quick.health_damage * share * mult * broken;
+    // A guard raised in the arc that does not stop arrows is worse than none:
+    // it is set against a blade, and the arrow finds the body behind it.
+    let guarding_open = target.stance == Stance::Guarding
+        && combat::within_arc(
+            target.pos,
+            target.facing,
+            arrow.start,
+            combat::guard_arc(target, tuning),
+        );
+    let amount = tuning.quick.health_damage
+        * share
+        * mult
+        * broken
+        * if guarding_open {
+            tuning.arrow_vs_guard_mult
+        } else {
+            1.0
+        };
     let caught = if combat::within_arc(
         target.pos,
         target.facing,
@@ -242,6 +259,23 @@ fn land(
         Caught::FromBehind
     };
     target.health = (target.health - amount).max(0.0);
+    if target.health > 0.0 {
+        // Knock and slow ride the hit, scaled by the friendly share. A guard
+        // that stops arrows took neither above: that is the shield's edge.
+        if tuning.arrow_knockback > 0.0 {
+            let away = (target.pos - arrow.start)
+                .try_normalize()
+                .unwrap_or(Vec2::X);
+            let distance = tuning.arrow_knockback * share;
+            let steps = ((distance / tuning.body_radius).ceil() as u16).max(4);
+            target.knock = away * (distance / f32::from(steps));
+            target.knock_left = steps;
+        }
+        if tuning.arrow_slow_steps > 0 {
+            let steps = (f32::from(tuning.arrow_slow_steps) * share).round() as u16;
+            target.slowed_left = target.slowed_left.max(steps);
+        }
+    }
     events.push(Event::Hurt {
         who,
         by: arrow.by,

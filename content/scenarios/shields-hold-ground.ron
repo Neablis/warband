@@ -1,0 +1,13 @@
+// Shield-role measure: three shields hold ground for one archer against six
+// archers who carry only six arrows each, so they must spend them well or
+// close. Success is role value against the naive baseline (shields standing,
+// archer exposed), measured in measure_shield_role. You are a shield.
+(
+    version: 1,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 3, class: Shield, order: Some(Hold), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archer", side: Blue, count: 1, class: Archer, order: Some(Hold), at: (-13.0, 0.0)),
+        (id: "red-archers", side: Red, count: 6, class: Archer, arrows: Some(6), order: Some(Advance), at: (12.0, 0.0), shape: Line(ranks: 2, spacing: 1.4)),
+    ],
+    player: Some((group: "blue-shields", slot: 0)),
+)

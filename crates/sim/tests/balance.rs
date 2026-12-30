@@ -257,6 +257,7 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         troop: Default::default(),
         order: None,
         fire_anyway: false,
+        arrows: None,
     };
     let scenario = Scenario {
         name: "bout".to_owned(),

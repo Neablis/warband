@@ -139,7 +139,11 @@ pub(crate) fn move_fighters(
             Vec2::ZERO
         };
         // A type's speed scales with the tuning's, as its damage does.
-        let walk = troop(f.troop).walk_speed * tuning.walk_speed / 3.0;
+        let mut walk = troop(f.troop).walk_speed * tuning.walk_speed / 3.0;
+        if f.slowed_left > 0 {
+            walk *= tuning.arrow_slow_speed;
+            f.slowed_left -= 1;
+        }
         let velocity = match f.stance {
             _ if pinned => Vec2::ZERO,
             Stance::Ready => mv * walk,

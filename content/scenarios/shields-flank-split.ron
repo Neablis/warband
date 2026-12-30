@@ -1,0 +1,13 @@
+// Shield-role measure: three shields and one archer against archers split
+// 3+3 on both flanks, forcing facing decisions. Eight arrows each attacker.
+// You are a shield.
+(
+    version: 1,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 3, class: Shield, order: Some(Hold), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archer", side: Blue, count: 1, class: Archer, order: Some(Hold), at: (-13.0, 0.0)),
+        (id: "red-north", side: Red, count: 3, class: Archer, arrows: Some(8), order: Some(Advance), at: (12.0, 10.0), shape: Line(ranks: 1, spacing: 1.4)),
+        (id: "red-south", side: Red, count: 3, class: Archer, arrows: Some(8), order: Some(Advance), at: (12.0, -10.0), shape: Line(ranks: 1, spacing: 1.4)),
+    ],
+    player: Some((group: "blue-shields", slot: 0)),
+)

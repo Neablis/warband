@@ -26,6 +26,7 @@ fn world(skill: f32, distance: f32, seed: u64) -> World {
         troop: Default::default(),
         order: None,
         fire_anyway: false,
+        arrows: None,
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -873,6 +874,7 @@ fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
         troop: Default::default(),
         order: None,
         fire_anyway: false,
+        arrows: None,
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -970,6 +972,7 @@ fn recruits_commit_on_an_opening() {
                 troop: Default::default(),
                 order: None,
                 fire_anyway: false,
+                arrows: None,
             };
             let mut spawns = vec![
                 spawn(Side::Blue, 9, Vec2::ZERO, true),
@@ -1030,6 +1033,7 @@ fn counters_from_a_block_against_two() {
                 troop: Default::default(),
                 order: None,
                 fire_anyway: false,
+                arrows: None,
             };
             let beside = [vec2(1.3, 0.6), vec2(1.3, -0.6)];
             let scenario = Scenario {
@@ -1107,6 +1111,7 @@ fn shoves_for_an_ally_behind_the_enemy() {
         troop: Default::default(),
         order: None,
         fire_anyway: false,
+        arrows: None,
     };
     // The AI in front of the enemy, and its ally at the enemy's back.
     let scenario = Scenario {
@@ -1172,6 +1177,7 @@ fn standing_at(level: u8, at: &[Vec2], stands: bool, seed: u64) -> World {
             troop: Default::default(),
             order: None,
             fire_anyway: false,
+            arrows: None,
         })
         .collect();
     let scenario = Scenario {
@@ -1488,6 +1494,7 @@ fn strikes_a_tired_champion_that_is_not_guarding() {
             troop: Default::default(),
             order: None,
             fire_anyway: false,
+            arrows: None,
         };
         let scenario = Scenario {
             name: "test".to_owned(),
@@ -1520,7 +1527,13 @@ fn fighters_on_one_spot_still_walk() {
     let at = [Vec2::ZERO, vec2(4.0, 0.0), Vec2::ZERO];
     let mut w = standing_at(1, &at, false, 1);
     // The attacker is the second; the third, on its side, stands on the target.
-    let command = ai::decide(&w, FOE, &mut Mind::new(1, FOE), &mut [0; 3], &ai::Accounts::default());
+    let command = ai::decide(
+        &w,
+        FOE,
+        &mut Mind::new(1, FOE),
+        &mut [0; 3],
+        &ai::Accounts::default(),
+    );
     assert!(command.mv.is_finite(), "{:?}", command.mv);
     w.step(&orders([(FOE, command)]), &mut Vec::new());
     assert_ne!(w.fighters[1].pos, at[1], "it did not walk");
@@ -1542,6 +1555,7 @@ fn shove_scene(levels: [u8; 3], at: [Vec2; 3], seed: u64) -> World {
             troop: Default::default(),
             order: None,
             fire_anyway: false,
+            arrows: None,
         })
         .collect();
     let scenario = Scenario {
@@ -1572,7 +1586,13 @@ fn means_to_shove(mut w: World, seed: u64, places: [u8; 3], set: fn(&mut World))
     }
     (0..30).any(|_| {
         held(&mut w);
-        let command = ai::decide(&w, AI, &mut mind, &mut places.clone(), &ai::Accounts::default());
+        let command = ai::decide(
+            &w,
+            AI,
+            &mut mind,
+            &mut places.clone(),
+            &ai::Accounts::default(),
+        );
         w.step(&Vec::new(), &mut Vec::new());
         command.shove_pressed || mind.intent == Intent::Shove
     })
@@ -1682,6 +1702,7 @@ fn crowd(spawns: &[(Side, u8, Vec2, bool)]) -> World {
                 troop: Default::default(),
                 order: None,
                 fire_anyway: false,
+                arrows: None,
             })
             .collect(),
         player: None,

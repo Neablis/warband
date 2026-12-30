@@ -23,6 +23,7 @@ fn spawn(side: Side, level: u8, pos: Vec2) -> Spawn {
         troop: Default::default(),
         order: None,
         fire_anyway: false,
+        arrows: None,
     }
 }
 

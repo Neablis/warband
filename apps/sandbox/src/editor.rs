@@ -141,6 +141,7 @@ impl Draft {
             stands: false,
             order: None,
             fire_anyway: false,
+            arrows: None,
             except: Vec::new(),
             gear: Vec::new(),
             skills: Vec::new(),
