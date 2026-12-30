@@ -1,8 +1,14 @@
 import { execSync } from "node:child_process";
+import { recordGuard } from "./lib/guard-log.mjs";
+import { orchestratorMarker } from "./lib/orchestrator.mjs";
 
 // PreToolUse hook (matcher: Bash). Warns before a history-rewriting git
 // command runs while more than one worktree exists on this repo: it can move
 // a branch tip out from under a sibling worktree and drop its commits.
+//
+// A person at the main session is asked. A subagent and the orchestrating
+// session are refused instead: they run unattended, and a question nobody
+// answers hangs them until somebody looks.
 
 let input = "";
 process.stdin.setEncoding("utf8");
@@ -130,6 +136,24 @@ try {
 }
 
 if (worktreeCount <= 1) {
+  process.exit(0);
+}
+
+if (parsed?.agent_id || orchestratorMarker(parsed)) {
+  recordGuard(parsed.cwd, "check-destructive-git", "deny");
+  console.log(
+    JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason:
+          `Refused: this rewrites git history while ${worktreeCount} worktrees share the repo, and a build ` +
+          "never needs it. Fix a commit with a new commit, and catch up with `git merge`. If the command " +
+          "only mentions such text, in a file or a message, write that file with the Write tool and pass " +
+          "its path. If history really must change, report it and carry on with the rest.",
+      },
+    }),
+  );
   process.exit(0);
 }
 

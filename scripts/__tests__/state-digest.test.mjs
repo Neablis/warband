@@ -340,6 +340,28 @@ test("MILESTONE PARTS gives one line per open part PR, with CI and review state"
   assert.doesNotMatch(stdout, /PR 400 \[/);
 });
 
+test("a draft's skipped ci-ok reads as not run, never as green", () => {
+  const dir = makeFixture();
+  const pr = { number: 403, title: "Part 4", draft: true, head: { ref: "claude/m41-part4-x", sha: "a403" } };
+  const ready = { ...pr, number: 404, draft: false, head: { ref: "claude/m41-part5-y", sha: "a404" } };
+  const run = (name, conclusion) => ({ name, status: conclusion ? "completed" : "in_progress", conclusion });
+  const bin = makeBin({
+    gh: [
+      "#!/bin/sh",
+      'case "$2" in',
+      `  *a403/check-runs*) echo '${JSON.stringify({ check_runs: [run("sim", "skipped"), run("ci-ok", "skipped")] })}';;`,
+      `  *a404/check-runs*) echo '${JSON.stringify({ check_runs: [run("sim", null), run("ci-ok", "skipped")] })}';;`,
+      "  *reviews*) echo '[]';;",
+      `  *) echo '${JSON.stringify([pr, ready])}';;`,
+      "esac",
+    ].join("\n"),
+  });
+  const { stdout } = runDigest([dir], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.match(stdout, /PR 403 \[claude\/m41-part4-x\] draft, ci-ok not run,/);
+  // Marked ready on the same head: the draft's skipped run is still listed.
+  assert.match(stdout, /PR 404 .* ready, CI pending,/);
+});
+
 test("MILESTONE PARTS prints nothing when gh fails, leaving that to OPEN PRS", () => {
   const dir = makeFixture();
   const bin = makeBin({ gh: "#!/bin/sh\necho 'HTTP 403' >&2\nexit 1\n" });

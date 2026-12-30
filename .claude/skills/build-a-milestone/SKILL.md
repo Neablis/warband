@@ -12,7 +12,7 @@ orchestrator: it loads one sub-skill per stage and hands every hands-on step to 
 |---|---|---|
 | Decisions, part 0, the parts, the tasks | `plan-a-milestone` | you |
 | Each part: red test, code, scoped checks, draft PR | `build-a-part` | `phase-implementer` |
-| After every push to a part | `review-a-part` | `part-reviewer` |
+| Each part once, and again after a serious finding | `review-a-part` | `part-reviewer` |
 | Main merged in, CI, playtest, gate boxes, retro, close | `close-a-milestone` | a subagent, then you |
 
 **Planning and building are separate sessions.** If this session wrote the plan, hand off now
@@ -37,7 +37,13 @@ orchestrator: it loads one sub-skill per stage and hands every hands-on step to 
 - **The parts are one stack, and you never wait on a merge.** Dispatch part K+1's builder as soon as
   part K's report names its push, alongside part K's reviewer: at most two parts in flight. A fix
   goes to the lowest part it touches and is merged upward (`docs/guidelines/stacked-prs.md`).
-- **CI runs once, on the top.** Every part is a draft and runs none.
+- **CI runs once, on the top.** Every part is a draft and runs none, so `ci-ok not run` is normal.
+- **Park what needs Mitchell.** When a part fails its gate for a reason the plan did not foresee, or
+  hangs on a call that is Mitchell's, write the question and your recommendation down, stop work on that
+  part, and build the parts that do not need the answer. One fix against the written design is fine; a
+  second try at the same gate box is not. Ask when Mitchell is next here.
+- **Reuse two worktrees** for the whole milestone, one per part in flight: check out the next branch in
+  one that is already built. A new worktree builds Bevy from nothing.
 - **Models:** Opus plans and does the riskiest part's extra review; Sonnet builds, reviews, closes,
   and runs this session once the plan exists; the cheapest model triages logs. Name the model in
   the dispatch, never in a PR title, body or commit subject.
