@@ -9,6 +9,7 @@ use sim::command::Command;
 use sim::driver::Driver;
 use sim::fight::{self, Control, PerSeed, Stopped, Summary, Swapped};
 use sim::fighter::Stance;
+use sim::policy::{Played, Player};
 use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
@@ -41,6 +42,10 @@ struct Args {
     /// Each side takes the other's colour and end of the field.
     #[arg(long)]
     swap_sides: bool,
+    /// Who stands in for the scenario's player: passive, absent, reckless, cautious
+    /// or ai:SKILL. Not given, that fighter's own AI fights it.
+    #[arg(long, conflicts_with = "timing")]
+    player_policy: Option<Player>,
     /// Most steps the fights of one tuning may take together. Past it, what fit
     /// is printed and batch fails.
     #[arg(long, conflicts_with = "timing")]
@@ -86,6 +91,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.player_policy.is_some() && scenario.player.is_none() {
+        eprintln!("{}: it has no player to stand in for", scenario.name);
+        return ExitCode::from(2);
+    }
     let mut paths = vec![args.tuning.as_path()];
     paths.extend(args.compare.as_deref());
     // Every file is read before any fight, so a bad one is known at once.
@@ -112,17 +121,23 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
-    let columns = if args.swap_sides {
-        run(&args, &Swapped(&scenario), &tunings, seed, fights)
-    } else {
-        run(&args, &scenario, &tunings, seed, fights)
+    let columns = match (args.player_policy, args.swap_sides) {
+        (Some(player), true) => {
+            let stood = Played(&scenario, player);
+            run(&args, &Swapped(&stood), &tunings, seed, fights)
+        }
+        (Some(player), false) => run(&args, &Played(&scenario, player), &tunings, seed, fights),
+        (None, true) => run(&args, &Swapped(&scenario), &tunings, seed, fights),
+        (None, false) => run(&args, &scenario, &tunings, seed, fights),
     };
     match args.format {
-        Format::Text => print!("{}", text(&scenario.name, &columns, seed, fights)),
-        Format::Json => println!(
-            "{}",
-            json(&scenario.name, &columns, seed, fights, args.swap_sides)
-        ),
+        Format::Text => {
+            if let Some(player) = args.player_policy {
+                println!("player: {player}");
+            }
+            print!("{}", text(&scenario.name, &columns, seed, fights));
+        }
+        Format::Json => println!("{}", json(&scenario.name, &columns, seed, fights, &args)),
     }
     if columns
         .iter()
@@ -311,7 +326,11 @@ fn counted(n: u32, of: u32) -> String {
     format!(r#"{{"count":{n},"rate":{rate},"low":{low},"high":{high}}}"#)
 }
 
-fn json(name: &str, columns: &[Column], seed: u64, fights: u32, swapped: bool) -> String {
+fn json(name: &str, columns: &[Column], seed: u64, fights: u32, args: &Args) -> String {
+    let swapped = args.swap_sides;
+    let player = args
+        .player_policy
+        .map_or_else(|| "null".to_owned(), |p| quoted(&p.to_string()));
     let runs: Vec<String> = columns
         .iter()
         .map(|c| {
@@ -342,7 +361,7 @@ fn json(name: &str, columns: &[Column], seed: u64, fights: u32, swapped: bool) -
         })
         .collect();
     format!(
-        r#"{{"scenario":{},"first_seed":{seed},"fights_asked":{fights},"sides_swapped":{swapped},"runs":[{}]}}"#,
+        r#"{{"scenario":{},"first_seed":{seed},"fights_asked":{fights},"sides_swapped":{swapped},"player_policy":{player},"runs":[{}]}}"#,
         quoted(name),
         runs.join(",")
     )
@@ -415,7 +434,23 @@ mod tests {
             },
             fights_per_second: 10.0,
         }];
-        let out = json("duel", &columns, 1, 200, true);
+        let args = Args::parse_from([
+            "batch",
+            "--scenario",
+            "duel",
+            "--fights",
+            "200",
+            "--seed",
+            "1",
+            "--swap-sides",
+            "--player-policy",
+            "ai:0.5",
+        ]);
+        let out = json("duel", &columns, 1, 200, &args);
+        assert!(
+            out.contains(r#""sides_swapped":true,"player_policy":"ai:0.5","#),
+            "{out}"
+        );
         assert!(
             out.contains(r#""tuning":"a \"b\" \\c","fights":100,"#),
             "{out}"
