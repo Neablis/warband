@@ -16,7 +16,7 @@ drafts (PRs 7, 8, 10 to 14) with a line naming the merge commit.
    plan-a-milestone skill". Start from "Carried from M1" in `docs/milestones/M2-the-crowd.md`. Its tasks
    are 12 to 14 of the plan in `docs/plans/`. Nothing is built before Mitchell approves it.
 
-Not tried yet: a real cloud session (`docs/guidelines/cloud.md`).
+Cloud sessions: use the **warband** environment (`docs/guidelines/cloud.md`).
 
 ## Where the history went
 
