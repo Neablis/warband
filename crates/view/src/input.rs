@@ -938,6 +938,43 @@ mod tests {
         }
     }
 
+    /// As after a pause or a change of fighter.
+    #[test]
+    fn a_swallowed_press_does_not_shove() {
+        let key = RawInput {
+            shove_down: true,
+            ..idle()
+        };
+        let pad = RawInput {
+            pad: RawPad {
+                shove_down: true,
+                ..RawPad::default()
+            },
+            ..idle()
+        };
+        for press in [key, pad] {
+            let mut latch = InputLatch::default();
+            latch.frame(press);
+            latch.swallow();
+            assert!(!latch.take().shove_pressed, "it shoved: {press:?}");
+        }
+    }
+
+    #[test]
+    fn the_shove_key_says_the_hands_are_at_the_desk() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        set_down(&mut world, pad, GamepadButton::South, true);
+        gathered(&mut world)?;
+        assert!(world.resource::<InputLatch>().on_pad(), "not on the pad");
+        set_down(&mut world, pad, GamepadButton::South, false);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyF);
+        gathered(&mut world)?;
+        assert!(!world.resource::<InputLatch>().on_pad(), "F was not heard");
+        Ok(())
+    }
+
     #[test]
     fn the_controller_buttons_are_gathered() -> Result<(), String> {
         for (button, expect) in [
