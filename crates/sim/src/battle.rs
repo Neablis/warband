@@ -1199,6 +1199,18 @@ mod tests {
     }
 
     #[test]
+    fn a_check_not_made_is_named_with_why() {
+        let unjudged = Unjudged {
+            check: Check::Colour,
+            why: Why::Fewer(30),
+        };
+        assert_eq!(
+            unjudged.to_string(),
+            "one colour winning more: needs 30 fights"
+        );
+    }
+
+    #[test]
     fn the_fights_to_play_are_the_closest_shortest_longest_and_upset() {
         let (blue, red) = (Some(Side::Blue), Some(Side::Red));
         let fights = [
