@@ -260,6 +260,7 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
             spawn(Side::Red, apart / 2.0),
         ],
         player: None,
+        stalemate_draw: true,
     };
     let mut w = World::new(&scenario, Tuning::default(), seed);
     let mut driver = Driver::new(&w, seed);

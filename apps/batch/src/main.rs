@@ -117,25 +117,23 @@ fn main() -> ExitCode {
             scenario.expand(seed)
         };
         for (path, tuning) in tunings {
-            time_steps(&start, path, tuning, seed);
+            time_steps(&start, path, tuning, seed, args.swap_sides);
         }
         return ExitCode::SUCCESS;
     };
-    let columns = match (args.player_policy, args.swap_sides) {
-        (Some(player), true) => {
-            let stood = Played(&scenario, player);
-            run(&args, &Swapped(&stood), &tunings, seed, fights)
-        }
-        (Some(player), false) => run(&args, &Played(&scenario, player), &tunings, seed, fights),
-        (None, true) => run(&args, &Swapped(&scenario), &tunings, seed, fights),
-        (None, false) => run(&args, &scenario, &tunings, seed, fights),
+    let columns = match args.player_policy {
+        Some(player) => run(&args, &Played(&scenario, player), &tunings, seed, fights),
+        None => run(&args, &scenario, &tunings, seed, fights),
     };
     match args.format {
         Format::Text => {
             if let Some(player) = args.player_policy {
                 println!("player: {player}");
             }
-            print!("{}", text(&scenario.name, &columns, seed, fights));
+            print!(
+                "{}",
+                text(&scenario.name, &columns, seed, fights, args.swap_sides)
+            );
         }
         Format::Json => println!("{}", json(&scenario.name, &columns, seed, fights, &args)),
     }
@@ -172,6 +170,7 @@ fn list(folder: &Path) -> ExitCode {
     code
 }
 
+/// The fights of each tuning, with the sides and the budget `args` ask for.
 fn run(
     args: &Args,
     scenario: &(impl PerSeed + Sync),
@@ -192,7 +191,11 @@ fn run(
                 ..Control::default()
             };
             let start = Instant::now();
-            let summary = fight::run_many(scenario, tuning, seed, fights, &control);
+            let summary = if args.swap_sides {
+                fight::run_many(&Swapped(scenario), tuning, seed, fights, &control)
+            } else {
+                fight::run_many(scenario, tuning, seed, fights, &control)
+            };
             let rate = f64::from(summary.fights()) / start.elapsed().as_secs_f64();
             Column {
                 tuning: path.display().to_string(),
@@ -210,7 +213,7 @@ fn load(path: &Path) -> Result<Tuning, String> {
 }
 
 /// Prints how long the steps of one fight took.
-fn time_steps(scenario: &Scenario, path: &Path, tuning: Tuning, seed: u64) {
+fn time_steps(scenario: &Scenario, path: &Path, tuning: Tuning, seed: u64, swapped: bool) {
     let mut world = World::new(scenario, tuning, seed);
     let mut driver = Driver::new(&world, seed);
     let mut times = Vec::new();
@@ -223,8 +226,9 @@ fn time_steps(scenario: &Scenario, path: &Path, tuning: Tuning, seed: u64) {
     }
     let standing = world.fighters.iter().filter(|f| f.stance != Stance::Down);
     println!(
-        "{}: {} steps from seed {seed}, {} of {} standing at the end, tuning {}",
+        "{}{}: {} steps from seed {seed}, {} of {} standing at the end, tuning {}",
         scenario.name,
+        swap_note(swapped),
         times.len(),
         standing.count(),
         world.fighters.len(),
@@ -272,9 +276,15 @@ fn share(n: u32, of: u32) -> String {
     )
 }
 
+/// Said after a scenario's name, so that swapped results are not read as others.
+fn swap_note(swapped: bool) -> &'static str {
+    if swapped { " (sides swapped)" } else { "" }
+}
+
 /// One column of results for each tuning.
-fn text(name: &str, columns: &[Column], seed: u64, fights: u32) -> String {
-    let mut out = format!("{name}: {fights} fights from seed {seed}\n");
+fn text(name: &str, columns: &[Column], seed: u64, fights: u32, swapped: bool) -> String {
+    let note = swap_note(swapped);
+    let mut out = format!("{name}{note}: {fights} fights from seed {seed}\n");
     let mut row = |label: &str, value: &dyn Fn(&Column) -> String| {
         let cells: String = columns
             .iter()
@@ -460,10 +470,39 @@ mod tests {
             "{out}"
         );
         assert!(out.ends_with(r#""stopped":"step budget"}]}"#), "{out}");
-        let table = text("duel", &columns, 1, 200);
+        let table = text("duel", &columns, 1, 200, false);
+        assert!(!table.contains("swapped"), "{table}");
+        let swapped = text("duel", &columns, 1, 200, true);
+        assert!(
+            swapped.starts_with("duel (sides swapped): 200 fights"),
+            "{swapped}"
+        );
         assert!(table.contains("fights run"), "{table}");
         for range in ["40 to 60", "22 to 40", "13 to 29", "9 to 23", "2 to 11"] {
             assert!(table.contains(range), "no {range} in {table}");
         }
+    }
+
+    #[test]
+    fn the_swap_and_budget_flags_reach_the_fights() -> Result<(), String> {
+        let uneven = ScenarioFile::from_ron(
+            "(version: 1, stalemate_draw: false, groups: [\
+             (id: \"a\", side: Blue, count: 1, levels: [9], skill: (0.8, 0.8), at: (-3.0, 0.0)),\
+             (id: \"b\", side: Red, count: 1, at: (4.0, 0.0))])",
+        )?;
+        let tunings = [(Path::new("default"), Tuning::default())];
+        let summary = |flags: &[&str]| {
+            let mut line = vec!["batch", "--scenario", "x", "--fights", "8", "--seed", "1"];
+            line.extend(flags);
+            let columns = run(&Args::parse_from(line), &uneven, &tunings, 1, 8);
+            columns.first().map(|c| c.summary).ok_or("no column")
+        };
+        let as_written = summary(&[])?;
+        assert!(as_written.wins[0] > as_written.wins[1], "{as_written:?}");
+        let swapped = summary(&["--swap-sides"])?;
+        assert!(swapped.wins[1] > swapped.wins[0], "{swapped:?}");
+        let short = summary(&["--step-budget", "1"])?;
+        assert_eq!(short.stopped, Some(Stopped::StepBudget), "{short:?}");
+        Ok(())
     }
 }

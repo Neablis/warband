@@ -61,6 +61,7 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
         name: "test".to_owned(),
         spawns,
         player: None,
+        stalemate_draw: true,
     };
     World::new(&scenario, Tuning::default(), 1)
 }
