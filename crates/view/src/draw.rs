@@ -280,7 +280,12 @@ pub(crate) fn fighters(
             Part::Spark(_) => down || !flashes.shows(Flash::Shield(f.id)),
             Part::Ring => down || f.pinned_left == 0,
             Part::Puff => flashes.age(Flash::Puff(f.id)).is_none(),
-            Part::Shadow | Part::Body | Part::Weapon | Part::Shield | Part::Swoosh(_) => false,
+            Part::Shadow
+            | Part::Body
+            | Part::Weapon
+            | Part::Shield
+            | Part::Swoosh(_)
+            | Part::Arrow => false,
         };
         if unseen {
             *visibility = Visibility::Hidden;
@@ -538,7 +543,7 @@ mod tests {
     }
 
     /// The picture of one of `who`'s pieces, and whether it is on screen.
-    fn drawn(
+    fn piece_of(
         world: &mut bevy::prelude::World,
         who: FighterId,
         part: Part,
@@ -568,13 +573,13 @@ mod tests {
         world.run_system_once(spawn).map_err(|e| e.to_string())?;
         let who = FighterId(1);
         assert_eq!(marks(&mut world, who)?, (false, false), "marked already");
-        let (standing, _) = drawn(&mut world, who, Part::Body).ok_or("no body")?;
+        let (standing, _) = piece_of(&mut world, who, Part::Body).ok_or("no body")?;
         let mut sim = world.resource_mut::<SimState>();
         sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 1;
         assert_eq!(marks(&mut world, who)?, (true, false), "pinned");
-        let (held, _) = drawn(&mut world, who, Part::Body).ok_or("no body")?;
+        let (held, _) = piece_of(&mut world, who, Part::Body).ok_or("no body")?;
         assert_ne!(held, standing, "pinned, and drawn as before");
-        let (ring, _) = drawn(&mut world, who, Part::Ring).ok_or("no ring")?;
+        let (ring, _) = piece_of(&mut world, who, Part::Ring).ok_or("no ring")?;
         assert_ne!(ring, Handle::default(), "the ring has no picture");
         let mut sim = world.resource_mut::<SimState>();
         sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 0;
@@ -605,7 +610,7 @@ mod tests {
             sim.world.fighters.get_mut(1).ok_or("no enemy")?.stance =
                 Stance::Active { kind, left: 1 };
             world.run_system_once(fighters).map_err(|e| e.to_string())?;
-            let (_, shown) = drawn(&mut world, who, Part::Swoosh(0)).ok_or("no swoosh")?;
+            let (_, shown) = piece_of(&mut world, who, Part::Swoosh(0)).ok_or("no swoosh")?;
             assert_eq!(shown, cuts, "{kind:?}");
         }
         Ok(())

@@ -98,7 +98,6 @@ impl Session {
 
     /// Hands control to the next fighter standing, of either side.
     pub fn possess_next(&mut self, world: &World, driver: &mut Driver) {
-        self.waking = None;
         let count = world.fighters.len();
         // With nobody in control, the search begins at the first.
         let from = driver
@@ -422,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn choosing_to_watch_or_tab_ends_the_wait() -> Result<(), &'static str> {
+    fn choosing_to_watch_ends_the_wait() -> Result<(), &'static str> {
         let mut session = company()?;
         let (mut world, mut driver) = session.restart();
         fell(&mut world, 0)?;
@@ -432,15 +431,19 @@ mod tests {
             !wait(&mut session, &world, &mut driver, 200),
             "V was undone"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn tab_while_waiting_keeps_the_one_chosen() -> Result<(), &'static str> {
+        let mut session = company()?;
         let (mut world, mut driver) = session.restart();
         fell(&mut world, 0)?;
         wait(&mut session, &world, &mut driver, 30);
         session.possess_next(&world, &mut driver);
-        session.watch(&mut driver);
-        assert!(
-            !wait(&mut session, &world, &mut driver, 200),
-            "woke after Tab"
-        );
+        let chosen = driver.possessed;
+        assert!(!wait(&mut session, &world, &mut driver, 200), "woke");
+        assert_eq!(driver.possessed, chosen);
         Ok(())
     }
 

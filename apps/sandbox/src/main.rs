@@ -364,9 +364,13 @@ fn step(
             game.0.message = Some(complaint);
         }
         if game.0.after_step(world, driver) {
-            // Nothing held, or said about the old body, is the new one's.
-            latch.let_go();
+            // Nothing said about the old body is about the new one.
             records.fallen.0 = None;
+        }
+        if playing.is_some() && driver.possessed.is_none() {
+            // What is held as a body falls is not the next one's. What is pressed
+            // while waiting to wake is.
+            latch.let_go();
         }
         for event in events.iter() {
             if let Event::Fell {
@@ -989,6 +993,8 @@ mod tests {
         let body = sim.driver.possessed.ok_or("nobody to fall")?;
         let at = usize::try_from(body.0).map_err(|e| e.to_string())?;
         sim.world.fighters.get_mut(at).ok_or("no body")?.stance = sim::fighter::Stance::Down;
+        // No blow felled it, so the line a blow would have left is put there.
+        app.world_mut().resource_mut::<FallLine>().0 = Some("Felled".to_owned());
         for _ in 0..61 {
             hold(&mut app, held);
             frame(&mut app);
@@ -1015,6 +1021,40 @@ mod tests {
         let command = app.world_mut().resource_mut::<InputLatch>().take();
         assert_eq!(command.mv, Vec2::X, "the walk never came back");
         assert!(command.guard && command.attack_pressed);
+        Ok(())
+    }
+
+    #[test]
+    fn what_is_pressed_while_waiting_to_wake_counts() -> Result<(), String> {
+        let mut app = sandbox()?;
+        let recruits = by_name("champion-v-twenty").ok_or("no crowd")?;
+        act(&mut app, Action::Scenario(recruits))?;
+        start(&mut app);
+        act(&mut app, Action::NextFighter)?;
+        let hold = |app: &mut App, mv| {
+            app.world_mut()
+                .resource_mut::<InputLatch>()
+                .frame(RawInput {
+                    focused: true,
+                    mv,
+                    ..RawInput::default()
+                });
+        };
+        frame(&mut app);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let body = sim.driver.possessed.ok_or("nobody to fall")?;
+        let at = usize::try_from(body.0).map_err(|e| e.to_string())?;
+        sim.world.fighters.get_mut(at).ok_or("no body")?.stance = sim::fighter::Stance::Down;
+        // Nothing held as the body falls; the walk is pressed half a second on.
+        for step in 0..61 {
+            hold(&mut app, if step < 30 { Vec2::ZERO } else { Vec2::Y });
+            frame(&mut app);
+        }
+        let woke = app.world().resource::<SimState>().driver.possessed;
+        assert!(woke.is_some(), "did not wake");
+        hold(&mut app, Vec2::Y);
+        let command = app.world_mut().resource_mut::<InputLatch>().take();
+        assert_eq!(command.mv, Vec2::Y, "the walk was ignored");
         Ok(())
     }
 

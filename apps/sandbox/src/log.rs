@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sim::combat::{Caught, Event};
 use sim::command::Command;
 use sim::driver::Driver;
-use sim::fighter::{AttackKind, FighterId, Stance};
+use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use sim::scenario::by_name;
 use sim::tuning::Tuning;
 use sim::world::{STEPS_PER_SECOND, World};
@@ -487,7 +487,8 @@ fn account(lines: &[Line]) -> Result<String, String> {
     told.extend(folded(&steps, &changes));
     let mut answered = vec![false; steps.len()];
     let (mut quicks, mut heavies) = (0, 0);
-    let mut fell = false;
+    // The side of the latest body of yours that fell.
+    let mut fell = None;
     let mut controlled = None;
     for (at, step) in steps.iter().enumerate() {
         if step.possessed != controlled {
@@ -545,7 +546,10 @@ fn account(lines: &[Line]) -> Result<String, String> {
             if let Some(said) = blow(event, you) {
                 told.push((step.step, said));
             }
-            fell |= matches!(*event, Event::Fell { who, .. } if who == you);
+            if matches!(*event, Event::Fell { who, .. } if who == you) {
+                let body = replayed.world.fighters.iter().find(|f| f.id == you);
+                fell = body.map(|f| f.side);
+            }
         }
     }
     for (at, step) in steps.iter().enumerate() {
@@ -608,22 +612,37 @@ fn account(lines: &[Line]) -> Result<String, String> {
         .last()
         .and_then(|s| s.possessed)
         .and_then(|you| world.fighters.iter().find(|f| f.id == you));
-    let ended = match end {
-        // Having fallen is not the end of it for one who woke as an ally.
+    let ended = ended(end, yours, world.winner(), fell);
+    writeln!(out, "\nEnded: {ended}").map_err(|why| why.to_string())?;
+    Ok(out)
+}
+
+/// How the fight ended for the person. `yours` is the body they ended in, and
+/// `fell` the side of the last of theirs that fell.
+fn ended(
+    end: Option<Why>,
+    yours: Option<&Fighter>,
+    winner: Option<Side>,
+    fell: Option<Side>,
+) -> &'static str {
+    match end {
+        // Having fallen is not the end of it for one who woke as an ally. It is
+        // for one who has since taken a body on the other side.
         Some(Why::Over)
-            if yours
-                .is_some_and(|f| f.stance != Stance::Down && world.winner() == Some(f.side)) =>
+            if yours.is_some_and(|f| {
+                f.stance != Stance::Down
+                    && winner == Some(f.side)
+                    && fell.is_none_or(|side| side == f.side)
+            }) =>
         {
             "you won"
         }
-        Some(Why::Over) if fell => "you fell",
+        Some(Why::Over) if fell.is_some() => "you fell",
         Some(Why::Over) => "one side had no one left",
         Some(Why::Restarted) => "restarted before it was over",
         Some(Why::Quit) => "the sandbox was closed before it was over",
         None => "the log stops here: the sandbox was closed, or is still running",
-    };
-    writeln!(out, "\nEnded: {ended}").map_err(|why| why.to_string())?;
-    Ok(out)
+    }
 }
 
 fn seconds(step: u32) -> String {
@@ -1123,6 +1142,21 @@ mod tests {
         let said = format!("you control #{}", woke.0);
         assert!(account.contains(&said), "no `{said}` in {account}");
         assert!(account.contains("Ended: you won"), "{account}");
+    }
+
+    #[test]
+    fn falling_and_then_tabbing_to_the_enemy_is_not_winning() {
+        let world = World::new(&by_name("duel").unwrap(), Tuning::default(), 7);
+        let red = world.fighters.get(1);
+        for (fell, told) in [
+            (None, "you won"),
+            // Woke as an ally, or never changed sides.
+            (Some(Side::Red), "you won"),
+            (Some(Side::Blue), "you fell"),
+        ] {
+            let said = ended(Some(Why::Over), red, Some(Side::Red), fell);
+            assert_eq!(said, told, "fell: {fell:?}");
+        }
     }
 
     /// A click down at step `from` and let go at step `to`.

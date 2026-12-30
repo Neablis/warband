@@ -187,8 +187,9 @@ pub struct InputLatch {
     hands: Hands,
     /// The last frame's window was not in front.
     away: bool,
-    /// A walk held over from another body, which does nothing until let go.
-    stale_walk: bool,
+    /// The signs of a walk held over from another body. Each part of the walk
+    /// does nothing until it is let go or turned the other way.
+    stale: Vec2,
 }
 
 impl InputLatch {
@@ -199,7 +200,7 @@ impl InputLatch {
             *self = InputLatch {
                 away: true,
                 hands: self.hands,
-                stale_walk: self.stale_walk,
+                stale: self.stale,
                 ..InputLatch::default()
             };
             return;
@@ -208,7 +209,12 @@ impl InputLatch {
         // window forward, was not meant for the fight.
         let returning = std::mem::take(&mut self.away);
         self.mv = raw.mv;
-        self.stale_walk &= raw.mv != Vec2::ZERO;
+        if sign(raw.mv.x).total_cmp(&self.stale.x).is_ne() {
+            self.stale.x = 0.0;
+        }
+        if sign(raw.mv.y).total_cmp(&self.stale.y).is_ne() {
+            self.stale.y = 0.0;
+        }
         self.aim = raw.aim;
         self.attack
             .frame(raw.attack_down, raw.over_panel || returning);
@@ -247,10 +253,10 @@ impl InputLatch {
     }
 
     /// As `swallow`, and a walk under way stops too, until the keys or the stick
-    /// are let go.
+    /// are let go. A direction pressed afresh counts.
     pub fn let_go(&mut self) {
         self.swallow();
-        self.stale_walk = self.mv != Vec2::ZERO;
+        self.stale = Vec2::new(sign(self.mv.x), sign(self.mv.y));
     }
 
     /// Whether the person last used a controller.
@@ -263,7 +269,10 @@ impl InputLatch {
         // A guard tapped between two steps is still up for one, so that it can feint.
         let guard_tapped = self.guard.take_press() | self.pad_guard.take_press();
         Command {
-            mv: if self.stale_walk { Vec2::ZERO } else { self.mv },
+            mv: Vec2::new(
+                if self.stale.x == 0.0 { self.mv.x } else { 0.0 },
+                if self.stale.y == 0.0 { self.mv.y } else { 0.0 },
+            ),
             face: self.aim,
             attack_pressed: self.attack.take_press()
                 | self.pad_quick.take_press()
@@ -303,6 +312,11 @@ impl InputLatch {
             (Pull::Waiting | Pull::WindingUp, Some(_)) => Pull::Spent,
         };
     }
+}
+
+/// 1, -1, or 0 for none.
+fn sign(part: f32) -> f32 {
+    if part == 0.0 { 0.0 } else { part.signum() }
 }
 
 /// Lets a controller's right trigger count from a light pull.
@@ -873,6 +887,38 @@ mod tests {
         });
         let command = latch.take();
         assert!(command.guard && command.attack_pressed);
+    }
+
+    fn walking(mv: Vec2) -> RawInput {
+        RawInput { mv, ..idle() }
+    }
+
+    #[test]
+    fn losing_focus_does_not_revive_a_walk_let_go() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::X));
+        latch.let_go();
+        latch.frame(RawInput {
+            focused: false,
+            ..walking(Vec2::X)
+        });
+        latch.frame(walking(Vec2::X));
+        assert_eq!(latch.take().mv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_direction_pressed_afresh_counts_while_another_is_still_stale() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::Y));
+        latch.let_go();
+        latch.frame(walking(Vec2::Y));
+        assert_eq!(latch.take().mv, Vec2::ZERO, "the old walk carried over");
+        latch.frame(walking(Vec2::ONE));
+        assert_eq!(latch.take().mv, Vec2::X, "the new key was ignored");
+        // The old key let go, with no frame of nothing held, and pressed again.
+        latch.frame(walking(Vec2::X));
+        latch.frame(walking(Vec2::ONE));
+        assert_eq!(latch.take().mv, Vec2::ONE, "pressed again, it was ignored");
     }
 
     /// `screen`, with a duel the person is in and a controller plugged in.
