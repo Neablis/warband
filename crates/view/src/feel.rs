@@ -22,6 +22,8 @@ pub enum Flash {
     Shield(FighterId),
     /// The stamina bar of one too tired to act.
     Stamina(FighterId),
+    /// The grey puff at one who could not be pinned again yet.
+    Puff(FighterId),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -72,12 +74,12 @@ pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction {
             (0, 0.0),
             None,
         ),
-        // What a pin looks and sounds like is M2 part 4.
-        Event::Swung { .. }
-        | Event::Staggered { .. }
-        | Event::Feinted { .. }
-        | Event::Pinned { .. }
-        | Event::ShoveResisted { .. } => (None, (0, 0.0), None),
+        // The ring at its feet shows a pin for as long as it lasts.
+        Event::Pinned { .. } => (None, (0, 0.0), Some(Sound::Thump)),
+        Event::ShoveResisted { who, .. } => (Some(Flash::Puff(who)), (0, 0.0), None),
+        Event::Swung { .. } | Event::Staggered { .. } | Event::Feinted { .. } => {
+            (None, (0, 0.0), None)
+        }
     };
     Reaction {
         flash,
@@ -94,6 +96,7 @@ fn length(flash: Flash) -> u8 {
         Flash::Shield(_) => 12,
         Flash::Broke(_) => 12,
         Flash::Stamina(_) => 20,
+        Flash::Puff(_) => 18,
     }
 }
 
@@ -104,6 +107,12 @@ pub struct Flashes(Vec<(Flash, u8)>);
 impl Flashes {
     pub fn shows(&self, flash: Flash) -> bool {
         self.age(flash).is_some()
+    }
+
+    /// Lights `flash` afresh.
+    pub(crate) fn start(&mut self, flash: Flash) {
+        self.0.retain(|(f, _)| *f != flash);
+        self.0.push((flash, length(flash)));
     }
 
     /// Steps since a flash that is still showing began.
@@ -201,8 +210,7 @@ pub(crate) fn react(
     for event in &sim.events {
         let shown = reaction(event, player);
         if let Some(flash) = shown.flash {
-            flashes.0.retain(|(f, _)| *f != flash);
-            flashes.0.push((flash, length(flash)));
+            flashes.start(flash);
         }
         if settings.pause {
             impact.pause_frames = impact.pause_frames.max(shown.pause_frames);
@@ -336,7 +344,7 @@ mod tests {
     }
 
     /// Every event with a fighter in it, done to `who` by `by`.
-    fn every(who: FighterId, by: FighterId) -> [Event; 11] {
+    fn every(who: FighterId, by: FighterId) -> [Event; 13] {
         let kind = AttackKind::Heavy;
         let caught = Caught::Open;
         let amount = 10.0;
@@ -367,6 +375,8 @@ mod tests {
             Event::GuardBroke { who, by },
             Event::Dodged { who, by },
             Event::Feinted { who },
+            Event::Pinned { who, by },
+            Event::ShoveResisted { who, by },
             Event::WindUpStarted {
                 who,
                 kind: AttackKind::Quick,
@@ -405,6 +415,26 @@ mod tests {
                 assert_eq!(shown.shake, 0.0, "{event:?} shook for {player:?}");
             }
         }
+    }
+
+    #[test]
+    fn resisted_shove_has_a_puff_and_no_thump() -> Result<(), &'static str> {
+        let (who, by) = (FighterId(1), FighterId(0));
+        let mut app = shown()?;
+        tick(&mut app, vec![Event::ShoveResisted { who, by }]);
+        assert!(
+            app.world().resource::<Flashes>().shows(Flash::Puff(who)),
+            "no puff"
+        );
+        assert_eq!(heard(&mut app), [], "a resisted shove was heard");
+        let mut app = shown()?;
+        tick(&mut app, vec![Event::Pinned { who, by }]);
+        assert!(
+            !app.world().resource::<Flashes>().shows(Flash::Puff(who)),
+            "a pin puffed"
+        );
+        assert_eq!(heard(&mut app), [Sound::Thump], "no thump for a pin");
+        Ok(())
     }
 
     #[test]

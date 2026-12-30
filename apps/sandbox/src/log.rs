@@ -30,6 +30,8 @@ pub enum Button {
     Heavy,
     Guard,
     Dodge,
+    /// F, or a controller's X.
+    Shove,
 }
 
 /// What a button is on.
@@ -518,7 +520,7 @@ fn account(lines: &[Line]) -> Result<String, String> {
                 match kind {
                     AttackKind::Quick => quicks += 1,
                     AttackKind::Heavy => heavies += 1,
-                    // Logging the shove button is M2 part 4; no attack press begins one.
+                    // Told by `blow`; no attack press begins one.
                     AttackKind::Shove => {}
                 }
                 told.push((step.step, said));
@@ -624,7 +626,7 @@ fn nothing_because(steps: &[Step], at: usize) -> &'static str {
         .skip(at)
         .take(usize::from(click.memory) + 1)
         .enumerate()
-        .take_while(|&(i, s)| i == 0 || !(s.command.attack_pressed || s.command.dodge_pressed))
+        .take_while(|&(i, s)| i == 0 || !(s.command.attack_pressed || replaces(s.command)))
         .flat_map(|(_, s)| s.events)
         .any(|e| matches!(*e, Event::TooTired { who } if Some(who) == click.possessed));
     if tired {
@@ -632,6 +634,12 @@ fn nothing_because(steps: &[Step], at: usize) -> &'static str {
     } else {
         "you were busy"
     }
+}
+
+/// Whether a press in `command` takes the place of a kept attack. On one step
+/// with an attack, the attack is taken before a shove.
+fn replaces(command: Command) -> bool {
+    command.dodge_pressed || (command.shove_pressed && !command.attack_pressed)
 }
 
 /// The steps from `from` that the button stayed down, up to the next click.
@@ -709,9 +717,9 @@ fn owner(steps: &[Step], changes: &[Change], press: usize) -> usize {
         let kept = steps
             .get(from)
             .is_some_and(|s| between.len() <= usize::from(s.memory))
-            && between.iter().all(|s| {
-                !s.command.dodge_pressed && !s.events.iter().any(|e| drops(e, s.possessed))
-            });
+            && between
+                .iter()
+                .all(|s| !replaces(s.command) && !s.events.iter().any(|e| drops(e, s.possessed)));
         if !kept {
             break;
         }
@@ -728,7 +736,7 @@ fn drops(event: &Event, you: Option<FighterId>) -> bool {
     let whose = match *event {
         Event::WindUpStarted {
             who,
-            kind: AttackKind::Quick,
+            kind: AttackKind::Quick | AttackKind::Shove,
         }
         | Event::TooTired { who }
         | Event::Feinted { who }
@@ -963,6 +971,18 @@ fn blow(event: &Event, you: FighterId) -> Option<String> {
             doing(caught)
         )),
         Event::TooTired { who } if who == you => Some("you were too tired".to_owned()),
+        Event::WindUpStarted {
+            who,
+            kind: AttackKind::Shove,
+        } if who == you => Some("you began a shove".to_owned()),
+        Event::Pinned { who, by } if involved(who, by) => {
+            Some(format!("{} pinned {} with a shove", name(by), name(who)))
+        }
+        Event::ShoveResisted { who, by } if involved(who, by) => Some(format!(
+            "{} could not be pinned again yet by a shove from {}",
+            name(who),
+            name(by)
+        )),
         Event::WindUpStarted { .. }
         | Event::Swung { .. }
         | Event::Hurt { .. }
@@ -973,7 +993,6 @@ fn blow(event: &Event, you: FighterId) -> Option<String> {
         | Event::GuardBroke { .. }
         | Event::Dodged { .. }
         | Event::Feinted { .. }
-        // Recorded from M2 part 4.
         | Event::Pinned { .. }
         | Event::ShoveResisted { .. } => None,
     }
@@ -1352,6 +1371,75 @@ mod tests {
         let account = read(&latest(&folder).unwrap()).unwrap();
         std::fs::remove_dir_all(folder).unwrap();
         account
+    }
+
+    #[test]
+    fn pins_and_resisted_shoves_are_told() {
+        let (you, them) = (FighterId(0), FighterId(1));
+        let said = |event| blow(&event, you);
+        for (who, by, pinned, resisted) in [
+            (
+                them,
+                you,
+                "you pinned #1 with a shove",
+                "#1 could not be pinned again yet by a shove from you",
+            ),
+            (
+                you,
+                them,
+                "#1 pinned you with a shove",
+                "you could not be pinned again yet by a shove from #1",
+            ),
+        ] {
+            assert_eq!(said(Event::Pinned { who, by }).as_deref(), Some(pinned));
+            assert_eq!(
+                said(Event::ShoveResisted { who, by }).as_deref(),
+                Some(resisted)
+            );
+        }
+        let began = Event::WindUpStarted {
+            who: you,
+            kind: AttackKind::Shove,
+        };
+        assert_eq!(said(began).as_deref(), Some("you began a shove"));
+    }
+
+    #[test]
+    fn a_shove_uses_up_a_remembered_press() {
+        let you = FighterId(0);
+        let began = Event::WindUpStarted {
+            who: you,
+            kind: AttackKind::Shove,
+        };
+        assert!(drops(&began, Some(you)), "the press was still kept");
+    }
+
+    #[test]
+    fn a_shortage_after_a_shove_press_is_not_the_clicks() {
+        let you = Some(FighterId(0));
+        let tired = [Event::TooTired { who: FighterId(0) }];
+        let step = |step, command, events| Step {
+            step,
+            possessed: you,
+            command,
+            events,
+            windup: 14,
+            memory: 10,
+        };
+        let click = Command {
+            attack_pressed: true,
+            ..Command::default()
+        };
+        let shove = Command {
+            shove_pressed: true,
+            ..Command::default()
+        };
+        let steps = [
+            step(0, click, &[]),
+            step(1, shove, &[]),
+            step(2, Command::default(), &tired),
+        ];
+        assert_eq!(nothing_because(&steps, 0), "you were busy");
     }
 
     #[test]

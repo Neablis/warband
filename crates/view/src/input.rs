@@ -23,12 +23,13 @@ const TRIGGER_DOWN: f32 = 0.25;
 const TRIGGER_UP: f32 = 0.15;
 
 /// The keys whose press says the person is at the keyboard.
-const DESK_KEYS: [KeyCode; 5] = [
+const DESK_KEYS: [KeyCode; 6] = [
     KeyCode::KeyW,
     KeyCode::KeyA,
     KeyCode::KeyS,
     KeyCode::KeyD,
     KeyCode::Space,
+    KeyCode::KeyF,
 ];
 
 /// A controller's fighting buttons, each down now or pressed and let go since
@@ -43,6 +44,8 @@ pub struct RawPad {
     pub guard_down: bool,
     /// The bottom face button (A).
     pub dodge_down: bool,
+    /// The left face button (X).
+    pub shove_down: bool,
 }
 
 /// The controls as one drawn frame saw them.
@@ -56,6 +59,8 @@ pub struct RawInput {
     pub attack_down: bool,
     pub guard_down: bool,
     pub dodge_down: bool,
+    /// F.
+    pub shove_down: bool,
     pub focused: bool,
     /// The cursor is over a panel, so a click belongs to the panel.
     pub over_panel: bool,
@@ -172,10 +177,12 @@ pub struct InputLatch {
     attack: Button,
     guard: Button,
     dodge: Button,
+    shove: Button,
     pad_quick: Button,
     pad_heavy: Button,
     pad_guard: Button,
     pad_dodge: Button,
+    pad_shove: Button,
     pull: Pull,
     hands: Hands,
     /// The last frame's window was not in front.
@@ -210,12 +217,14 @@ impl InputLatch {
         if pulled {
             self.pull = Pull::Waiting;
         }
-        if bumped || pulled || guarded || dodged {
+        let shoved = self.pad_shove.frame(raw.pad.shove_down, returning);
+        if bumped || pulled || guarded || dodged || shoved {
             self.hands.took_pad();
         }
         self.guard
             .frame(raw.guard_down, raw.over_panel || returning);
         self.dodge.frame(raw.dodge_down, returning);
+        self.shove.frame(raw.shove_down, returning);
     }
 
     /// Whatever is pressed now does nothing until it is pressed again. Movement
@@ -224,10 +233,12 @@ impl InputLatch {
         self.attack.swallow();
         self.guard.swallow();
         self.dodge.swallow();
+        self.shove.swallow();
         self.pad_quick.swallow();
         self.pad_heavy.swallow();
         self.pad_guard.swallow();
         self.pad_dodge.swallow();
+        self.pad_shove.swallow();
         self.pull = Pull::Spent;
     }
 
@@ -251,8 +262,7 @@ impl InputLatch {
             attack_held: self.attack.held() || self.pull != Pull::Spent,
             guard: self.guard.held() || self.pad_guard.held() || guard_tapped,
             dodge_pressed: self.dodge.take_press() | self.pad_dodge.take_press(),
-            // Nothing is bound to it yet: the key and the button are M2 part 4.
-            shove_pressed: false,
+            shove_pressed: self.shove.take_press() | self.pad_shove.take_press(),
         }
     }
 
@@ -395,6 +405,7 @@ pub(crate) fn gather(
         attack_down: down(&mouse, MouseButton::Left),
         guard_down: down(&mouse, MouseButton::Right),
         dodge_down: down(&keys, KeyCode::Space),
+        shove_down: down(&keys, KeyCode::KeyF),
         focused: window.focused,
         over_panel: over_panel.0,
         pad: RawPad {
@@ -402,6 +413,7 @@ pub(crate) fn gather(
             heavy_down: pad(GamepadButton::RightTrigger2),
             guard_down: pad(GamepadButton::LeftTrigger),
             dodge_down: pad(GamepadButton::South),
+            shove_down: pad(GamepadButton::West),
         },
     });
 }
@@ -821,6 +833,7 @@ mod tests {
                 heavy_down: true,
                 guard_down: true,
                 dodge_down: true,
+                shove_down: true,
             },
             ..idle()
         };
@@ -876,6 +889,53 @@ mod tests {
     fn gathered(world: &mut World) -> Result<Command, String> {
         read(world)?;
         Ok(world.resource_mut::<InputLatch>().take())
+    }
+
+    #[test]
+    fn f_shoves() -> Result<(), String> {
+        let mut world = screen();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyF);
+        let command = gathered(&mut world)?;
+        assert!(command.shove_pressed, "F did not shove");
+        assert!(!command.attack_pressed, "F attacked");
+        Ok(())
+    }
+
+    #[test]
+    fn x_on_the_pad_shoves() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        if let Some(mut pad) = world.get_mut::<Gamepad>(pad) {
+            pad.digital_mut().press(GamepadButton::West);
+        }
+        let command = gathered(&mut world)?;
+        assert!(command.shove_pressed, "X did not shove");
+        assert!(!command.attack_pressed, "X attacked");
+        assert!(world.resource::<InputLatch>().on_pad(), "X is not the pad");
+        Ok(())
+    }
+
+    #[test]
+    fn a_short_press_still_shoves() {
+        let key = RawInput {
+            shove_down: true,
+            ..idle()
+        };
+        let pad = RawInput {
+            pad: RawPad {
+                shove_down: true,
+                ..RawPad::default()
+            },
+            ..idle()
+        };
+        for press in [key, pad] {
+            let mut latch = InputLatch::default();
+            latch.frame(press);
+            latch.frame(idle());
+            assert!(latch.take().shove_pressed, "the press was lost: {press:?}");
+            assert!(!latch.take().shove_pressed, "it shoved twice: {press:?}");
+        }
     }
 
     #[test]

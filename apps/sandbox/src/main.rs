@@ -215,10 +215,17 @@ fn log_buttons(
             keys.just_released(KeyCode::Space),
             false,
         ),
+        desk(
+            log::Button::Shove,
+            keys.just_pressed(KeyCode::KeyF),
+            keys.just_released(KeyCode::KeyF),
+            false,
+        ),
         pad(log::Button::Attack, GamepadButton::RightTrigger),
         pad(log::Button::Heavy, GamepadButton::RightTrigger2),
         pad(log::Button::Guard, GamepadButton::LeftTrigger),
         pad(log::Button::Dodge, GamepadButton::South),
+        pad(log::Button::Shove, GamepadButton::West),
     ];
     let ms = since_start(&time);
     for (button, device, pressed, released, over_panel) in changes {
@@ -535,12 +542,13 @@ fn hotkeys(
     }
 }
 
-const CONTROLS: [(&str, &str); 13] = [
+const CONTROLS: [(&str, &str); 14] = [
     ("W A S D", "move"),
     ("Mouse", "aim"),
     ("Left click", "quick attack; hold for a heavy"),
     ("Right click", "guard; during your wind-up, feint"),
     ("Space", "dodge"),
+    ("F", "shove: pins the feet, does no harm"),
     ("R", "fight again"),
     ("T", "fight again with a new seed"),
     ("P", "pause"),
@@ -551,13 +559,14 @@ const CONTROLS: [(&str, &str); 13] = [
     ("O", "overlays"),
 ];
 
-const PAD_CONTROLS: [(&str, &str); 7] = [
+const PAD_CONTROLS: [(&str, &str); 8] = [
     ("Left stick", "move"),
     ("Right stick", "aim; let go to face the enemy"),
     ("RB", "quick attack"),
     ("RT", "heavy attack"),
     ("LB", "guard; during your wind-up, feint"),
     ("A", "dodge"),
+    ("X", "shove"),
     ("Menu", "fight again"),
 ];
 
@@ -1459,6 +1468,7 @@ mod tests {
                 (GamepadButton::RightTrigger2, pad.heavy_down),
                 (GamepadButton::LeftTrigger, pad.guard_down),
                 (GamepadButton::South, pad.dodge_down),
+                (GamepadButton::West, pad.shove_down),
             ] {
                 if down {
                     on.digital_mut().press(button);
@@ -1479,6 +1489,7 @@ mod tests {
         heavy_down: false,
         guard_down: false,
         dodge_down: false,
+        shove_down: false,
     };
     const RT: RawPad = RawPad {
         quick_down: false,
@@ -1533,6 +1544,26 @@ mod tests {
                 "press: quick button (right bumper) held 16 ms -> started nothing, you were busy",
             ],
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_shove_buttons_are_logged() -> Result<(), String> {
+        let (mut app, folder, _) = with_a_pad("shove")?;
+        let x = RawPad {
+            shove_down: true,
+            ..RawPad::default()
+        };
+        pad_taps(&mut app, x, 5);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyF);
+        timed_frame(&mut app);
+        let path = log::latest(&folder)?;
+        let written = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        for device in ["Pad", "Desk"] {
+            let line = format!("button:Shove,device:{device},down:true");
+            assert!(written.contains(&line), "no `{line}` in:\n{written}");
+        }
         Ok(())
     }
 

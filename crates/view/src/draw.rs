@@ -7,7 +7,7 @@ use bevy::camera::ScalingMode;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
-use sim::fighter::{Fighter, FighterId, Side, Stance};
+use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use sim::world::World;
 
 use crate::SimState;
@@ -68,6 +68,8 @@ enum Picture {
     Weapon(Look, u8, bool),
     Shield(Look, Option<Rgb>),
     Grass,
+    Ring,
+    Puff,
 }
 
 /// Every picture painted so far.
@@ -105,6 +107,8 @@ fn paint(picture: Picture) -> Image {
             (figure::SHIELD_WIDTH, figure::SHIELD_HEIGHT, data)
         }
         Picture::Grass => (TILE as u32, TILE as u32, grass()),
+        Picture::Ring => (figure::RING_WIDTH, figure::RING_HEIGHT, figure::ring()),
+        Picture::Puff => (figure::PUFF_WIDTH, figure::PUFF_HEIGHT, figure::puff()),
     };
     Image::new(
         Extent3d {
@@ -152,6 +156,9 @@ pub(crate) enum Part {
     Shield,
     Swoosh(u8),
     Spark(u8),
+    /// The yellow ring at the feet of one who is pinned.
+    Ring,
+    Puff,
 }
 
 /// A sprite belonging to a fighter.
@@ -188,7 +195,8 @@ pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local
         let parts = [Part::Shadow, Part::Body, Part::Weapon, Part::Shield]
             .into_iter()
             .chain((0..SWOOSH_DOTS).map(Part::Swoosh))
-            .chain((0..SPARKS).map(Part::Spark));
+            .chain((0..SPARKS).map(Part::Spark))
+            .chain([Part::Ring, Part::Puff]);
         for part in parts {
             // Plain shapes never change; the pictures are chosen every frame.
             let sprite = match part {
@@ -201,7 +209,9 @@ pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local
                 Part::Spark(_) => {
                     Sprite::from_color(Color::srgb_u8(255, 240, 150), Vec2::splat(2.0))
                 }
-                Part::Body | Part::Weapon | Part::Shield => Sprite::default(),
+                Part::Body | Part::Weapon | Part::Shield | Part::Ring | Part::Puff => {
+                    Sprite::default()
+                }
             };
             commands.spawn((
                 Piece { who: f.id, part },
@@ -269,9 +279,23 @@ pub(crate) fn fighters(
         let mut shown = true;
         let (position, z) = match piece.part {
             Part::Shadow => (at, -500.0),
+            // On the ground, over the shadow and under every body.
+            Part::Ring => {
+                shown = !down && f.pinned_left > 0;
+                sprite.image = art.get(Picture::Ring, &mut images);
+                (at, -450.0)
+            }
+            Part::Puff => {
+                let age = flashes.age(Flash::Puff(f.id));
+                shown = age.is_some();
+                sprite.image = art.get(Picture::Puff, &mut images);
+                // It lifts off the ground, in front of the bodies and under the bars.
+                let rise = f32::from(age.unwrap_or(0) / 3);
+                (at + Vec2::new(0.0, 3.0 + rise), 40.0)
+            }
             Part::Body => {
                 let moving = f.prev_pos.distance_squared(f.pos) > 1e-6;
-                let pose = pose(f.stance, moving, sim.world.tick);
+                let pose = pose(f.stance, f.pinned_left > 0, moving, sim.world.tick);
                 let flash = if flashes.shows(Flash::Broke(f.id)) {
                     Some([232, 72, 56])
                 } else if flashes.shows(Flash::Hurt(f.id)) {
@@ -322,11 +346,18 @@ pub(crate) fn fighters(
                 (snapped(shield + way * out), 400.0)
             }
             Part::Swoosh(dot) => {
-                shown = matches!(f.stance, Stance::Active { .. });
+                // A shove cuts no air.
+                shown = matches!(
+                    f.stance,
+                    Stance::Active {
+                        kind: AttackKind::Quick | AttackKind::Heavy,
+                        ..
+                    }
+                );
                 let across = f32::from(dot) / f32::from(SWOOSH_DOTS - 1) - 0.5;
                 let arc = match f.stance {
                     Stance::Active {
-                        kind: sim::fighter::AttackKind::Heavy,
+                        kind: AttackKind::Heavy,
                         ..
                     } => tuning.heavy.arc_deg,
                     _ => tuning.quick.arc_deg,
@@ -357,8 +388,18 @@ fn shield_from_hand(f: &Fighter, shield_out: f32) -> Vec2 {
     Vec2::new(out.x, out.y * 0.6 - sag)
 }
 
-fn pose(stance: Stance, moving: bool, tick: u32) -> Pose {
+fn pose(stance: Stance, pinned: bool, moving: bool, tick: u32) -> Pose {
     match stance {
+        Stance::WindUp {
+            kind: AttackKind::Shove,
+            ..
+        }
+        | Stance::Active {
+            kind: AttackKind::Shove,
+            ..
+        } => Pose::Shove,
+        // Guarding and striking are still drawn as such; the ring says the rest.
+        Stance::Ready | Stance::Recovery { .. } if pinned => Pose::Pinned,
         // Every eighth of a second or so, the other foot.
         Stance::Ready | Stance::WindUp { .. } if moving && (tick / 8).is_multiple_of(2) => {
             Pose::Walk
@@ -420,7 +461,79 @@ pub(crate) fn camera(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use sim::driver::Driver;
+    use sim::scenario::by_name;
+    use sim::tuning::Tuning;
+
     use super::*;
+
+    /// Which of `who`'s ring and puff are on screen.
+    fn marks(world: &mut bevy::prelude::World, who: FighterId) -> Result<(bool, bool), String> {
+        world.run_system_once(fighters).map_err(|e| e.to_string())?;
+        let mut pieces = world.query::<(&Piece, &Visibility)>();
+        let shown = |part: Part,
+                     world: &bevy::prelude::World,
+                     pieces: &mut QueryState<(&Piece, &Visibility)>| {
+            pieces
+                .iter(world)
+                .any(|(p, v)| p.who == who && p.part == part && *v != Visibility::Hidden)
+        };
+        Ok((
+            shown(Part::Ring, world, &mut pieces),
+            shown(Part::Puff, world, &mut pieces),
+        ))
+    }
+
+    #[test]
+    fn a_ring_while_pinned_and_a_puff_while_resisting() -> Result<(), String> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let fight = World::new(&scenario, Tuning::default(), 7);
+        let driver = Driver::new(&fight, 7);
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        });
+        world.init_resource::<Time<Fixed>>();
+        world.init_resource::<Flashes>();
+        world.init_resource::<Art>();
+        world.init_resource::<Assets<Image>>();
+        world.run_system_once(spawn).map_err(|e| e.to_string())?;
+        let who = FighterId(1);
+        assert_eq!(marks(&mut world, who)?, (false, false), "marked already");
+        let mut sim = world.resource_mut::<SimState>();
+        sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 1;
+        assert_eq!(marks(&mut world, who)?, (true, false), "pinned");
+        let mut sim = world.resource_mut::<SimState>();
+        sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 0;
+        world.resource_mut::<Flashes>().start(Flash::Puff(who));
+        assert_eq!(marks(&mut world, who)?, (false, true), "resisting");
+        Ok(())
+    }
+
+    #[test]
+    fn shoving_and_being_pinned_are_posed() {
+        let shoving = [
+            Stance::WindUp {
+                kind: AttackKind::Shove,
+                elapsed: 3,
+            },
+            Stance::Active {
+                kind: AttackKind::Shove,
+                left: 1,
+            },
+        ];
+        for stance in shoving {
+            assert_eq!(pose(stance, false, true, 0), Pose::Shove, "{stance:?}");
+        }
+        for stance in [Stance::Ready, Stance::Recovery { left: 3 }] {
+            assert_eq!(pose(stance, true, false, 0), Pose::Pinned, "{stance:?}");
+        }
+        // Pinned, a fighter can still guard and strike, and is drawn doing so.
+        assert_eq!(pose(Stance::Guarding, true, false, 0), Pose::Guard);
+    }
 
     #[test]
     fn the_view_holds_when_the_cursor_leaves() {
