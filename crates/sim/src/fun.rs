@@ -11,7 +11,7 @@
 //! - **Waiting.** Time the player is up, with no enemy within reach, having done and
 //!   suffered nothing for 2 seconds, and not closing (red at 40%). Actions started
 //!   a minute while an enemy is within reach: attacks, shoves, guards raised and
-//!   dodges (100 from 12, 0 at 6).
+//!   dodges (100 from 12 to 30, 0 at 6 and under, 0 at 60 and over).
 //!   The share of the fight left after one side first fell under a fifth of what it
 //!   brought (red at 25%).
 //! - **What you do matters.** How much more the player's side wins than on the same
@@ -20,7 +20,9 @@
 //!   guard broken or staggered, an ally striking what the player opened, a heavy
 //!   blocked or dodged.
 //! - **Openings.** Of the times an enemy within reach became unable to answer, the
-//!   share the player struck in 3 seconds, or had opened for an ally who did.
+//!   share the player struck in 3 seconds, or had opened for an ally who did. A
+//!   blow uses one opening, the latest before it. A stagger the player dealt that
+//!   ends before it could strike again is not counted unless an ally used it.
 //! - **Fairness.** A blow is seen when its wind-up began within heavy reach and
 //!   inside the arc a guard covers. Unseen deaths and unseen damage, each red at
 //!   half. Blows from the player's own side are not counted.
@@ -54,6 +56,7 @@ const MOP_UP_RED: f64 = 0.25;
 const UNSEEN_RED: f64 = 0.5;
 const DECISIONS_FLOOR: f64 = 6.0;
 const DECISIONS_LOW: f64 = 12.0;
+const DECISIONS_HIGH: f64 = 30.0;
 const WIN_DELTA_FULL: f64 = 0.3;
 const MOMENTS_FULL: f64 = 3.0;
 
@@ -154,7 +157,7 @@ pub fn facts(trace: &Trace, result: &FightResult, side: Side, tuning: &Tuning) -
     };
     facts.present = true;
     waiting(trace, player, tuning, &mut facts);
-    openings(trace, player, side, &mut facts);
+    openings(trace, player, side, tuning, &mut facts);
     fairness(trace, &damage, player, side, tuning, &mut facts);
     facts
 }
@@ -273,41 +276,92 @@ fn waiting(trace: &Trace, player: FighterId, tuning: &Tuning, facts: &mut Facts)
     }
 }
 
-/// Whether `by` struck or felled `who` in the window, caught as `wanted` says.
-fn struck(
+/// Which of `marks`, each a step and an enemy, in order of steps, a blow of `by`
+/// made use of. A blow uses at most one: the latest of that enemy no more than 3
+/// seconds before it, and that one only if `wanted` says so of how it caught it.
+fn used_by(
     events: &[Timed],
-    who: FighterId,
-    from: u32,
+    marks: &[(u32, FighterId)],
     by: impl Fn(FighterId) -> bool,
-    wanted: impl Fn(Caught) -> bool,
-) -> bool {
-    events
-        .iter()
-        .filter(|t| t.tick >= from && t.tick <= from + USED_WITHIN)
-        .any(|t| match t.event {
-            Event::Hurt {
-                who: on,
-                by: from,
-                caught,
-                ..
-            }
-            | Event::Fell {
-                who: on,
-                by: from,
-                caught,
-                ..
-            } => on == who && by(from) && wanted(caught),
-            _ => false,
-        })
+    wanted: impl Fn(usize, Caught) -> bool,
+) -> Vec<bool> {
+    let mut used = vec![false; marks.len()];
+    for &Timed { tick, event } in events {
+        let (Event::Hurt {
+            who,
+            by: from,
+            caught,
+            ..
+        }
+        | Event::Fell {
+            who,
+            by: from,
+            caught,
+            ..
+        }) = event
+        else {
+            continue;
+        };
+        if !by(from) {
+            continue;
+        }
+        let end = marks.partition_point(|m| m.0 <= tick);
+        let latest = marks
+            .iter()
+            .enumerate()
+            .take(end)
+            .rev()
+            .take_while(|(_, m)| m.0 + USED_WITHIN >= tick)
+            .find(|(_, m)| m.1 == who);
+        if let Some((at, _)) = latest
+            && wanted(at, caught)
+            && let Some(slot) = used.get_mut(at)
+        {
+            *slot = true;
+        }
+    }
+    used
+}
+
+/// The kind of the blow `by` landed on `who` among these events, held or not.
+fn blow_on(events: &[Timed], who: FighterId, by: FighterId) -> Option<AttackKind> {
+    events.iter().find_map(|t| match t.event {
+        Event::Hurt {
+            who: on,
+            by: from,
+            kind,
+            ..
+        }
+        | Event::Blocked {
+            who: on,
+            by: from,
+            kind,
+            ..
+        } => (on == who && from == by).then_some(kind),
+        _ => None,
+    })
+}
+
+/// Whether a stagger of `left` steps ends before whoever dealt it with a `kind`
+/// can land a quick: after that blow's recovery and a new wind-up.
+fn over_too_soon(left: u16, kind: AttackKind, tuning: &Tuning) -> bool {
+    let recovery = match kind {
+        AttackKind::Quick => tuning.quick.recovery,
+        AttackKind::Heavy => tuning.heavy.recovery,
+        AttackKind::Shove => tuning.shove.recovery,
+    };
+    left <= recovery.saturating_add(tuning.quick.windup)
 }
 
 /// Openings, kills and the moments the player caused.
-fn openings(trace: &Trace, player: FighterId, side: Side, facts: &mut Facts) {
+fn openings(trace: &Trace, player: FighterId, side: Side, tuning: &Tuning, facts: &mut Facts) {
     let enemy = |who| side_of(trace, who).is_some_and(|s| s != side);
     let ally = |who| who != player && side_of(trace, who) == Some(side);
     // What the player made of an enemy, and when.
     let mut made: Vec<(u32, FighterId)> = Vec::new();
     let mut heavy = vec![false; trace.fighters.len()];
+    // The player's staggers, and the blow that dealt each.
+    let mut staggers: Vec<(u32, FighterId, AttackKind)> = Vec::new();
     for step in trace.events.chunk_by(|a, b| a.tick == b.tick) {
         for &Timed { tick, event } in step {
             match event {
@@ -330,17 +384,12 @@ fn openings(trace: &Trace, player: FighterId, side: Side, facts: &mut Facts) {
                     made.push((tick, who));
                     facts.moments += u32::from(matches!(event, Event::GuardBroke { .. }));
                 }
-                Event::Staggered { who }
-                    if enemy(who)
-                        && step.iter().any(|t| {
-                            matches!(t.event,
-                                Event::Hurt { who: on, by, .. }
-                                | Event::Blocked { who: on, by, .. }
-                                if on == who && by == player)
-                        }) =>
-                {
-                    made.push((tick, who));
-                    facts.moments += 1;
+                Event::Staggered { who } if enemy(who) => {
+                    if let Some(kind) = blow_on(step, who, player) {
+                        made.push((tick, who));
+                        staggers.push((tick, who, kind));
+                        facts.moments += 1;
+                    }
                 }
                 Event::Blocked {
                     who,
@@ -356,29 +405,41 @@ fn openings(trace: &Trace, player: FighterId, side: Side, facts: &mut Facts) {
             }
         }
     }
-    let caddied =
-        |&(tick, who): &(u32, FighterId)| struck(&trace.events, who, tick, ally, |_| true);
+    let caddied = used_by(&trace.events, &made, ally, |_, _| true);
     facts.created = u32::try_from(made.len()).unwrap_or(u32::MAX);
-    facts.caddied = u32::try_from(made.iter().filter(|m| caddied(m)).count()).unwrap_or(u32::MAX);
+    facts.caddied = u32::try_from(caddied.iter().filter(|&&c| c).count()).unwrap_or(u32::MAX);
     facts.moments += facts.caddied;
-    for opening in &trace.openings {
-        // A pinned enemy is open in whatever stance it is in.
-        let pinned = !matches!(
-            opening.stance,
-            Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. }
-        );
-        let own = struck(
-            &trace.events,
-            opening.who,
-            opening.tick,
-            |by| by == player,
-            |caught| pinned || reeling(caught),
-        );
-        let for_an_ally = made
-            .iter()
-            .any(|m| m.1 == opening.who && m.0 == opening.tick && caddied(m));
+    let marks: Vec<(u32, FighterId)> = trace.openings.iter().map(|o| (o.tick, o.who)).collect();
+    let own = used_by(
+        &trace.events,
+        &marks,
+        |by| by == player,
+        |at, caught| {
+            // A pinned enemy is open in whatever stance it is in.
+            let pinned = trace.openings.get(at).is_some_and(|o| {
+                !matches!(
+                    o.stance,
+                    Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. }
+                )
+            });
+            pinned || reeling(caught)
+        },
+    );
+    for (opening, own) in trace.openings.iter().zip(own) {
+        let mark = (opening.tick, opening.who);
+        let for_an_ally = made.iter().zip(&caddied).any(|(&m, &c)| c && m == mark);
+        let used = own || for_an_ally;
+        let out_of_reach = match opening.stance {
+            Stance::Staggered { left } => staggers
+                .iter()
+                .any(|&(tick, who, kind)| (tick, who) == mark && over_too_soon(left, kind, tuning)),
+            _ => false,
+        };
+        if out_of_reach && !used {
+            continue;
+        }
         facts.openings += 1;
-        facts.used += u32::from(own || for_an_ally);
+        facts.used += u32::from(used);
     }
 }
 
@@ -470,6 +531,8 @@ pub struct Raw {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Profile {
     pub player: Player,
+    /// Fights scored, fewer than asked for when a budget or a cancel stopped them.
+    pub fights: u32,
     /// `None` where there is nothing to judge: no body in the slot, or no blow taken.
     pub waiting: Option<Score>,
     pub matters: Option<Score>,
@@ -504,10 +567,11 @@ fn up_to(value: f64, full: f64) -> f64 {
     100.0 * (value / full).clamp(0.0, 1.0)
 }
 
-/// Only too few is waiting: the design's melee band starts at 12 and has no red
-/// line above it.
+/// The design's melee band, 12 to 30. Too few is nothing at the floor of 6, half
+/// the band's lower edge, so too many is nothing at twice its upper one.
 fn decisions_band(a_minute: f64) -> f64 {
     up_to(a_minute - DECISIONS_FLOOR, DECISIONS_LOW - DECISIONS_FLOOR)
+        .min(under(a_minute - DECISIONS_HIGH, DECISIONS_HIGH))
 }
 
 fn ratio(part: f64, whole: f64) -> Option<f64> {
@@ -694,6 +758,7 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
     };
     Profile {
         player,
+        fights: u32::try_from(n).unwrap_or(u32::MAX),
         waiting,
         matters,
         openings,
