@@ -18,6 +18,12 @@ const TEN: &str = r#"(
     player: Some((group: "blue", slot: 9)),
 )"#;
 
+const DRAWN: [[u32; 3]; 3] = [
+    [1061692621, 3229614080, 3222903194],
+    [1061731533, 3229614080, 3214514586],
+    [1045220557, 1082678246, 3221641984],
+];
+
 fn refusal(from: &str, to: &str) -> String {
     let text = TEN.replacen(from, to, 1);
     assert_ne!(text, TEN, "`{from}` is not in the file");
@@ -144,35 +150,57 @@ fn the_seed_draws_each_fighters_skill_and_place() {
 /// Each formation from its front: Blue's ranks go towards -x, Red's towards +x.
 #[test]
 fn formations_stand_where_they_say() {
-    let at = |side: &str, shape: &str| {
+    let at = |side: &str, count: u16, shape: &str| {
         let text = format!(
-            "(version: 1, groups: [(id: \"a\", side: {side}, count: 4, at: (1.0, 2.0), \
+            "(version: 1, groups: [(id: \"a\", side: {side}, count: {count}, at: (1.0, 2.0), \
              shape: {shape})])"
         );
         let file = ScenarioFile::from_ron(&text).expect("it loads");
         let spawns = file.expand(0).spawns;
         spawns
             .iter()
-            .map(|s| (format!("{:.1}", s.pos.x), format!("{:.1}", s.pos.y)))
+            .map(|s| (format!("{:.2}", s.pos.x), format!("{:.2}", s.pos.y)))
             .map(|(x, y)| format!("{x},{y}"))
             .collect::<Vec<_>>()
             .join(" ")
     };
     let line = "Line(ranks: 2, spacing: 2.0)";
-    assert_eq!(at("Blue", line), "1.0,1.0 1.0,3.0 -1.0,1.0 -1.0,3.0");
-    assert_eq!(at("Red", line), "1.0,1.0 1.0,3.0 3.0,1.0 3.0,3.0");
     assert_eq!(
-        at("Blue", "Column(files: 3, spacing: 2.0)"),
-        "1.0,0.0 1.0,2.0 1.0,4.0 -1.0,0.0"
+        at("Blue", 4, line),
+        "1.00,1.00 1.00,3.00 -1.00,1.00 -1.00,3.00"
     );
     assert_eq!(
-        at("Red", "Wedge(spacing: 2.0)"),
-        "1.0,2.0 3.0,1.0 3.0,3.0 5.0,0.0"
+        at("Red", 4, line),
+        "1.00,1.00 1.00,3.00 3.00,1.00 3.00,3.00"
     );
     assert_eq!(
-        at("Blue", "Ring(radius: 2.0)"),
-        "3.0,2.0 1.0,4.0 -1.0,2.0 1.0,0.0"
+        at("Blue", 4, "Column(files: 3, spacing: 2.0)"),
+        "1.00,0.00 1.00,2.00 1.00,4.00 -1.00,0.00"
     );
+    assert_eq!(
+        at("Red", 4, "Wedge(spacing: 2.0)"),
+        "1.00,2.00 3.00,1.00 3.00,3.00 5.00,0.00"
+    );
+    assert_eq!(
+        at("Blue", 4, "Ring(radius: 2.0)"),
+        "3.00,2.00 1.00,4.00 -1.00,2.00 1.00,0.00"
+    );
+    // Five to a side of three, a whole body apart, so that chance moves none.
+    assert_eq!(
+        at("Blue", 5, "Scatter(spacing: 0.7)"),
+        "1.35,1.30 1.35,2.00 1.35,2.70 0.65,1.30 0.65,2.00"
+    );
+    assert_eq!(
+        at("Blue", 4, "Scatter(spacing: 0.7)"),
+        "1.35,1.65 1.35,2.35 0.65,1.65 0.65,2.35"
+    );
+}
+
+/// Touching is as close as two may stand, and is allowed.
+#[test]
+fn bodies_that_only_touch_load() {
+    let text = TEN.replacen("spacing: 1.2", "spacing: 0.7", 1);
+    assert_eq!(ScenarioFile::from_ron(&text).err(), None);
 }
 
 #[test]
@@ -188,6 +216,19 @@ fn many_fights_expand_the_file_for_each_seed() {
     assert_eq!(fight::run_many(&file, &tuning, 1, 30).wins, wins);
     let once = fight::run_many(&file.expand(1), &tuning, 1, 30);
     assert_ne!(once.wins, wins, "expanding once would pass this test too");
+}
+
+/// A seed goes on naming the same fight: these are what seed 1 drew when the
+/// draws were written. A change to them breaks every seed anyone has noted down.
+#[test]
+fn a_seed_keeps_its_draws() {
+    let file = ScenarioFile::from_ron(TEN).expect("it loads");
+    let spawns = file.expand(1).spawns;
+    let got = [0, 1, 10].map(|i: usize| {
+        let s = &spawns[i];
+        [s.ai_skill, s.pos.x, s.pos.y].map(f32::to_bits)
+    });
+    assert_eq!(got, DRAWN, "{got:?}");
 }
 
 #[test]
