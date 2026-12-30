@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // The brief for one milestone part, from its plan and git.
 //
-//   node scripts/brief.mjs <M> <part> [--plan <path>|<ref>:<path>] [--fix <findings file>]
+//   node scripts/brief.mjs <M> <part> [--plan <path>|<ref>:<path>] [--base <branch>] [--fix <findings file>]
 //
 // It reads the plan's "### Part <K>:" section and prints every field
 // implementer-brief-check asks for; the hook stays the check. Without --plan it
 // takes the plan for M<N> from docs/plans/ in the working tree. --fix briefs a
-// follow-up on the part's existing branch.
+// follow-up on the part's existing branch. --base names the branch a part sits
+// on, for part 1 of a milestone stacked on one that is not merged.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -17,13 +18,13 @@ function fail(message) {
   process.exit(1);
 }
 
-const USAGE = "usage: brief.mjs <M> <part> [--plan <path>|<ref>:<path>] [--fix <findings file>]";
+const USAGE = "usage: brief.mjs <M> <part> [--plan <path>|<ref>:<path>] [--base <branch>] [--fix <findings file>]";
 
 const argv = process.argv.slice(2);
 const flags = {};
 const rest = [];
 for (let i = 0; i < argv.length; i += 1) {
-  if (argv[i] === "--plan" || argv[i] === "--fix") {
+  if (["--plan", "--base", "--fix"].includes(argv[i])) {
     if (!argv[i + 1]) fail(USAGE);
     flags[argv[i].slice(2)] = argv[(i += 1)];
   } else rest.push(argv[i]);
@@ -65,6 +66,7 @@ function readPlan() {
 }
 
 const plan = readPlan();
+if (!new RegExp(`^# Plan: M${milestone}\\b`, "m").test(plan.text)) fail(`${plan.where} is not a plan for M${milestone}`);
 const lines = plan.text.split("\n");
 const start = lines.findIndex((l) => new RegExp(`^### Part ${part}:`).test(l));
 if (start === -1) fail(`${plan.where} has no "### Part ${part}:" section`);
@@ -101,7 +103,7 @@ function plannedBranch(k) {
 
 const existing = existingBranch(part);
 const branch = existing ?? `claude/m${milestone}-part${part}-${slug(heading)}`;
-const base = part > 1 ? (existingBranch(part - 1) ?? plannedBranch(part - 1)) : "main";
+const base = flags.base ?? (part > 1 ? (existingBranch(part - 1) ?? plannedBranch(part - 1)) : "main");
 
 // Backticked words that are paths: a directory, or a file by its extension.
 const PATH = /^\.?[\w@-][\w.@-]*(?:\/[\w.@-]+)*(?:\/|\.(?:rs|mjs|md|ron|sh|yml|toml|json))$/;

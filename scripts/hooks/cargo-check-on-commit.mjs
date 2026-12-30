@@ -10,8 +10,8 @@ import { gitSubcommandArgs, parseShell } from "./lib/shell.mjs";
 // with the errors if not. A commit with no .rs or Cargo file costs one git diff.
 //
 // A change in crates/sim checks the whole workspace, because every other
-// package uses it. The `ci` profile, so Bevy is not built a second time in
-// `dev` beside the one the tests and clippy use. It checks the working tree, so an error in a file the commit
+// package uses it. The `ci` profile, so it shares clippy's check build and Bevy
+// is not checked a second time in `dev`. It checks the working tree, so an error in a file the commit
 // leaves out blocks it too. Fails open, and says so, when cargo is missing or
 // there is no workspace yet: this is an early signal, CI is the verdict.
 

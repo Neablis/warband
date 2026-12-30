@@ -1,4 +1,6 @@
+import { join } from "node:path";
 import { parseStdin, readAll } from "./lib/run-context.mjs";
+import { handbacks } from "./lib/transcript.mjs";
 
 // SubagentStop hook (matcher: phase-implementer). The orchestrator never reads
 // code, so this report is all it sees. Three things are not optional: the pushed
@@ -10,12 +12,39 @@ import { parseStdin, readAll } from "./lib/run-context.mjs";
 //
 // A report that declares `Exit: BLOCKED` or `Exit: DESCOPED` may have nothing to
 // push, so only its length is checked.
+//
+// In auto mode the report is a `SubagentHandback` call, and
+// `last_assistant_message` holds only the closing text. At the stop it is read
+// from the subagent's transcript, which is after the caller has it. Registered
+// as PreToolUse on `SubagentHandback`, this refuses the call before delivery,
+// once: the harness drops a report it has refused too often.
 
 const payload = parseStdin(await readAll(process.stdin));
 if (!payload || payload.stop_hook_active) process.exit(0);
 if (payload.agent_type !== "phase-implementer") process.exit(0);
 
-const text = String(payload.last_assistant_message ?? "");
+/** The report to check, or "" when there is none or it cannot be read. */
+function report() {
+  try {
+    if (payload.hook_event_name === "PreToolUse") {
+      if (payload.tool_name !== "SubagentHandback") return "";
+      const file = join(
+        payload.transcript_path.replace(/\.jsonl$/, ""),
+        "subagents",
+        `agent-${payload.agent_id}.jsonl`,
+      );
+      // An earlier call means this one is the retry.
+      if (handbacks(file).some((call) => call.id !== payload.tool_use_id)) return "";
+      return String(payload.tool_input?.message ?? "");
+    }
+    const delivered = payload.agent_transcript_path && handbacks(payload.agent_transcript_path).at(-1);
+    return delivered ? delivered.message : String(payload.last_assistant_message ?? "");
+  } catch {
+    return "";
+  }
+}
+
+const text = report();
 if (!text.trim()) process.exit(0);
 const MAX = 3000;
 const length = [...text].length;

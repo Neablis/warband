@@ -76,6 +76,6 @@ To keep it short:
 - For anything with Bevy, add `--profile ci`: `cargo clippy --profile ci -p view --all-targets`.
 - Run a long build in the background.
 - A commit that touches `crates/sim` or the root manifest makes a hook check the whole workspace
-  with the `ci` profile, so it shares what clippy and the tests built.
+  with the `ci` profile, so it shares what clippy built. It does not share what the tests built.
 
 The setup script installs tools only, in about 15 seconds. A Bevy build does not belong in it.

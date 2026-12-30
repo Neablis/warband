@@ -128,3 +128,19 @@ test("--fix gives Head and Findings, and a part that exists is refused without i
   assert.equal(check.status, 0, check.stderr);
   assert.equal(brief(root, "M3", "1", "--fix", "missing.md").status, 1);
 });
+
+test("--base stacks part 1 of a milestone on the one below it", () => {
+  const { root } = repo();
+  const res = brief(root, "M3", "1", "--base", "claude/m2-part4-top");
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /^Base: claude\/m2-part4-top$/m);
+  assert.match(res.stdout, /draft PR on claude\/m2-part4-top is open/);
+});
+
+test("a --plan for another milestone is refused", () => {
+  const { root, rel } = repo();
+  const res = brief(root, "M4", "1", "--plan", rel);
+  assert.equal(res.status, 1, res.stdout);
+  assert.equal(res.stdout, "");
+  assert.match(res.stderr, /not a plan for M4/);
+});

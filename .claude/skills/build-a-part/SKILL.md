@@ -15,7 +15,7 @@ hooks know a part by that name. The brief names the base.
 3. **Scoped checks**, and nothing more:
    - `cargo test -p <each package you changed>`, with `--profile ci`, the profile the commit hook
      builds too. Balance tests run many fights: run `sim`'s with `--profile sim-test`, as CI does.
-   - A change to a public type or function in `sim` adds `cargo check --workspace --tests`.
+   - A change to a public type or function in `sim` adds `cargo check --profile ci --workspace --tests`.
    - `cargo fmt --all` and `cargo clippy --profile ci -p <package> --all-targets -- -D warnings`.
    - `node scripts/lint.mjs`.
    - A change to `sim`: `node scripts/mutants.mjs origin/<base>`, which needs `cargo-mutants`. It
@@ -30,6 +30,8 @@ hooks know a part by that name. The brief names the base.
 4. **Self-check** `git diff origin/<base>...HEAD`: scope, invariants, comments.
 5. **Push, then open the PR as a draft** with `gh pr create --draft --base <base>`. Fill the
    template, including its `Part K of N` line. Never mark a part ready yourself.
+   In a cloud session `gh pr create` does not work: use
+   `gh api repos/{owner}/{repo}/pulls -F draft=true -f title=<title> -f head=<branch> -f base=<base> -F body=@<file>`.
 6. **Report** in the `phase-implementer` format. You are then closed.
 
 **A fix** is the same loop on the same branch, by a new agent from a brief. It goes on the lowest

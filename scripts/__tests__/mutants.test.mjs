@@ -80,3 +80,14 @@ test("without the tool it says how to install it", () => {
   assert.equal(res.status, 2);
   assert.match(res.stderr, /cargo install cargo-mutants/);
 });
+
+test("a new sim file that is not yet added is in the diff that gets mutated", () => {
+  const repo = setup("docs/a.md");
+  writeFileSync(join(repo.root, "crates/sim/src/new.rs"), "fn c() {}\n");
+  const res = repo.run();
+  assert.equal(res.status, 0, res.stderr);
+  assert.doesNotMatch(res.stdout, /no change to crates\/sim/);
+  const diff = readFileSync(join(repo.root, "target/mutants.diff"), "utf8");
+  assert.match(diff, /^\+\+\+ b\/crates\/sim\/src\/new\.rs$/m);
+  assert.match(diff, /^\+fn c\(\) \{\}$/m);
+});

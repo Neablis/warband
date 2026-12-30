@@ -4,7 +4,7 @@
 //   node scripts/mutants.mjs <base>
 //
 // Runs cargo-mutants on the diff from where this branch left <base>, the working
-// tree included, and lists what was missed. Exit 0: nothing missed, or no change
+// tree and untracked files included, and lists what was missed. Exit 0: nothing missed, or no change
 // to `sim`. Exit 1: some were. Exit 2: it did not run, so nothing is known.
 //
 // cargo-mutants is a tool to install, not a dependency of the workspace.
@@ -33,6 +33,17 @@ try {
   const from = git(["merge-base", base, "HEAD"], root).trim();
   const flags = ["--no-ext-diff", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
   diff = git(["diff", ...flags, from, "--", "crates/sim"], root);
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard", "--", "crates/sim"], root);
+  for (const file of untracked.split("\0").filter(Boolean)) {
+    // `diff --no-index` exits 1 when the files differ.
+    const added = spawnSync("git", ["diff", "--no-index", ...flags, "--", "/dev/null", file], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 1 << 28,
+    });
+    if (added.status !== 0 && added.status !== 1) throw new Error(`cannot diff ${file}`);
+    diff += added.stdout;
+  }
 } catch {
   stop(`cannot diff against ${base}; is it a branch or sha here?`);
 }
