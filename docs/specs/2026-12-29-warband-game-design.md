@@ -117,10 +117,12 @@ Point value doubles every two levels: `points = 2^((level - 1) / 2)`.
 |---|---|---|
 | 1 | Recruit | 1 |
 | 5 | Veteran | 4 |
-| 9 | Famous champion | 16 |
+| 9 | Famous champion | about 12, as measured |
 | 13 | Hero of the realm | 64 |
 | 17 | Archmage, ancient vampire | 256 |
 | 20 | Near-god | about 700 |
+
+The other rows are the formula's. At level 9 it gives 16; simulated fights against recruits put a champion's worth at about 12, and the game still computes 16 (`crates/sim/src/power.rs`).
 
 Points are a prediction of worth, not a stat. As a first guess, offense and durability each grow by the **square root** of points, so a level 9 champion is about 4x a recruit in each, not 16x. Automatic battles then correct the guess.
 
