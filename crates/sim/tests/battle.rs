@@ -624,15 +624,14 @@ fn a_lead_under_one_in_twenty_decides_nothing() {
 
 /// Ten a side with these levels in turn, mirrored.
 #[expect(clippy::expect_used, reason = "a test helper")]
-fn mixed_mirror(groups: &[(&str, u16, &str)]) -> ScenarioFile {
+fn mixed_mirror(groups: &[(&str, u16, f32)]) -> ScenarioFile {
     let mut text = String::from("(version: 1, groups: [");
     for (side, x) in [("Blue", -1.0), ("Red", 1.0)] {
         for (i, (levels, count, at)) in groups.iter().enumerate() {
-            let at: f32 = at.parse().expect("a number");
             text += &format!(
                 "(id: \"{side}{i}\", side: {side}, count: {count}, levels: [{levels}], \
                  at: ({:?}, 0.0)),",
-                x * at
+                x * *at
             );
         }
     }
@@ -644,7 +643,7 @@ fn mixed_mirror(groups: &[(&str, u16, &str)]) -> ScenarioFile {
 /// so naming it is a false alarm. Measured over seeds in blocks of 30 fights.
 #[test]
 fn a_mirror_of_mixed_levels_raises_few_false_alarms_in_blocks_of_30() {
-    let file = mixed_mirror(&[("5", 1, "5.0"), ("1", 9, "3.0")]);
+    let file = mixed_mirror(&[("5", 1, 5.0), ("1", 9, 3.0)]);
     let tuning = Tuning::default();
     let fights: Vec<Fought> = (1..=1200)
         .map(|seed| {
@@ -684,6 +683,37 @@ fn a_level_is_named_only_when_it_is_under_the_share_the_report_calls_odd() {
     assert_eq!(run(0.7), 1);
 }
 
+/// A level at 0.7 of the others on average, whose fights swing by `swing` either
+/// way: the wider the swing, the more of that shortfall luck could give. At 0.5
+/// it is about 2 standard errors short, at 0.285 about 3.5.
+#[test]
+fn a_level_under_its_points_is_named_only_past_the_luck_of_its_swing() {
+    let trace = made_up(&[BLUE, (Side::Red, 3)], &[]);
+    let run = |swing: f32| {
+        let fights: Vec<Fought> = (1..=100)
+            .map(|seed: u64| {
+                let mut fought = Fought::of(seed, &ended(None, 10), &trace);
+                let share = if seed.is_multiple_of(2) {
+                    0.7 + swing
+                } else {
+                    0.7 - swing
+                };
+                for f in &mut fought.fighters {
+                    let of = if f.level == 3 { share } else { 1.0 };
+                    f.output = 0.5 * of * f.points;
+                }
+                fought
+            })
+            .collect();
+        anomalies(&Report::of(&fights, &[]), |o| {
+            matches!(o, Odd::Return { .. })
+        })
+        .len()
+    };
+    assert_eq!(run(0.5), 0);
+    assert_eq!(run(0.285), 1);
+}
+
 /// 24 bests in 100 for one of ten alike is over twice its share, and could still
 /// be luck for a place that truly takes half again its share.
 #[test]
@@ -710,6 +740,12 @@ fn best_fighters_with_no_spread_are_not_judged() {
     assert_eq!(standouts(&report), 0, "{:?}", report.odd);
     assert_eq!(why(&report, Check::Standout), [Why::NoSpread]);
     assert_eq!(report.top.and_then(|t| t.fence), None);
+
+    // Not even one fighter doing all of its side's work is named without a bar.
+    let usual = (0..100).map(|i| if i % 25 == 0 { 10.0 } else { 5.0 });
+    let report = Report::of(&with_best_of(usual), &[]);
+    assert_eq!(standouts(&report), 0, "{:?}", report.odd);
+    assert_eq!(why(&report, Check::Standout), [Why::NoSpread]);
 }
 
 /// The middle half is so wide that one of ten doing everything is not far from
@@ -755,6 +791,29 @@ fn a_check_with_too_few_usable_fights_is_not_judged() {
     assert_eq!(why(&some, Check::Standout), [Why::FewerUsable(100)]);
     assert_eq!(why(&some, Check::OftenBest), []);
     assert_eq!(why(&run(100), Check::Standout), []);
+}
+
+/// Red's ten are judged and Blue's are not, and the report says which.
+#[test]
+fn a_class_of_places_left_unjudged_is_named_beside_those_that_were_judged() {
+    let run = |blue: usize, red: usize| {
+        let mut fights = with_best_of((0..120).map(|_| 2.5));
+        for (n, fought) in fights.iter_mut().enumerate() {
+            for (i, f) in fought.fighters.iter_mut().enumerate() {
+                let (share, until) = if i < 10 { (f.output, blue) } else { (1.0, red) };
+                f.output = if n < until { share } else { 0.0 };
+            }
+        }
+        let report = Report::of(&fights, &[]);
+        let about = report.unjudged.iter();
+        about
+            .filter(|u| u.check == Check::OftenBest)
+            .map(|u| u.like)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(20, 120), [Some(FighterId(0))]);
+    assert_eq!(run(20, 20), [None]);
+    assert_eq!(run(120, 120), []);
 }
 
 /// A level 3 whose man is never touched in 29 fights of 100 is all there is to

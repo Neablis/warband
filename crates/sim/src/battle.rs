@@ -22,10 +22,11 @@
 //!   `n` ordinary fights passes it. The median and quartiles barely move when a
 //!   few fights in a hundred are dominated. Where one fighter doing all its
 //!   side's work would be far from ordinary, the bar is never above
-//!   `ALL_OF_IT` of that, so domination is always seen. A fight in which a side
+//!   `ALL_OF_IT` of that, so domination is seen wherever there is a bar. A fight in which a side
 //!   took down less than one of its own fighters' worth has no best fighter.
 //!   Where the middle half of best fighters did exactly the same, there is no
-//!   spread to set a bar by, and it is not judged.
+//!   spread to set a bar by, and it is not judged, domination included: with one
+//!   enemy, one of three doing all the work can be ordinary.
 //! - **Often best.** A place is compared only with its peers: those of its side,
 //!   group and level. A champion with no peer is never odd for being best. A
 //!   place is named for twice its share of the bests, when luck would not give
@@ -422,6 +423,39 @@ pub enum Why {
 pub struct Unjudged {
     pub check: Check,
     pub why: Why,
+    /// The one class of places it is about, by one of them, when others were
+    /// judged. `None` for the whole check.
+    pub like: Option<FighterId>,
+}
+
+impl Unjudged {
+    /// The check and why it was not made, said the same by every reader of a
+    /// report. `name` is how the reader names the place in `like`.
+    pub fn said(&self, name: impl FnOnce(FighterId) -> String) -> String {
+        let check = match self.check {
+            Check::OftenBest => "one place often being best",
+            Check::Standout => "a fight where one fighter did far more than usual",
+            Check::Return => "a level taking down little for its points",
+            Check::Untouched => "a fighter never in the fighting",
+            Check::Colour => "one colour winning more",
+            Check::TimedOut => "too many fights running out of time",
+        };
+        let why = match self.why {
+            Why::Fewer(needs) => format!("needs {needs} fights"),
+            Why::FewerUsable(needs) => {
+                format!("needs {needs} fights in which enough was taken down")
+            }
+            Why::NoSpread => "most best fighters did exactly the same".to_owned(),
+            Why::NoPeers => "no two fighters are alike".to_owned(),
+            Why::SmallSides => {
+                "the sides are so small that one fighter doing everything is ordinary".to_owned()
+            }
+        };
+        let like = self.like.map_or_else(String::new, |place| {
+            format!(" among those like {}", name(place))
+        });
+        format!("{check}{like}: {why}")
+    }
 }
 
 /// One fight as written, to be played again by its seed.
@@ -599,7 +633,11 @@ impl Report {
             let enough = count >= needs;
             if !enough {
                 let why = Why::Fewer(u32::try_from(needs).unwrap_or(u32::MAX));
-                unjudged.push(Unjudged { check, why });
+                unjudged.push(Unjudged {
+                    check,
+                    why,
+                    like: None,
+                });
             }
             enough
         };
@@ -609,15 +647,29 @@ impl Report {
         let contact = judged(Check::Untouched, ENOUGH_FIGHTS);
         let colour = colours.is_some() && judged(Check::Colour, ENOUGH_FIGHTS);
         let time = judged(Check::TimedOut, ENOUGH_FIGHTS);
-        let mut skip = |check, why| unjudged.push(Unjudged { check, why });
         if often {
             if peers.iter().all(|class| class.len() < 2) {
-                skip(Check::OftenBest, Why::NoPeers);
+                unjudged.push(Unjudged {
+                    check: Check::OftenBest,
+                    why: Why::NoPeers,
+                    like: None,
+                });
             }
-            if let Some(why) = often_best(fights, &peers, &mut odd) {
-                skip(Check::OftenBest, why);
+            for like in often_best(fights, &peers, &mut odd) {
+                unjudged.push(Unjudged {
+                    check: Check::OftenBest,
+                    why: too_few_usable(ENOUGH_FIGHTS),
+                    like,
+                });
             }
         }
+        let mut skip = |check, why| {
+            unjudged.push(Unjudged {
+                check,
+                why,
+                like: None,
+            });
+        };
         if standout && let Some(why) = standouts(fights, top, &mut odd) {
             skip(Check::Standout, why);
         }
@@ -743,12 +795,17 @@ fn most_best(
 /// than that), and only if chance would not give it. Each place is a comparison
 /// of its own, so each must pass `PLACE_ALPHA` divided by their number. Places
 /// are not quite alike even in a mirror, so luck must also not give it to one
-/// that truly takes halfway from its share to that bar.
-fn often_best(fights: &[Fought], peers: &[Vec<&Place>], odd: &mut Vec<Anomaly>) -> Option<Why> {
+/// that truly takes halfway from its share to that bar. Returns the classes not
+/// judged, each by one of its places, or one `None` when none was judged.
+fn often_best(
+    fights: &[Fought],
+    peers: &[Vec<&Place>],
+    odd: &mut Vec<Anomaly>,
+) -> Vec<Option<FighterId>> {
     let classes = || peers.iter().filter(|class| class.len() > 1);
     let compared: usize = classes().map(Vec::len).sum();
     let bar = PLACE_ALPHA / compared.max(1) as f64;
-    let mut unjudged = None;
+    let mut unjudged = Vec::new();
     for class in classes() {
         let members: Vec<usize> = class.iter().map(|p| position(p.id)).collect();
         let mut bests = vec![0.0f32; members.len()];
@@ -764,7 +821,7 @@ fn often_best(fights: &[Fought], peers: &[Vec<&Place>], odd: &mut Vec<Anomaly>) 
             }
         }
         if decided < ENOUGH_FIGHTS {
-            unjudged = Some(too_few_usable(ENOUGH_FIGHTS));
+            unjudged.extend(class.first().map(|p| Some(p.id)));
             continue;
         }
         let expected = 1.0 / members.len() as f32;
@@ -794,6 +851,9 @@ fn often_best(fights: &[Fought], peers: &[Vec<&Place>], odd: &mut Vec<Anomaly>) 
                 seed: watch.seed,
             });
         }
+    }
+    if !unjudged.is_empty() && unjudged.len() == classes().count() {
+        return vec![None];
     }
     unjudged
 }
@@ -1171,6 +1231,28 @@ mod tests {
             lead_changes: 0,
             decided: None,
         }
+    }
+
+    #[test]
+    fn a_check_not_made_is_named_with_why() {
+        let unjudged = Unjudged {
+            check: Check::Colour,
+            why: Why::Fewer(30),
+            like: None,
+        };
+        let name = |place: FighterId| format!("fighter {}", place.0);
+        assert_eq!(
+            unjudged.said(name),
+            "one colour winning more: needs 30 fights"
+        );
+        let one_class = Unjudged {
+            like: Some(FighterId(3)),
+            ..unjudged
+        };
+        assert_eq!(
+            one_class.said(name),
+            "one colour winning more among those like fighter 3: needs 30 fights"
+        );
     }
 
     #[test]

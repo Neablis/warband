@@ -16,6 +16,13 @@ A test is worth writing when it would catch a mistake nothing else would.
 If a thing in `view` can only be tested by opening a window, move the decision out of the Bevy system
 into a plain function and test that.
 
+**The alarms for a broken minute** run in CI's `sim` job: `batch --alarms content/fun-baselines.ron`, the
+players ai:0.3, ai:0.5 and ai:0.8 over 400 seeds, on every scenario the file lists. The lines are in `crates/sim/src/alarm.rs`. A
+new scenario is listed or left out with a reason. A line crossed needs a reason that is true of that scenario and of each player kind it
+names;
+never move a line or invent a reason to get a run through. None reads decisions a minute: Mitchell has not
+said what counts as one.
+
 ## 2. Three questions
 
 Can you name a change that breaks this test? Would that change break no other test? Would it be a real

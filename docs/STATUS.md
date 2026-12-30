@@ -5,18 +5,19 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 
 ## Where the work is right now
 
-**M2, the crowd, has passed its gate and has its retro.** Its code is on `main` (PR #24, merge ae384a0).
-Mitchell says both the duel and the crowd are fun, so stop rule 1 is met. The record is in
-`docs/milestones/M2-the-crowd.md`. `TODO.md` still marks M2 current: `milestone.mjs close M2` refuses while
-no unticked milestone row follows it.
+**M3, the instrument, is built and merged** (PR #41, 2026-12-30, CI green). Its exit gate is still open:
+`docs/milestones/M3-the-instrument.md`. The plan is `docs/plans/2026-12-30-m3-the-instrument.md`. Part 0 is
+PR #30. M2's record is in `docs/milestones/M2-the-crowd.md`.
 
 ## Next action
 
-1. Mitchell merges part 0 (PR #16).
-2. Mitchell picks what is planned next: item 1 under "Later" in `TODO.md`, or an idea in
-   `docs/candidates.md`. Nothing is built before Mitchell approves it.
-3. Once that milestone has its row in `TODO.md` and its file, run `node scripts/milestone.mjs close M2`,
-   then again with `--confirm`.
+1. Mitchell merges part 0 (PR #30).
+2. Mitchell measures on the M1 Max and tries the editor and run many. Gate boxes are ticked from that and
+   the CI run, then the milestone is closed (`close-a-milestone`, steps 4 to 6, in a fresh session).
+3. M4 was held (Mitchell, 2026-12-30: "Hold M4 after M3"). PR #42 says M4 was later started on Mitchell's
+   word, from another session: confirm which stands before touching it.
+4. Guard and movement: see the design merged in PR #39. Mitchell's earlier design input is in
+   `docs/plans/2026-12-30-decisions-while-away.md`.
 
 Cloud sessions: use the **warband** environment (`docs/guidelines/cloud.md`).
 

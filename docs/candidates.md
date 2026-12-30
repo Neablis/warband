@@ -33,3 +33,9 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
 - **Optimise large battles before expanding features** (2026-12-29)
   Mitchell, on lag at 500: "we might need to work on more optimizations on large battles before expanding
   the functionality to really hit the big battle goals".
+- **Morale and retreat** (2026-12-30)
+  Mitchell: "at some point we will need moral system, because otherwise the player is always doomed to
+  die in failed battles, retreating should not only be viable, but a real process to fight another day".
+  Its own design session, before First command. It builds on nerve in the game design, section 4. The
+  guard and movement design (`docs/specs/2026-12-30-guard-and-movement-design.md`) must leave room for
+  it: breaking away is costly alone and possible with cover.

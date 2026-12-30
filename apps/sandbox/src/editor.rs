@@ -17,6 +17,10 @@ const MOST: u16 = 1000;
 /// How far back a new group is stepped to find room, and how many times.
 const STEPS_BACK: u16 = 100;
 
+/// Said for as long as a Save would replace a change made elsewhere.
+pub const CHANGED_UNDER: &str = "The file changed on disk. Your unsaved edits are kept: \
+     Save replaces it; Discard changes takes it.";
+
 /// The scenario in the editor, saved or not.
 #[derive(Resource)]
 pub struct Draft {
@@ -26,6 +30,8 @@ pub struct Draft {
     disk: ScenarioFile,
     /// Where that file is: the only one a Save may replace.
     source: PathBuf,
+    /// The file changed on disk under these edits.
+    under: bool,
     /// The name typed into "Save as...", while it is asked for.
     pub save_as: Option<String>,
     /// Why the last Play or Save was refused.
@@ -38,6 +44,7 @@ impl Draft {
             disk: file.clone(),
             file,
             source,
+            under: false,
             save_as: None,
             error: None,
         }
@@ -78,8 +85,14 @@ impl Draft {
 
     /// The file changed underneath unsaved edits, which stay.
     pub fn disk_changed(&mut self, file: ScenarioFile) {
+        self.under = self.file != file;
         self.disk = file;
-        self.error = Some("The file changed on disk. Your unsaved edits are kept.".to_owned());
+    }
+
+    /// Whether a Save would now replace a change made to the file since these
+    /// edits were begun. Only a Save or a Discard settles it.
+    pub fn replaces_a_change(&self) -> bool {
+        self.under && self.dirty()
     }
 
     /// Writes the draft into `folder` as `name`. The only file it will replace is
@@ -104,6 +117,7 @@ impl Draft {
         let path = file.save(folder)?;
         self.disk = file.clone();
         self.file = file;
+        self.under = false;
         self.source.clone_from(&path);
         Ok(path)
     }
@@ -306,7 +320,12 @@ pub fn show(ui: &mut egui::Ui, draft: &mut Draft, watch_error: Option<&str>) -> 
     if close {
         draft.save_as = None;
     }
-    for why in draft.error.as_deref().into_iter().chain(watch_error) {
+    let under = draft.replaces_a_change().then_some(CHANGED_UNDER);
+    for why in under
+        .into_iter()
+        .chain(draft.error.as_deref())
+        .chain(watch_error)
+    {
         ui.colored_label(egui::Color32::RED, why);
     }
     asked
@@ -424,7 +443,16 @@ fn differing(group: &Group) -> Option<String> {
     if !here.is_empty() {
         let each: Vec<String> = here
             .iter()
-            .map(|e| format!("fighter {} (level {})", u32::from(e.slot) + 1, e.level))
+            .map(|e| {
+                let (low, high) = e.skill;
+                let skill = if low < high {
+                    format!("{low} to {high}")
+                } else {
+                    format!("{low}")
+                };
+                let nth = u32::from(e.slot) + 1;
+                format!("fighter {nth} (level {}, skill {skill})", e.level)
+            })
             .collect();
         let verb = if here.len() == 1 { "differs" } else { "differ" };
         told.push(format!("{} {verb}: {}", here.len(), each.join(", ")));
@@ -612,7 +640,7 @@ mod tests {
         let folder = temporary("differ");
         let mut draft = shipped("crowd-500");
         let told = differing(&draft.file.groups[0]).unwrap();
-        assert_eq!(told, "1 differs: fighter 26 (level 9)");
+        assert_eq!(told, "1 differs: fighter 26 (level 9, skill 0.8)");
         // The window would keep you inside the group.
         draft.file.player = None;
         draft.file.groups[0].count = 10;

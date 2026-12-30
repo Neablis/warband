@@ -78,6 +78,8 @@ jobs:
           ! grep -i bevy "$RUNNER_TEMP/tree"
       # The only run of sim's tests. The profile is in the root Cargo.toml.
       - run: cargo test -p sim --profile sim-test
+      # The five alarms for a broken minute. batch builds no Bevy.
+      - run: cargo run -p batch --profile sim-test -- --alarms content/fun-baselines.ron
 
   workspace:
     needs: [changes, sim]
