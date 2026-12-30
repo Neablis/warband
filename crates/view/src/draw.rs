@@ -26,7 +26,7 @@ pub(crate) const AIM_HEIGHT: f32 = 6.0;
 /// Side of one square of grass.
 const TILE: f32 = 128.0;
 /// Squares of grass each way from the middle one: enough for a big window zoomed out.
-const TILES: i8 = 5;
+const TILES: i8 = 7;
 /// A fighter of this level or higher is drawn as a champion.
 const CHAMPION: u8 = 9;
 /// How far the camera leans towards the cursor, and no further than `LEAN_MOST` pixels.
@@ -748,6 +748,75 @@ mod tests {
         assert_eq!(arrows(&mut world)?, [1]);
         world.resource_mut::<SimState>().driver.possessed = None;
         assert_eq!(arrows(&mut world)?, [0_u32; 0], "an arrow while watching");
+        Ok(())
+    }
+
+    #[test]
+    fn the_body_higher_up_is_drawn_behind() -> Result<(), String> {
+        let mut world = drawn()?;
+        // The later id, which would be drawn over if level, higher and to the left.
+        let mut sim = world.resource_mut::<SimState>();
+        for (index, at) in [(0, Vec2::new(1.0, 0.0)), (1, Vec2::new(-1.0, 1.0))] {
+            let f = sim.world.fighters.get_mut(index).ok_or("no one")?;
+            (f.pos, f.prev_pos) = (at, at);
+        }
+        world.run_system_once(fighters).map_err(|e| e.to_string())?;
+        let mut pieces = world.query::<(&Piece, &Transform)>();
+        let mut body = |who| {
+            pieces
+                .iter(&world)
+                .find(|(p, _)| p.who == FighterId(who) && p.part == Part::Body)
+                .map(|(_, t)| t.translation.z)
+                .ok_or("no body")
+        };
+        let (lower, higher) = (body(0)?, body(1)?);
+        assert!(
+            higher < lower,
+            "higher up at {higher}, lower down at {lower}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_camera_is_brought_to_the_zoom() -> Result<(), String> {
+        let mut world = bevy::prelude::World::new();
+        world.init_resource::<Zoom>();
+        let view = world
+            .spawn((
+                Camera2d,
+                Projection::Orthographic(OrthographicProjection::default_2d()),
+            ))
+            .id();
+        *world.resource_mut::<Zoom>() = Zoom::default().stepped(-1);
+        world.run_system_once(lens).map_err(|e| e.to_string())?;
+        match world.get::<Projection>(view) {
+            Some(Projection::Orthographic(seen)) => {
+                assert!(
+                    (seen.scale - 1.0 / 3.0).abs() < 1e-6,
+                    "scale {}",
+                    seen.scale
+                );
+                Ok(())
+            }
+            _ => Err("no camera".to_string()),
+        }
+    }
+
+    #[test]
+    fn the_grass_covers_a_big_window_zoomed_out() -> Result<(), String> {
+        let mut world = bevy::prelude::World::new();
+        world.init_resource::<Art>();
+        world.init_resource::<Assets<Image>>();
+        world.run_system_once(setup).map_err(|e| e.to_string())?;
+        let mut ground = world.query::<&Ground>();
+        let furthest = ground.iter(&world).map(|g| g.0.x).fold(0.0, f32::max);
+        // The camera can be half a square from the middle one, and a square
+        // reaches half a square past its middle.
+        let covered = furthest * 2.0 * Zoom(ZOOM_LEAST).scale();
+        assert!(
+            covered >= 3008.0,
+            "grass across only {covered} of the window"
+        );
         Ok(())
     }
 

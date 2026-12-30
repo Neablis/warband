@@ -149,6 +149,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_camera_follows_the_zoom_in_the_program() -> Result<(), String> {
+        let mut app = App::new();
+        app.add_plugins(ViewPlugin);
+        let lens = IntoSystem::into_system(draw::lens).system_type();
+        let frame = app.get_schedule(Update).ok_or("no frame")?;
+        assert!(
+            frame
+                .graph()
+                .systems
+                .iter()
+                .any(|(_, system, _)| system.system_type() == lens),
+            "nothing brings the camera to the zoom"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn the_blend_is_lent_and_given_back() -> Result<(), String> {
         let mut world = World::new();
         let mut fixed = Time::<Fixed>::from_hz(60.0);
