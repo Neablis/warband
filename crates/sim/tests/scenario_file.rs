@@ -299,6 +299,9 @@ fn saving_what_would_not_load_is_refused_and_the_old_file_stays() {
     let written = std::fs::read_to_string(&path).expect("written");
     assert!(written.starts_with("// Ten a side.\n("), "{written}");
 
+    "ten-v_ten2".clone_into(&mut file.name);
+    file.save(&folder).expect("an ordinary name is refused");
+
     for name in ["", "../up", "a b", ".hidden"] {
         file.name = name.to_owned();
         let why = file.save(&folder).expect_err("a bad name was saved");
