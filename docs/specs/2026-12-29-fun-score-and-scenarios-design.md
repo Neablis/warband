@@ -1,5 +1,8 @@
 # Fun-evidence profile and flexible scenarios — design proposal
 
+> **2026-12-30:** Mitchell dropped the combined score and the rule that the scorer must rank the duel first
+> (M3's decisions). Where this page says either, it is out of date. The raw measures and alarms stand.
+
 2026-12-29. Status: **proposal, not approved, not scheduled.** Mitchell asked for a way to
 "score" fun from simulated playthroughs without a UI, as a possible gate for new
 functionality, plus sandbox scenarios that run both as "me playing" and hyper-fast N times.

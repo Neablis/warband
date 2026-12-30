@@ -25,6 +25,7 @@ Mitchell, the recommendation, and that it was acted on. Any of them can be overt
 | 17 | The design gives the decisions band as 12 to 30 a minute and says both sides score down, but no point of zero for the upper side. Where? | At 60, the mirror of the lower side (half of 12), chosen before measuring | Part 7 |
 | 18 | With the four scores corrected, the duel does not rank first: duel 25.8, ten times the health 26.2 (instant kills 18, one recruit in forty 11). "Waiting" scores 0 in both, at 114 to 137 decisions a minute. What now? | Nothing is changed. The gate box stays open. The likely fault is what counts as a decision (every guard re-raise counts, even one that cannot take effect), which is yours to define | Part 7 |
 | 19 | Not a recommendation: Mitchell's own call, superseding rows 6 and 11's follow-on. Should M4 wait until guard and movement changes are designed and built? | Mitchell, 2026-12-30: "Hold M4 after M3". Finish M3 and stop. A small guard-and-movement milestone comes next, to be designed with Mitchell; it is not approved to build, and nothing in M3 anticipates it | Say otherwise |
+| 20 | Not a recommendation: Mitchell's own call, closing row 18. Drop the single fun ranking from M3's gate and keep the raw measures as alarms? | Mitchell, 2026-12-30: "Drop the ranking". The gate box is replaced; the combined score goes from part 7. What counts as a decision is still undefined, so no alarm depends on decisions a minute | Say otherwise |
 
 ## Waiting for Mitchell
 
@@ -40,5 +41,5 @@ As relayed from the session where Mitchell gave it:
   falls through to health.
 - Running away should be made a poor choice by the mechanics, not by an AI tweak (KI-20261230-a).
 - Morale is needed so that a lost battle is not certain death, with retreat as a real process.
-- On row 18: Mitchell asked why the duel must be the most fun and is not sure what counts as a decision. A
-  suggestion to drop the one combined score and keep the raw measures as alarms is unanswered.
+- On row 18: Mitchell asked why the duel must be the most fun and is not sure what counts as a decision.
+  Settled for the ranking by row 20; what counts as a decision is open.

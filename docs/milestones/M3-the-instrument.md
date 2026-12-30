@@ -33,6 +33,8 @@ Mitchell owns the word "fun" (invariant 6), and the profile can block, never app
 - 2026-12-30: Mitchell approved the plan's parts ("Approved all the existing tools", "Go ahead and build")
   and added a whole-battle report: how even it was, what each side got for what it put in, and anything odd.
 - 2026-12-30: cloud and Mac speeds are never compared. Gate numbers come from the M1 Max.
+- 2026-12-30: Mitchell amended the gate: "Drop the ranking". The scorer anchor box is replaced. The duel was
+  only a yardstick, and the combined score was fragile.
 
 ## Parts
 
@@ -47,7 +49,7 @@ many; alarms and baselines.
 - [ ] Same file + seed: sandbox fight and headless fight (recorded commands) produce identical `state_hash`; migrated duels match pre-migration hashes
 - [ ] Parallel batch output bit-identical to `--jobs 1` on the baseline suite
 - [ ] Perf measured alone in `--release` on M1 Max: 4,000 duels, 400×10v10, 400×40v40 inside the design targets, or measured numbers recorded and targets amended by Mitchell
-- [ ] Scorer anchor test: M1 duel profile beats slog and decoration-recruit profiles on gated subscores
+- [ ] `batch --fun` reports the raw measures for each player kind, with ranges and no combined score or ranking; the alarms read those measures
 - [ ] CI floors live (dead time >40%, agency indistinguishable from zero, unseen-death majority, draws >5%, dominant verb >70%); no baseline scenario crosses a floor without a written reason
 - [ ] Run-400 from the sandbox panel completes without freezing the UI and can be cancelled
 - [ ] CI is green on the top part's head

@@ -175,6 +175,8 @@ match names nobody over 400 seeds; output summed over one side equals the damage
   player kind and never averaged together. The other six scores in the design wait until one is needed.
 - Anchors: `duel` is the fun one. The bad ones are ten times the health, instant kills, and one recruit in
   a 40 v 40. **If the duel does not rank first, stop and tell Mitchell. Do not adjust until it does.**
+- **Superseded 2026-12-30** (Mitchell: "Drop the ranking"): no combined score and no ranking. The raw
+  measures, their ranges and the report per player kind stay.
 
 ### Part 8: pictures and the scenario editor (`apps/sandbox/`)
 
