@@ -248,7 +248,7 @@ fn waiting(trace: &Trace, player: FighterId, tuning: &Tuning, facts: &mut Facts)
                     held.1 = HEAVY;
                 }
             }
-            AttackKind::Shove => actions.push((tick, 2)),
+            AttackKind::Shove | AttackKind::Arrow => actions.push((tick, 2)),
         }
     }
     let mut before = Command::default();
