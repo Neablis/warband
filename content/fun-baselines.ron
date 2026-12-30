@@ -1,26 +1,45 @@
 // What CI asks the five alarms of: `batch --alarms content/fun-baselines.ron`.
 // The lines themselves are in `crates/sim/src/alarm.rs`. A scenario that crosses
-// one needs a reason here that is true of it, or the run fails. A range astride a
-// line is "cannot tell" and does not fail.
+// one needs a reason here that is true of it and of each player kind the reason
+// names, or the run fails. A range astride a line is "cannot tell" and does not
+// fail, except over the passive player: that range must lie wholly above zero.
+//
+// Read from the AI at skill 0.3, 0.5 and 0.8 (Mitchell, 2026-12-30). The reckless
+// and cautious players are not read: they are written to lean on one action, so
+// "one action over 70%" would say how they are written and nothing of the fight.
 //
 // No alarm reads decisions a minute, and none may until Mitchell has said what
 // counts as a decision. `batch --fun` prints it; it judges nothing.
 //
-// Measured 2026-12-30 by ai:0.5, seeds 1 to 400, shipped tuning, on a cloud x86
-// machine. A record, not compared by anything.
+// Measured 2026-12-30, seeds 1 to 400, shipped tuning, on a cloud x86 machine. A
+// record, not compared by anything.
 //
-//                     dead  over passive      unseen deaths  draws  top action
-//   duel              1%    80% (76 to 83)    4% (0 to 8)    0%     guard 58%
-//   duel-veteran      1%    49% (44 to 54)    0% (0 to 2)    0%     guard 57%
-//   duel-master       2%    21% (17 to 25)    1% (0 to 3)    1%     guard 55%
-//   champions         2%    32% (27 to 37)    1% (0 to 3)    0%     guard 55%
-//   one-v-three       1%    0% (0 to 0)       80% (76 to 84) 0%     quick 54%
-//   champion-v-twenty 1%    0% (0 to 1)       72% (67 to 76) 0%     guard 70% (70 to 71)
-//   recruit-in-forty  3%    14% (8 to 20)     32% (27 to 36) 0%     guard 51%
+//                             dead  over passive          unseen deaths  draws        top action
+//   duel ai:0.3               1%    62.9% (57.9 to 67.2)  1% (0 to 3)    0% (0 to 1)  59% (58 to 60)
+//   duel ai:0.5               1%    79.8% (75.8 to 83.2)  4% (0 to 8)    0% (0 to 0)  58% (57 to 58)
+//   duel ai:0.8               2%    92.6% (90.0 to 95.0)  3% (0 to 11)   0% (0 to 1)  50% (49 to 51)
+//   duel-veteran ai:0.3       1%    26.0% (21.8 to 30.2)  3% (1 to 5)    0% (0 to 0)  57% (56 to 58)
+//   duel-veteran ai:0.5       1%    49.2% (44.5 to 54.2)  0% (0 to 2)    0% (0 to 1)  57% (57 to 58)
+//   duel-veteran ai:0.8       2%    66.9% (62.1 to 71.5)  1% (0 to 2)    0% (0 to 1)  51% (51 to 52)
+//   duel-master ai:0.3        1%    8.8% (6.2 to 11.8)    0% (0 to 0)    0% (0 to 0)  55% (54 to 56)
+//   duel-master ai:0.5        2%    21.1% (17.1 to 25.0)  1% (0 to 3)    1% (0 to 2)  55% (55 to 56)
+//   duel-master ai:0.8        2%    36.1% (31.5 to 41.0)  1% (0 to 2)    3% (2 to 5)  48% (47 to 49)
+//   champions ai:0.3          2%    12.6% (9.6 to 16.1)   1% (0 to 2)    0% (0 to 1)  55% (54 to 56)
+//   champions ai:0.5          2%    32.0% (27.4 to 36.8)  1% (0 to 3)    0% (0 to 1)  55% (55 to 56)
+//   champions ai:0.8          2%    48.2% (43.5 to 53.1)  0% (0 to 2)    2% (1 to 4)  50% (50 to 51)
+//   one-v-three ai:0.3        1%    0.0% (0.0 to 0.0)     77% (73 to 81) 0% (0 to 0)  56% (54 to 57)
+//   one-v-three ai:0.5        1%    0.0% (0.0 to 0.0)     80% (76 to 84) 0% (0 to 0)  54% (52 to 55)
+//   one-v-three ai:0.8        1%    0.2% (0.0 to 0.8)     78% (74 to 82) 0% (0 to 0)  59% (57 to 61)
+//   champion-v-twenty ai:0.3  1%    0.8% (0.0 to 1.8)     66% (61 to 70) 0% (0 to 0)  66% (66 to 67)
+//   champion-v-twenty ai:0.5  1%    0.2% (0.0 to 0.8)     72% (67 to 76) 0% (0 to 0)  70% (70 to 71)
+//   champion-v-twenty ai:0.8  1%    1.1% (0.2 to 2.1)     73% (69 to 77) 0% (0 to 1)  68% (68 to 69)
+//   recruit-in-forty ai:0.3   2%    16.2% (9.8 to 22.5)   33% (28 to 38) 0% (0 to 0)  52% (51 to 53)
+//   recruit-in-forty ai:0.5   3%    14.0% (8.0 to 20.0)   32% (27 to 36) 0% (0 to 0)  51% (50 to 52)
+//   recruit-in-forty ai:0.8   2%    18.2% (11.5 to 24.5)  39% (34 to 44) 0% (0 to 0)  45% (44 to 46)
 (
     seed: 1,
     fights: 400,
-    player: "ai:0.5",
+    players: ["ai:0.3", "ai:0.5", "ai:0.8"],
     scenarios: [
         (name: "duel"),
         (name: "duel-veteran"),
@@ -29,27 +48,31 @@
         (name: "one-v-three", known: [
             (
                 alarm: WinOverPassive,
-                reason: "The AI wins none of 400 against three, as the passive player does (KI-20261229-g).",
+                players: ["ai:0.3", "ai:0.5", "ai:0.8"],
+                reason: "A lone fighter all but never beats three, and the passive player never does (KI-20261229-g).",
             ),
             (
                 alarm: UnseenDeathShare,
-                reason: "One against three, and a guard covers one arc: 313 of the 319 unseen deaths were a blow from outside it.",
+                players: ["ai:0.3", "ai:0.5", "ai:0.8"],
+                reason: "One against three, and a guard covers one arc: nearly every unseen death was a blow from outside it.",
             ),
         ]),
         (name: "champion-v-twenty", known: [
             (
                 alarm: WinOverPassive,
+                players: ["ai:0.3", "ai:0.5"],
                 reason: "The AI champion almost never beats twenty (KI-20261229-h).",
             ),
             (
                 alarm: UnseenDeathShare,
-                reason: "One against twenty, and a guard covers one arc: 231 of the 286 unseen deaths were a blow from outside it, the other 55 wound up out of reach.",
+                players: ["ai:0.3", "ai:0.5", "ai:0.8"],
+                reason: "One against twenty, and a guard covers one arc: most unseen deaths were a blow from outside it, the rest from inside it but wound up beyond heavy reach.",
             ),
         ]),
         (name: "recruit-in-forty"),
     ],
     left_out: [
-        (name: "crowd-500", reason: "400 fights of 500 soldiers is far past CI's time: 4 took 24 CPU seconds."),
+        (name: "crowd-500", reason: "400 fights of 500 soldiers for four players is over an hour of CPU: 4 fights for two players took 16 to 22 CPU seconds."),
         (name: "still-v-three", reason: "It has no player to measure."),
     ],
 )

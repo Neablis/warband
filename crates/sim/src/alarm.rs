@@ -1,5 +1,5 @@
-//! The five alarms for a broken minute, read from one player's raw measures
-//! (`fun::Raw`), and the file that lists the scenarios they are asked of
+//! The five alarms for a broken minute, read from each player kind's raw measures
+//! (`fun::Raw`), and the file that lists the players and scenarios they are asked of
 //! (`content/fun-baselines.ron`). An alarm can stop a change. It approves nothing.
 
 use serde::Deserialize;
@@ -11,8 +11,9 @@ use crate::policy::Player;
 pub enum Alarm {
     /// The player waits for over 40% of the time it is up.
     DeadShare,
-    /// What the player does changes nothing that can be told from zero: the range
-    /// of the win rate over the passive player's holds zero.
+    /// Acting cannot be shown to beat standing still: the range of the win rate
+    /// over the passive player's does not lie wholly above zero. It holds zero, or
+    /// the passive player wins more.
     WinOverPassive,
     /// Over half of the player's deaths came from a blow it did not see.
     UnseenDeathShare,
@@ -81,7 +82,7 @@ impl Alarm {
         match self {
             Alarm::DeadShare => over(m, 0.40),
             Alarm::WinOverPassive => {
-                if m.low <= 0.0 && m.high >= 0.0 {
+                if m.low <= 0.0 {
                     Verdict::Crossed
                 } else {
                     Verdict::Clear
@@ -94,11 +95,13 @@ impl Alarm {
     }
 }
 
-/// A line a scenario is known to cross, and why.
+/// A line a scenario is known to cross, the player kinds that cross it, and why.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Known {
     pub alarm: Alarm,
+    /// Those of the baseline's `players` the reason is true of. It excuses no other.
+    pub players: Vec<String>,
     pub reason: String,
 }
 
@@ -126,8 +129,8 @@ pub struct Baseline {
     /// and for the passive player it is set beside.
     pub seed: u64,
     pub fights: u32,
-    /// The player kind the measures are read from, as `--player-policy` names it.
-    pub player: String,
+    /// The player kinds the measures are read from, as `--player-policy` names them.
+    pub players: Vec<String>,
     pub scenarios: Vec<Listed>,
     #[serde(default)]
     pub left_out: Vec<LeftOut>,
@@ -139,7 +142,7 @@ pub struct Finding<'a> {
     pub alarm: Alarm,
     pub verdict: Verdict,
     pub measure: Option<Measure>,
-    /// The reason written for this scenario crossing this line.
+    /// The reason written for this player kind crossing this line here.
     pub reason: Option<&'a str>,
 }
 
@@ -151,7 +154,8 @@ impl Finding<'_> {
 }
 
 impl Listed {
-    pub fn findings(&self, raw: &Raw) -> [Finding<'_>; 5] {
+    /// What the alarms say of `raw`, the measures of the player kind `player`.
+    pub fn findings(&self, player: &str, raw: &Raw) -> [Finding<'_>; 5] {
         ALARMS.map(|alarm| Finding {
             alarm,
             verdict: alarm.judge(raw),
@@ -159,7 +163,7 @@ impl Listed {
             reason: self
                 .known
                 .iter()
-                .find(|k| k.alarm == alarm)
+                .find(|k| k.alarm == alarm && k.players.iter().any(|p| p == player))
                 .map(|k| k.reason.as_str()),
         })
     }
@@ -168,7 +172,21 @@ impl Listed {
 impl Baseline {
     pub fn from_ron(text: &str) -> Result<Baseline, String> {
         let baseline: Baseline = ron::from_str(text).map_err(|e| format!("baselines: {e}"))?;
-        baseline.player_kind()?;
+        baseline.player_kinds()?;
+        for listed in &baseline.scenarios {
+            for player in listed.known.iter().flat_map(|k| &k.players) {
+                if !baseline.players.contains(player) {
+                    let name = &listed.name;
+                    return Err(format!(
+                        "baselines: {name} has a reason for {player}, which is not read"
+                    ));
+                }
+            }
+            if listed.known.iter().any(|k| k.players.is_empty()) {
+                let name = &listed.name;
+                return Err(format!("baselines: {name} has a reason for no player"));
+            }
+        }
         if baseline.fights == 0 {
             return Err("baselines: fights is 0".to_owned());
         }
@@ -185,10 +203,14 @@ impl Baseline {
         Ok(baseline)
     }
 
-    pub fn player_kind(&self) -> Result<Player, String> {
-        self.player
-            .parse()
-            .map_err(|e| format!("baselines: player: {e}"))
+    pub fn player_kinds(&self) -> Result<Vec<Player>, String> {
+        if self.players.is_empty() {
+            return Err("baselines: players is empty".to_owned());
+        }
+        self.players
+            .iter()
+            .map(|p| p.parse().map_err(|e| format!("baselines: players: {e}")))
+            .collect()
     }
 
     /// Those of `names` that are neither listed nor left out.

@@ -70,10 +70,16 @@ fn one_action_over_70_percent_alarms() {
     assert_line(Alarm::TopActionShare, 0.70);
 }
 
+/// Standing still doing as well as acting, or better.
 #[test]
-fn a_player_whose_choices_cannot_be_told_from_nothing_alarms() {
+fn acting_that_cannot_be_shown_to_beat_standing_still_alarms() {
     let alarm = Alarm::WinOverPassive;
-    for planted in [measure(0.0, 0.0), measure(0.0, 0.01), measure(-0.1, 0.1)] {
+    for planted in [
+        measure(0.0, 0.0),
+        measure(0.0, 0.01),
+        measure(-0.1, 0.1),
+        measure(-0.3, -0.2),
+    ] {
         let found = verdicts(&raw(alarm, planted));
         assert_eq!(found, [(alarm, Verdict::Crossed)], "{planted:?}");
     }
@@ -91,34 +97,63 @@ fn nothing_to_measure_is_said_and_does_not_fail() {
 
 fn baseline(known: &str) -> Result<Baseline, String> {
     Baseline::from_ron(&format!(
-        "(seed: 1, fights: 400, player: \"ai:0.5\", scenarios: [(name: \"x\", known: [{known}])])"
+        "(seed: 1, fights: 400, players: [\"ai:0.3\", \"ai:0.5\"], \
+         scenarios: [(name: \"x\", known: [{known}])])"
     ))
 }
 
 #[test]
-fn a_written_reason_excuses_its_own_line_and_no_other() -> Result<(), String> {
-    let baseline = baseline("(alarm: DrawShare, reason: \"why\")")?;
+fn a_written_reason_excuses_its_own_line_and_player_kind_only() -> Result<(), String> {
+    let baseline = baseline("(alarm: DrawShare, players: [\"ai:0.5\"], reason: \"why\")")?;
     let listed = baseline.scenarios.first().ok_or("none listed")?;
     let mut both = raw(Alarm::DrawShare, measure(0.2, 0.3));
     both.dead_share = measure(0.5, 0.6);
-    let failing: Vec<Alarm> = listed
-        .findings(&both)
-        .iter()
-        .filter(|f| f.fails())
-        .map(|f| f.alarm)
-        .collect();
-    assert_eq!(failing, [Alarm::DeadShare]);
+    let failing = |player| -> Vec<Alarm> {
+        listed
+            .findings(player, &both)
+            .iter()
+            .filter(|f| f.fails())
+            .map(|f| f.alarm)
+            .collect()
+    };
+    assert_eq!(failing("ai:0.5"), [Alarm::DeadShare]);
+    assert_eq!(failing("ai:0.3"), [Alarm::DeadShare, Alarm::DrawShare]);
     Ok(())
 }
 
 #[test]
-fn a_baseline_with_an_empty_reason_or_no_player_is_refused() {
-    let empty = baseline("(alarm: DrawShare, reason: \" \")").map(|_| ());
+fn a_measure_astride_its_line_does_not_fail() -> Result<(), String> {
+    let baseline = baseline("")?;
+    let listed = baseline.scenarios.first().ok_or("none listed")?;
+    let astride = raw(Alarm::DrawShare, measure(0.04, 0.06));
+    let findings = listed.findings("ai:0.5", &astride);
+    assert!(findings.iter().all(|f| !f.fails()), "{findings:?}");
+    Ok(())
+}
+
+#[test]
+fn a_baseline_with_an_empty_reason_or_a_bad_player_is_refused() {
+    let refused = |known: &str| baseline(known).map(|_| ());
+    let empty = refused("(alarm: DrawShare, players: [\"ai:0.5\"], reason: \" \")");
     assert_eq!(empty, Err("baselines: x has an empty reason".to_owned()));
-    let player = Baseline::from_ron("(seed: 1, fights: 4, player: \"me\", scenarios: [])");
-    assert!(player.is_err_and(|e| e.contains("player")));
-    let none = Baseline::from_ron("(seed: 1, fights: 0, player: \"ai:0.5\", scenarios: [])");
-    assert!(none.is_err_and(|e| e.contains("fights is 0")));
+    let unread = refused("(alarm: DrawShare, players: [\"ai:0.8\"], reason: \"why\")");
+    assert_eq!(
+        unread,
+        Err("baselines: x has a reason for ai:0.8, which is not read".to_owned())
+    );
+    let nobody = refused("(alarm: DrawShare, players: [], reason: \"why\")");
+    assert_eq!(
+        nobody,
+        Err("baselines: x has a reason for no player".to_owned())
+    );
+    let read = |players: &str, fights: u32| {
+        Baseline::from_ron(&format!(
+            "(seed: 1, fights: {fights}, players: [{players}], scenarios: [])"
+        ))
+    };
+    assert!(read("\"me\"", 4).is_err_and(|e| e.contains("players")));
+    assert!(read("", 4).is_err_and(|e| e.contains("players is empty")));
+    assert!(read("\"ai:0.5\"", 0).is_err_and(|e| e.contains("fights is 0")));
 }
 
 /// A new scenario file is measured, or says why it is not.
@@ -127,6 +162,7 @@ fn every_scenario_file_is_listed_or_left_out() -> Result<(), String> {
     let text = include_str!("../../../content/fun-baselines.ron");
     let baseline = Baseline::from_ron(text)?;
     assert_eq!((baseline.fights, baseline.seed), (400, 1));
+    assert_eq!(baseline.players, ["ai:0.3", "ai:0.5", "ai:0.8"]);
     let folder = std::fs::read_dir("../../content/scenarios").map_err(|e| e.to_string())?;
     let mut names = Vec::new();
     for entry in folder {

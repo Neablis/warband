@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Parser, ValueEnum};
-use sim::alarm::{Baseline, Finding, Verdict};
+use sim::alarm::{Alarm, Baseline, Finding, Verdict};
 use sim::battle::{self, Anomaly, Check, Odd, Party, Report, Unjudged, Why};
 use sim::command::Command;
 use sim::driver::Driver;
@@ -63,8 +63,8 @@ struct Args {
     #[arg(long, conflicts_with_all = ["timing", "battle"])]
     fun: bool,
     /// Asks the five alarms of every scenario a baseline file lists, with the
-    /// seeds, fights and player kind it names, and fails on a line crossed with
-    /// no reason written there.
+    /// seeds, fights and player kinds it names, and fails on a line crossed with
+    /// no reason written there for that kind.
     #[arg(long, conflicts_with_all = [
         "scenario", "fights", "seed", "timing", "battle", "fun", "player_policy",
         "swap_sides", "step_budget", "list_scenarios", "compare", "format",
@@ -217,14 +217,15 @@ fn alarms(args: &Args, path: &Path) -> Result<(String, bool), String> {
     let shown = path.display();
     let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
     let baseline = Baseline::from_ron(&text).map_err(|e| format!("{shown}: {e}"))?;
-    let player = baseline.player_kind()?;
+    let players = baseline.player_kinds()?;
     let tuning = load(&args.tuning)?;
     let mut names = Vec::new();
     for file in ScenarioFile::load_folder(&args.scenarios)? {
         names.push(file?.name);
     }
     let mut out = format!(
-        "alarms: player {player}, {} fights from seed {}, tuning {}\n",
+        "alarms: players {}, {} fights from seed {}, tuning {}\n",
+        baseline.players.join(" "),
         baseline.fights,
         baseline.seed,
         args.tuning.display()
@@ -238,18 +239,19 @@ fn alarms(args: &Args, path: &Path) -> Result<(String, bool), String> {
         let file = ScenarioFile::find(&args.scenarios, &listed.name)?;
         let (profiles, _) = fun::run(
             &file,
-            &[player],
+            &players,
             &tuning,
             baseline.seed,
             baseline.fights,
             &control(args),
         )
         .map_err(|e| format!("{}: {e}", listed.name))?;
-        let raw = profiles.first().ok_or("no player was measured")?.raw;
-        out += &format!("{}\n", listed.name);
-        for finding in listed.findings(&raw) {
-            passed &= !finding.fails();
-            out += &alarm_line(finding);
+        for (player, profile) in baseline.players.iter().zip(profiles) {
+            out += &format!("{} {player}\n", listed.name);
+            for finding in listed.findings(player, &profile.raw) {
+                passed &= !finding.fails();
+                out += &alarm_line(finding);
+            }
         }
     }
     for left in &baseline.left_out {
@@ -272,11 +274,17 @@ fn alarm_line(finding: Finding) -> String {
         (Verdict::Crossed, Some(reason)) => format!("over the line, known: {reason}"),
         (Verdict::Crossed, None) => "FAILS, over the line with no reason written".to_owned(),
     };
-    let unit = Unit::Share;
+    // Its line is zero, which a whole percent rounds a small win rate to.
+    let measured = match (finding.alarm, finding.measure) {
+        (Alarm::WinOverPassive, Some(m)) => {
+            let of = |v: f64| format!("{:.1}%", v * 100.0);
+            format!("{} ({} to {})", of(m.value), of(m.low), of(m.high))
+        }
+        _ => measure_text(Unit::Share, finding.measure),
+    };
     format!(
-        "  {:<20}{:<20}{said}\n",
-        finding.alarm.measure_name(),
-        measure_text(unit, finding.measure)
+        "  {:<20}{measured:<26}{said}\n",
+        finding.alarm.measure_name()
     )
 }
 
@@ -1314,7 +1322,7 @@ mod tests {
             write(
                 &path,
                 &format!(
-                    "(seed: 1, fights: 4, player: \"passive\", scenarios: [{scenarios_listed}])"
+                    "(seed: 1, fights: 4, players: [\"passive\"], scenarios: [{scenarios_listed}])"
                 ),
             )?;
             let line = [
@@ -1337,12 +1345,70 @@ mod tests {
             assert!(failed, "{measure} did not fail in {text}");
         }
         let (text, passed) = run("(name: \"apart\", known: [\
-             (alarm: DeadShare, reason: \"planted\"),\
-             (alarm: WinOverPassive, reason: \"planted\"),\
-             (alarm: DrawShare, reason: \"planted\")])")?;
+             (alarm: DeadShare, players: [\"passive\"], reason: \"planted\"),\
+             (alarm: WinOverPassive, players: [\"passive\"], reason: \"planted\"),\
+             (alarm: DrawShare, players: [\"passive\"], reason: \"planted\")])")?;
         assert!(passed, "{text}");
         let (text, passed) = run("")?;
         assert!(!passed && text.contains("apart: FAILS"), "{text}");
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())
+    }
+
+    /// One against twenty, which no player kind wins: every kind crosses a line,
+    /// and only the reasons written for two of them are there.
+    #[test]
+    fn a_line_crossed_by_one_player_kind_alone_fails_the_run() -> Result<(), String> {
+        let folder = std::env::temp_dir().join(format!("warband-kinds-{}", std::process::id()));
+        let scenarios = folder.join("scenarios");
+        std::fs::create_dir_all(&scenarios).map_err(|e| e.to_string())?;
+        let write = |path: &Path, text: &str| std::fs::write(path, text).map_err(|e| e.to_string());
+        write(
+            &scenarios.join("crowded.ron"),
+            "(version: 1, player: Some((group: \"a\", slot: 0)), groups: [\
+             (id: \"a\", side: Blue, count: 1, at: (-3.0, 0.0)),\
+             (id: \"b\", side: Red, count: 20, at: (3.0, 0.0), shape: Column(files: 5, spacing: 1.2))])",
+        )?;
+        let path = folder.join("baselines.ron");
+        let run = |excused: &str| {
+            let known: String = [
+                "DeadShare",
+                "WinOverPassive",
+                "UnseenDeathShare",
+                "DrawShare",
+                "TopActionShare",
+            ]
+            .map(|alarm| format!("(alarm: {alarm}, players: [{excused}], reason: \"planted\"),"))
+            .concat();
+            write(
+                &path,
+                &format!(
+                    "(seed: 1, fights: 4, players: [\"ai:0.3\", \"ai:0.5\", \"ai:0.8\"], \
+                     scenarios: [(name: \"crowded\", known: [{known}])])"
+                ),
+            )?;
+            let line = [
+                "batch",
+                "--alarms",
+                &path.display().to_string(),
+                "--scenarios",
+                &scenarios.display().to_string(),
+                "--tuning",
+                "../../content/tuning.ron",
+            ];
+            alarms(&Args::parse_from(line), &path)
+        };
+        let (text, passed) = run("\"ai:0.5\", \"ai:0.8\"")?;
+        assert!(!passed, "{text}");
+        let mut under = "";
+        for line in text.lines() {
+            if let Some(kind) = line.strip_prefix("crowded ") {
+                under = kind;
+            } else if line.contains("FAILS, over") {
+                assert_eq!(under, "ai:0.3", "{text}");
+            }
+        }
+        let (text, passed) = run("\"ai:0.3\", \"ai:0.5\", \"ai:0.8\"")?;
+        assert!(passed, "{text}");
         std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())
     }
 
