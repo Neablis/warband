@@ -460,7 +460,7 @@ pub(crate) fn fighters(
                 let back = f.knock.normalize_or_zero() * tuning.body_radius;
                 let from = shoved_from(f, age, tuning.knockback_steps) - back;
                 let at = to_pixels(from) + Vec2::new(0.0, AIM_HEIGHT);
-                (snapped(at), 401.0)
+                (snapped(at, zoom), 401.0)
             }
             Part::Spark(n) if flashes.shows(Flash::Shield(f.id)) => {
                 // Flying out from the shield for as long as it is lit.
@@ -484,7 +484,7 @@ pub(crate) fn fighters(
                 let along = (f32::from(n) + 0.5) / f32::from(SPARKS);
                 let side = if n % 2 == 0 { 3.0 } else { -3.0 };
                 let aside = path.normalize_or_zero().perp() * side;
-                (snapped(from + path * along + aside), -440.0)
+                (snapped(from + path * along + aside, zoom), -440.0)
             }
             Part::Swoosh(dot) => {
                 // A shove cuts no air.
