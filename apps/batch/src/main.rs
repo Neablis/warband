@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use sim::command::Command;
 use sim::driver::Driver;
-use sim::fight::{self, Summary};
+use sim::fight::{self, Control, PerSeed, Stopped, Summary, Swapped};
 use sim::fighter::Stance;
 use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
@@ -20,17 +20,34 @@ const TIMED_STEPS: u32 = 60 * STEPS_PER_SECOND as u32;
 #[derive(Parser)]
 struct Args {
     /// Which fight: the name of a file in `--scenarios`, or a path to a `.ron` file.
-    #[arg(long)]
-    scenario: String,
+    #[arg(long, required_unless_present = "list_scenarios")]
+    scenario: Option<String>,
     /// Where the scenario files are.
     #[arg(long, default_value = "content/scenarios")]
     scenarios: PathBuf,
+    /// Prints the names in `--scenarios` and stops.
+    #[arg(long)]
+    list_scenarios: bool,
     /// How many to run.
-    #[arg(long, value_parser = clap::value_parser!(u32).range(1..), required_unless_present = "timing")]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..),
+          required_unless_present_any = ["timing", "list_scenarios"])]
     fights: Option<u32>,
     /// The first fight's seed. Each later fight takes the next one. 1 with `--timing`.
-    #[arg(long, required_unless_present = "timing")]
+    #[arg(long, required_unless_present_any = ["timing", "list_scenarios"])]
     seed: Option<u64>,
+    /// Threads to fight on, all the machine has if not given. Results do not change.
+    #[arg(long, conflicts_with = "timing", value_parser = clap::value_parser!(u32).range(1..))]
+    jobs: Option<u32>,
+    /// Each side takes the other's colour and end of the field.
+    #[arg(long)]
+    swap_sides: bool,
+    /// Most steps the fights of one tuning may take together. Past it, what fit
+    /// is printed and batch fails.
+    #[arg(long, conflicts_with = "timing")]
+    step_budget: Option<u64>,
+    /// How the results are printed.
+    #[arg(long, conflicts_with = "timing", value_enum, default_value_t = Format::Text)]
+    format: Format,
     /// Times each step of one fight's first 60 seconds instead of running many.
     #[arg(long, conflicts_with_all = ["fights", "compare"])]
     timing: bool,
@@ -42,9 +59,27 @@ struct Args {
     compare: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum Format {
+    Text,
+    Json,
+}
+
+/// The results of one tuning.
+struct Column {
+    tuning: String,
+    summary: Summary,
+    fights_per_second: f64,
+}
+
 fn main() -> ExitCode {
     let args = Args::parse();
-    let scenario = match ScenarioFile::find(&args.scenarios, &args.scenario) {
+    if args.list_scenarios {
+        return list(&args.scenarios);
+    }
+    // Clap asks for it whenever the list is not wanted.
+    let wanted = args.scenario.as_deref().unwrap_or_default();
+    let scenario = match ScenarioFile::find(&args.scenarios, wanted) {
         Ok(scenario) => scenario,
         Err(error) => {
             eprintln!("{error}");
@@ -58,24 +93,99 @@ fn main() -> ExitCode {
         .into_iter()
         .map(|path| Ok((path, load(path)?)))
         .collect();
-    match tunings {
-        Ok(tunings) => {
-            let seed = args.seed.unwrap_or(1);
-            match args.fights {
-                Some(fights) => report(&scenario, &tunings, seed, fights),
-                None => {
-                    for (path, tuning) in tunings {
-                        time_steps(&scenario.expand(seed), path, tuning, seed);
-                    }
-                }
-            }
-            ExitCode::SUCCESS
-        }
+    let tunings = match tunings {
+        Ok(tunings) => tunings,
         Err(error) => {
             eprintln!("{error}");
-            ExitCode::FAILURE
+            return ExitCode::FAILURE;
+        }
+    };
+    let seed = args.seed.unwrap_or(1);
+    let Some(fights) = args.fights else {
+        let start = if args.swap_sides {
+            Swapped(&scenario).per_seed(seed).into_owned()
+        } else {
+            scenario.expand(seed)
+        };
+        for (path, tuning) in tunings {
+            time_steps(&start, path, tuning, seed);
+        }
+        return ExitCode::SUCCESS;
+    };
+    let columns = if args.swap_sides {
+        run(&args, &Swapped(&scenario), &tunings, seed, fights)
+    } else {
+        run(&args, &scenario, &tunings, seed, fights)
+    };
+    match args.format {
+        Format::Text => print!("{}", text(&scenario.name, &columns, seed, fights)),
+        Format::Json => println!(
+            "{}",
+            json(&scenario.name, &columns, seed, fights, args.swap_sides)
+        ),
+    }
+    if columns
+        .iter()
+        .any(|c| c.summary.stopped == Some(Stopped::StepBudget))
+    {
+        eprintln!("the step budget ran out before every fight was fought");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+/// Prints the name of every scenario in `folder`, and what is wrong with any
+/// that does not load.
+fn list(folder: &Path) -> ExitCode {
+    let files = match ScenarioFile::load_folder(folder) {
+        Ok(files) => files,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut code = ExitCode::SUCCESS;
+    for file in files {
+        match file {
+            Ok(file) => println!("{}", file.name),
+            Err(error) => {
+                eprintln!("{error}");
+                code = ExitCode::FAILURE;
+            }
         }
     }
+    code
+}
+
+fn run(
+    args: &Args,
+    scenario: &(impl PerSeed + Sync),
+    tunings: &[(&Path, Tuning)],
+    seed: u64,
+    fights: u32,
+) -> Vec<Column> {
+    let jobs = args.jobs.map_or_else(
+        || std::thread::available_parallelism().map_or(1, usize::from),
+        |jobs| jobs as usize,
+    );
+    tunings
+        .iter()
+        .map(|(path, tuning)| {
+            let control = Control {
+                jobs,
+                step_budget: args.step_budget,
+                ..Control::default()
+            };
+            let start = Instant::now();
+            let summary = fight::run_many(scenario, tuning, seed, fights, &control);
+            let rate = f64::from(summary.fights()) / start.elapsed().as_secs_f64();
+            Column {
+                tuning: path.display().to_string(),
+                summary,
+                fights_per_second: rate,
+            }
+        })
+        .collect()
 }
 
 fn load(path: &Path) -> Result<Tuning, String> {
@@ -134,32 +244,108 @@ impl Spread {
     }
 }
 
-/// Prints one column of results for each tuning.
-fn report(scenario: &ScenarioFile, tunings: &[(&Path, Tuning)], seed: u64, fights: u32) {
-    let results: Vec<(String, Summary, f64)> = tunings
+/// `n` of `of`, its share, and the 95% range of the true rate, in per cent.
+fn share(n: u32, of: u32) -> String {
+    let Some((low, high)) = fight::wilson(n, of) else {
+        return n.to_string();
+    };
+    format!(
+        "{n} ({:.1}%, {:.0} to {:.0})",
+        100.0 * f64::from(n) / f64::from(of),
+        100.0 * low,
+        100.0 * high
+    )
+}
+
+/// One column of results for each tuning.
+fn text(name: &str, columns: &[Column], seed: u64, fights: u32) -> String {
+    let mut out = format!("{name}: {fights} fights from seed {seed}\n");
+    let mut row = |label: &str, value: &dyn Fn(&Column) -> String| {
+        let cells: String = columns
+            .iter()
+            .map(|c| format!("{:>30}", value(c)))
+            .collect();
+        out += &format!("{label:<16}{cells}\n");
+    };
+    let of = |n: u32, c: &Column| share(n, c.summary.fights());
+    row("tuning", &|c| c.tuning.clone());
+    if columns.iter().any(|c| c.summary.stopped.is_some()) {
+        row("fights run", &|c| c.summary.fights().to_string());
+    }
+    row("blue wins", &|c| of(c.summary.wins[0], c));
+    row("red wins", &|c| of(c.summary.wins[1], c));
+    row("draws", &|c| of(c.summary.draws, c));
+    row("  no blows 20 s", &|c| of(c.summary.no_blows, c));
+    row("  time up", &|c| of(c.summary.time_ups, c));
+    row("median seconds", &|c| {
+        format!("{:.1}", c.summary.median_seconds)
+    });
+    row("fights/second", &|c| format!("{:.0}", c.fights_per_second));
+    out
+}
+
+/// `text` as a JSON string, quotes and all.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out += "\\\"",
+            '\\' => out += "\\\\",
+            c if c < ' ' => out += &format!("\\u{:04x}", u32::from(c)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// A count out of `of`, with its rate and 95% range from 0 to 1.
+fn counted(n: u32, of: u32) -> String {
+    let (rate, low, high) = fight::wilson(n, of).map_or_else(
+        || ("null".to_owned(), "null".to_owned(), "null".to_owned()),
+        |(low, high)| {
+            let rate = f64::from(n) / f64::from(of);
+            (rate.to_string(), low.to_string(), high.to_string())
+        },
+    );
+    format!(r#"{{"count":{n},"rate":{rate},"low":{low},"high":{high}}}"#)
+}
+
+fn json(name: &str, columns: &[Column], seed: u64, fights: u32, swapped: bool) -> String {
+    let runs: Vec<String> = columns
         .iter()
-        .map(|(path, tuning)| {
-            let start = Instant::now();
-            let summary = fight::run_many(scenario, tuning, seed, fights);
-            let rate = f64::from(fights) / start.elapsed().as_secs_f64();
-            (path.display().to_string(), summary, rate)
+        .map(|c| {
+            let s = &c.summary;
+            let of = s.fights();
+            let stopped = match s.stopped {
+                None => "null",
+                Some(Stopped::Cancelled) => r#""cancelled""#,
+                Some(Stopped::StepBudget) => r#""step budget""#,
+            };
+            format!(
+                concat!(
+                    r#"{{"tuning":{},"fights":{},"blue_wins":{},"red_wins":{},"draws":{},"#,
+                    r#""no_blows":{},"time_ups":{},"median_seconds":{},"#,
+                    r#""fights_per_second":{:.0},"stopped":{}}}"#
+                ),
+                quoted(&c.tuning),
+                of,
+                counted(s.wins[0], of),
+                counted(s.wins[1], of),
+                counted(s.draws, of),
+                counted(s.no_blows, of),
+                counted(s.time_ups, of),
+                s.median_seconds,
+                c.fights_per_second,
+                stopped
+            )
         })
         .collect();
-    println!("{}: {fights} fights from seed {seed}", scenario.name);
-    let row = |name: &str, value: &dyn Fn(&(String, Summary, f64)) -> String| {
-        let cells: String = results
-            .iter()
-            .map(|r| format!("{:>24}", value(r)))
-            .collect();
-        println!("{name:<16}{cells}");
-    };
-    let share = |n: u32| format!("{n} ({:.1}%)", 100.0 * f64::from(n) / f64::from(fights));
-    row("tuning", &|r| r.0.clone());
-    row("blue wins", &|r| share(r.1.wins[0]));
-    row("red wins", &|r| share(r.1.wins[1]));
-    row("draws", &|r| share(r.1.draws));
-    row("median seconds", &|r| format!("{:.1}", r.1.median_seconds));
-    row("fights/second", &|r| format!("{:.0}", r.2));
+    format!(
+        r#"{{"scenario":{},"first_seed":{seed},"fights_asked":{fights},"sides_swapped":{swapped},"runs":[{}]}}"#,
+        quoted(name),
+        runs.join(",")
+    )
 }
 
 #[cfg(test)]
@@ -199,11 +385,50 @@ mod tests {
              (id: \"b\", side: Red, count: 10, at: (4.0, 0.0))])",
         )
         .map_err(|e| e.to_string())?;
-        let found = ScenarioFile::find(&args.scenarios, &args.scenario);
+        let wanted = args.scenario.ok_or("no scenario")?;
+        let found = ScenarioFile::find(&args.scenarios, &wanted);
         std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
         let found = found?;
         assert_eq!(found.name, "ten-v-ten");
         assert_eq!(found.expand(1).spawns.len(), 20);
         Ok(())
+    }
+
+    #[test]
+    fn fifty_wins_in_a_hundred_prints_40_to_60() {
+        assert_eq!(share(50, 100), "50 (50.0%, 40 to 60)");
+        assert_eq!(share(0, 0), "0");
+    }
+
+    /// Both formats carry the ranges, and a path with a quote stays valid JSON.
+    #[test]
+    fn json_and_text_give_each_rate_its_range() {
+        let columns = [Column {
+            tuning: r#"a "b" \c"#.to_owned(),
+            summary: Summary {
+                wins: [50, 30],
+                draws: 20,
+                no_blows: 15,
+                time_ups: 5,
+                median_seconds: 2.5,
+                stopped: Some(Stopped::StepBudget),
+            },
+            fights_per_second: 10.0,
+        }];
+        let out = json("duel", &columns, 1, 200, true);
+        assert!(
+            out.contains(r#""tuning":"a \"b\" \\c","fights":100,"#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#""blue_wins":{"count":50,"rate":0.5,"low":0.40"#),
+            "{out}"
+        );
+        assert!(out.ends_with(r#""stopped":"step budget"}]}"#), "{out}");
+        let table = text("duel", &columns, 1, 200);
+        assert!(table.contains("fights run"), "{table}");
+        for range in ["40 to 60", "22 to 40", "13 to 29", "9 to 23", "2 to 11"] {
+            assert!(table.contains(range), "no {range} in {table}");
+        }
     }
 }
