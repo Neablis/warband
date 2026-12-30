@@ -617,7 +617,7 @@ impl Pool {
         self.lull = self.lull.max(n(f.longest_lull));
         self.outcome += f64::from(f.outcome);
         self.passive += f64::from(passive.outcome);
-        self.draws += f64::from(u8::from(f.outcome == 0.5));
+        self.draws += f64::from(u8::from((f.outcome - 0.5).abs() < 0.25));
         self.margin += f64::from(f.margin) - f64::from(passive.margin);
         self.moments.push(f.moments);
         self.openings += n(f.openings);

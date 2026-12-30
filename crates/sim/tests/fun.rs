@@ -112,18 +112,20 @@ fn the_most_used_action_is_counted_over_every_action_started() {
         wind(10, AttackKind::Quick),
         wind(20, AttackKind::Heavy),
         wind(100, AttackKind::Shove),
+        wind(110, AttackKind::Shove),
+        wind(120, AttackKind::Shove),
     ];
-    for step in 200..260 {
-        trace.commands[step].guard = true;
+    for command in &mut trace.commands[200..260] {
+        command.guard = true;
     }
-    for step in [300, 301, 400, 500] {
+    for step in [300, 301] {
         trace.commands[step].dodge_pressed = true;
     }
     let facts = scored(&trace, None);
     // Quick, heavy, shove, guard, dodge.
-    assert_eq!(facts.actions, [0, 1, 1, 1, 3]);
+    assert_eq!(facts.actions, [0, 1, 3, 1, 1]);
     let raw = alone(facts).raw;
-    assert_eq!(raw.top_action, Some("dodge"));
+    assert_eq!(raw.top_action, Some("shove"));
     assert_eq!(value(raw.top_action_share), Some(0.5));
     assert_eq!(value(raw.decisions_a_minute), Some(36.0));
 
@@ -163,12 +165,12 @@ fn what_the_player_changes_is_measured_against_the_passive_player() {
 
 #[test]
 fn a_draw_is_counted_and_is_half_a_win() {
-    let fights: Vec<Facts> = [None, Some(Side::Blue), Some(Side::Red), Some(Side::Blue)]
+    let fights: Vec<Facts> = [None, None, Some(Side::Red), Some(Side::Blue)]
         .map(|winner| scored(&traced(1.5), winner))
         .to_vec();
     let raw = fun::profile(Player::Passive, &fights, &fights).raw;
-    assert_eq!(value(raw.draw_share), Some(0.25));
-    assert_eq!(value(raw.win_rate), Some(0.625));
+    assert_eq!(value(raw.draw_share), Some(0.5));
+    assert_eq!(value(raw.win_rate), Some(0.5));
 }
 
 /// The middle fight, or the mean of the two middle ones.
