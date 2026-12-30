@@ -9,6 +9,7 @@ pub mod dice;
 pub mod driver;
 pub mod fight;
 pub mod fighter;
+pub mod fun;
 mod maths;
 pub mod old_lineups;
 pub mod policy;

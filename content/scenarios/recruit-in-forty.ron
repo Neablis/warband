@@ -1,0 +1,10 @@
+// Forty ordinary soldiers a side in four ranks. You are one of Blue's front rank:
+// an anchor for the fun scores, where one recruit ought to change little.
+(
+    version: 1,
+    groups: [
+        (id: "blue", side: Blue, count: 40, at: (-4.0, 0.0), shape: Line(ranks: 4, spacing: 1.2)),
+        (id: "red", side: Red, count: 40, at: (4.0, 0.0), shape: Line(ranks: 4, spacing: 1.2)),
+    ],
+    player: Some((group: "blue", slot: 4)),
+)

@@ -10,6 +10,7 @@ use sim::command::Command;
 use sim::driver::Driver;
 use sim::fight::{self, Control, Draw, PerSeed, Stopped, Summary, Swapped};
 use sim::fighter::Stance;
+use sim::fun::{self, Profile, Raw, Score};
 use sim::policy::{Played, Player};
 use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
@@ -55,6 +56,10 @@ struct Args {
     /// and what is odd. Each seed is also fought with the colours exchanged.
     #[arg(long, conflicts_with = "timing")]
     battle: bool,
+    /// Scores the player's slot on waiting, what the player's choices change,
+    /// openings and fairness, for each player kind or the one `--player-policy` names.
+    #[arg(long, conflicts_with_all = ["timing", "battle"])]
+    fun: bool,
     /// How the results are printed.
     #[arg(long, conflicts_with = "timing", value_enum, default_value_t = Format::Text)]
     format: Format,
@@ -126,6 +131,9 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
+    if args.fun {
+        return fun_scores(&args, &scenario, &tunings, seed, fights);
+    }
     if args.battle {
         return whole_battle(&args, &scenario, &tunings, seed, fights);
     }
@@ -284,6 +292,228 @@ fn report(
     } else {
         battle::run(scenario, tuning, seed, fights, &control)
     }
+}
+
+/// `--fun`: the scores of each player kind under each tuning.
+fn fun_scores(
+    args: &Args,
+    file: &ScenarioFile,
+    tunings: &[(&Path, Tuning)],
+    seed: u64,
+    fights: u32,
+) -> ExitCode {
+    let players = args
+        .player_policy
+        .map_or_else(|| fun::PLAYERS.to_vec(), |player| vec![player]);
+    let mut runs = Vec::new();
+    let mut short = false;
+    for (path, tuning) in tunings {
+        let control = control(args);
+        let scored = if args.swap_sides {
+            fun::run(&Swapped(file), &players, tuning, seed, fights, &control)
+        } else {
+            fun::run(file, &players, tuning, seed, fights, &control)
+        };
+        let (profiles, stopped) = match scored {
+            Ok(scored) => scored,
+            Err(error) => {
+                eprintln!("{}: {error}", file.name);
+                return ExitCode::from(2);
+            }
+        };
+        short |= stopped == Some(Stopped::StepBudget);
+        runs.push((path.display().to_string(), profiles));
+    }
+    match args.format {
+        Format::Text => {
+            for (tuning, profiles) in &runs {
+                let name = format!("{}{}", file.name, swap_note(args.swap_sides));
+                print!("{}", fun_text(&name, tuning, profiles, seed, fights));
+            }
+        }
+        Format::Json => {
+            let runs: Vec<String> = runs
+                .iter()
+                .map(|(tuning, profiles)| {
+                    let players: Vec<String> = profiles.iter().map(profile_json).collect();
+                    format!(
+                        r#"{{"tuning":{},"players":[{}]}}"#,
+                        quoted(tuning),
+                        players.join(",")
+                    )
+                })
+                .collect();
+            println!(
+                r#"{{"scenario":{},"first_seed":{seed},"fights_asked":{fights},"sides_swapped":{},"runs":[{}]}}"#,
+                quoted(&file.name),
+                args.swap_sides,
+                runs.join(",")
+            );
+        }
+    }
+    if short {
+        eprintln!("the step budget ran out before every fight was fought");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn score_text(score: Option<Score>) -> String {
+    score.map_or_else(
+        || "n/a".to_owned(),
+        |s| format!("{:.0} ({:.0} to {:.0})", s.value, s.low, s.high),
+    )
+}
+
+/// A raw number to `places` decimals, or a dash for none.
+fn number(value: Option<f64>, places: usize) -> String {
+    value.map_or_else(|| "-".to_owned(), |v| format!("{v:.places$}"))
+}
+
+fn rate(value: Option<f64>) -> String {
+    value.map_or_else(|| "-".to_owned(), |v| format!("{:.0}%", 100.0 * v))
+}
+
+/// The raw numbers beside each of the four scores.
+fn beside(r: &Raw) -> [String; 4] {
+    [
+        format!(
+            "waiting {} of the time, {} actions a minute in reach, {} mop-up, \
+             in reach after {} s, longest lull {:.1} s",
+            rate(r.dead_share),
+            number(r.decisions_a_minute, 1),
+            rate(r.mop_up_share),
+            number(r.seconds_to_contact, 1),
+            r.longest_lull_seconds
+        ),
+        format!(
+            "wins {} (passive {}), margin {} over passive, {} own moments in the median fight",
+            rate(r.win_rate),
+            rate(r.passive_win_rate),
+            number(r.margin_over_passive, 2),
+            number(r.median_moments, 1)
+        ),
+        format!(
+            "{} seen ({} a minute), {} used, {} made, {} used by an ally, \
+             {} of kills on an opening",
+            r.openings,
+            number(r.openings_a_minute, 1),
+            r.openings_used,
+            r.openings_created,
+            r.caddied,
+            rate(r.opening_kill_share)
+        ),
+        format!(
+            "{} deaths, {} unseen, {} bursts, {} of damage unseen, {} steps of warning, \
+             too tired {} and own side's damage {} a fight",
+            r.deaths,
+            r.unseen_deaths,
+            r.burst_deaths,
+            rate(r.unseen_damage_share),
+            number(r.warning_steps, 0),
+            number(r.too_tired_a_fight, 1),
+            number(r.own_damage_a_fight, 1)
+        ),
+    ]
+}
+
+/// The four scores of a profile, in the order they are printed.
+fn four(p: &Profile) -> [(&'static str, Option<Score>); 4] {
+    [
+        ("waiting", p.waiting),
+        ("what you do", p.matters),
+        ("openings", p.openings),
+        ("fairness", p.fairness),
+    ]
+}
+
+fn fun_text(name: &str, tuning: &str, profiles: &[Profile], seed: u64, fights: u32) -> String {
+    let mut out = format!(
+        "{name}: {fights} fights from seed {seed}, tuning {tuning}\n\
+         Scores from 0 to 100 with 95% ranges. Evidence from scripted players, not a verdict.\n"
+    );
+    for p in profiles {
+        out += &format!("player {}\n", p.player);
+        for ((label, score), raw) in four(p).into_iter().zip(beside(&p.raw)) {
+            out += &format!("  {label:<13}{:<17}{raw}\n", score_text(score));
+        }
+        let composite = p.composite().map(f64::from);
+        out += &format!(
+            "  {:<13}{:<17}half the lowest score and half the mean, to rank scenarios by\n",
+            "composite",
+            number(composite, 0)
+        );
+    }
+    let wins = |player| {
+        let found = profiles.iter().find(|p| p.player == player);
+        found.and_then(|p| p.raw.win_rate)
+    };
+    if let (Some(low), Some(high)) = (wins(Player::Ai(0.3)), wins(Player::Ai(0.8))) {
+        out += &format!(
+            "skill slope: ai:0.8 wins {:.0} points more than ai:0.3\n",
+            100.0 * (high - low)
+        );
+    }
+    out
+}
+
+fn profile_json(p: &Profile) -> String {
+    let value = |v: Option<f64>| v.map_or_else(|| "null".to_owned(), |v| v.to_string());
+    let scores: Vec<String> = ["waiting", "matters", "openings", "fairness"]
+        .iter()
+        .zip(four(p))
+        .map(|(key, (_, score))| {
+            let score = score.map_or_else(
+                || "null".to_owned(),
+                |s| {
+                    format!(
+                        r#"{{"value":{},"low":{},"high":{}}}"#,
+                        s.value, s.low, s.high
+                    )
+                },
+            );
+            format!(r#""{key}":{score}"#)
+        })
+        .collect();
+    let r = &p.raw;
+    let shares = [
+        ("dead_share", r.dead_share),
+        ("decisions_a_minute", r.decisions_a_minute),
+        ("mop_up_share", r.mop_up_share),
+        ("seconds_to_contact", r.seconds_to_contact),
+        ("longest_lull_seconds", Some(r.longest_lull_seconds)),
+        ("win_rate", r.win_rate),
+        ("passive_win_rate", r.passive_win_rate),
+        ("margin_over_passive", r.margin_over_passive),
+        ("median_moments", r.median_moments),
+        ("openings_a_minute", r.openings_a_minute),
+        ("opening_kill_share", r.opening_kill_share),
+        ("unseen_damage_share", r.unseen_damage_share),
+        ("warning_steps", r.warning_steps),
+        ("too_tired_a_fight", r.too_tired_a_fight),
+        ("own_damage_a_fight", r.own_damage_a_fight),
+    ];
+    let counts = [
+        ("openings", r.openings),
+        ("openings_used", r.openings_used),
+        ("openings_created", r.openings_created),
+        ("caddied", r.caddied),
+        ("deaths", r.deaths),
+        ("unseen_deaths", r.unseen_deaths),
+        ("burst_deaths", r.burst_deaths),
+    ];
+    let raw: Vec<String> = shares
+        .iter()
+        .map(|&(key, v)| format!(r#""{key}":{}"#, value(v)))
+        .chain(counts.iter().map(|(key, v)| format!(r#""{key}":{v}"#)))
+        .collect();
+    format!(
+        r#"{{"player":{},{},"composite":{},"raw":{{{}}}}}"#,
+        quoted(&p.player.to_string()),
+        scores.join(","),
+        value(p.composite().map(f64::from)),
+        raw.join(",")
+    )
 }
 
 /// Anomalies printed in text. JSON has them all.
