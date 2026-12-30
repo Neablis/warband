@@ -226,13 +226,12 @@ fn whole_battle(
     seed: u64,
     fights: u32,
 ) -> ExitCode {
-    let groups = battle::groups(file, args.player_policy);
     let reports: Vec<(String, Report)> = tunings
         .iter()
         .map(|(path, tuning)| {
             let report = match args.player_policy {
-                Some(player) => report(args, &Played(file, player), tuning, seed, fights, &groups),
-                None => report(args, file, tuning, seed, fights, &groups),
+                Some(player) => report(args, &Played(file, player), tuning, seed, fights),
+                None => report(args, file, tuning, seed, fights),
             };
             (path.display().to_string(), report)
         })
@@ -278,13 +277,12 @@ fn report(
     tuning: &Tuning,
     seed: u64,
     fights: u32,
-    groups: &[String],
 ) -> Report {
     let control = control(args);
     if args.swap_sides {
-        battle::run(&Swapped(scenario), tuning, seed, fights, groups, &control)
+        battle::run(&Swapped(scenario), tuning, seed, fights, &control)
     } else {
-        battle::run(scenario, tuning, seed, fights, groups, &control)
+        battle::run(scenario, tuning, seed, fights, &control)
     }
 }
 

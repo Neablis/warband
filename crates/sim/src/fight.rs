@@ -128,30 +128,38 @@ fn fight(
     let mut events = Vec::new();
     // The slot is held when a stand-in fills it. Otherwise its AI fights it, and it is
     // only pointed out to the observer.
-    let slot = scenario
+    let mut slot = scenario
         .player
         .and_then(|i| u32::try_from(i).ok())
         .map(FighterId);
+    if stand_in == Some(Player::Absent)
+        && let Some(gone) = slot.take()
+    {
+        world.withdraw(gone);
+    }
     driver.possessed = slot.filter(|_| stand_in.is_some());
+    let groups = source.groups();
     if let Some(observe) = observer.as_mut() {
         observe(&StepView {
             world: &world,
             events: &events,
             player: slot,
             command: Command::default(),
+            groups: &groups,
         });
     }
     let mut last_blow = 0;
     let mut quiet = false;
     while !world.is_over() && world.tick < max_steps && !quiet {
         events.clear();
-        let command = driver.step_stood_in(&mut world, stand_in, &mut events);
+        let command = driver.step_stood_in(&mut world, stand_in, slot, &mut events);
         if let Some(observe) = observer.as_mut() {
             observe(&StepView {
                 world: &world,
                 events: &events,
                 player: slot,
                 command,
+                groups: &groups,
             });
         }
         let landed = |e: &Event| matches!(e, Event::Hurt { .. } | Event::Fell { .. });
@@ -196,6 +204,12 @@ pub trait PerSeed {
     fn player(&self) -> Option<Player> {
         None
     }
+
+    /// Each fighter's scenario group, in the order of the spawns. Empty when the
+    /// fight comes from no file.
+    fn groups(&self) -> Vec<&str> {
+        Vec::new()
+    }
 }
 
 impl PerSeed for Scenario {
@@ -215,6 +229,10 @@ impl PerSeed for ScenarioFile {
 
     fn stalemate_draw(&self) -> bool {
         self.stalemate_draw
+    }
+
+    fn groups(&self) -> Vec<&str> {
+        self.group_of_each()
     }
 }
 
@@ -241,6 +259,10 @@ impl<S: PerSeed> PerSeed for Swapped<'_, S> {
 
     fn player(&self) -> Option<Player> {
         self.0.player()
+    }
+
+    fn groups(&self) -> Vec<&str> {
+        self.0.groups()
     }
 }
 

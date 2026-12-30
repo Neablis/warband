@@ -7,8 +7,6 @@
 
 use crate::fight::{self, Control, Draw, FightResult, MAX_STEPS, PerSeed, Stopped, Swapped};
 use crate::fighter::{FighterId, Side};
-use crate::policy::Player;
-use crate::scenario_file::ScenarioFile;
 use crate::trace::Trace;
 use crate::tuning::Tuning;
 use crate::world::STEPS_PER_SECOND;
@@ -35,6 +33,9 @@ const TIE: f32 = 1e-3;
 pub struct Showing {
     pub side: Side,
     pub level: u8,
+    /// Taken out before the fight: it holds its place in the list and counts for
+    /// nothing.
+    pub absent: bool,
     pub ai_skill: f32,
     pub points: f32,
     /// Points of enemy taken down.
@@ -54,6 +55,8 @@ pub struct Fought {
     pub steps: u32,
     /// Each at its id, which is its starting place.
     pub fighters: Vec<Showing>,
+    /// Each one's scenario group, empty for a fight from no file.
+    pub groups: Vec<String>,
     /// What the winner has standing, as a share of what it brought.
     pub winner_left: Option<f32>,
     pub lead_changes: u32,
@@ -70,6 +73,7 @@ impl Fought {
             .map(|f| Showing {
                 side: f.side,
                 level: f.level,
+                absent: f.absent,
                 ai_skill: f.ai_skill,
                 points: f.points(),
                 output: 0.0,
@@ -112,7 +116,13 @@ impl Fought {
         let decided = lead
             .since
             .map(|tick| tick as f32 / result.steps.max(1) as f32);
+        let groups = trace
+            .fighters
+            .iter()
+            .map(|f| trace.group(f.id).unwrap_or_default().to_owned())
+            .collect();
         Fought {
+            groups,
             seed,
             winner: result.winner,
             draw: result.draw,
@@ -134,7 +144,7 @@ impl Fought {
             side.1 += f.points;
         }
         let mut top: Option<(FighterId, f32)> = None;
-        for (id, f) in ids().zip(&self.fighters) {
+        for (id, f) in ids().zip(&self.fighters).filter(|(_, f)| !f.absent) {
             let (output, points) = sides[index(f.side)];
             if output > 0.0 {
                 let ratio = (f.output / f.points) / (output / points);
@@ -230,7 +240,7 @@ impl Party {
 
     fn of<'a>(fighters: impl Iterator<Item = &'a Showing>, fights: usize) -> Party {
         let mut party = Party::default();
-        for f in fighters {
+        for f in fighters.filter(|f| !f.absent) {
             party.fighters += 1.0;
             party.points += f.points;
             party.skill += f.ai_skill;
@@ -340,34 +350,13 @@ pub struct Report {
     pub odd: Vec<Anomaly>,
 }
 
-/// The group of each starting place in a fight of `file`, with `player` in its
-/// slot: an absent one takes its place away.
-pub fn groups(file: &ScenarioFile, player: Option<Player>) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut slot = None;
-    for group in &file.groups {
-        if let Some(own) = file.player.as_ref().filter(|p| p.group == group.id) {
-            slot = Some(names.len() + usize::from(own.slot));
-        }
-        names.extend((0..group.count).map(|_| group.id.clone()));
-    }
-    if player == Some(Player::Absent)
-        && let Some(at) = slot.filter(|&at| at < names.len())
-    {
-        names.remove(at);
-    }
-    names
-}
-
 /// Fights `count` seeds from `first_seed` as written and again with the colours
-/// exchanged, `2 * count` fights in all, and reports on them. `groups` names each
-/// place's, and may be empty.
+/// exchanged, `2 * count` fights in all, and reports on them.
 pub fn run(
     scenario: &(impl PerSeed + Sync),
     tuning: &Tuning,
     first_seed: u64,
     count: u32,
-    groups: &[String],
     control: &Control,
 ) -> Report {
     let (both, stopped) = fight::in_order(count.saturating_mul(2), control, |i| {
@@ -388,7 +377,7 @@ pub fn run(
             swapped.push(fought);
         }
     }
-    let mut report = Report::of(&written, &swapped, groups);
+    let mut report = Report::of(&written, &swapped);
     report.first_seed = first_seed;
     report.stopped = stopped;
     report
@@ -397,9 +386,9 @@ pub fn run(
 impl Report {
     /// Adds up fights of one scenario. `swapped` holds the same seeds with the
     /// colours exchanged, in the same order, or nothing.
-    pub fn of(fights: &[Fought], swapped: &[Fought], groups: &[String]) -> Report {
+    pub fn of(fights: &[Fought], swapped: &[Fought]) -> Report {
         let count = fights.len();
-        let places = places(fights, groups);
+        let places = places(fights);
         let all = || fights.iter().flat_map(|f| &f.fighters);
         let sides =
             [Side::Blue, Side::Red].map(|side| Party::of(all().filter(|f| f.side == side), count));
@@ -413,8 +402,8 @@ impl Report {
             .into_iter()
             .map(|name| {
                 let members = fights.iter().flat_map(|fought| {
-                    let pairs = fought.fighters.iter().zip(&places);
-                    pairs.filter(|(_, p)| p.group == *name).map(|(f, _)| f)
+                    let pairs = fought.fighters.iter().zip(&fought.groups);
+                    pairs.filter(|(_, g)| *g == name).map(|(f, _)| f)
                 });
                 (name.clone(), Party::of(members, count))
             })
@@ -468,13 +457,15 @@ impl Report {
     }
 }
 
-fn places(fights: &[Fought], groups: &[String]) -> Vec<Place> {
+/// Those who were there, so a place's id is not always its position here.
+fn places(fights: &[Fought]) -> Vec<Place> {
     let Some(first) = fights.first() else {
         return Vec::new();
     };
     let mut places: Vec<Place> = ids()
         .zip(&first.fighters)
         .enumerate()
+        .filter(|(_, (_, f))| !f.absent)
         .map(|(i, (id, f))| {
             let here = || {
                 fights
@@ -484,7 +475,7 @@ fn places(fights: &[Fought], groups: &[String]) -> Vec<Place> {
             Place {
                 id,
                 side: f.side,
-                group: groups.get(i).cloned().unwrap_or_default(),
+                group: first.groups.get(i).cloned().unwrap_or_default(),
                 level: f.level,
                 all: Party::of(here(), fights.len()),
                 best: 0.0,
@@ -497,7 +488,7 @@ fn places(fights: &[Fought], groups: &[String]) -> Vec<Place> {
         let best = fought.best();
         let share = 1.0 / best.len().max(1) as f32;
         for i in best {
-            if let Some(place) = places.get_mut(i) {
+            if let Some(place) = places.iter_mut().find(|p| position(p.id) == i) {
                 place.best += share;
             }
         }
@@ -515,7 +506,8 @@ fn often_best(fights: &[Fought], places: &[Place], odd: &mut Vec<Anomaly>) {
     }
     let total: f32 = places.iter().map(|p| p.all.points).sum();
     let bar = PLACE_ALPHA / places.len().max(1) as f64;
-    for (i, place) in places.iter().enumerate() {
+    for place in places {
+        let i = position(place.id);
         let expected = place.all.points / total;
         let share = place.best / decided as f32;
         // Twice chance, or for one that chance favours, halfway from it to always.
@@ -624,7 +616,8 @@ fn level_returns(
         let short: Vec<f64> = fights
             .iter()
             .map(|fought| {
-                let ours = fought.fighters.iter().filter(|f| f.level == level);
+                let ours = fought.fighters.iter();
+                let ours = ours.filter(|f| f.level == level && !f.absent);
                 ours.map(|f| f64::from(f.output) - rest * f64::from(f.points))
                     .sum()
             })
@@ -637,9 +630,9 @@ fn level_returns(
         }
         let low = ratio < 1.0;
         let further = |a: f32, b: f32| if low { b < a } else { b > a };
-        let ours = places.iter().enumerate().filter(|(_, p)| p.level == level);
-        let Some((i, place)) = ours.reduce(|a, b| {
-            if further(a.1.all.output, b.1.all.output) {
+        let ours = places.iter().filter(|p| p.level == level);
+        let Some(place) = ours.reduce(|a, b| {
+            if further(a.all.output, b.all.output) {
                 b
             } else {
                 a
@@ -647,6 +640,7 @@ fn level_returns(
         }) else {
             continue;
         };
+        let i = position(place.id);
         let out = |f: &Fought| f.fighters.get(i).map_or(0.0, |f| f.output);
         let Some(watch) = fights
             .iter()
@@ -667,7 +661,8 @@ fn level_returns(
 }
 
 fn untouched(fights: &[Fought], places: &[Place], odd: &mut Vec<Anomaly>) {
-    for (i, place) in places.iter().enumerate() {
+    for place in places {
+        let i = position(place.id);
         if 2 * place.untouched as usize <= fights.len() {
             continue;
         }
@@ -769,8 +764,14 @@ fn ids() -> impl Iterator<Item = FighterId> {
     (0u32..).map(FighterId)
 }
 
+/// Where a fighter is in a list of them all. An id that fits no list is past
+/// the end of every one.
+fn position(id: FighterId) -> usize {
+    usize::try_from(id.0).unwrap_or(usize::MAX)
+}
+
 fn at<T>(list: &[T], id: FighterId) -> Option<&T> {
-    usize::try_from(id.0).ok().and_then(|i| list.get(i))
+    list.get(position(id))
 }
 
 #[cfg(test)]

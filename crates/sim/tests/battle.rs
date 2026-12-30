@@ -5,7 +5,7 @@ use sim::battle::{self, Fought, Odd, Report};
 use sim::combat::{Caught, Event};
 use sim::fight::{self, Control, Draw, FightResult};
 use sim::fighter::{AttackKind, FighterId, Side};
-use sim::policy::Player;
+use sim::policy::{Played, Player};
 use sim::scenario_file::ScenarioFile;
 use sim::trace::{Entrant, StepView, Timed, Trace};
 use sim::tuning::Tuning;
@@ -29,8 +29,7 @@ fn jobs(jobs: usize) -> Control {
 }
 
 fn report(file: &ScenarioFile, fights: u32, threads: usize) -> Report {
-    let groups = battle::groups(file, None);
-    battle::run(file, &Tuning::default(), 1, fights, &groups, &jobs(threads))
+    battle::run(file, &Tuning::default(), 1, fights, &jobs(threads))
 }
 
 /// A trace of fighters with 100 health, one level and side each, and these blows
@@ -46,6 +45,8 @@ fn made_up(fighters: &[(Side, u8)], blows: &[(u32, u32, u32, f32)]) -> Trace {
             ai_skill: 0.2,
             start: Vec2::ZERO,
             max_health: 100.0,
+            absent: false,
+            group: None,
         })
         .collect();
     trace.events = blows
@@ -116,7 +117,7 @@ fn a_fighter_given_ten_times_the_damage_is_named() {
             Fought::of(seed, &result, &trace)
         })
         .collect();
-    let report = Report::of(&fights, &[], &[]);
+    let report = Report::of(&fights, &[]);
     let named: Vec<FighterId> = report
         .odd
         .iter()
@@ -144,12 +145,12 @@ fn a_fight_far_beyond_the_others_is_named_with_its_seed() {
             Fought::of(seed, &result, &trace)
         })
         .collect();
-    let before = Report::of(&fights, &[], &[]);
+    let before = Report::of(&fights, &[]);
     assert_eq!(before.odd, []);
     for (i, f) in fights[76].fighters.iter_mut().enumerate().take(10) {
         f.output = if i == 6 { 9.0 } else { 0.0 };
     }
-    let report = Report::of(&fights, &[], &[]);
+    let report = Report::of(&fights, &[]);
     let [only] = report.odd[..] else {
         panic!("{:?}", report.odd);
     };
@@ -182,7 +183,7 @@ fn a_sides_output_is_the_points_the_other_side_lost() {
             }
         };
         let result = fight::run(&champion, &tuning, seed, fight::MAX_STEPS, Some(&mut watch));
-        let report = Report::of(&[Fought::of(seed, &result, &trace)], &[], &[]);
+        let report = Report::of(&[Fought::of(seed, &result, &trace)], &[]);
         let [blue, red] = report.sides;
         assert!(blue.output > 0.0 && red.output > 0.0, "seed {seed}");
         assert!((blue.output - lost[1]).abs() < 1e-3, "seed {seed}");
@@ -196,7 +197,7 @@ fn a_sides_output_is_the_points_the_other_side_lost() {
 fn damage_to_its_own_side_is_counted_apart() {
     let trace = made_up(&[BLUE, BLUE, RED], &[(1, 0, 1, 40.0), (2, 0, 2, 30.0)]);
     let fought = Fought::of(1, &ended(None, 10), &trace);
-    let report = Report::of(&[fought], &[], &[]);
+    let report = Report::of(&[fought], &[]);
     let [blue, red] = report.sides;
     assert!((blue.own - 0.4).abs() < 1e-6, "{blue:?}");
     assert!((blue.output - 0.3).abs() < 1e-6, "{blue:?}");
@@ -269,10 +270,10 @@ fn a_place_left_out_of_most_fights_is_named() {
     let both = [(1, 0, 2, 10.0), (2, 2, 1, 10.0)];
     let one = [(1, 0, 2, 10.0)];
     let missed = |odd| matches!(odd, Odd::Untouched { .. });
-    let half = Report::of(&[fight(1, &both), fight(2, &one)], &[], &[]);
+    let half = Report::of(&[fight(1, &both), fight(2, &one)], &[]);
     assert_eq!(anomalies(&half, missed), []);
     assert_eq!(half.places[1].untouched, 1);
-    let most = Report::of(&[fight(1, &both), fight(2, &one), fight(3, &one)], &[], &[]);
+    let most = Report::of(&[fight(1, &both), fight(2, &one), fight(3, &one)], &[]);
     assert_eq!(anomalies(&most, missed), [(1, 2)]);
 }
 
@@ -286,7 +287,7 @@ fn an_army_that_wins_more_as_one_colour_is_named() {
     // Blue wins whichever army it is, so the army that is Blue as written wins
     // only while it is Blue.
     let both: Vec<Fought> = (1..=20).map(|s| won(s, Side::Blue, 0, 1)).collect();
-    let report = Report::of(&both, &both, &[]);
+    let report = Report::of(&both, &both);
     let colours = report.colours.expect("swapped");
     assert_eq!((colours.as_blue, colours.as_red), (20, 0));
     assert_eq!(anomalies(&report, colour), [(0, 1)]);
@@ -296,7 +297,7 @@ fn an_army_that_wins_more_as_one_colour_is_named() {
         }));
     // The same army wins in either colour.
     let red: Vec<Fought> = (1..=20).map(|s| won(s, Side::Red, 1, 0)).collect();
-    let fair = Report::of(&both, &red, &[]);
+    let fair = Report::of(&both, &red);
     assert_eq!(anomalies(&fair, colour), []);
 }
 
@@ -305,7 +306,7 @@ fn draws_by_time_are_named_with_a_fight_to_watch() {
     let trace = made_up(&[BLUE, RED], &[(1, 1, 0, 10.0)]);
     let won = Fought::of(1, &ended(Some(Side::Red), 10), &trace);
     let drawn = Fought::of(2, &ended(None, 10), &trace);
-    let report = Report::of(&[won, drawn], &[], &[]);
+    let report = Report::of(&[won, drawn], &[]);
     let timed = |odd| {
         odd == Odd::TimedOut {
             draw: Draw::TimeUp,
@@ -321,13 +322,22 @@ fn the_report_is_the_same_with_one_job_and_four() {
     assert_eq!(report(&file, 40, 1), report(&file, 40, 4));
 }
 
+/// The slot is empty, so it brings nothing and is never the one left out.
 #[test]
-fn an_absent_player_takes_its_place_out_of_the_groups() {
+fn an_absent_player_counts_for_nothing() {
     let file = mirror(3);
-    let all = battle::groups(&file, None);
-    assert_eq!(all, ["blue", "blue", "blue", "red", "red", "red"]);
-    let without = battle::groups(&file, Some(Player::Absent));
-    assert_eq!(without, ["blue", "blue", "red", "red", "red"]);
+    let played = Played(&file, Player::Absent);
+    let report = battle::run(&played, &Tuning::default(), 1, 40, &jobs(1));
+    let [blue, red] = report.sides;
+    assert_eq!((blue.fighters, blue.points), (2.0, 2.0));
+    assert_eq!((red.fighters, red.points), (3.0, 3.0));
+    let ids: Vec<u32> = report.places.iter().map(|p| p.id.0).collect();
+    assert_eq!(ids, [0, 2, 3, 4, 5]);
+    let groups: Vec<&str> = report.places.iter().map(|p| p.group.as_str()).collect();
+    assert_eq!(groups, ["blue", "blue", "red", "red", "red"]);
+    let about_it = report.odd.iter().filter(|a| a.fighter == FighterId(1));
+    assert_eq!(about_it.count(), 0, "{:?}", report.odd);
+    assert!(report.top.is_some_and(|t| t.most.is_finite()));
 }
 
 /// A run cut short reports only on seeds fought both ways.
@@ -338,7 +348,7 @@ fn a_report_cut_short_says_so() {
         step_budget: Some(1),
         ..Control::default()
     };
-    let report = battle::run(&file, &Tuning::default(), 7, 10, &[], &control);
+    let report = battle::run(&file, &Tuning::default(), 7, 10, &control);
     assert_eq!(report.fights, 0);
     assert_eq!(report.stopped, Some(fight::Stopped::StepBudget));
     assert_eq!(report.first_seed, 7);
@@ -365,8 +375,8 @@ fn a_place_is_judged_as_one_of_many() {
             .collect()
     };
     let best = |odd| matches!(odd, Odd::OftenBest { .. });
-    let few = Report::of(&fights(7), &[], &[]);
+    let few = Report::of(&fights(7), &[]);
     assert_eq!(anomalies(&few, best), []);
-    let many = Report::of(&fights(14), &[], &[]);
+    let many = Report::of(&fights(14), &[]);
     assert_eq!(anomalies(&many, best), [(3, 0)]);
 }

@@ -96,6 +96,19 @@ impl World {
         world
     }
 
+    /// Takes `who` out before the first step, as though never there, but keeps its
+    /// place in the list, so that everyone else keeps their id and so their dice.
+    pub(crate) fn withdraw(&mut self, who: FighterId) {
+        let at = usize::try_from(who.0).ok();
+        if let Some(f) = at.and_then(|i| self.fighters.get_mut(i)) {
+            f.stance = Stance::Down;
+            f.health = 0.0;
+            // No one may see it as it was before.
+            self.history.clear();
+            self.remember(&[]);
+        }
+    }
+
     /// `who` as they were `steps_ago` steps ago, 0 being now. The oldest kept if
     /// that is further back than the fight or the memory goes.
     pub fn seen(&self, who: FighterId, steps_ago: u16) -> Option<&Seen> {
