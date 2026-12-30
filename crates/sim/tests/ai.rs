@@ -1180,14 +1180,13 @@ fn makes_for_the_targets_back() {
     assert!(angle >= 105.0, "stood only {angle} degrees round");
 }
 
-/// Recruits going at a champion: past their reach-keeping, or mid-swing.
-fn committed(w: &World, driver: &Driver) -> usize {
-    w.fighters
-        .iter()
-        .zip(&driver.minds)
-        .skip(1)
-        .filter(|(f, mind)| {
+/// Recruits the AI has going at a champion: past their reach-keeping, or mid-swing.
+fn going(w: &World, driver: &Driver) -> Vec<usize> {
+    (1..w.fighters.len())
+        .filter(|&i| {
+            let (f, mind) = (&w.fighters[i], &driver.minds[i]);
             f.stance != Stance::Down
+                && driver.possessed != Some(f.id)
                 && (matches!(
                     f.stance,
                     Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
@@ -1196,7 +1195,7 @@ fn committed(w: &World, driver: &Driver) -> usize {
                     Intent::HangBack | Intent::BackOff | Intent::Dodge
                 ))
         })
-        .count()
+        .collect()
 }
 
 #[test]
@@ -1211,7 +1210,7 @@ fn never_more_than_two_go_at_a_champion() {
             w.fighters[0].health = 100.0;
             w.fighters[0].guard = 100.0;
             driver.step(&mut w, Command::default());
-            let count = committed(&w, &driver);
+            let count = going(&w, &driver).len();
             assert!(count <= 2, "seed {seed}, step {step}: {count} went at it");
             most_of_all = most_of_all.max(count);
         }
@@ -1220,6 +1219,144 @@ fn never_more_than_two_go_at_a_champion() {
         most_of_all, 2,
         "so few went at it that the limit was not tried"
     );
+}
+
+/// Each way a goer stops using its place.
+#[derive(Clone, Copy, Debug)]
+enum Leaves {
+    Falls,
+    Possessed,
+    Tires,
+}
+
+#[test]
+fn a_place_given_up_is_taken_by_another() {
+    for leaves in [Leaves::Falls, Leaves::Possessed, Leaves::Tires] {
+        for seed in 0..100 {
+            let mut scenario = scenario::champion_against("test", 8);
+            scenario.spawns[0].stands = true;
+            let mut w = World::new(&scenario, Tuning::default(), seed);
+            let mut driver = Driver::new(&w, seed);
+            let step = |w: &mut World, driver: &mut Driver| {
+                w.fighters[0].health = 100.0;
+                w.fighters[0].guard = 100.0;
+                driver.step(w, Command::default());
+            };
+            let settled = (0..900).any(|_| {
+                step(&mut w, &mut driver);
+                going(&w, &driver).len() == 2
+            });
+            assert!(settled, "{leaves:?}, seed {seed}: two never went at it");
+            let gone = going(&w, &driver)[0];
+            match leaves {
+                Leaves::Falls => w.fighters[gone].stance = Stance::Down,
+                Leaves::Possessed => driver.possessed = Some(w.fighters[gone].id),
+                Leaves::Tires => {}
+            }
+            // Within a second, and a second more for a swing under way to end.
+            let replaced = (0..120).any(|_| {
+                if matches!(leaves, Leaves::Tires) {
+                    w.fighters[gone].stamina = 10.0;
+                }
+                step(&mut w, &mut driver);
+                let others = going(&w, &driver);
+                others.len() == 2 && !others.contains(&gone)
+            });
+            assert!(replaced, "{leaves:?}, seed {seed}: its place stayed taken");
+        }
+    }
+}
+
+/// A level 9 champion, 4 m from `count` recruits who only turn and guard.
+fn champion_before(count: u16, seed: u64) -> World {
+    let mut scenario = scenario::champion_against("test", count);
+    for (i, spawn) in (0..count).zip(&mut scenario.spawns[1..]) {
+        spawn.pos = vec2(0.0, 1.2 * (f32::from(i) - f32::from(count - 1) / 2.0));
+        spawn.stands = true;
+    }
+    World::new(&scenario, Tuning::default(), seed)
+}
+
+#[test]
+fn reaches_and_strikes_a_group_standing_ahead() {
+    for count in [3, 4, 6] {
+        for seed in 0..40 {
+            let mut w = champion_before(count, seed);
+            let mut driver = Driver::new(&w, seed);
+            let struck = (0..1800).any(|_| {
+                driver.step(&mut w, Command::default()).iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::Hurt { by: AI, .. } | Event::Blocked { by: AI, .. }
+                    )
+                })
+            });
+            assert!(struck, "{count} ahead, seed {seed}: never struck one");
+        }
+    }
+}
+
+/// With foes crowded ahead, keeping apart from them all is a strong pull backwards.
+#[test]
+fn never_steps_back_from_the_one_it_means_to_attack() {
+    let at = [Vec2::ZERO, vec2(1.2, 0.0), vec2(1.5, 0.9), vec2(1.5, -0.9)];
+    let mut checked = 0;
+    for seed in 0..100 {
+        let mut w = standing_at(1, &at, true, seed);
+        let mut mind = Mind::new(seed, AI);
+        for step in 0..120 {
+            hold(&mut w, &at);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4]);
+            if matches!(
+                mind.intent,
+                Intent::Approach | Intent::Strike | Intent::Punish | Intent::Feint | Intent::Block
+            ) {
+                checked += 1;
+                let back = -command.mv.dot(command.face.normalize());
+                assert!(back < 1e-3, "seed {seed}, step {step}: stepped back {back}");
+            }
+            w.step(&BTreeMap::from([(AI, command)]));
+        }
+    }
+    assert!(checked > 6000, "meant to attack on only {checked} steps");
+}
+
+/// The foes behind a fighter do not turn its dodge back into the blow it dodges.
+#[test]
+fn dodges_away_from_a_heavy_with_foes_behind() {
+    let at = [
+        Vec2::ZERO,
+        vec2(1.5, 0.0),
+        vec2(-3.5, 0.0),
+        vec2(-3.5, 0.8),
+        vec2(-3.5, -0.8),
+    ];
+    let mut dodges = 0;
+    for seed in 0..100 {
+        let mut w = standing_at(1, &at, true, seed);
+        let mut mind = Mind::new(seed, AI);
+        for step in 0..120 {
+            hold(&mut w, &at);
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 5]);
+            if command.dodge_pressed {
+                dodges += 1;
+                let toward = command.face.normalize();
+                assert!(
+                    command.mv.dot(toward) < 0.0,
+                    "seed {seed}, step {step}: dodged along {}",
+                    command.mv
+                );
+            }
+            let theirs = Command {
+                face: at[0] - at[1],
+                attack_pressed: step == 30,
+                attack_held: step >= 30,
+                ..Command::default()
+            };
+            w.step(&BTreeMap::from([(AI, command), (FOE, theirs)]));
+        }
+    }
+    assert!(dodges >= 10, "dodged only {dodges} times");
 }
 
 /// A feared champion that is tired, and not guarding, is struck.
