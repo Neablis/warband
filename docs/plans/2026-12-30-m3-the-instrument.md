@@ -203,6 +203,8 @@ match names nobody over 400 seeds; output summed over one side equals the damage
   to 93% in every scenario measured, so that count would always alarm.
 - Known crossings need a written reason in the baseline file. `one-v-three` will need one from the start:
   the AI wins 0 of 400 whether it moves or not (KI-20261229-g).
+- **2026-12-30** (Mitchell: "Do both alarm changes"): the alarms read the AI at 0.3, 0.5 and 0.8, not the
+  reckless or cautious players; and standing still beating acting fails.
 
 ## Looked at and left out
 
