@@ -5,17 +5,18 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 
 ## Where the work is right now
 
-**M2, the crowd, is built, frozen and waiting for Mitchell's final playtest.** The six parts are one
-stack of draft PRs; the top is PR #24, build 7d49695, CI green. This prose is part 0 (PR #16), which
-merges last. The gate, with what is ticked and why the rest is not, is in
-`docs/milestones/M2-the-crowd.md`.
+**M2, the crowd, has passed its gate and has its retro.** Its code is on `main` (PR #24, merge ae384a0).
+Mitchell says both the duel and the crowd are fun, so stop rule 1 is met. The record is in
+`docs/milestones/M2-the-crowd.md`. `TODO.md` still marks M2 current: `milestone.mjs close M2` refuses while
+no unticked milestone row follows it.
 
 ## Next action
 
-1. Mitchell plays build 7d49695 with the sheet in `docs/playtests/02-crowd.md`, and makes his calls on the
-   unmet gate boxes.
-2. Merging: the parts are a GitHub stack with merge commits, which GitHub's web merge refuses without a
-   rebase. The plan is to Unstack PR #24, retarget it to `main`, then merge it with a merge commit.
+1. Mitchell merges part 0 (PR #16).
+2. Mitchell picks what is planned next: item 1 under "Later" in `TODO.md`, or an idea in
+   `docs/candidates.md`. Nothing is built before Mitchell approves it.
+3. Once that milestone has its row in `TODO.md` and its file, run `node scripts/milestone.mjs close M2`,
+   then again with `--confirm`.
 
 Cloud sessions: use the **warband** environment (`docs/guidelines/cloud.md`).
 

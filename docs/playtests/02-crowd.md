@@ -42,3 +42,13 @@ Builders were compiling on the machine during this sitting. Mitchell's words:
 - "Shove doesnt really seem to do anything, and isnt really fun"
 - "The healthbars make the 500 person simulator impossible to see anything, its more of a mess, than fun atm"
 - "We should have a simple MAKE command to build the game"
+
+### Second sitting, 2026-12-29
+
+The build played was not written down with these answers. Mitchell typed or chose them at the close.
+
+- Question 1, did standing still lose and could moving well win: "Yes, moving mattered"
+- "Are the duel and the crowd both fun?": "Yes, both"
+- Questions 2 and 4 got no answer. On counting the sheet as answered: "Count it answered"
+- The 500-soldier gate boxes, measured with Chrome and other apps open: "Count them"
+- The shove gate box: "Move it to next phase"

@@ -5,7 +5,8 @@ against twenty, and in a battle of 500.
 
 ## Scope
 
-In: Tasks 12 to 14 of `docs/plans/2026-12-29-combat-sandbox-duel-and-crowd.md`. Surrounding, fear of a
+In: Tasks 12 to 14 of the combat sandbox plan (deleted at close; in git history at
+`docs/plans/2026-12-29-combat-sandbox-duel-and-crowd.md`). Surrounding, fear of a
 much stronger fighter, the shove, waking as an ally when you fall, the 500-soldier scenario and its
 measurements.
 
@@ -74,9 +75,19 @@ Mitchell, 2026-12-29, after a first trial sitting (his words are in `docs/playte
   in the playtest build, 7d49695 (the same game as f5b9abd).
 - **Performance is measured with one copy of the game and nothing else of ours running.**
 
+Mitchell, 2026-12-29, closing the milestone:
+
+- **The shove box leaves the gate: "Move it to next phase".** The box was "Recruits beat a champion more
+  often with the shove than without it (the plan's test)". It is not met: `shoving_helps_recruits` is still
+  ignored, and recruits win 395 of 400 with the shove, 397 without. It is now a requirement of the
+  smarter-shoving idea in `docs/candidates.md`: recruits in front open the champion up for friends behind.
+- **The 500-soldier boxes: "Count them".** Both were measured with Chrome and other apps open, not with
+  nothing else running.
+- **The sheet box: "Count it answered".** Questions 2 and 4 got no answer.
+
 ## Parts
 
-One stack. Files, tests and numbers are in the plan.
+One stack. Files, tests and numbers were in the plan.
 
 | Part | Plan tasks | When it is done |
 |---|---|---|
@@ -127,27 +138,214 @@ The two rows differ in window, zoom and vsync as well as the fix. Simulation ste
 
 ## Exit gate
 
-- [ ] Against three, Mitchell playing `one-v-three` finds that moving well matters: standing still loses, moving well can win
-  - Unticked: judged by Mitchell playing. The AI wins 0 of 400 against three (KI-20261229-g).
+- [x] Against three, Mitchell playing `one-v-three` finds that moving well matters: standing still loses, moving well can win
+  - Mitchell, 2026-12-29, asked whether standing still lost and moving well could win: "Yes, moving mattered".
+    The AI still wins 0 of 400 against three, moving or not (KI-20261229-g).
 - [x] A level 9 champion beats five recruits reliably and is an even match for about twelve (the tests), and the champion's points value is corrected from 16 to match
   - CI: `champion_beats_a_few` (399 of 400) and `champion_is_an_even_match_for_twelve` (210 of 400, range 40 to 60 percent)
     in `crates/sim/tests/balance.rs`, on 7d49695, Actions run 52697023000. Mitchell chose "Record it only": the spec
     now writes the level 9 champion's worth as about 12, but the code still computes 16 points and fights are unchanged.
 - [x] M1's opponent beats an ordinary soldier at least 70 times in 100 (the plan's test)
   - CI: `veteran_usually_beats_an_ordinary_soldier` (`crates/sim/tests/balance.rs`).
-- [ ] Recruits beat a champion more often with the shove than without it (the plan's test)
-  - Unticked: `shoving_helps_recruits` is ignored; recruits win 395 of 400 with the shove, 397 without.
 - [x] Falling with allies standing wakes the player as the nearest one, with no input carried over (the plan's tests)
   - CI: `falling_wakes_the_nearest_ally`, `an_ally_who_falls_while_waiting_is_skipped`,
     `falling_alone_still_watches` (`apps/sandbox/src/session.rs`), `held_buttons_do_not_carry_to_the_new_body`
     (`apps/sandbox/src/main.rs`).
-- [ ] 500 soldiers: 99% of simulation steps take 8.3 ms or less on an M1 Max, measured in `--release` with nothing else running
-  - Unticked: met above (2.5 to 2.7 ms), but other apps were open; Mitchell decides.
-- [ ] 500 soldiers draw at a steady 60 frames per second on the same machine
-  - Unticked: met above (99th percentile 8.25 ms), but other apps were open; Mitchell decides.
+- [x] 500 soldiers: 99% of simulation steps take 8.3 ms or less on an M1 Max, measured in `--release` with nothing else running
+  - Simulation step, 99th percentile 2.5 to 2.7 ms (Measurements, above). Chrome and other apps were open.
+    Mitchell: "Count them".
+- [x] 500 soldiers draw at a steady 60 frames per second on the same machine
+  - Frame, 99th percentile 8.25 ms, 0.01% of frames over 16.7 ms, maximized, zoom 2, no vsync (Measurements,
+    above). Chrome and other apps were open. Mitchell: "Count them".
 - [x] CI is green on the top part's head
   - 7d49695, PR #24, Actions run 52697023000.
-- [ ] Mitchell answered the sheet in `docs/playtests/02-crowd.md`
-  - Unticked: only a first trial sitting so far.
-- [ ] **Mitchell says both the duel and the crowd are fun.** This is the stop rule: nothing after M2 starts without it
-  - Unticked: not asked yet.
+- [x] Mitchell answered the sheet in `docs/playtests/02-crowd.md`
+  - Two sittings, in the sheet. Questions 2 and 4 got no answer. Mitchell: "Count it answered".
+- [x] **Mitchell says both the duel and the crowd are fun.** This is the stop rule: nothing after M2 starts without it
+  - Mitchell, 2026-12-29, asked "Are the duel and the crowd both fun?": "Yes, both".
+
+## Retro
+
+Closed 2026-12-29. M2 promised that the duel's rules are still fun outnumbered and at 500 soldiers.
+Mitchell says both the duel and the crowd are fun, so stop rule 1 is met; the shove's help to recruits
+moved to later work, and the 500-soldier figures were taken with other apps open.
+
+**Playing it taught us**
+
+- The shove "doesnt really seem to do anything, and isnt really fun". It went from a 30-step pin and no knock
+  to a 1 s pin and 1.5 m knock. That did not make it help recruits (KI-20261229-j): the gap is in what the AI
+  does with it.
+- Health bars made 500 soldiers unreadable. Their rules wait for a redesign.
+- The champion's even match is about twelve, not twenty. The spec says so; `points(9)` still computes 16.
+- Mitchell saw some lag at 500 while builders were compiling. It was not reproduced afterwards.
+
+**Compared with M1:** 50 agents and 22.33M units over two build sessions, against 40 and 13.37M, for six
+parts against eight. The two orchestrators took 30% of the units against 27.6%, still over the 15% target.
+M1's retro asked for a count of tests that passed with their rule broken: it was not counted.
+
+**What went wrong, and what changes**
+
+Nothing below changed a rule or a hook in this close.
+
+| What went wrong | Cause | What changes, and how we would know |
+|---|---|---|
+| Builders opened game windows while Mitchell was playing | The briefs and the running playtest were not coordinated | Prose candidate for `docs/guidelines/playtesting.md`: no builder opens a window during a sitting. Not made |
+| Builders compiled while Mitchell judged lag, so the first report could not be trusted | Same | Measuring is now "one copy of the game and nothing else of ours running" (above) |
+| A cloud session worked the same stack in parallel | No one owner for the stack | No change made. The candidate is one writer per branch, said in the hand-off |
+| GitHub's native stack had to be unstacked to merge with a merge commit | Its web merge refuses a merge commit without a rebase | No change made. The build skills should not assume the native stack merges as it is |
+| The hook twice rejected `phase-implementer` briefs for missing fields | The briefs were written without all the fields | `implementer-brief-check` caught it. No change |
+
+**To remove:** nothing removed. `orchestrator-context-limit` still notes and the share target is still missed,
+as M1's retro warned; whether that note goes is Mitchell's call.
+
+## Spend
+<!-- session-metrics:milestone v1 -->
+
+Two sessions did the work. The guard-hook counts are the same in both because the log is shared by the whole
+repo, so they are not per session or per milestone.
+
+### The build session
+
+
+28 agents, 583 API calls, 12.55M units. One call is one assistant `message.id`; units = input + 1.25 × cache write + 0.1 × cache read (output excluded, transcripts understate it).
+
+**By agent type**
+
+| Who | Agents | Calls | Avg context | Peak context | Units | Share |
+|---|---|---|---|---|---|---|
+| `phase-implementer` | 13 | 296 | 123k | 273k | 5.92M | 47.2% |
+| `orchestrator` | 1 | 121 | 240k | 352k | 3.44M | 27.4% |
+| `part-reviewer` | 12 | 152 | 78k | 147k | 2.76M | 21.9% |
+| `general-purpose` | 1 | 8 | 119k | 131k | 246k | 2.0% |
+| `Explore` | 1 | 6 | 97k | 116k | 192k | 1.5% |
+
+**Costliest agents**
+
+| Agent (description) | Type | Calls | Avg context | Peak context | Units |
+|---|---|---|---|---|---|
+| Fix parts 3-5 and merge up | `phase-implementer` | 65 | 177k | 273k | 1.45M |
+| Build M2 part 6 again | `phase-implementer` | 29 | 165k | 212k | 938k |
+| Build M2 part 2, outnumbered | `phase-implementer` | 29 | 122k | 161k | 531k |
+| Fix M2 part 2 findings | `phase-implementer` | 31 | 106k | 151k | 496k |
+| Extra Opus pass on part 2 | `part-reviewer` | 15 | 108k | 147k | 468k |
+| Build M2 part 4, shove played | `phase-implementer` | 22 | 127k | 164k | 459k |
+| Build M2 part 3, shove rules | `phase-implementer` | 22 | 111k | 143k | 400k |
+| Build M2 part 1, ordinary soldier | `phase-implementer` | 25 | 94k | 125k | 379k |
+| Build M2 part 5, waking as ally | `phase-implementer` | 14 | 112k | 148k | 319k |
+| Fix M2 part 1 findings | `phase-implementer` | 16 | 93k | 125k | 284k |
+
+**Orchestrator turns, by what started them**
+
+| What started the turn | Turns | Units | Share of orchestrator | Idle |
+|---|---|---|---|---|
+| GitHub / trigger notification | 0 | 0 | 0.0% | 0 of 0 (0 units) |
+| Subagent report | 35 | 1.37M | 39.8% | – |
+| Subagent finished | 18 | 271k | 7.9% | – |
+| Harness | 5 | 0 | 0.0% | – |
+| Human | 20 | 1.10M | 32.0% | – |
+| Other (unrecognised frame) | 30 | 697k | 20.3% | – |
+
+Unrecognised frames, by opening tag: `<ci-monitor-event>` × 4, `<side-sessions-event>` × 25, `<bash-input>` × 1. Add a row to `TURN_CLASSES`.
+
+**Follow-ups and cache re-writes**
+
+| Measure | Count | Tokens |
+|---|---|---|
+| `SendMessage` calls by the orchestrator | 8 | – |
+| Coordinator messages received mid-life, by 0 subagent(s) | 0 | – |
+| Full cache re-writes in subagents | 2 | 316k |
+| — directly after a coordinator message | 0 | 0 |
+
+**Guard hooks**
+
+| Hook | deny | note |
+|---|---|---|
+| `check-test-lane` | 2 | 0 |
+| `closed-agent-guard` | 5 | 0 |
+| `implementer-brief-check` | 5 | 0 |
+| `orchestrator-context-limit` | 0 | 106 |
+| `reviewer-report-check` | 4 | 0 |
+
+**Targets**
+
+| Target | Result | Measured |
+|---|---|---|
+| Orchestrator share of units < 15% | missed | 27.4% |
+| No phase-implementer averaging > 250k context | met | worst 177k |
+| GitHub wakes per merged part < 5 | met | 0 / 6 = 0.0 |
+| Dollars per 1k lines added < 20 | not measurable | needs --cost-usd and --lines-added |
+| Coordinator-message re-writes <= 2 | met | 0 |
+
+### The playtest-fix session
+
+
+22 agents, 509 API calls, 9.84M units. One call is one assistant `message.id`; units = input + 1.25 × cache write + 0.1 × cache read (output excluded, transcripts understate it).
+
+**By agent type**
+
+| Who | Agents | Calls | Avg context | Peak context | Units | Share |
+|---|---|---|---|---|---|---|
+| `phase-implementer` | 9 | 241 | 102k | 186k | 3.75M | 38.1% |
+| `orchestrator` | 1 | 116 | 253k | 336k | 3.31M | 33.7% |
+| `part-reviewer` | 8 | 122 | 82k | 140k | 1.95M | 19.8% |
+| `general-purpose` | 3 | 25 | 119k | 154k | 778k | 7.9% |
+| `web-fetch` | 1 | 5 | 19k | 35k | 49k | 0.5% |
+
+**Costliest agents**
+
+| Agent (description) | Type | Calls | Avg context | Peak context | Units |
+|---|---|---|---|---|---|
+| Add target stickiness to M2 | `phase-implementer` | 39 | 135k | 175k | 727k |
+| Make the shove hit harder | `phase-implementer` | 37 | 139k | 186k | 718k |
+| Measure and fix large-battle lag | `phase-implementer` | 38 | 111k | 151k | 595k |
+| Fix shove and bar review findings | `phase-implementer` | 36 | 100k | 136k | 518k |
+| Fix leftover corpses, add make command | `phase-implementer` | 23 | 73k | 92k | 360k |
+| Review target stickiness changes | `part-reviewer` | 20 | 99k | 126k | 344k |
+| Review the harder shove | `part-reviewer` | 15 | 105k | 136k | 307k |
+| Review lag fix and newest merges | `part-reviewer` | 23 | 77k | 101k | 293k |
+| Write M2 playtest records on part 0 | `general-purpose` | 10 | 126k | 142k | 289k |
+| Review M2 part 6 | `part-reviewer` | 10 | 95k | 140k | 255k |
+
+**Orchestrator turns, by what started them**
+
+| What started the turn | Turns | Units | Share of orchestrator | Idle |
+|---|---|---|---|---|
+| GitHub / trigger notification | 0 | 0 | 0.0% | 0 of 0 (0 units) |
+| Subagent report | 19 | 1.29M | 39.1% | – |
+| Subagent finished | 8 | 129k | 3.9% | – |
+| Harness | 2 | 0 | 0.0% | – |
+| Human | 19 | 1.87M | 56.4% | – |
+| Other (unrecognised frame) | 1 | 20k | 0.6% | – |
+
+Unrecognised frames, by opening tag: `<bash-input>` × 1. Add a row to `TURN_CLASSES`.
+
+**Follow-ups and cache re-writes**
+
+| Measure | Count | Tokens |
+|---|---|---|
+| `SendMessage` calls by the orchestrator | 6 | – |
+| Coordinator messages received mid-life, by 1 subagent(s) | 1 | – |
+| Full cache re-writes in subagents | 1 | 85k |
+| — directly after a coordinator message | 0 | 0 |
+
+Most messaged: Review lag fix and newest merges (1).
+
+**Guard hooks**
+
+| Hook | deny | note |
+|---|---|---|
+| `check-test-lane` | 2 | 0 |
+| `closed-agent-guard` | 5 | 0 |
+| `implementer-brief-check` | 5 | 0 |
+| `orchestrator-context-limit` | 0 | 106 |
+| `reviewer-report-check` | 4 | 0 |
+
+**Targets**
+
+| Target | Result | Measured |
+|---|---|---|
+| Orchestrator share of units < 15% | missed | 33.7% |
+| No phase-implementer averaging > 250k context | met | worst 139k |
+| GitHub wakes per merged part < 5 | met | 0 / 6 = 0.0 |
+| Dollars per 1k lines added < 20 | not measurable | needs --cost-usd and --lines-added |
+| Coordinator-message re-writes <= 2 | met | 0 |
