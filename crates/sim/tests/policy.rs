@@ -1,11 +1,12 @@
 //! What each stand-in does in the player's slot.
 
 use sim::combat::Event;
-use sim::fight::{self, Control, PerSeed};
+use sim::fight::{self, Control, Draw, PerSeed, Swapped};
 use sim::fighter::Stance;
 use sim::policy::{Played, Player};
 use sim::scenario::{Scenario, by_name};
-use sim::trace::Trace;
+use sim::scenario_file::ScenarioFile;
+use sim::trace::{StepView, Trace};
 use sim::tuning::Tuning;
 
 #[expect(clippy::expect_used, reason = "a test helper")]
@@ -165,4 +166,72 @@ fn a_stand_in_leaves_everyone_else_as_they_were() {
         .collect();
     let player = scenario.player.and_then(|i| u32::try_from(i).ok());
     assert_eq!(changed, player.into_iter().collect::<Vec<_>>());
+}
+
+/// The two that walk at the enemy turn to it, and first swing from just within reach,
+/// neither short of it nor from too far.
+#[test]
+#[expect(clippy::expect_used, reason = "the file is written here")]
+fn reckless_and_cautious_walk_into_reach_facing_the_enemy() {
+    let file = ScenarioFile::from_ron(
+        "(version: 1, player: Some((group: \"a\", slot: 0)), groups: [\
+         (id: \"a\", side: Blue, count: 1, at: (-4.0, 0.0)),\
+         (id: \"b\", side: Red, count: 1, at: (2.0, 3.0), stands: true)])",
+    );
+    let file = file.expect("a scenario");
+    let tuning = Tuning::default();
+    let reach = tuning.quick.reach + tuning.body_radius - 0.1;
+    for player in [Player::Reckless, Player::Cautious] {
+        let mut apart = Vec::new();
+        let mut off = f32::MAX;
+        let mut watch = |view: &StepView<'_>| {
+            if let [own, enemy] = view.world.fighters.as_slice() {
+                let toward = enemy.pos - own.pos;
+                apart.push(toward.length());
+                off = own.facing.angle_to(toward).abs();
+            }
+        };
+        let played = Played(&file, player);
+        fight::run(&played, &tuning, 1, 300, Some(&mut watch));
+        let last = apart.last().copied().unwrap_or(f32::MAX);
+        // One step's walk is under a tenth of a metre.
+        assert!(
+            last <= reach && last > reach - 0.1,
+            "{player}: stopped {last} off"
+        );
+        assert!(off < 0.1, "{player}: faced {off} radians away");
+    }
+}
+
+/// A stand-in stays when the sides are exchanged, and keeps the file's rule on a
+/// fight with no blows.
+#[test]
+#[expect(clippy::expect_used, reason = "the file is written here")]
+fn a_stand_in_lasts_through_a_swap_and_keeps_the_stalemate_rule() {
+    for (rule, draw) in [(true, Draw::NoBlows), (false, Draw::TimeUp)] {
+        let file = ScenarioFile::from_ron(&format!(
+            "(version: 1, stalemate_draw: {rule}, player: Some((group: \"a\", slot: 0)), groups: [\
+             (id: \"a\", side: Blue, count: 1, at: (-4.0, 0.0)),\
+             (id: \"b\", side: Red, count: 1, at: (4.0, 0.0), stands: true)])"
+        ));
+        let file = file.expect("a scenario");
+        let stood = Played(&file, Player::Passive);
+        let tuning = Tuning::default();
+        for result in [
+            fight::run(&stood, &tuning, 1, 30 * 60, None),
+            fight::run(&Swapped(&stood), &tuning, 1, 30 * 60, None),
+        ] {
+            // A passive player never walks over, so nobody is ever hurt.
+            assert_eq!(result.draw, Some(draw), "rule {rule}");
+        }
+        assert_eq!(Swapped(&stood).player(), Some(Player::Passive));
+    }
+}
+
+#[test]
+fn an_absent_player_past_the_last_fighter_removes_nobody() {
+    let mut duel = shipped("duel");
+    duel.player = Some(duel.spawns.len());
+    let played = Played(&duel, Player::Absent).per_seed(1).into_owned();
+    assert_eq!(played.spawns, duel.spawns);
 }
