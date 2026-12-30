@@ -100,6 +100,9 @@ pub struct Fighter {
     pub recoil: u16,
     /// Steps a shove still holds the feet: no walking, turning or dodging.
     pub pinned_left: u16,
+    /// Metres a step a shove's knock carries them, for `knock_left` more steps.
+    pub knock: Vec2,
+    pub knock_left: u16,
     /// Steps after a pin in which another cannot take.
     pub pin_immune_left: u16,
     /// The enemy its AI is keeping to. Always `None` for one a person holds, and with

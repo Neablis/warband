@@ -22,7 +22,9 @@
     guard_after_break: 0.5,
     stagger_threshold: 0.2,
     press_memory_steps: 10,
-    pin_steps: 30,
+    pin_steps: 60,
+    knockback_distance: 1.5,
+    knockback_steps: 10,
     pin_immune_steps: 90,
     quick: (
         windup: 14,
