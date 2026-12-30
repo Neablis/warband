@@ -1,14 +1,12 @@
-//! The four scores. Hand-made traces where one rule decides the answer, and real
+//! The raw measures. Hand-made traces where one rule decides the answer, and real
 //! fights for what only a whole run can show.
-
-use std::path::Path;
 
 use glam::Vec2;
 use sim::combat::{Caught, Event};
 use sim::command::Command;
 use sim::fight::{Control, FightResult};
 use sim::fighter::{AttackKind, FighterId, Side, Stance};
-use sim::fun::{self, Facts, Profile};
+use sim::fun::{self, Facts, Measure, Profile};
 use sim::policy::Player;
 use sim::scenario_file::ScenarioFile;
 use sim::trace::{Entrant, Opening, Sample, Timed, Trace, Warning};
@@ -64,6 +62,10 @@ fn alone(facts: Facts) -> Profile {
     fun::profile(Player::Passive, &[facts], &[facts])
 }
 
+fn value(measure: Option<Measure>) -> Option<f64> {
+    measure.map(|m| m.value)
+}
+
 fn hurt(tick: u32, who: FighterId, by: FighterId, amount: f32, caught: Caught) -> Timed {
     Timed {
         tick,
@@ -78,51 +80,118 @@ fn hurt(tick: u32, who: FighterId, by: FighterId, amount: f32, caught: Caught) -
 }
 
 #[test]
-fn doing_nothing_but_wait_scores_worst_on_waiting() {
-    let idle = alone(scored(&traced(6.0), None));
-    // In reach, attacking 18 times a minute.
+fn waiting_is_dead_time_and_actions_are_counted_a_minute_in_reach() {
+    let idle = alone(scored(&traced(6.0), None)).raw;
+    assert_eq!(value(idle.dead_share), Some(1.0));
+    assert_eq!(idle.decisions_a_minute, None);
+    // In reach, 3 attacks in 10 seconds.
     let mut busy = traced(1.5);
     busy.events = [1, 201, 401]
-        .map(|tick| Timed {
-            tick,
-            event: Event::WindUpStarted {
-                who: ME,
-                kind: AttackKind::Quick,
-            },
+        .map(|tick| {
+            at(
+                tick,
+                Event::WindUpStarted {
+                    who: ME,
+                    kind: AttackKind::Quick,
+                },
+            )
         })
         .to_vec();
-    let busy = alone(scored(&busy, None));
-    let waiting = |p: Profile| p.waiting.expect("a player").value;
-    assert_eq!(waiting(idle), 0.0, "{idle:?}");
-    assert_eq!(waiting(busy), 100.0, "{busy:?}");
-    assert_eq!(idle.raw.dead_share, Some(1.0));
+    let busy = alone(scored(&busy, None)).raw;
+    assert_eq!(value(busy.dead_share), Some(0.0));
+    assert_eq!(value(busy.decisions_a_minute), Some(18.0));
 }
 
-/// Won by 1.5 to 0 moments and all, but no more often than by the passive player.
+/// Attacks, shoves, guards raised and dodges: a guard or dodge held down is one, and a
+/// quick held into a heavy is one heavy.
 #[test]
-fn a_player_whose_choices_change_nothing_scores_nothing_on_mattering() {
+fn the_most_used_action_is_counted_over_every_action_started() {
+    let mut trace = traced(1.5);
+    let wind = |tick, kind| at(tick, Event::WindUpStarted { who: ME, kind });
+    trace.events = vec![
+        wind(10, AttackKind::Quick),
+        wind(20, AttackKind::Heavy),
+        wind(100, AttackKind::Shove),
+        wind(110, AttackKind::Shove),
+        wind(120, AttackKind::Shove),
+    ];
+    for command in &mut trace.commands[200..260] {
+        command.guard = true;
+    }
+    for step in [300, 301, 302] {
+        trace.commands[step].dodge_pressed = true;
+    }
+    let facts = scored(&trace, None);
+    // Quick, heavy, shove, guard, dodge.
+    assert_eq!(facts.actions, [0, 1, 3, 1, 1]);
+    let raw = alone(facts).raw;
+    assert_eq!(raw.top_action, Some("shove"));
+    assert_eq!(value(raw.top_action_share), Some(0.5));
+    assert_eq!(value(raw.decisions_a_minute), Some(36.0));
+
+    // Nothing started out of reach counts.
+    for sample in &mut trace.samples {
+        sample.nearest_enemy = 6.0;
+    }
+    let raw = alone(scored(&trace, None)).raw;
+    assert_eq!((raw.top_action, raw.top_action_share), (None, None));
+}
+
+#[test]
+fn what_the_player_changes_is_measured_against_the_passive_player() {
     let fights: Vec<Facts> = (0..40)
         .map(|i| Facts {
             present: true,
             outcome: f32::from(u8::from(i % 2 == 0)),
-            moments: 5,
             ..Facts::default()
         })
         .collect();
-    let matters = fun::profile(Player::Reckless, &fights, &fights)
-        .matters
-        .expect("fights");
-    assert_eq!((matters.value, matters.low, matters.high), (0.0, 0.0, 0.0));
+    let same = fun::profile(Player::Reckless, &fights, &fights).raw;
+    assert_eq!(
+        same.win_over_passive,
+        Some(Measure {
+            value: 0.0,
+            low: 0.0,
+            high: 0.0
+        })
+    );
 
-    let lost: Vec<Facts> = fights
-        .iter()
-        .map(|f| Facts { outcome: 0.0, ..*f })
-        .collect();
-    let better = fun::profile(Player::Reckless, &fights, &lost)
-        .matters
-        .expect("fights");
-    assert_eq!(better.value, 100.0);
-    assert!(better.low <= better.value && better.value <= better.high);
+    let lost = vec![Facts::default(); 40];
+    let better = fun::profile(Player::Reckless, &fights, &lost).raw;
+    let delta = better.win_over_passive.expect("fights");
+    assert_eq!(delta.value, 0.5);
+    assert!(delta.low < 0.5 && 0.5 < delta.high, "{delta:?}");
+}
+
+#[test]
+fn a_draw_is_counted_and_is_half_a_win() {
+    let fights: Vec<Facts> = [None, None, Some(Side::Red), Some(Side::Blue)]
+        .map(|winner| scored(&traced(1.5), winner))
+        .to_vec();
+    let raw = fun::profile(Player::Passive, &fights, &fights).raw;
+    assert_eq!(value(raw.draw_share), Some(0.5));
+    assert_eq!(value(raw.win_rate), Some(0.5));
+}
+
+/// The middle fight, or the mean of the two middle ones.
+#[test]
+fn the_median_fights_moments_are_reported() {
+    let median = |moments: &[u32]| {
+        let fights: Vec<Facts> = moments
+            .iter()
+            .map(|&moments| Facts {
+                moments,
+                ..Facts::default()
+            })
+            .collect();
+        value(
+            fun::profile(Player::Passive, &fights, &fights)
+                .raw
+                .median_moments,
+        )
+    };
+    assert_eq!(median(&[9, 0, 3]), Some(3.0));
+    assert_eq!(median(&[9, 0, 4, 2]), Some(3.0));
 }
 
 #[test]
@@ -142,7 +211,7 @@ fn openings_are_counted_as_seen_and_as_taken_in_time() {
     ];
     let profile = alone(scored(&trace, None));
     assert_eq!((profile.raw.openings, profile.raw.openings_used), (2, 1));
-    assert_eq!(profile.openings.expect("a player").value, 50.0);
+    assert_eq!(value(profile.raw.openings_used_share), Some(0.5));
 }
 
 /// The player is felled at step 100, after the wind-up described, if any.
@@ -174,19 +243,30 @@ fn felled(warning: Option<(f32, f32)>) -> Profile {
 }
 
 #[test]
-fn a_death_with_no_visible_warning_counts_against_fairness() {
-    let fairness = |p: Profile| p.fairness.expect("a blow").value;
-    assert_eq!(fairness(felled(Some((1.5, 0.0)))), 100.0);
+fn a_death_with_no_visible_warning_is_counted_unseen() {
+    let measured = |p: Profile| {
+        (
+            p.raw.unseen_deaths,
+            value(p.raw.unseen_death_share),
+            value(p.raw.unseen_damage_share),
+        )
+    };
+    assert_eq!(
+        measured(felled(Some((1.5, 0.0)))),
+        (0, Some(0.0), Some(0.0))
+    );
     for unseen in [None, Some((1.5, 3.0)), Some((4.0, 0.0))] {
-        let profile = felled(unseen);
-        assert_eq!(fairness(profile), 0.0, "{unseen:?}");
-        assert_eq!(profile.raw.unseen_deaths, 1, "{unseen:?}");
+        assert_eq!(
+            measured(felled(unseen)),
+            (1, Some(1.0), Some(1.0)),
+            "{unseen:?}"
+        );
     }
 }
 
 /// The ranges are drawn from the fights in seed order, so threads cannot move them.
 #[test]
-fn every_player_kind_scores_the_same_with_one_job_or_four() {
+fn every_player_kind_measures_the_same_with_one_job_or_four() {
     let file = ScenarioFile::from_ron(
         "(version: 1, player: Some((group: \"a\", slot: 0)), groups: [\
          (id: \"a\", side: Blue, count: 1, at: (-3.0, 0.0)),\
@@ -205,9 +285,15 @@ fn every_player_kind_scores_the_same_with_one_job_or_four() {
     assert_eq!(one, with(4).0);
     let absent = one.iter().find(|p| p.player == Player::Absent);
     let absent = absent.expect("reported");
+    let raw = absent.raw;
     assert_eq!(
-        (absent.waiting, absent.openings, absent.fairness),
-        (None, None, None)
+        (
+            raw.dead_share,
+            raw.top_action_share,
+            raw.openings_used_share,
+            raw.unseen_damage_share
+        ),
+        (None, None, None, None)
     );
 }
 
@@ -438,135 +524,17 @@ fn a_blocked_heavy_is_a_moment_and_a_blocked_quick_is_not() {
     }
 }
 
-/// In reach the whole fight of 10 seconds, starting `actions` attacks.
-fn waiting_with(actions: u32) -> f32 {
-    let mut trace = traced(1.5);
-    trace.events = (0..actions)
-        .map(|i| {
-            at(
-                1 + i * 50,
-                Event::WindUpStarted {
-                    who: ME,
-                    kind: AttackKind::Quick,
-                },
-            )
-        })
-        .collect();
-    alone(scored(&trace, None))
-        .waiting
-        .map_or(f32::NAN, |s| s.value)
-}
-
-/// The design's band for actions a minute: red under 6, 12 to 30 in a melee. Too
-/// many falls as fast, for its size, as too few: to nothing at twice 30.
 #[test]
-fn too_few_and_too_many_actions_both_count_against_waiting() {
-    assert_eq!(waiting_with(0), 0.0);
-    assert_eq!(waiting_with(1), 0.0);
-    assert_eq!(waiting_with(2), 100.0);
-    assert_eq!(waiting_with(5), 100.0);
-    assert!((waiting_with(8) - 40.0).abs() < 1e-3);
-    assert_eq!(waiting_with(10), 0.0);
-}
-
-/// Forty fights the player wins and the passive one loses, each with `moments`.
-fn matters_with(moments: u32) -> f32 {
-    let fights = vec![
-        Facts {
-            present: true,
-            outcome: 1.0,
-            moments,
-            ..Facts::default()
-        };
-        40
-    ];
-    let lost = vec![Facts::default(); 40];
-    let profile = fun::profile(Player::Reckless, &fights, &lost);
-    profile.matters.map_or(f32::NAN, |s| s.value)
-}
-
-#[test]
-fn winning_with_no_moments_of_its_own_is_not_mattering() {
-    assert_eq!(matters_with(0), 0.0);
-    assert_eq!(matters_with(3), 100.0);
-}
-
-#[test]
-fn unseen_deaths_count_against_fairness_when_the_damage_was_mostly_seen() {
-    let profile = alone(Facts {
+fn unseen_deaths_are_shared_over_deaths_not_over_damage() {
+    let raw = alone(Facts {
         present: true,
         damage: 100.0,
         unseen_damage: 10.0,
         deaths: 10,
         unseen_deaths: 5,
         ..Facts::default()
-    });
-    assert_eq!(profile.fairness.expect("a blow").value, 0.0);
-}
-
-#[test]
-fn the_composite_is_half_the_lowest_score_and_half_the_mean() {
-    let score = |value| {
-        Some(fun::Score {
-            value,
-            low: value,
-            high: value,
-        })
-    };
-    let mut profile = alone(Facts::default());
-    profile.waiting = score(20.0);
-    profile.matters = score(40.0);
-    profile.openings = score(60.0);
-    profile.fairness = score(80.0);
-    assert_eq!(profile.composite(), Some(35.0));
-}
-
-/// M3's gate box for the scorer is not met. The duel is the fight it has to put
-/// first, and ten times the health is level with it: 26.2 against 25.8 over 400
-/// fights each, both with nothing for waiting, so openings and fairness decide it.
-/// What does hold is that instant kills and one recruit among forty a side rank
-/// below the duel for the ordinary player. That the slog beats it on openings is
-/// asserted so that a change is noticed.
-#[test]
-fn instant_kills_and_the_ignored_recruit_rank_below_the_duel_and_the_slog_is_open() {
-    let control = Control {
-        jobs: std::thread::available_parallelism().map_or(1, usize::from),
-        ..Control::default()
-    };
-    // Fewer of the big fight, which costs far more and is far behind.
-    let anchor = |name: &str, max_health: f32, fights: u32| {
-        let file = ScenarioFile::find(Path::new("../../content/scenarios"), name).expect(name);
-        let tuning = Tuning {
-            max_health,
-            ..Tuning::default()
-        };
-        let (profiles, _) =
-            fun::run(&file, &[Player::Ai(0.5)], &tuning, 1, fights, &control).expect("a player");
-        profiles[0]
-    };
-    let composite = |p: Profile| p.composite().expect("all four scores");
-    let health = Tuning::default().max_health;
-    let duel = anchor("duel", health, 400);
-    for (name, other) in [
-        ("instant kills", anchor("duel", 1.0, 400)),
-        (
-            "one recruit in forty",
-            anchor("recruit-in-forty", health, 40),
-        ),
-    ] {
-        assert!(
-            composite(duel) > composite(other) + 5.0,
-            "{name}: {:.1}, the duel {:.1}",
-            composite(other),
-            composite(duel)
-        );
-    }
-    let slog = anchor("duel", 10.0 * health, 400);
-    let openings = |p: Profile| p.openings.expect("a player");
-    assert!(
-        openings(slog).low > openings(duel).high,
-        "the slog {:?}, the duel {:?}",
-        openings(slog),
-        openings(duel)
-    );
+    })
+    .raw;
+    assert_eq!(value(raw.unseen_death_share), Some(0.5));
+    assert_eq!(value(raw.unseen_damage_share), Some(0.1));
 }
