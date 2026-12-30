@@ -125,6 +125,8 @@ impl Draft {
                 spacing: SPACING,
             },
             stands: false,
+            order: None,
+            fire_anyway: false,
             except: Vec::new(),
             gear: Vec::new(),
             skills: Vec::new(),

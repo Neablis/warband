@@ -198,3 +198,70 @@ fn orders_hold_advance_and_fall_back_move_a_type() {
     assert!(w.fighters[0].pos.x < -8.0, "held warrior chased to {}", w.fighters[0].pos.x);
     assert_ne!(w.fighters[0].stance, Stance::Down);
 }
+
+/// Section 10's grid, recorded as measurements. Ignored: it is a measuring run,
+/// not a gate, and no number is tuned to make it pass a band.
+/// Run: cargo test --profile sim-test -p sim --test troops measure -- --ignored --nocapture
+#[test]
+#[ignore = "a measuring run, not a gate"]
+fn measure_the_triangle() {
+    use sim::fight::{self, Control};
+    use sim::scenario_file::ScenarioFile;
+    let control = Control { jobs: 4, ..Control::default() };
+    let tuning = Tuning::default();
+    let run = |name: &str, text: String| {
+        let file = ScenarioFile::from_ron(&text).expect("scenario loads");
+        let s = fight::run_many(&file, &tuning, 1, 400, &control);
+        println!(
+            "{name}: blue {} red {} draws {} (no-blows {}, time-ups {}) median {:.1}s",
+            s.wins[0], s.wins[1], s.draws, s.no_blows, s.time_ups, s.median_seconds
+        );
+    };
+    let pair = |blue: &str, red: &str, count: u16| {
+        let ranks = if count >= 40 { 4 } else { 2 };
+        format!(
+            "(version: 1, groups: [\
+             (id: \"blue\", side: Blue, count: {count}, class: {blue}, order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: {ranks}, spacing: 1.2)), \
+             (id: \"red\", side: Red, count: {count}, class: {red}, order: Some(Advance), at: (12.5, 0.0), shape: Line(ranks: {ranks}, spacing: 1.2))])"
+        )
+    };
+    for count in [1u16, 10, 40] {
+        for (blue, red) in [
+            ("Shield", "Archer"),
+            ("Archer", "Warrior"),
+            ("Warrior", "Shield"),
+            ("Shield", "Shield"),
+            ("Warrior", "Warrior"),
+            ("Archer", "Archer"),
+        ] {
+            run(&format!("{blue} v {red} {count}v{count}"), pair(blue, red, count));
+        }
+    }
+    // Mixed against each single type, same size (12), and fire-anyway both ways.
+    let mixed = |red: &str, anyway: bool| {
+        format!(
+            "(version: 1, groups: [\
+             (id: \"bs\", side: Blue, count: 4, class: Shield, order: Some(Advance), at: (-12.5, 0.0)), \
+             (id: \"bw\", side: Blue, count: 3, class: Warrior, order: Some(Advance), at: (-14.0, 0.0)), \
+             (id: \"ba\", side: Blue, count: 5, class: Archer, order: Some(Advance), fire_anyway: {anyway}, at: (-16.0, 0.0)), \
+             (id: \"red\", side: Red, count: 12, class: {red}, order: Some(Advance), at: (12.5, 0.0), shape: Line(ranks: 2, spacing: 1.2))])"
+        )
+    };
+    for red in ["Shield", "Warrior", "Archer"] {
+        run(&format!("Mixed v {red} 12v12"), mixed(red, false));
+    }
+    // The same mixed battle, archers holding fire against firing anyway.
+    let both = |anyway: bool| {
+        format!(
+            "(version: 1, groups: [\
+             (id: \"bs\", side: Blue, count: 4, class: Shield, order: Some(Advance), at: (-12.5, 0.0)), \
+             (id: \"bw\", side: Blue, count: 3, class: Warrior, order: Some(Advance), at: (-14.0, 0.0)), \
+             (id: \"ba\", side: Blue, count: 5, class: Archer, order: Some(Advance), fire_anyway: {anyway}, at: (-16.0, 0.0)), \
+             (id: \"rs\", side: Red, count: 4, class: Shield, order: Some(Advance), at: (12.5, 0.0)), \
+             (id: \"rw\", side: Red, count: 3, class: Warrior, order: Some(Advance), at: (14.0, 0.0)), \
+             (id: \"ra\", side: Red, count: 5, class: Archer, order: Some(Advance), at: (16.0, 0.0))])"
+        )
+    };
+    run("Mixed holding fire (blue) v mixed", both(false));
+    run("Mixed firing anyway (blue) v mixed", both(true));
+}

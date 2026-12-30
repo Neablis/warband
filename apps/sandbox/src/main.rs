@@ -901,13 +901,17 @@ fn hotkeys(
     }
 }
 
-const CONTROLS: [(&str, &str); 15] = [
+const CONTROLS: [(&str, &str); 19] = [
     ("W A S D", "move"),
     ("Mouse", "aim"),
     ("Left click", "quick attack; hold for a heavy"),
     ("Right click", "guard; during your wind-up, feint"),
     ("Space", "dodge"),
     ("F", "shove: pins the feet, does no harm"),
+    ("Left click (archer)", "draw and loose; Q flat or arcing"),
+    ("1 / 2 / 3", "pick shield, warrior or archer for orders"),
+    ("Z / X / C", "order the picked type: hold, advance, fall back"),
+    ("G", "picked type fires anyway, or holds fire again"),
     ("R", "fight again"),
     ("T", "fight again with a new seed"),
     ("P", "pause"),
@@ -1025,6 +1029,15 @@ fn panel(
                     ui.vertical_centered(|ui| {
                         let white = egui::Color32::WHITE;
                         ui.label(egui::RichText::new(headline).size(24.0).color(white));
+                        if !sim.world.friendly_hits.is_empty() {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Friendly hits: {}",
+                                    sim.world.friendly_hits.len()
+                                ))
+                                .color(white),
+                            );
+                        }
                         ui.label(egui::RichText::new("R or Menu: fight again").color(white));
                     });
                 });

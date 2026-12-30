@@ -79,6 +79,7 @@ pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction {
         // The ring at its feet shows a pin for as long as it lasts.
         Event::Pinned { .. } => (None, (0, 0.0), Some(Sound::Thump)),
         Event::ShoveResisted { who, .. } => (Some(Flash::Puff(who)), (0, 0.0), None),
+        Event::Shot { .. } => (None, (0, 0.0), Some(Sound::Whoosh)),
         Event::Swung { .. } | Event::Staggered { .. } | Event::Feinted { .. } => {
             (None, (0, 0.0), None)
         }

@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
+use sim::troops::TroopKind;
 use sim::world::World;
 
 use crate::SimState;
@@ -454,7 +455,7 @@ pub(crate) fn fighters(
                 (at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE), depth)
             }
             Part::Weapon => {
-                shown = !down;
+                shown = !down && f.troop != TroopKind::Archer;
                 let (turn, direction) = turn_of(angle + up * hold.weapon_angle);
                 show(
                     &mut sprite,
@@ -471,7 +472,20 @@ pub(crate) fn fighters(
                 (snapped(hand + direction * out, zoom), depth + 0.0002 * back)
             }
             Part::Shield => {
-                shown = !down;
+                // At a glance: a shield troop's shield is half again as big,
+                // and an archer carries none.
+                shown = !down && f.troop != TroopKind::Archer;
+                let size = if f.troop == TroopKind::Shield {
+                    Some(Vec2::new(
+                        figure::SHIELD_WIDTH as f32 * 1.5,
+                        figure::SHIELD_HEIGHT as f32 * 1.5,
+                    ))
+                } else {
+                    None
+                };
+                if sprite.custom_size != size {
+                    sprite.custom_size = size;
+                }
                 let flash = flashes.shows(Flash::Shield(f.id)).then_some([255, 224, 96]);
                 show(
                     &mut sprite,
@@ -581,7 +595,7 @@ fn pose(stance: Stance, pinned: bool, moving: bool, tick: u32) -> Pose {
         }
         Stance::Ready | Stance::WindUp { .. } | Stance::Recovery { .. } => Pose::Stand,
         Stance::Active { .. } => Pose::Lunge,
-        Stance::Guarding => Pose::Guard,
+        Stance::Guarding | Stance::Drawing { .. } => Pose::Guard,
         Stance::Dodging { .. } => Pose::Dodge,
         Stance::Staggered { .. } => Pose::Staggered,
         Stance::Broken { .. } => Pose::Broken,
@@ -1158,5 +1172,25 @@ mod tests {
     fn level_fighters_have_their_own_depth() {
         let depths = layers([12.25, 12.25].into_iter());
         assert!(depths[0] < depths[1], "two bodies share a depth");
+    }
+}
+
+/// Arrows in the air: a dark shadow on the ground and the shaft above it,
+/// higher the higher the arrow flies, so height can be read at a glance.
+pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
+    for arrow in &sim.world.projectiles {
+        let ground = to_pixels(arrow.pos);
+        gizmos.line_2d(
+            ground + Vec2::new(-3.0, 0.0),
+            ground + Vec2::new(3.0, 0.0),
+            Color::srgba(0.0, 0.0, 0.0, 0.45),
+        );
+        let way = if arrow.arcing {
+            (arrow.landing - arrow.start).normalize_or_zero()
+        } else {
+            arrow.vel.normalize_or_zero()
+        };
+        let at = ground + Vec2::new(0.0, AIM_HEIGHT + arrow.height * figure::PIXELS_PER_METRE * 0.6);
+        gizmos.line_2d(at - way * 5.0, at + way * 5.0, Color::srgb_u8(240, 230, 200));
     }
 }

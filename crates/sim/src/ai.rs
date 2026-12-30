@@ -212,7 +212,7 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
         mind.intent = Intent::Approach;
         return command;
     }
-    if let Some(command) = archer_act(world, own, &enemy) {
+    if let Some(command) = archer_act(world, own, &enemy, mind) {
         mind.intent = Intent::Strike;
         return command;
     }
@@ -774,14 +774,27 @@ fn ordered(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
             } else {
                 Vec2::ZERO
             },
-            guard: enemy.distance <= 6.0,
+            guard: enemy.distance <= 20.0,
             ..Command::default()
         }),
-        Some(Order::Advance) if far => Some(Command {
-            face,
-            mv: toward,
-            ..Command::default()
-        }),
+        Some(Order::Advance)
+            if far
+                && troop(own.troop)
+                    .bow
+                    .is_none_or(|bow| enemy.distance > bow.flat_range) =>
+        {
+            Some(Command {
+                face,
+                mv: toward,
+                // A shield advances behind its guard while arrows are coming,
+                // and at full pace between volleys, or it never arrives.
+                guard: troop(own.troop).guard_stops_arrows
+                    && enemy.distance <= 20.0
+                    && (world.projectiles.iter().any(|a| a.side != own.side)
+                        || matches!(enemy.stance, Stance::Drawing { .. })),
+                ..Command::default()
+            })
+        }
         Some(Order::FallBack) => Some(Command {
             face,
             mv: -toward,
@@ -810,7 +823,7 @@ fn ordered(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
 /// enemy in range, flat with a clear lane, arcing over friends, holding fire
 /// when a friend is at risk unless ordered to fire anyway. `None` once the
 /// arrows are gone or someone is close enough to fight hand to hand.
-fn archer_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
+fn archer_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind) -> Option<Command> {
     let bow = troop(own.troop).bow?;
     if own.arrows_left == 0 || enemy.distance <= 3.5 {
         return None;
@@ -834,7 +847,15 @@ fn archer_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
             ..Command::default()
         });
     }
-    // The most exposed enemy in flat range: not guarding first, then nearest.
+    // The most exposed enemy in range: not guarding first, then the one most
+    // friends are already shooting at (spread arrows kill nobody), then nearest.
+    let focused = |f: &Fighter| {
+        world
+            .fighters
+            .iter()
+            .filter(|a| a.side == own.side && a.id != own.id && a.target == Some(f.id))
+            .count()
+    };
     let target = world
         .fighters
         .iter()
@@ -844,8 +865,10 @@ fn archer_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
             let exposed = |f: &Fighter| u8::from(f.stance == Stance::Guarding);
             exposed(a)
                 .cmp(&exposed(b))
+                .then(focused(b).cmp(&focused(a)))
                 .then(a.pos.distance(own.pos).total_cmp(&b.pos.distance(own.pos)))
         })?;
+    mind.target = Some(target.id);
     let distance = target.pos.distance(own.pos);
     let anyway = world.fire_anyway(own.side, own.troop);
     let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
@@ -875,7 +898,7 @@ fn archer_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
             face: target.pos - own.pos,
             shoot_pressed: ready,
             arcing: true,
-            aim: target.pos,
+            aim: target.pos - own.pos,
             ..Command::default()
         });
     }

@@ -1,0 +1,9 @@
+// Ten archers against ten warriors, 25 m apart. You are an archer.
+(
+    version: 1,
+    groups: [
+        (id: "blue", side: Blue, count: 10, class: Archer, order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red", side: Red, count: 10, class: Warrior, order: Some(Advance), at: (12.5, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+    ],
+    player: Some((group: "blue", slot: 0)),
+)

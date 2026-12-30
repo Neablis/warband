@@ -52,6 +52,7 @@ fn shown(f: &Fighter) -> AttackKind {
         | Stance::Staggered { .. }
         | Stance::Dodging { .. }
         | Stance::Broken { .. }
+        | Stance::Drawing { .. }
         | Stance::Down => AttackKind::Quick,
     }
 }
@@ -94,7 +95,7 @@ pub(crate) fn arcs(
         let numbers = match shown(f) {
             AttackKind::Quick => &tuning.quick,
             AttackKind::Heavy => &tuning.heavy,
-            AttackKind::Shove => &tuning.shove,
+            AttackKind::Shove | AttackKind::Arrow => &tuning.shove,
         };
         // A blow lands on a body whose edge is inside this.
         let reach = to_pixels(Vec2::new(numbers.reach, 0.0)).x;

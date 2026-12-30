@@ -1,0 +1,93 @@
+# M4 — The first three troops
+
+**Goal:** shield, warrior and archer counter each other through how they work, are
+predictable under the smallest orders set, and each is fun to play.
+
+Design: `docs/specs/2026-12-29-basic-troops-design.md` (approved 2026-12-29),
+`docs/specs/2026-12-29-class-roles-design.md` "How to use this guide". Shield: hold
+ground, protect others; question "where is it about to give way?" Warrior: break
+guards, cause chaos; "where can I get in, and can I get out?" Archer: punish the
+exposed; "where is the angle, and who is exposed?"
+
+## Scope
+
+In: the three types as data with section 8 numbers; arrows as a general projectile
+(flat and arcing, height and shadow, 20 carried, visible draw, dodgeable);
+guard-stops-arrows as a guard property; reduced friendly fire (`friendly_damage`
+0.5), troops holding fire by default, fire-anyway as an order, friendly hits counted
+and shown; orders hold / advance / fall back and fire-anyway per type; default
+behaviors per the design table; sandbox playable, batch and scenarios-as-data;
+section 10 tests recorded as measurements.
+
+Out: clerics, mages, squads and officers (the ford), trust (First command), gear,
+skills, tuning to the section 10 bands. Tuning happens at the end, after M3.
+
+## Decisions
+
+- 2026-12-30: Mitchell authorized starting M4 while Claude finishes M3, stacked on
+  the top of the M3 stack (`claude/m3-part9-run-many`), not main. This supersedes
+  the earlier "Hold M4 after M3" note for starting work. Nothing merges without
+  Mitchell.
+- 2026-12-30: Mitchell: "assume the numbers from m3 while working on m4, and we can
+  tune at the end". Where M3's tuning and the design table differ, M3's numbers are
+  the baseline and type values scale from them. Places this chose M3 over the table:
+  - The warrior is the M3 fighter exactly: health/guard 100/100, quick 25/25, heavy
+    50/60, walk 3.0, guard arc 120 — all already M3's tuning, so no value changed.
+  - Shield and archer damage, health, guard, arc and speed are their design rows
+    scaled by the tuning in force (e.g. shield quick health = 15 × tuning quick
+    health / 25), so a tuning slider moves every type together instead of the
+    warrior alone.
+  - Bow damage 25 is scaled the same way (tuning quick health damage); guard damage
+    5 is not scaled, as the design's reason for it is absolute (guard does not
+    recover while raised).
+  - No number was retuned during the build. Measured matchup results below are
+    recorded as-is, however far from the 60-75% band they sit.
+- 2026-12-30: keys from the overnight decisions row 9: 1/2/3 pick the type, Z hold,
+  X advance, C fall back, G fire anyway / hold fire, Q flat or arcing. The attack
+  button draws a bow for an archer; the sim ignores it for other types.
+- 2026-12-30: a warrior's default short chase is not built. It changed M3 fights
+  (champion-v-twenty lengthened; a champion returned home instead of finishing),
+  and the Hold order covers the need. Shield no-chase and archer defaults are built.
+- 2026-12-30: the section 10 grid runs with both sides under Advance orders. Without
+  orders, shield armies never engage (the default is to stay in line), so the grid
+  would measure the default, not the counters. Shipped triangle scenarios likewise
+  start under Advance; the player can countermand their own types.
+
+## Measured, not tuned
+
+400 seeds each, equal levels, 25 m apart, both sides advancing
+(`cargo test --profile sim-test -p sim --test troops measure -- --ignored`).
+Blue wins / red wins / draws:
+
+| Matchup | 1v1 | 10v10 | 40v40 |
+|---|---|---|---|
+| Shield v Archer | 225/174/1 | 224/176/0 | 27/373/0 |
+| Archer v Warrior | 294/105/1 | 13/373/14 | 0/400/0 |
+| Warrior v Shield | 386/14/0 | 400/0/0 | 400/0/0 |
+| Shield v Shield | 203/194/3 | 201/199/0 | 213/187/0 |
+| Warrior v Warrior | 205/193/2 | 185/215/0 | 192/208/0 |
+| Archer v Archer | 0/0/400 | 169/190/41 | 196/204/0 |
+
+Mixed (4 shield, 3 warrior, 5 archer) v 12 of one type: v Shield 352/48,
+v Warrior 15/383, v Archer 87/313. Mixed v mixed: blue holding fire 212/188,
+blue firing anyway 170/228 — firing in does not pay, as designed.
+
+Read honestly: the counters hold at 1v1 and shield-v-archer at 10v10 (56%), but
+archer-v-warrior inverts in groups, shield-v-archer inverts at 40v40, and
+warrior-v-shield is a rout at every size. Archer 1v1 mirror is mutual death every
+time. These are tuning-time questions, recorded, not fixed by retuning here.
+
+## Exit gate
+
+- [ ] Matchup grid measured at 1v1, 10v10, 40v40 (recorded in the PR; 1v1 recorded, not judged)
+- [ ] Mirror check measured for each type
+- [ ] Mixed army against each single type measured
+- [ ] Fire-anyway against holding fire measured
+- [ ] The favored type wins 60 to 75% at 10v10 and 40v40, or Mitchell accepts the measured numbers
+- [ ] Mixed beats each single-type army more than half the time, or Mitchell accepts the measured numbers
+- [ ] Firing into the melee does not win more than 55%, or Mitchell accepts the measured number
+- [ ] Flip test: Mitchell commands the losing side at 10v10 and can win by position and timing
+- [ ] Glance test: Mitchell names every type in a still picture within two seconds
+- [ ] 500-soldier speed target still holds with archers on both sides
+- [ ] CI is green on the top part's head
+- [ ] **Mitchell says each of the three is fun to play and does what he expects when commanded**

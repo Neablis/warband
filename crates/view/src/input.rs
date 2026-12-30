@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use sim::command::Command;
 use sim::fighter::{AttackKind, Fighter, Press, Stance};
+use sim::troops::{Order, TroopKind};
 use sim::world::World as Fight;
 
 use crate::SimState;
@@ -64,6 +65,14 @@ pub struct RawInput {
     pub dodge_down: bool,
     /// F.
     pub shove_down: bool,
+    /// 1, 2 or 3: which type orders go to.
+    pub pick: Option<TroopKind>,
+    /// Z hold, X advance, C fall back, for the picked type.
+    pub order: Option<Order>,
+    /// G: fire anyway, or hold fire again, for the picked type.
+    pub fire_toggle: bool,
+    /// Q: flat or arcing shots.
+    pub arc_toggle: bool,
     pub focused: bool,
     /// The cursor is over a panel, so a click belongs to the panel.
     pub over_panel: bool,
@@ -187,6 +196,13 @@ pub struct InputLatch {
     pad_dodge: Button,
     pad_shove: Button,
     pull: Pull,
+    /// The type orders go to, and whether shots arc.
+    picked: TroopKind,
+    arcing: bool,
+    /// Fire-anyway as last sent, by type, so G can flip it.
+    fire: [bool; 3],
+    pending_order: Option<(TroopKind, Order)>,
+    pending_fire: Option<(TroopKind, bool)>,
     hands: Hands,
     /// The last frame's window was not in front.
     away: bool,
@@ -234,6 +250,22 @@ impl InputLatch {
         let shoved = self.pad_shove.frame(raw.pad.shove_down, returning);
         if bumped || pulled || guarded || dodged || shoved {
             self.hands.took_pad();
+        }
+        if !returning && !raw.over_panel {
+            if let Some(pick) = raw.pick {
+                self.picked = pick;
+            }
+            if let Some(order) = raw.order {
+                self.pending_order = Some((self.picked, order));
+            }
+            if raw.fire_toggle {
+                let at = self.picked.index();
+                self.fire[at] = !self.fire[at];
+                self.pending_fire = Some((self.picked, self.fire[at]));
+            }
+            if raw.arc_toggle {
+                self.arcing = !self.arcing;
+            }
         }
         self.guard
             .frame(raw.guard_down, raw.over_panel || returning);
@@ -286,21 +318,28 @@ impl InputLatch {
                 part
             }
         };
+        let attack_pressed = self.attack.take_press()
+            | self.pad_quick.take_press()
+            | self.pad_heavy.take_press();
         Command {
             mv: Vec2::new(
                 counted(self.mv.x, self.stale.x),
                 counted(self.mv.y, self.stale.y),
             ),
             face: self.aim,
-            attack_pressed: self.attack.take_press()
-                | self.pad_quick.take_press()
-                | self.pad_heavy.take_press(),
+            attack_pressed,
             // The right bumper is never held: it is the quick button, however
             // long the finger stays on it.
             attack_held: self.attack.held() || self.pull != Pull::Spent,
             guard: self.guard.held() || self.pad_guard.held() || guard_tapped,
             dodge_pressed: self.dodge.take_press() | self.pad_dodge.take_press(),
             shove_pressed: self.shove.take_press() | self.pad_shove.take_press(),
+            // The attack button draws a bow too; the sim ignores it for the rest.
+            shoot_pressed: attack_pressed,
+            arcing: self.arcing,
+            aim: self.aim / crate::figure::PIXELS_PER_METRE,
+            order: self.pending_order.take(),
+            fire_anyway: self.pending_fire.take(),
         }
     }
 
@@ -501,6 +540,26 @@ pub(crate) fn gather(
         guard_down: down(&mouse, MouseButton::Right),
         dodge_down: down(&keys, KeyCode::Space),
         shove_down: down(&keys, KeyCode::KeyF),
+        pick: if keys.just_pressed(KeyCode::Digit1) {
+            Some(TroopKind::Shield)
+        } else if keys.just_pressed(KeyCode::Digit2) {
+            Some(TroopKind::Warrior)
+        } else if keys.just_pressed(KeyCode::Digit3) {
+            Some(TroopKind::Archer)
+        } else {
+            None
+        },
+        order: if keys.just_pressed(KeyCode::KeyZ) {
+            Some(Order::Hold)
+        } else if keys.just_pressed(KeyCode::KeyX) {
+            Some(Order::Advance)
+        } else if keys.just_pressed(KeyCode::KeyC) {
+            Some(Order::FallBack)
+        } else {
+            None
+        },
+        fire_toggle: keys.just_pressed(KeyCode::KeyG),
+        arc_toggle: keys.just_pressed(KeyCode::KeyQ),
         focused: window.focused,
         over_panel: over_panel.0,
         pad: RawPad {

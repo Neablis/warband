@@ -199,11 +199,11 @@ impl World {
         // Orders ride on commands, so a player and the AI give them the same way.
         for f in &self.fighters {
             let command = crate::command::of(commands, f.id);
-            if let Some(order) = command.order {
-                self.orders[side_index(f.side)][f.troop.index()] = Some(order);
+            if let Some((kind, order)) = command.order {
+                self.orders[side_index(f.side)][kind.index()] = Some(order);
             }
-            if let Some(anyway) = command.fire_anyway {
-                self.fire_anyway[side_index(f.side)][f.troop.index()] = anyway;
+            if let Some((kind, anyway)) = command.fire_anyway {
+                self.fire_anyway[side_index(f.side)][kind.index()] = anyway;
             }
         }
         for f in &mut self.fighters {

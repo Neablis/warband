@@ -570,7 +570,7 @@ fn account(lines: &[Line]) -> Result<String, String> {
                     AttackKind::Quick => quicks += 1,
                     AttackKind::Heavy => heavies += 1,
                     // Told by `blow`; no attack press begins one.
-                    AttackKind::Shove => {}
+                    AttackKind::Shove | AttackKind::Arrow => {}
                 }
                 told.push((step.step, said));
             }
@@ -823,7 +823,8 @@ fn drops(event: &Event, you: Option<FighterId>) -> bool {
         | Event::GuardBroke { .. }
         | Event::Dodged { .. }
         | Event::Pinned { .. }
-        | Event::ShoveResisted { .. } => None,
+        | Event::ShoveResisted { .. }
+        | Event::Shot { .. } => None,
     };
     whose.is_some() && whose == you
 }
@@ -924,7 +925,8 @@ fn attack(
                 | Event::GuardBroke { .. }
                 | Event::Dodged { .. }
                 | Event::Pinned { .. }
-                | Event::ShoveResisted { .. } => {}
+                | Event::ShoveResisted { .. }
+                | Event::Shot { .. } => {}
             }
         }
     }
@@ -932,6 +934,7 @@ fn attack(
         AttackKind::Quick => "quick",
         AttackKind::Heavy => "HEAVY",
         AttackKind::Shove => "shove",
+        AttackKind::Arrow => "arrow",
     };
     let Some(press) = press else {
         let said = format!("attack: no click recorded -> {name}, {fate}");

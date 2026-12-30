@@ -12,6 +12,10 @@ Scope and gates are in each milestone's file. Unscheduled ideas are in `docs/can
 - [x] **M1 The duel** → `docs/milestones/M1-the-duel.md`
 - [ ] **M2 The crowd** → `docs/milestones/M2-the-crowd.md` ← **current milestone**
 - [ ] **M3 The instrument** → `docs/milestones/M3-the-instrument.md`
+- [ ] **M4 The first three troops** → `docs/milestones/M4-first-three-troops.md`
+
+M4 started early on Mitchell's word 2026-12-30, stacked on M3's top while M3
+finishes; tuning waits until M3 is done. Nothing merges without Mitchell.
 
 M3 is scenarios as data, fast batch, and the fun-evidence profile, chosen by Mitchell
 2026-12-29 to run before the first three troops: instruments before the content they judge.

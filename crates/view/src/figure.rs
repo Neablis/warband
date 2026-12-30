@@ -394,6 +394,17 @@ pub fn hold(stance: &Stance, tuning: &Tuning) -> Hold {
     };
     match *stance {
         Stance::Ready | Stance::Dodging { .. } | Stance::Down => rest,
+        // Drawing a bow: weapon levelled at the target, shield out of the way.
+        Stance::Drawing { .. } => Hold {
+            weapon_angle: 0.0,
+            weapon_reach: 0.9,
+            shield_out: 0.1,
+            ..rest
+        },
+        Stance::WindUp {
+            kind: AttackKind::Arrow,
+            ..
+        } => rest,
         Stance::Guarding => Hold {
             weapon_angle: 1.5,
             shield_out: 0.6,
@@ -484,7 +495,7 @@ fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
     match kind {
         AttackKind::Quick => &tuning.quick,
         AttackKind::Heavy => &tuning.heavy,
-        AttackKind::Shove => &tuning.shove,
+        AttackKind::Shove | AttackKind::Arrow => &tuning.shove,
     }
 }
 

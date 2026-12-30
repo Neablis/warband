@@ -64,7 +64,7 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
             let wanted = if aim == Vec2::ZERO {
                 pos + facing * 20.0
             } else {
-                aim
+                pos + aim
             };
             let to = wanted - pos;
             let distance = to.length().clamp(bow.arc_min_range, bow.arc_max_range);

@@ -131,6 +131,7 @@ impl Plugin for ViewPlugin {
                     lend,
                     draw::spawn,
                     draw::fighters,
+                    draw::projectiles,
                     bars::draw,
                     draw::lens,
                     draw::camera,
