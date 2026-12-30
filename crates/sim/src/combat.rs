@@ -316,8 +316,9 @@ fn apply_pins(fighters: &mut [Fighter], blows: &[Blow], tuning: &Tuning, events:
         target.pinned_left = tuning.pin_steps;
         // Straight away from the shover. From the very same spot, the way it faces.
         let away = (target.pos - from).try_normalize().unwrap_or(ahead);
-        target.knock = away * (tuning.knockback_distance / f32::from(tuning.knockback_steps));
-        target.knock_left = tuning.knockback_steps;
+        let steps = tuning.knock_steps();
+        target.knock = away * (tuning.knockback_distance / f32::from(steps));
+        target.knock_left = steps;
         // A dodge under way stops, and one waiting its turn is forgotten.
         if matches!(target.stance, Stance::Dodging { .. }) {
             target.stance = Stance::Ready;
