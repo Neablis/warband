@@ -152,7 +152,7 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 - **Health** is hard to restore in battle.
 - **Guard** absorbs blows from the front, drains when blocking, and recovers with a moment of safety. At zero it breaks, leaving the fighter open to a serious hit.
 - **Stamina** pays for attacks, dodges and skills. It is what eventually stops a hero.
-- **Nerve** decides whether a soldier holds, hesitates or runs. Friends, officers, losses and visible threats move it.
+- **Nerve** decides whether a soldier holds, hesitates or runs. Friends, officers, losses and visible threats move it. It also decides how far down the ladder of `2026-12-29-group-tactics-design.md` a soldier falls.
 - **Openings** are visible states anyone can use: a broken guard, someone pinned or facing the wrong way, a packed crowd. Peak moments come from using one well, never from a hidden bonus.
 
 | Situation | How the same rules play out |
@@ -164,7 +164,7 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 
 **Better fighters choose better; they do not have faster reflexes than a person.** No AI answers something it sees in under 250 ms. Quick attacks land sooner than that, so everyone, player or AI, must expect them rather than react to them. Skill shows in spacing, timing, baiting and fewer mistakes.
 
-Enemies do not politely take turns. Low-nerve soldiers hang back because they are afraid, so a frightening fighter really does get more room.
+Enemies do not politely take turns. Low-nerve soldiers hang back because they are afraid, so a frightening fighter really does get more room. How groups fight together is in `2026-12-29-group-tactics-design.md`.
 
 ### Actions
 Every action has a wind-up, an active moment and a recovery. Wind-ups must be readable at 16 pixels through pose, flash and sound.

@@ -1,7 +1,7 @@
 # Group tactics: design
 
-Status: drafted 2026-12-29 with Mitchell, awaiting approval of this text. Nothing here is built, and
-approving it is not approving a build.
+Status: approved by Mitchell, 2026-12-29. Nothing here is built, and approving the design is not
+approving a build.
 
 It adds to `2026-12-29-warband-game-design.md` (command and nerve),
 `2026-12-29-basic-troops-design.md` (what each type does without orders) and
@@ -154,7 +154,7 @@ these.
 | How soldiers act together | **A veteran calls it:** clear to see, can be broken. Everyone decides alone: natural and messy, walls and rings rarely come out clean. One mind per side: smartest, but soldiers would act on things they cannot see | A veteran calls it (Mitchell) |
 | Ordering a tactic nobody learned | **A ragged version:** orders never do nothing. They can't: training matters more, orders get refused. As well as anyone: veterans stop mattering under orders | Ragged, for now (Mitchell) |
 
-## 9. What this changes elsewhere, once approved
+## 9. What this changed elsewhere
 
 1. **Main design, section 4:** a pointer here from Nerve and from the line about low-nerve soldiers.
 2. **Basic troops design, section 2:** its defaults are the floor of the ladder.
