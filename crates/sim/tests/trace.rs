@@ -6,7 +6,8 @@ use sim::fight::{self, PerSeed};
 use sim::fighter::{FighterId, Stance};
 use sim::policy::{Played, Player};
 use sim::scenario::{Scenario, by_name};
-use sim::trace::{SAMPLE_EVERY, StepView, Trace};
+use sim::scenario_file::ScenarioFile;
+use sim::trace::{Entrant, SAMPLE_EVERY, StepView, Trace};
 use sim::tuning::Tuning;
 
 #[expect(clippy::expect_used, reason = "a test helper")]
@@ -139,4 +140,89 @@ fn with_no_stand_in_the_slot_is_still_followed() {
     let (_, trace) = Trace::of(&duel, &Tuning::default(), 1, fight::MAX_STEPS);
     assert_eq!(trace.player, Some(FighterId(0)));
     assert!(!trace.samples.is_empty());
+}
+
+/// Openings, warnings and samples against what the world showed, in a melee where
+/// enemies are pinned, staggered, felled and left behind.
+#[test]
+#[expect(clippy::expect_used, reason = "the file is written here")]
+fn the_players_openings_warnings_and_nearest_enemy_are_the_worlds() {
+    let file = ScenarioFile::from_ron(
+        "(version: 1, player: Some((group: \"a\", slot: 2)), groups: [\
+         (id: \"a\", side: Blue, count: 6, at: (-3.0, 0.0)),\
+         (id: \"b\", side: Red, count: 6, at: (3.0, 0.0))])",
+    )
+    .expect("a scenario");
+    let tuning = Tuning::default();
+    let reach = tuning.heavy.reach + tuning.body_radius;
+    let mut pinned_alone = 0;
+    for seed in 1..=10 {
+        let mut trace = Trace::default();
+        let mut openings = Vec::new();
+        let mut warnings = Vec::new();
+        let mut samples = Vec::new();
+        let mut was = [false; 12];
+        let mut watch = |view: &StepView<'_>| {
+            trace.observe(view);
+            let tick = view.world.tick;
+            let fighters = &view.world.fighters;
+            let own = view
+                .player
+                .and_then(|p| fighters.iter().find(|f| f.id == p));
+            let own = own.expect("a player");
+            let enemies = || fighters.iter().filter(|f| f.side != own.side);
+            if tick.is_multiple_of(SAMPLE_EVERY) {
+                let up = enemies().filter(|f| f.stance != Stance::Down);
+                let near = up.map(|f| f.pos.distance(own.pos));
+                samples.push(near.fold(f32::INFINITY, f32::min));
+            }
+            if own.stance == Stance::Down {
+                return;
+            }
+            for (f, was) in fighters.iter().zip(&mut was) {
+                let reeling = matches!(
+                    f.stance,
+                    Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. }
+                );
+                let open = f.side != own.side
+                    && (reeling || f.pinned_left > 0)
+                    && f.pos.distance(own.pos) <= reach;
+                if open && !*was {
+                    openings.push((tick, f.id));
+                    pinned_alone += u32::from(!reeling);
+                }
+                *was = open;
+            }
+            for event in view.events {
+                if let Event::WindUpStarted { who, .. } = *event
+                    && let Some(by) = enemies().find(|f| f.id == who)
+                {
+                    let toward = by.pos - own.pos;
+                    let off = own.facing.angle_to(toward).abs();
+                    warnings.push((tick, who, toward.length(), off));
+                }
+            }
+        };
+        fight::run(&file, &tuning, seed, fight::MAX_STEPS, Some(&mut watch));
+        let seen: Vec<_> = trace.openings.iter().map(|o| (o.tick, o.who)).collect();
+        assert_eq!(seen, openings, "seed {seed}");
+        let near: Vec<f32> = trace.samples.iter().map(|s| s.nearest_enemy).collect();
+        assert_eq!(near, samples, "seed {seed}");
+        assert_eq!(trace.warnings.len(), warnings.len(), "seed {seed}");
+        for (got, (tick, who, distance, off)) in trace.warnings.iter().zip(&warnings) {
+            assert_eq!((got.tick, got.by), (*tick, *who), "seed {seed}");
+            assert!((got.distance - distance).abs() < 1e-4, "seed {seed}");
+            assert!((got.off_facing - off).abs() < 1e-3, "seed {seed}");
+        }
+    }
+    assert!(pinned_alone > 0, "no enemy was open only for being pinned");
+}
+
+#[test]
+fn an_entrant_is_worth_its_levels_points() {
+    let (_, trace) = Trace::of(&shipped("champion-v-twenty"), &Tuning::default(), 1, 1);
+    let points: Vec<f32> = trace.fighters.iter().map(Entrant::points).collect();
+    let levels = trace.fighters.iter().map(|f| sim::power::points(f.level));
+    assert_eq!(points, levels.collect::<Vec<_>>());
+    assert!(points.iter().any(|&p| p > 1.0));
 }
