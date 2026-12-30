@@ -24,9 +24,21 @@ Mitchell, the recommendation, and that it was acted on. Any of them can be overt
 | 16 | Row 15 expected human timing to leave the block-and-punish player no better than the AI. It still beats the master 50.8% of the time (AI at 0.8: 34.5%). Weaken it further? | No. Its timing was chosen before measuring. Most of the lead is that it hits back 150 to 250 ms after it feels its own block, where the AI takes 250 ms or more, and at the AI's delay a quick cannot land. So whether blocking is too strong is open, and is yours to judge by playing (KI-20261230-b) | Part 5 |
 | 17 | The design gives the decisions band as 12 to 30 a minute and says both sides score down, but no point of zero for the upper side. Where? | At 60, the mirror of the lower side (half of 12), chosen before measuring | Part 7 |
 | 18 | With the four scores corrected, the duel does not rank first: duel 25.8, ten times the health 26.2 (instant kills 18, one recruit in forty 11). "Waiting" scores 0 in both, at 114 to 137 decisions a minute. What now? | Nothing is changed. The gate box stays open. The likely fault is what counts as a decision (every guard re-raise counts, even one that cannot take effect), which is yours to define | Part 7 |
+| 19 | Not a recommendation: Mitchell's own call, superseding rows 6 and 11's follow-on. Should M4 wait until guard and movement changes are designed and built? | Mitchell, 2026-12-30: "Hold M4 after M3". Finish M3 and stop. A small guard-and-movement milestone comes next, to be designed with Mitchell; it is not approved to build, and nothing in M3 anticipates it | Say otherwise |
 
 ## Waiting for Mitchell
 
 | What | Why it was not done | Recommendation |
 |---|---|---|
 | Register `implementer-report-check.mjs` in `.claude/settings.json`, under PreToolUse for `SubagentHandback`, so an over-long builder report is refused before it is delivered | It changes the session's own hook settings, and only a builder asked for it. Until then the check runs after delivery | Yes |
+
+## Mitchell's design input, 2026-12-30, for the guard-and-movement milestone
+
+As relayed from the session where Mitchell gave it:
+
+- Blocking feels strong in play, most of all in champion v 20. Suggested: a blow that overwhelms the guard
+  falls through to health.
+- Running away should be made a poor choice by the mechanics, not by an AI tweak (KI-20261230-a).
+- Morale is needed so that a lost battle is not certain death, with retreat as a real process.
+- On row 18: Mitchell asked why the duel must be the most fun and is not sure what counts as a decision. A
+  suggestion to drop the one combined score and keep the raw measures as alarms is unanswered.
