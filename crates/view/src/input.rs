@@ -193,6 +193,9 @@ pub struct InputLatch {
     /// The signs of a walk held over from another body. Each part of the walk
     /// does nothing until it is let go or turned the other way.
     stale: Vec2,
+    /// The held-over parts that are no more than a stick straying beside the
+    /// other. Such a part also counts again once it is the larger one.
+    strayed: BVec2,
 }
 
 impl InputLatch {
@@ -204,6 +207,7 @@ impl InputLatch {
                 away: true,
                 hands: self.hands,
                 stale: self.stale,
+                strayed: self.strayed,
                 ..InputLatch::default()
             };
             return;
@@ -212,12 +216,9 @@ impl InputLatch {
         // window forward, was not meant for the fight.
         let returning = std::mem::take(&mut self.away);
         self.mv = raw.mv;
-        if sign(raw.mv.x).total_cmp(&self.stale.x).is_ne() {
-            self.stale.x = 0.0;
-        }
-        if sign(raw.mv.y).total_cmp(&self.stale.y).is_ne() {
-            self.stale.y = 0.0;
-        }
+        let Vec2 { x, y } = raw.mv;
+        outlive(&mut self.stale.x, &mut self.strayed.x, x, y);
+        outlive(&mut self.stale.y, &mut self.strayed.y, y, x);
         self.aim = raw.aim;
         self.attack
             .frame(raw.attack_down, raw.over_panel || returning);
@@ -260,14 +261,10 @@ impl InputLatch {
     pub fn let_go(&mut self) {
         self.swallow();
         // A sliver beside the larger part is the stick straying, not a direction held.
-        let mark = |part: f32, other: f32| {
-            if part.abs() >= STRAY || part.abs() >= other.abs() {
-                sign(part)
-            } else {
-                0.0
-            }
-        };
-        self.stale = Vec2::new(mark(self.mv.x, self.mv.y), mark(self.mv.y, self.mv.x));
+        let strays = |part: f32, other: f32| part.abs() < STRAY && part.abs() < other.abs();
+        let Vec2 { x, y } = self.mv;
+        self.stale = Vec2::new(sign(x), sign(y));
+        self.strayed = BVec2::new(strays(x, y), strays(y, x));
     }
 
     /// Whether the person last used a controller.
@@ -337,6 +334,17 @@ impl InputLatch {
 
 /// The most of a walk that a stick held another way strays by.
 const STRAY: f32 = 0.2;
+
+/// What a new frame's walk leaves of one held-over part, `other` being the
+/// other part. A part that sinks to a sliver beside it is straying from then on.
+fn outlive(stale: &mut f32, strayed: &mut bool, part: f32, other: f32) {
+    if sign(part).total_cmp(stale).is_ne() || (*strayed && part.abs() > other.abs()) {
+        *stale = 0.0;
+        *strayed = false;
+    } else if part.abs() < STRAY && other.abs() >= STRAY {
+        *strayed = true;
+    }
+}
 
 /// 1, -1, or 0 for none.
 fn sign(part: f32) -> f32 {
@@ -998,6 +1006,39 @@ mod tests {
         latch.let_go();
         latch.frame(held);
         assert_eq!(latch.take().mv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_sliver_held_over_stays_stopped_as_it_grows() {
+        // A waver across what a stick strays by, and a gentle walk pushed harder.
+        for (held, then) in [([0.19, 0.98], [0.21, 0.98]), ([0.15, 0.18], [0.64, 0.77])] {
+            let mut latch = InputLatch::default();
+            latch.frame(walking(held.into()));
+            latch.let_go();
+            latch.frame(walking(then.into()));
+            assert_eq!(latch.take().mv, Vec2::ZERO, "held at {held:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_that_sinks_to_a_sliver_does_not_come_back_alive() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::new(0.21, 0.98)));
+        latch.let_go();
+        latch.frame(walking(Vec2::new(0.19, 0.98)));
+        latch.frame(walking(Vec2::new(0.21, 0.98)));
+        assert_eq!(latch.take().mv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_stick_rolled_away_and_back_walks_the_old_way_again() {
+        let held = Vec2::new(0.1, 1.0);
+        let mut latch = InputLatch::default();
+        latch.frame(walking(held));
+        latch.let_go();
+        latch.frame(walking(Vec2::new(1.0, 0.1)));
+        latch.frame(walking(held));
+        assert_eq!(latch.take().mv, held);
     }
 
     #[test]
