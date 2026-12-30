@@ -22,8 +22,8 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
   subscores from the event stream) as a regression gate for new functionality. Design:
   `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`; research and pressure tests:
   `docs/specs/2026-12-29-fun-research-and-pressure-test.md` and
-  `docs/specs/2026-12-29-core-loop-review.md`. Parts 1-2 may fold into M2 (its scenarios
-  need a home); the rest waits for stop rule 1 and Mitchell's scheduling.
+  `docs/specs/2026-12-29-core-loop-review.md`. Absorbed into M3 The instrument by Mitchell's choice 2026-12-29.
+  M3's gate deletes this entry.
 - **Smarter shoving** (2026-12-29)
   Moved out of M2, not approved work. Recruits in front open the champion up for friends behind. Its
   requirement, once M2's gate box: recruits beat a champion more often with the shove than without it

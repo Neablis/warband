@@ -11,6 +11,11 @@ Scope and gates are in each milestone's file. Unscheduled ideas are in `docs/can
 - [x] **M0 A window that opens** → `docs/milestones/M0-a-window-that-opens.md`
 - [x] **M1 The duel** → `docs/milestones/M1-the-duel.md`
 - [ ] **M2 The crowd** → `docs/milestones/M2-the-crowd.md` ← **current milestone**
+- [ ] **M3 The instrument** → `docs/milestones/M3-the-instrument.md`
+
+M3 is scenarios as data, fast batch, and the fun-evidence profile, chosen by Mitchell
+2026-12-29 to run before the first three troops: instruments before the content they judge.
+Design: `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`.
 
 **Stop rule 1:** nothing below starts until Mitchell finds both the duel and the crowd fun.
 
