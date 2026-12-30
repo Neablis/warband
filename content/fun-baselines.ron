@@ -74,5 +74,14 @@
     left_out: [
         (name: "crowd-500", reason: "400 fights of 500 soldiers for four players is over an hour of CPU: 4 fights for two players took 16 to 22 CPU seconds."),
         (name: "still-v-three", reason: "It has no player to measure."),
+        (name: "shield-v-archer", reason: "M4 triangle scenario: measured in the troops matchup grid, not yet in the fun baselines."),
+        (name: "archer-v-warrior", reason: "M4 triangle scenario: measured in the troops matchup grid, not yet in the fun baselines."),
+        (name: "warrior-v-shield", reason: "M4 triangle scenario: measured in the troops matchup grid, not yet in the fun baselines."),
+        (name: "mixed-army", reason: "M4 mixed scenario: measured in the troops matchup grid, not yet in the fun baselines."),
+        (name: "mixed-fire-anyway", reason: "M4 mixed scenario: measured in the troops matchup grid, not yet in the fun baselines."),
+        (name: "mixed-40", reason: "M4 performance battle: 400 fights of 80 soldiers is not a CI fun baseline."),
+        (name: "mixed-100", reason: "M4 performance battle: 400 fights of 200 soldiers is not a CI fun baseline."),
+        (name: "mixed-500", reason: "M4 performance battle: 400 fights of 500 soldiers is over an hour of CPU, as crowd-500."),
+
     ],
 )

@@ -2,6 +2,7 @@
 
 use sim::fighter::AttackKind;
 use sim::fighter::{Side, Stance};
+use sim::troops::TroopKind;
 use sim::tuning::{AttackTuning, Tuning};
 
 /// Pixels to a metre.
@@ -17,6 +18,11 @@ pub const WEAPON_TIP: f32 = 22.0;
 pub const WEAPON_TURNS: u8 = 32;
 pub const SHIELD_WIDTH: u32 = 8;
 pub const SHIELD_HEIGHT: u32 = 10;
+/// A shield troop's tower shield: near twice the warrior's, top to shin.
+pub const TOWER_SHIELD_WIDTH: u32 = 12;
+pub const TOWER_SHIELD_HEIGHT: u32 = 17;
+/// Width and height of a bow image, which turns about its middle.
+pub const BOW_SIZE: u32 = 40;
 pub const RING_WIDTH: u32 = 28;
 pub const RING_HEIGHT: u32 = 12;
 pub const PUFF_WIDTH: u32 = 14;
@@ -49,12 +55,28 @@ pub enum Pose {
     Down,
     Shove,
     Pinned,
+    /// Bow drawn level at the target.
+    DrawFlat,
+    /// Bow drawn raised, to loose over heads.
+    DrawArc,
+    /// A heavy pulled right back past its tell: crouched under it.
+    HeavyWindup,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Look {
     pub side: Side,
     pub champion: bool,
+    pub troop: TroopKind,
+}
+
+/// What a bow is doing, as drawn. Flat and arcing draws must not look alike:
+/// reading which shot is coming is the defender's whole decision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BowState {
+    Resting,
+    DrawingFlat,
+    DrawingArcing,
 }
 
 struct Canvas {
@@ -154,6 +176,12 @@ fn parts(pose: Pose) -> Parts {
         Pose::Shove => ((2, 1), (2, 2), [[2, 13, 3, 3], [10, 13, 2, 3]], (0, 3)),
         // Feet held wide, arms out for balance.
         Pose::Pinned => ((0, 2), (0, 2), [[2, 15, 3, 1], [11, 15, 3, 1]], (2, 2)),
+        // Side-on to the target, front arm straight out holding the bow.
+        Pose::DrawFlat => ((-1, 0), (0, 0), [[3, 13, 2, 3], [10, 13, 2, 3]], (0, 3)),
+        // The same, head and front arm tipped up at the sky.
+        Pose::DrawArc => ((-1, -1), (1, -1), [[3, 13, 2, 3], [10, 13, 2, 3]], (0, 5)),
+        // Crouched under a weapon pulled right back.
+        Pose::HeavyWindup => ((0, 2), (-1, 2), [[3, 14, 3, 2], [10, 14, 3, 2]], (2, 2)),
     };
     Parts {
         torso,
@@ -193,6 +221,25 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
         paint(12 + tx, 7 + ty, 4, 2, skin);
         paint(12 + tx, 10 + ty, 4, 2, skin);
     }
+    // The type reads in the silhouette before any weapon is seen.
+    match look.troop {
+        TroopKind::Shield => {
+            // Broad steel pauldrons and a wider, armoured torso.
+            paint(2 + tx, 8 + ty, 12, 3, STEEL);
+            paint(3 + tx, 11 + ty.min(2), 10, 3, STEEL);
+            paint(7 + tx, 11 + ty.min(2), 2, 3, cloth);
+        }
+        TroopKind::Archer => {
+            // A quiver of arrows slanting up behind the back shoulder, and a
+            // light sash instead of armour.
+            paint(1 + tx, 4 + ty, 2, 7, WOOD);
+            paint(1 + tx, 3 + ty, 1, 2, WHITE);
+            paint(2 + tx, 3 + ty, 1, 1, WHITE);
+            paint(4 + tx, 9 + ty, 8, 1, [96, 128, 64]);
+            paint(6 + tx, 10 + ty, 2, 3, [96, 128, 64]);
+        }
+        TroopKind::Warrior => {}
+    }
     if look.champion {
         paint(4 + tx, 8 + ty, 2, 1, GOLD);
         paint(10 + tx, 8 + ty, 2, 1, GOLD);
@@ -211,6 +258,20 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
             paint(8 + hx, 7 + hy, 1, 1, [248, 248, 232]);
             paint(10 + hx, 7 + hy, 1, 1, [248, 248, 232]);
         }
+    }
+    match look.troop {
+        TroopKind::Shield => {
+            // A steel helm with a crest along the top, front to back.
+            paint(5 + hx, 1 + hy, 6, 2, STEEL);
+            paint(4 + hx, hy, 8, 1, cloth);
+            paint(5 + hx, 3 + hy, 1, 4, STEEL);
+        }
+        TroopKind::Archer => {
+            // A hood: cloth over the hair and down the back of the head.
+            paint(4 + hx, hy, 7, 2, [72, 104, 56]);
+            paint(4 + hx, 2 + hy, 2, 5, [72, 104, 56]);
+        }
+        TroopKind::Warrior => {}
     }
     if look.champion {
         paint(7 + hx, hy, 2, 2, GOLD);
@@ -285,11 +346,83 @@ pub fn shield(look: Look) -> Vec<u8> {
         Side::Blue => [88, 144, 232],
         Side::Red => [168, 48, 40],
     };
+    if look.troop == TroopKind::Shield {
+        // A tower shield: a door of steel with the side's colour down its
+        // middle and a boss, big enough to hide the figure behind it.
+        let mut canvas = Canvas::new(TOWER_SHIELD_WIDTH, TOWER_SHIELD_HEIGHT);
+        canvas.rect(1, 1, 10, 15, STEEL);
+        canvas.rect(2, 2, 8, 13, face);
+        canvas.rect(5, 2, 2, 13, STEEL);
+        canvas.rect(4, 7, 4, 3, GOLD);
+        canvas.rect(1, 1, 10, 1, WHITE);
+        return canvas.outlined();
+    }
     let mut canvas = Canvas::new(SHIELD_WIDTH, SHIELD_HEIGHT);
     canvas.rect(1, 1, 6, 8, STEEL);
     canvas.rect(3, 3, 2, 4, face);
     if look.champion {
         canvas.rect(3, 4, 2, 2, GOLD);
+    }
+    canvas.outlined()
+}
+
+/// A bow pointing at `turn` thirty-seconds of a circle anticlockwise from the
+/// right, painted turned like a weapon so its pixels stay square. The limbs
+/// curve away from the archer; the string is straight at rest and pulled back
+/// to the cheek in a draw, with the arrow nocked along the aim. An arcing
+/// draw paints the arrow gold and tipped up, so the shot coming can be told
+/// from a flat one before it is loosed.
+pub fn bow(look: Look, turn: u8, state: BowState) -> Vec<u8> {
+    let angle = f32::from(turn) / f32::from(WEAPON_TURNS) * std::f32::consts::TAU;
+    let (sin, cos) = angle.sin_cos();
+    let mut canvas = Canvas::new(BOW_SIZE, BOW_SIZE);
+    let middle = canvas.width / 2;
+    // Along is the aim, across is up the limbs. Half pixels, no holes.
+    let mut put = |along: f32, across: f32, colour: Rgb| {
+        let x = along * cos - across * sin;
+        let y = along * sin + across * cos;
+        let (column, row) = (x.floor() as i32, (-y).floor() as i32);
+        canvas.put(middle + column, middle + row, colour);
+    };
+    let limb = if look.side == Side::Blue {
+        WOOD
+    } else {
+        [96, 64, 32]
+    };
+    // The limbs: a tall curve bowing forwards, tips 13 px up and down.
+    for step in -26..=26 {
+        let across = step as f32 / 2.0;
+        let along = 6.0 - (across / 13.0).powi(2) * 4.0;
+        put(along, across, limb);
+        put(along - 1.0, across, limb);
+    }
+    // The string, from tip to tip: straight at rest, drawn back in a draw.
+    let pull = match state {
+        BowState::Resting => 2.0,
+        BowState::DrawingFlat | BowState::DrawingArcing => -7.0,
+    };
+    for step in -26..=26 {
+        let across = step as f32 / 2.0;
+        let part = 1.0 - (across / 13.0).abs();
+        let along = 2.0 + (pull - 2.0) * part;
+        put(along, across, WHITE);
+    }
+    if state != BowState::Resting {
+        // The nocked arrow along the aim, gold and raised for an arc.
+        let (shaft, rise) = match state {
+            BowState::DrawingArcing => (GOLD, 0.45),
+            _ => (STEEL, 0.0),
+        };
+        let mut along = pull;
+        while along <= 13.0 {
+            put(along, (along - pull) * rise, shaft);
+            along += 0.5;
+        }
+        // Fletching at the tail.
+        put(pull, 1.5, WHITE);
+        put(pull, -1.5, WHITE);
+        put(pull + 1.0, 1.5, WHITE);
+        put(pull + 1.0, -1.5, WHITE);
     }
     canvas.outlined()
 }
@@ -394,9 +527,10 @@ pub fn hold(stance: &Stance, tuning: &Tuning) -> Hold {
     };
     match *stance {
         Stance::Ready | Stance::Dodging { .. } | Stance::Down => rest,
-        // Drawing a bow: weapon levelled at the target, shield out of the way.
-        Stance::Drawing { .. } => Hold {
-            weapon_angle: 0.0,
+        // Drawing a bow: levelled at the target for a flat shot, raised
+        // high for an arcing one, so which is coming reads at a glance.
+        Stance::Drawing { arcing, .. } => Hold {
+            weapon_angle: if arcing { 0.85 } else { 0.0 },
             weapon_reach: 0.9,
             shield_out: 0.1,
             ..rest
@@ -503,7 +637,7 @@ fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
 mod tests {
     use super::*;
 
-    const POSES: [Pose; 10] = [
+    const POSES: [Pose; 13] = [
         Pose::Stand,
         Pose::Walk,
         Pose::Lunge,
@@ -514,6 +648,9 @@ mod tests {
         Pose::Down,
         Pose::Shove,
         Pose::Pinned,
+        Pose::DrawFlat,
+        Pose::DrawArc,
+        Pose::HeavyWindup,
     ];
 
     #[test]
@@ -522,6 +659,7 @@ mod tests {
             let look = Look {
                 side,
                 champion: false,
+                troop: TroopKind::Warrior,
             };
             let painted: Vec<(Pose, Vec<u8>)> = POSES.iter().map(|&p| (p, body(look, p))).collect();
             for (i, (a, first)) in painted.iter().enumerate() {
@@ -540,6 +678,93 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn troops_read_at_a_glance() {
+        // Bodies alone, same side and pose: shield, warrior and archer must
+        // differ by silhouette, not just by what they carry.
+        let bodies: Vec<Vec<u8>> = [TroopKind::Shield, TroopKind::Warrior, TroopKind::Archer]
+            .iter()
+            .map(|&troop| {
+                body(
+                    Look {
+                        side: Side::Blue,
+                        champion: false,
+                        troop,
+                    },
+                    Pose::Stand,
+                )
+            })
+            .collect();
+        for (i, first) in bodies.iter().enumerate() {
+            for second in bodies.iter().skip(i + 1) {
+                let different = first
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(second.as_chunks::<4>().0)
+                    .filter(|(x, y)| x != y)
+                    .count();
+                assert!(different >= 20, "troops differ by only {different} pixels");
+            }
+        }
+        // A shield troop's tower shield is a bigger picture than a warrior's.
+        let tower = shield(Look {
+            side: Side::Blue,
+            champion: false,
+            troop: TroopKind::Shield,
+        });
+        let plain = shield(Look {
+            side: Side::Blue,
+            champion: false,
+            troop: TroopKind::Warrior,
+        });
+        assert!(tower.len() > plain.len() * 2, "tower shield not bigger");
+    }
+
+    #[test]
+    fn a_bow_reads_and_its_draws_differ() {
+        let look = Look {
+            side: Side::Red,
+            champion: false,
+            troop: TroopKind::Archer,
+        };
+        let resting = bow(look, 0, BowState::Resting);
+        let flat = bow(look, 0, BowState::DrawingFlat);
+        let arcing = bow(look, 0, BowState::DrawingArcing);
+        let painted = |picture: &[u8]| picture.chunks(4).filter(|p| p[3] != 0).count();
+        assert!(
+            painted(&resting) >= 40,
+            "bow too slight: {}",
+            painted(&resting)
+        );
+        assert_ne!(resting, flat, "drawing flat looks like resting");
+        assert_ne!(flat, arcing, "arcing draw looks like flat draw");
+        // Flat and arcing draws also put the bow at different angles.
+        let tuning = Tuning::default();
+        let flat_hold = hold(
+            &Stance::Drawing {
+                left: 10,
+                arcing: false,
+                aim: glam::Vec2::X,
+            },
+            &tuning,
+        );
+        let arc_hold = hold(
+            &Stance::Drawing {
+                left: 10,
+                arcing: true,
+                aim: glam::Vec2::X,
+            },
+            &tuning,
+        );
+        assert!(
+            arc_hold.weapon_angle > flat_hold.weapon_angle + 0.5,
+            "arcing bow not raised: {} vs {}",
+            arc_hold.weapon_angle,
+            flat_hold.weapon_angle
+        );
     }
 
     #[test]
@@ -591,6 +816,7 @@ mod tests {
         let look = Look {
             side: Side::Red,
             champion: false,
+            troop: TroopKind::Warrior,
         };
         assert_ne!(weapon(look, 0, false), weapon(look, 0, true));
     }
@@ -616,6 +842,7 @@ mod tests {
             let look = Look {
                 side,
                 champion: false,
+                troop: TroopKind::Warrior,
             };
             let painted = weapon(look, 0, false);
             let width = WEAPON_SIZE as usize;

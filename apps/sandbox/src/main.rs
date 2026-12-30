@@ -908,14 +908,15 @@ fn hotkeys(
     }
 }
 
-const CONTROLS: [(&str, &str); 19] = [
+const CONTROLS: [(&str, &str); 20] = [
     ("W A S D", "move"),
     ("Mouse", "aim"),
     ("Left click", "quick attack; hold for a heavy"),
     ("Right click", "guard; during your wind-up, feint"),
     ("Space", "dodge"),
     ("F", "shove: pins the feet, does no harm"),
-    ("Left click (archer)", "draw and loose; Q flat or arcing"),
+    ("Left click (archer)", "draw and loose"),
+    ("Q", "flat or arcing shots (gold, raised bow = arcing)"),
     ("1 / 2 / 3", "pick shield, warrior or archer for orders"),
     (
         "Z / X / C",
@@ -933,11 +934,12 @@ const CONTROLS: [(&str, &str); 19] = [
     ("Mouse wheel", "zoom"),
 ];
 
-const PAD_CONTROLS: [(&str, &str); 9] = [
+const PAD_CONTROLS: [(&str, &str); 10] = [
     ("Left stick", "move"),
     ("Right stick", "aim; let go to face the enemy"),
-    ("RB", "quick attack"),
+    ("RB", "quick attack; archer: draw and loose"),
     ("RT", "heavy attack"),
+    ("Y", "flat or arcing shots (gold, raised bow = arcing)"),
     ("LB", "guard; during your wind-up, feint"),
     ("A", "dodge"),
     ("X", "shove"),
@@ -1075,6 +1077,35 @@ fn panel(
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     let white = egui::Color32::WHITE;
                     ui.label(egui::RichText::new(notice).size(20.0).color(white));
+                });
+            });
+    }
+    // Which shot is set, always on screen: a toggle nobody can see is a
+    // toggle nobody finds. Orders' picked type rides along.
+    {
+        let latch = &stage.latch;
+        let shot = if latch.arcing() {
+            "Arcing shots"
+        } else {
+            "Flat shots"
+        };
+        let toggle = if latch.on_pad() { "Y" } else { "Q" };
+        let picked = match latch.picked() {
+            sim::troops::TroopKind::Shield => "shield",
+            sim::troops::TroopKind::Warrior => "warrior",
+            sim::troops::TroopKind::Archer => "archer",
+        };
+        egui::Area::new(egui::Id::new("shot-mode"))
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0])
+            .interactable(false)
+            .show(context, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{shot} ({toggle} to switch) · orders: {picked}"
+                        ))
+                        .color(egui::Color32::WHITE),
+                    );
                 });
             });
     }
@@ -2516,6 +2547,7 @@ mod tests {
         guard_down: false,
         dodge_down: false,
         shove_down: false,
+        arc_down: false,
     };
     const RT: RawPad = RawPad {
         quick_down: false,

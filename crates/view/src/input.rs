@@ -50,6 +50,8 @@ pub struct RawPad {
     pub dodge_down: bool,
     /// The left face button (X).
     pub shove_down: bool,
+    /// The top face button (Y): flat or arcing shots, as Q.
+    pub arc_down: bool,
 }
 
 /// The controls as one drawn frame saw them.
@@ -195,6 +197,7 @@ pub struct InputLatch {
     pad_guard: Button,
     pad_dodge: Button,
     pad_shove: Button,
+    pad_arc: Button,
     pull: Pull,
     /// The type orders go to, and whether shots arc.
     picked: TroopKind,
@@ -248,7 +251,11 @@ impl InputLatch {
             self.pull = Pull::Waiting;
         }
         let shoved = self.pad_shove.frame(raw.pad.shove_down, returning);
-        if bumped || pulled || guarded || dodged || shoved {
+        let arced = self.pad_arc.frame(raw.pad.arc_down, returning);
+        if arced {
+            self.arcing = !self.arcing;
+        }
+        if bumped || pulled || guarded || dodged || shoved || arced {
             self.hands.took_pad();
         }
         if !returning && !raw.over_panel {
@@ -285,6 +292,7 @@ impl InputLatch {
         self.pad_guard.swallow();
         self.pad_dodge.swallow();
         self.pad_shove.swallow();
+        self.pad_arc.swallow();
         self.pull = Pull::Spent;
     }
 
@@ -302,6 +310,16 @@ impl InputLatch {
     /// Whether the person last used a controller.
     pub fn on_pad(&self) -> bool {
         self.hands.on_pad
+    }
+
+    /// Whether shots are set to arc, for the hint that says so.
+    pub fn arcing(&self) -> bool {
+        self.arcing
+    }
+
+    /// The type orders go to, for the hint that says so.
+    pub fn picked(&self) -> TroopKind {
+        self.picked
     }
 
     /// Once per simulation step.
@@ -567,6 +585,7 @@ pub(crate) fn gather(
             guard_down: pad(GamepadButton::LeftTrigger),
             dodge_down: pad(GamepadButton::South),
             shove_down: pad(GamepadButton::West),
+            arc_down: pad(GamepadButton::North),
         },
     });
 }
@@ -989,6 +1008,7 @@ mod tests {
                 guard_down: true,
                 dodge_down: true,
                 shove_down: true,
+                arc_down: true,
             },
             ..idle()
         };
@@ -1272,6 +1292,21 @@ mod tests {
             let got = (c.attack_pressed, c.attack_held, c.guard, c.dodge_pressed);
             assert_eq!(got, expect, "{button:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn y_on_the_pad_toggles_arcing_shots() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        assert!(!gathered(&mut world)?.arcing, "arcing before Y");
+        set_down(&mut world, pad, GamepadButton::North, true);
+        assert!(gathered(&mut world)?.arcing, "Y did not arc");
+        // Held down, it stays arcing; it is a toggle, not a hold.
+        assert!(gathered(&mut world)?.arcing, "held Y flipped back");
+        set_down(&mut world, pad, GamepadButton::North, false);
+        gathered(&mut world)?;
+        set_down(&mut world, pad, GamepadButton::North, true);
+        assert!(!gathered(&mut world)?.arcing, "second Y did not flatten");
         Ok(())
     }
 

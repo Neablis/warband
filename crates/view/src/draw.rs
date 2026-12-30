@@ -14,7 +14,7 @@ use sim::world::World;
 
 use crate::SimState;
 use crate::feel::{Flash, Flashes, Shake};
-use crate::figure::{self, Look, Pose, Rgb};
+use crate::figure::{self, BowState, Look, Pose, Rgb};
 
 /// The least and most screen pixels to one pixel of art.
 const ZOOM_LEAST: u8 = 2;
@@ -123,6 +123,7 @@ pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
 enum Picture {
     Body(Look, Pose, Option<Rgb>),
     Weapon(Look, u8, bool),
+    Bow(Look, u8, BowState),
     Shield(Look, Option<Rgb>),
     Grass,
     Ring,
@@ -158,12 +159,25 @@ fn paint(picture: Picture) -> Image {
             figure::WEAPON_SIZE,
             figure::weapon(look, turn, flash),
         ),
+        Picture::Bow(look, turn, state) => (
+            figure::BOW_SIZE,
+            figure::BOW_SIZE,
+            figure::bow(look, turn, state),
+        ),
         Picture::Shield(look, flash) => {
             let mut data = figure::shield(look);
             if let Some(colour) = flash {
                 figure::tint(&mut data, colour);
             }
-            (figure::SHIELD_WIDTH, figure::SHIELD_HEIGHT, data)
+            if look.troop == TroopKind::Shield {
+                (
+                    figure::TOWER_SHIELD_WIDTH,
+                    figure::TOWER_SHIELD_HEIGHT,
+                    data,
+                )
+            } else {
+                (figure::SHIELD_WIDTH, figure::SHIELD_HEIGHT, data)
+            }
         }
         Picture::Grass => (TILE as u32, TILE as u32, grass()),
         Picture::Ring => (figure::RING_WIDTH, figure::RING_HEIGHT, figure::ring()),
@@ -405,6 +419,7 @@ pub(crate) fn fighters(
         let look = Look {
             side: f.side,
             champion: f.level >= CHAMPION,
+            troop: f.troop,
         };
         let at = snapped(feet(f, alpha), zoom);
         let hand = at + Vec2::new(0.0, AIM_HEIGHT);
@@ -436,7 +451,13 @@ pub(crate) fn fighters(
             }
             Part::Body => {
                 let moving = f.prev_pos.distance_squared(f.pos) > 1e-6;
-                let pose = pose(f.stance, f.pinned_left > 0, moving, sim.world.tick);
+                let pose = pose(
+                    f.stance,
+                    f.pinned_left > 0,
+                    moving,
+                    sim.world.tick,
+                    tuning.quick.windup,
+                );
                 let flash = if flashes.shows(Flash::Broke(f.id)) {
                     Some([232, 72, 56])
                 } else if flashes.shows(Flash::Hurt(f.id)) {
@@ -455,36 +476,47 @@ pub(crate) fn fighters(
                 (at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE), depth)
             }
             Part::Weapon => {
-                shown = !down && f.troop != TroopKind::Archer;
+                shown = !down;
                 let (turn, direction) = turn_of(angle + up * hold.weapon_angle);
-                show(
-                    &mut sprite,
-                    art.get(Picture::Weapon(look, turn, hold.tip_flash), &mut images),
-                );
-                // Placed so that the painted tip is exactly the reach away.
-                let out = hold.weapon_reach * figure::PIXELS_PER_METRE - figure::WEAPON_TIP;
-                // Raised over the shoulder, it must not cover the face.
-                let back = if hold.weapon_angle.abs() > 1.2 {
-                    -1.0
+                if f.troop == TroopKind::Archer {
+                    // The bow is always in hand, so an archer reads as one
+                    // before they draw; the draw state says which shot.
+                    let state = match f.stance {
+                        Stance::Drawing { arcing: true, .. } => BowState::DrawingArcing,
+                        Stance::Drawing { .. } => BowState::DrawingFlat,
+                        _ => BowState::Resting,
+                    };
+                    show(
+                        &mut sprite,
+                        art.get(Picture::Bow(look, turn, state), &mut images),
+                    );
+                    let out = 0.55 * figure::PIXELS_PER_METRE;
+                    let at = snapped(hand + direction * out, zoom);
+                    (at, depth + 0.0002 * behind)
                 } else {
-                    behind
-                };
-                (snapped(hand + direction * out, zoom), depth + 0.0002 * back)
+                    show(
+                        &mut sprite,
+                        art.get(Picture::Weapon(look, turn, hold.tip_flash), &mut images),
+                    );
+                    // Placed so that the painted tip is exactly the reach away.
+                    let out = hold.weapon_reach * figure::PIXELS_PER_METRE - figure::WEAPON_TIP;
+                    // Raised over the shoulder, it must not cover the face.
+                    let back = if hold.weapon_angle.abs() > 1.2 {
+                        -1.0
+                    } else {
+                        behind
+                    };
+                    (snapped(hand + direction * out, zoom), depth + 0.0002 * back)
+                }
             }
             Part::Shield => {
                 // At a glance: a shield troop's shield is half again as big,
                 // and an archer carries none.
                 shown = !down && f.troop != TroopKind::Archer;
-                let size = if f.troop == TroopKind::Shield {
-                    Some(Vec2::new(
-                        figure::SHIELD_WIDTH as f32 * 1.5,
-                        figure::SHIELD_HEIGHT as f32 * 1.5,
-                    ))
-                } else {
-                    None
-                };
-                if sprite.custom_size != size {
-                    sprite.custom_size = size;
+                // The tower shield picture is painted big; no scaling, so
+                // its pixels stay square like everyone else's.
+                if sprite.custom_size.is_some() {
+                    sprite.custom_size = None;
                 }
                 let flash = flashes.shows(Flash::Shield(f.id)).then_some([255, 224, 96]);
                 show(
@@ -540,7 +572,7 @@ pub(crate) fn fighters(
                         ..
                     }
                 );
-                let across = f32::from(dot) / f32::from(SWOOSH_DOTS - 1) - 0.5;
+                let across = dot as f32 / f32::from(SWOOSH_DOTS - 1) - 0.5;
                 let arc = match f.stance {
                     Stance::Active {
                         kind: AttackKind::Heavy,
@@ -550,6 +582,23 @@ pub(crate) fn fighters(
                 };
                 let direction = Vec2::from_angle(angle + across * arc.to_radians());
                 let out = hold.weapon_reach * figure::PIXELS_PER_METRE;
+                // A heavy's sweep is gold and fat; a quick's is thin white.
+                let heavy = matches!(
+                    f.stance,
+                    Stance::Active {
+                        kind: AttackKind::Heavy,
+                        ..
+                    }
+                );
+                speck(
+                    &mut sprite,
+                    if heavy {
+                        Color::srgb_u8(255, 190, 60)
+                    } else {
+                        Color::srgba(1.0, 1.0, 1.0, 0.6)
+                    },
+                    if heavy { 4.0 } else { 2.0 },
+                );
                 (snapped(hand + direction * out, zoom), 400.0)
             }
         };
@@ -577,7 +626,7 @@ fn shield_from_hand(f: &Fighter, shield_out: f32) -> Vec2 {
     Vec2::new(out.x, out.y * 0.6 - sag)
 }
 
-fn pose(stance: Stance, pinned: bool, moving: bool, tick: u32) -> Pose {
+fn pose(stance: Stance, pinned: bool, moving: bool, tick: u32, quick_windup: u16) -> Pose {
     match stance {
         Stance::WindUp {
             kind: AttackKind::Shove,
@@ -587,6 +636,12 @@ fn pose(stance: Stance, pinned: bool, moving: bool, tick: u32) -> Pose {
             kind: AttackKind::Shove,
             ..
         } => Pose::Shove,
+        // Past the tell, a heavy crouches under the raised weapon; before
+        // it, it still reads as a quick, which is the feint.
+        Stance::WindUp {
+            kind: AttackKind::Heavy,
+            elapsed,
+        } if elapsed > quick_windup => Pose::HeavyWindup,
         // Guarding and striking are still drawn as such; the ring says the rest.
         Stance::Ready | Stance::Recovery { .. } if pinned => Pose::Pinned,
         // Every eighth of a second or so, the other foot.
@@ -595,7 +650,9 @@ fn pose(stance: Stance, pinned: bool, moving: bool, tick: u32) -> Pose {
         }
         Stance::Ready | Stance::WindUp { .. } | Stance::Recovery { .. } => Pose::Stand,
         Stance::Active { .. } => Pose::Lunge,
-        Stance::Guarding | Stance::Drawing { .. } => Pose::Guard,
+        Stance::Drawing { arcing: true, .. } => Pose::DrawArc,
+        Stance::Drawing { .. } => Pose::DrawFlat,
+        Stance::Guarding => Pose::Guard,
         Stance::Dodging { .. } => Pose::Dodge,
         Stance::Staggered { .. } => Pose::Staggered,
         Stance::Broken { .. } => Pose::Broken,
@@ -682,9 +739,40 @@ pub(crate) fn camera(
 pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
     for arrow in &sim.world.projectiles {
         let ground = to_pixels(arrow.pos);
+        if arrow.arcing {
+            // An arcing shot is gold, high, and its landing is marked: a
+            // ring where it will come down, so standing there is a choice.
+            gizmos.circle_2d(
+                to_pixels(arrow.landing),
+                7.0,
+                Color::srgba(1.0, 0.72, 0.2, 0.85),
+            );
+            gizmos.circle_2d(
+                to_pixels(arrow.landing),
+                2.0,
+                Color::srgba(1.0, 0.72, 0.2, 0.85),
+            );
+            // Dotted trail back along the arc it has flown.
+            let flown = 1.0 - f32::from(arrow.left) / f32::from(arrow.flight.max(1));
+            for dot in 1..=5 {
+                let part = flown - dot as f32 * 0.06;
+                if part <= 0.0 {
+                    break;
+                }
+                let at = to_pixels(arrow.start.lerp(arrow.landing, part));
+                let height = (part * (1.0 - part) * 4.0) * arrow.height.max(1.0);
+                gizmos.circle_2d(
+                    at + Vec2::new(0.0, AIM_HEIGHT + height * figure::PIXELS_PER_METRE * 0.6),
+                    1.5,
+                    Color::srgba(1.0, 0.8, 0.35, 0.7),
+                );
+            }
+        }
+        // The shadow: small and tight for a flat shot, wide under an arc.
+        let shadow = if arrow.arcing { 6.0 } else { 3.0 };
         gizmos.line_2d(
-            ground + Vec2::new(-3.0, 0.0),
-            ground + Vec2::new(3.0, 0.0),
+            ground + Vec2::new(-shadow, 0.0),
+            ground + Vec2::new(shadow, 0.0),
             Color::srgba(0.0, 0.0, 0.0, 0.45),
         );
         let way = if arrow.arcing {
@@ -697,10 +785,30 @@ pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
                 0.0,
                 AIM_HEIGHT + arrow.height * figure::PIXELS_PER_METRE * 0.6,
             );
+        // Flat shafts are pale and level; arcing shafts are gold and tilted
+        // along their climb or fall.
+        let tilt = if arrow.arcing {
+            let part = 1.0 - f32::from(arrow.left) / f32::from(arrow.flight.max(1));
+            Vec2::new(0.0, (0.5 - part) * 8.0)
+        } else {
+            Vec2::ZERO
+        };
+        let colour = if arrow.arcing {
+            Color::srgb_u8(255, 196, 64)
+        } else {
+            Color::srgb_u8(240, 230, 200)
+        };
+        gizmos.line_2d(at - way * 5.0 - tilt, at + way * 5.0 + tilt, colour);
+        // Fletching, so the tail reads at speed.
         gizmos.line_2d(
-            at - way * 5.0,
-            at + way * 5.0,
-            Color::srgb_u8(240, 230, 200),
+            at - way * 5.0 - tilt,
+            at - way * 7.0 - tilt + Vec2::new(0.0, 2.0),
+            colour,
+        );
+        gizmos.line_2d(
+            at - way * 5.0 - tilt,
+            at - way * 7.0 - tilt - Vec2::new(0.0, 2.0),
+            colour,
         );
     }
 }
@@ -992,13 +1100,13 @@ mod tests {
             },
         ];
         for stance in shoving {
-            assert_eq!(pose(stance, false, true, 0), Pose::Shove, "{stance:?}");
+            assert_eq!(pose(stance, false, true, 0, 14), Pose::Shove, "{stance:?}");
         }
         for stance in [Stance::Ready, Stance::Recovery { left: 3 }] {
-            assert_eq!(pose(stance, true, false, 0), Pose::Pinned, "{stance:?}");
+            assert_eq!(pose(stance, true, false, 0, 14), Pose::Pinned, "{stance:?}");
         }
         // Pinned, a fighter can still guard and strike, and is drawn doing so.
-        assert_eq!(pose(Stance::Guarding, true, false, 0), Pose::Guard);
+        assert_eq!(pose(Stance::Guarding, true, false, 0, 14), Pose::Guard);
     }
 
     /// The duel drawn: #0 the person's, #1 six metres off.

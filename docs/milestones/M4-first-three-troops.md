@@ -62,6 +62,29 @@ archers think, orders, seen and heard, played, the triangle.
   would measure the default, not the counters. Shipped triangle scenarios likewise
   start under Advance; the player can countermand their own types.
 
+- 2026-12-30: Mitchell's playtest notes, addressed same day. Archers had no
+  bow drawn at all (weapon and shield were both hidden); now the bow is
+  always in hand, flat draws level with a pale nocked arrow, arcing draws
+  raised with a gold arrow, and in flight an arcing shot is gold, tilted,
+  trailed, and its landing is ringed, where a flat shot is pale and level.
+  A heavy past its tell crouches and its sweep is gold and fat. Shield
+  troops carry a painted tower shield (12x17, not a scaled warrior shield)
+  with steel pauldrons and a crested helm; archers wear a hood and quiver.
+  Arc shots were impossible on a controller: Y now toggles flat/arcing as
+  Q does, RB draws and looses, and the sandbox always shows the shot mode
+  and picked type at the bottom of the screen. Controls are in the
+  sandbox Controls tab, keyboard and pad.
+- 2026-12-30: the group-tactics ("strategems") design is approved but not
+  built; its first stage is the next roadmap step, not M4. The audit and
+  what remains are KI-20261230-c. Three orders-layer bugs it found are
+  fixed here: Hold archers never shot, Advance arrived in a straight line
+  and repealed the fear cap, and places against a feared enemy were not
+  released under orders. No tactic was built.
+- 2026-12-30: larger battles for performance: `mixed-40` (40v40),
+  `mixed-100` (100v100) and `mixed-500` (250v250), shields/warriors/
+  archers both sides under Advance, playable and batch-runnable. Timings
+  below.
+
 ## Measured, not tuned
 
 400 seeds each, equal levels, 25 m apart, both sides advancing
@@ -80,6 +103,21 @@ Blue wins / red wins / draws:
 Mixed (4 shield, 3 warrior, 5 archer) v 12 of one type: v Shield 352/48,
 v Warrior 15/383, v Archer 87/313. Mixed v mixed: blue holding fire 212/188,
 blue firing anyway 170/228 — firing in does not pay, as designed.
+
+Large battles, `batch --timing` release, seed 1, this Linux VM (x86_64,
+not Mitchell's M1 Max), after the playtest pass:
+
+| Scenario | Mean step | 99th percentile | Worst step |
+|---|---|---|---|
+| mixed-40 (80) | 0.076 ms | 0.259 ms | 0.613 ms |
+| mixed-100 (200) | 0.330 ms | 1.061 ms | 1.374 ms |
+| mixed-500 (500) | 1.835 ms | 5.011 ms | 33.810 ms |
+| crowd-500 (500) | 0.862 ms | 4.678 ms | 5.033 ms |
+
+mixed-500's 99th percentile is under the 8.3 ms budget; its one worst step
+(33.8 ms) is a spike worth a look before the M1 Max gate, not hidden here.
+The matchup grid above predates the orders-layer fixes and wants a
+re-measure at tuning time; no number was retuned.
 
 Read honestly: the counters hold at 1v1 and shield-v-archer at 10v10 (56%), but
 archer-v-warrior inverts in groups, shield-v-archer inverts at 40v40, and

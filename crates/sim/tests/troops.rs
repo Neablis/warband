@@ -287,3 +287,90 @@ fn measure_the_triangle() {
     run("Mixed holding fire (blue) v mixed", both(false));
     run("Mixed firing anyway (blue) v mixed", both(true));
 }
+
+#[test]
+fn large_mixed_battles_ship_for_performance() {
+    use sim::scenario_file::ScenarioFile;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+    for (name, a_side) in [("mixed-40", 40), ("mixed-100", 100), ("mixed-500", 250)] {
+        let file = ScenarioFile::find(std::path::Path::new(folder), name)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let scenario = file.expand(0);
+        for side in [Side::Blue, Side::Red] {
+            let ours: Vec<_> = scenario.spawns.iter().filter(|s| s.side == side).collect();
+            assert_eq!(ours.len(), a_side, "{name} {side:?}");
+            for kind in [TroopKind::Shield, TroopKind::Warrior, TroopKind::Archer] {
+                assert!(
+                    ours.iter().any(|s| s.troop == kind),
+                    "{name} {side:?} has no {kind:?}"
+                );
+            }
+        }
+        assert!(scenario.player.is_some(), "{name} has no player slot");
+    }
+}
+
+#[test]
+fn a_held_archer_still_shoots() {
+    // Hold means hold ground, not hold fire: an archer in range looses.
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Archer, -15.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, 0.0, 0.0),
+    ]);
+    w.fighters[1].stands = true;
+    w.set_order(Side::Blue, TroopKind::Archer, Order::Hold);
+    let mut driver = Driver::new(&w, 7);
+    let mut events = Vec::new();
+    let mut shots = 0;
+    for _ in 0..600 {
+        events.clear();
+        driver.step(&mut w, Command::default(), &mut events);
+        shots += events
+            .iter()
+            .filter(|e| matches!(e, sim::combat::Event::Shot { .. }))
+            .count();
+    }
+    assert!(shots > 0, "a held archer never shot");
+    assert!(
+        w.fighters[0].pos.x < -10.0,
+        "held archer left its ground: {}",
+        w.fighters[0].pos.x
+    );
+}
+
+#[test]
+fn advance_does_not_repeal_fear_of_a_champion() {
+    // Twenty recruits ordered to advance on a champion: the M2 fear cap
+    // still holds, so they ring him instead of piling in all at once.
+    let mut spawns = vec![spawn(Side::Red, TroopKind::Warrior, 0.0, 0.0)];
+    spawns[0].level = 9;
+    for i in 0..20 {
+        let at = Vec2::from_angle(i as f32 / 20.0 * std::f32::consts::TAU) * 10.0;
+        spawns.push(spawn(Side::Blue, TroopKind::Warrior, at.x, at.y));
+    }
+    let mut w = world(spawns);
+    w.fighters[0].stands = true;
+    w.fighters[0].health = 100_000.0;
+    w.set_order(Side::Blue, TroopKind::Warrior, Order::Advance);
+    let mut driver = Driver::new(&w, 7);
+    let mut events = Vec::new();
+    let mut near_total = 0usize;
+    let mut samples = 0usize;
+    for step in 0..900 {
+        driver.step(&mut w, Command::default(), &mut events);
+        if step >= 600 {
+            near_total += w
+                .fighters
+                .iter()
+                .skip(1)
+                .filter(|f| f.stance != Stance::Down && f.pos.length() <= 3.0)
+                .count();
+            samples += 1;
+        }
+    }
+    let mean_near = near_total as f32 / samples as f32;
+    assert!(
+        mean_near <= 8.0,
+        "advance piled {mean_near:.1} recruits onto the champion at once"
+    );
+}

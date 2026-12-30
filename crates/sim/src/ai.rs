@@ -207,13 +207,18 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
         };
     }
     // Orders and type defaults come before the duel brain: an order changes
-    // where they go, never what type they are.
-    if let Some(command) = ordered(world, own, &enemy) {
+    // where they go, never what type they are. The circling step is worked
+    // out first, so an advance arrives spread round its enemy like an
+    // approach does, instead of in a straight radial line.
+    let around = around(world, own, &enemy, reaction_steps(skill), mind.turn);
+    if let Some(command) = ordered(world, own, &enemy, &around) {
         mind.intent = Intent::Approach;
+        release_place(own, mind, places);
         return command;
     }
     if let Some(command) = archer_act(world, own, &enemy, mind) {
         mind.intent = Intent::Strike;
+        release_place(own, mind, places);
         return command;
     }
     note_block(world.tick, own, reaction_steps(skill), mind);
@@ -226,8 +231,6 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
     if skill < TRAINED {
         weigh_habits(skill, enemy.stance, mind);
     }
-    let around = around(world, own, &enemy, reaction_steps(skill), mind.turn);
-
     let spread = world.tick.wrapping_add(mind.think_phase);
     if !mind.has_thought || spread.is_multiple_of(u32::from(THINK_EVERY)) {
         mind.has_thought = true;
@@ -235,6 +238,25 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
     }
     take_place(own, &enemy, mind, places);
     act(world, own, &enemy, &around, mind)
+}
+
+/// Gives up a place against a feared enemy when an order or the bow takes
+/// this soldier out of that fight, so the place is not blocked from afar.
+/// A swing under way keeps it, as in `take_place`.
+fn release_place(own: &Fighter, mind: &mut Mind, places: &mut [u8]) {
+    let swinging = own.remembered.is_some()
+        || matches!(
+            own.stance,
+            Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
+        );
+    if swinging {
+        return;
+    }
+    if let Some(held) = mind.engaging.take()
+        && let Some(n) = usize::try_from(held.0).ok().and_then(|i| places.get_mut(i))
+    {
+        *n = n.saturating_sub(1);
+    }
 }
 
 /// Gives up a place no longer used, and takes one before going at a feared enemy.
@@ -762,30 +784,45 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
 
 /// What an order, or a type's default, makes `own` do while the enemy is not yet
 /// in reach. `None` hands them back to the ordinary brain.
-fn ordered(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
+fn ordered(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> Option<Command> {
     let face = enemy.pos - own.pos;
     let toward = face.normalize_or_zero();
     let far = enemy.distance > danger_range(world) + 0.5;
     match world.order(own.side, own.troop) {
-        Some(Order::Hold) if far => Some(Command {
-            face,
-            mv: if own.pos.distance(own.home) > 1.0 {
-                (own.home - own.pos).normalize_or_zero()
-            } else {
-                Vec2::ZERO
-            },
-            guard: enemy.distance <= 20.0,
-            ..Command::default()
-        }),
+        // Hold is hold ground, not hold fire: an archer with a target in
+        // bow range falls through to the archer brain, which stands and
+        // shoots (and still falls back if someone gets on top of them).
+        Some(Order::Hold)
+            if far
+                && troop(own.troop)
+                    .bow
+                    .is_none_or(|bow| enemy.distance > bow.arc_max_range) =>
+        {
+            Some(Command {
+                face,
+                mv: if own.pos.distance(own.home) > 1.0 {
+                    (own.home - own.pos).normalize_or_zero()
+                } else {
+                    Vec2::ZERO
+                },
+                guard: enemy.distance <= 20.0,
+                ..Command::default()
+            })
+        }
+        // An advance does not repeal fear: against a feared enemy the
+        // ordinary brain decides, so the ring and the two-attacker cap
+        // hold until an opening, exactly as without the order.
         Some(Order::Advance)
             if far
+                && !feared(own, enemy)
                 && troop(own.troop)
                     .bow
                     .is_none_or(|bow| enemy.distance > bow.flat_range) =>
         {
             Some(Command {
                 face,
-                mv: toward,
+                // Spread round the enemy on the way in, as an approach does.
+                mv: toward - toward.perp() * around.step,
                 // A shield advances behind its guard while arrows are coming,
                 // and at full pace between volleys, or it never arrives.
                 guard: troop(own.troop).guard_stops_arrows
