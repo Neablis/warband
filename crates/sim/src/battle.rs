@@ -1191,6 +1191,16 @@ mod tests {
         assert_eq!(seed(picks.shortest), Some(6), "shortest");
         assert_eq!(seed(picks.longest), Some(5), "longest");
         assert_eq!(seed(picks.upset), Some(4), "upset");
+        // Of equals, the first.
+        let twice: Vec<Fought> = [(8, blue), (9, red), (10, red), (11, blue), (12, blue)]
+            .map(|(seed, winner)| fought(seed, winner, 0.3, 400))
+            .into();
+        let equal = Picks::of(&twice);
+        assert_eq!(seed(equal.longest), Some(8), "longest of equals");
+        assert_eq!(seed(equal.upset), Some(9), "upset of equals in size");
+        // Either colour can be the underdog.
+        let picks = Picks::of(&[fights[0].clone(), fights[2].clone(), fights[3].clone()]);
+        assert_eq!(seed(picks.upset), Some(1), "Blue as underdog");
         // Level sides have no underdog.
         assert_eq!(Picks::of(&fights[1..3]).upset, None, "upset of equals");
     }
