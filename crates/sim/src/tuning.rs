@@ -57,8 +57,12 @@ pub struct Tuning {
     /// A fraction of the target's maximum health or guard.
     pub stagger_threshold: f32,
     pub press_memory_steps: u16,
-    /// Steps a shove pins for. 0 switches pinning off.
+    /// Steps a shove pins for. 0 switches the shove off, the knock too.
     pub pin_steps: u16,
+    /// Metres a shove that pins knocks its target back, straight from the shover.
+    pub knockback_distance: f32,
+    /// Steps the knock takes to cover that distance.
+    pub knockback_steps: u16,
     /// Steps after a pin ends before another can take.
     pub pin_immune_steps: u16,
     pub quick: AttackTuning,
@@ -94,7 +98,9 @@ impl Default for Tuning {
             guard_after_break: 0.5,
             stagger_threshold: 0.20,
             press_memory_steps: 10,
-            pin_steps: 30,
+            pin_steps: 60,
+            knockback_distance: 1.5,
+            knockback_steps: 10,
             pin_immune_steps: 90,
             quick: AttackTuning {
                 windup: 14,
@@ -208,6 +214,8 @@ static FIELDS: &[Field] = &[
     real!(0.0, 1.0, stagger_threshold),
     whole!(0.0, 60.0, press_memory_steps),
     whole!(0.0, 120.0, pin_steps),
+    real!(0.0, 5.0, knockback_distance),
+    whole!(1.0, 60.0, knockback_steps),
     whole!(0.0, 600.0, pin_immune_steps),
     whole!(1.0, 120.0, quick.windup),
     whole!(1.0, 60.0, quick.active),
