@@ -1,0 +1,275 @@
+//! What happened in one fight, kept for scoring it. It only reads the world, so a
+//! fight is the same watched or not.
+
+use glam::Vec2;
+
+use crate::combat::Event;
+use crate::command::Command;
+use crate::fight::{self, FightResult, PerSeed};
+use crate::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
+use crate::maths;
+use crate::power::points;
+use crate::tuning::Tuning;
+use crate::world::World;
+
+/// Steps between one sample of the player and the next.
+pub const SAMPLE_EVERY: u32 = 6;
+
+/// What an observer is shown: the start of a fight, then every step of it.
+pub struct StepView<'a> {
+    pub world: &'a World,
+    /// This step's, none at the start.
+    pub events: &'a [Event],
+    /// The slot a person or a stand-in holds.
+    pub player: Option<FighterId>,
+    /// What the player did this step.
+    pub command: Command,
+}
+
+/// One fighter as it came to the fight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Entrant {
+    pub id: FighterId,
+    pub side: Side,
+    pub level: u8,
+    pub ai_skill: f32,
+    pub start: Vec2,
+    pub max_health: f32,
+}
+
+impl Entrant {
+    pub fn points(&self) -> f32 {
+        points(self.level)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timed {
+    pub tick: u32,
+    pub event: Event,
+}
+
+/// The player, every `SAMPLE_EVERY` steps from the start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    pub tick: u32,
+    pub pos: Vec2,
+    pub facing: Vec2,
+    pub stance: Stance,
+    /// Centre to centre, infinite with no enemy up.
+    pub nearest_enemy: f32,
+}
+
+/// An enemy within the player's reach became unable to answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Opening {
+    pub tick: u32,
+    pub who: FighterId,
+    pub stance: Stance,
+}
+
+/// An enemy began a wind-up: where it was to the player, who was up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Warning {
+    pub tick: u32,
+    pub by: FighterId,
+    pub kind: AttackKind,
+    pub distance: f32,
+    /// Radians off the way the player faced, 0 to pi.
+    pub off_facing: f32,
+}
+
+/// Health one fighter took from another, never more than was left to take.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Damage {
+    pub tick: u32,
+    pub by: FighterId,
+    pub who: FighterId,
+    pub amount: f32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Trace {
+    /// Every fighter, each at its id.
+    pub fighters: Vec<Entrant>,
+    pub player: Option<FighterId>,
+    pub steps: u32,
+    /// Everything that happened, in order. Deaths are its `Fell`s.
+    pub events: Vec<Timed>,
+    /// The player's, one for each step. Empty with no player.
+    pub commands: Vec<Command>,
+    pub samples: Vec<Sample>,
+    pub openings: Vec<Opening>,
+    pub warnings: Vec<Warning>,
+    /// Which fighters were an opening a step ago.
+    open: Vec<bool>,
+}
+
+impl Trace {
+    /// Fights one fight and keeps what happened.
+    pub fn of(
+        scenario: &impl PerSeed,
+        tuning: &Tuning,
+        seed: u64,
+        max_steps: u32,
+    ) -> (FightResult, Trace) {
+        let mut trace = Trace::default();
+        let result = fight::run(
+            scenario,
+            tuning,
+            seed,
+            max_steps,
+            Some(&mut |view| trace.observe(view)),
+        );
+        (result, trace)
+    }
+
+    pub fn observe(&mut self, view: &StepView<'_>) {
+        let world = view.world;
+        if self.fighters.is_empty() {
+            self.fighters = world
+                .fighters
+                .iter()
+                .map(|f| Entrant {
+                    id: f.id,
+                    side: f.side,
+                    level: f.level,
+                    ai_skill: f.ai_skill,
+                    start: f.pos,
+                    max_health: f.health,
+                })
+                .collect();
+            self.player = view.player;
+            self.open = vec![false; world.fighters.len()];
+        }
+        let tick = world.tick;
+        self.steps = tick;
+        self.events
+            .extend(view.events.iter().map(|&event| Timed { tick, event }));
+        let Some(own) = view.player.and_then(|id| fighter(world, id)) else {
+            return;
+        };
+        if tick > 0 {
+            self.commands.push(view.command);
+        }
+        if tick.is_multiple_of(SAMPLE_EVERY) {
+            self.sample(world, own);
+        }
+        if own.stance != Stance::Down {
+            self.look(view, own);
+        }
+    }
+
+    fn sample(&mut self, world: &World, own: &Fighter) {
+        let nearest_enemy = world
+            .fighters
+            .iter()
+            .filter(|f| f.side != own.side && f.stance != Stance::Down)
+            .map(|f| f.pos.distance(own.pos))
+            .fold(f32::INFINITY, f32::min);
+        self.samples.push(Sample {
+            tick: world.tick,
+            pos: own.pos,
+            facing: own.facing,
+            stance: own.stance,
+            nearest_enemy,
+        });
+    }
+
+    /// Openings and wind-ups, as they begin.
+    fn look(&mut self, view: &StepView<'_>, own: &Fighter) {
+        let world = view.world;
+        let reach = world.tuning.heavy.reach + world.tuning.body_radius;
+        for (f, was_open) in world.fighters.iter().zip(&mut self.open) {
+            if f.side == own.side {
+                continue;
+            }
+            let unable = f.pinned_left > 0
+                || matches!(
+                    f.stance,
+                    Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. }
+                );
+            let open = unable && f.pos.distance(own.pos) <= reach;
+            if open && !*was_open {
+                self.openings.push(Opening {
+                    tick: world.tick,
+                    who: f.id,
+                    stance: f.stance,
+                });
+            }
+            *was_open = open;
+        }
+        for event in view.events {
+            let Event::WindUpStarted { who, kind } = *event else {
+                continue;
+            };
+            let Some(by) = fighter(world, who).filter(|f| f.side != own.side) else {
+                continue;
+            };
+            let toward = by.pos - own.pos;
+            let angle = maths::atan2(own.facing.perp_dot(toward), own.facing.dot(toward));
+            self.warnings.push(Warning {
+                tick: world.tick,
+                by: who,
+                kind,
+                distance: toward.length(),
+                off_facing: angle.abs(),
+            });
+        }
+    }
+
+    /// Every blow that took health, with what overshot a fighter's last health left out.
+    pub fn damage(&self) -> Vec<Damage> {
+        let mut left: Vec<f32> = self.fighters.iter().map(|f| f.max_health).collect();
+        let mut taken = Vec::new();
+        for &Timed { tick, event } in &self.events {
+            let Event::Hurt {
+                who, by, amount, ..
+            } = event
+            else {
+                continue;
+            };
+            let at = usize::try_from(who.0).ok();
+            let Some(left) = at.and_then(|i| left.get_mut(i)) else {
+                continue;
+            };
+            let amount = amount.min(*left);
+            *left -= amount;
+            taken.push(Damage {
+                tick,
+                by,
+                who,
+                amount,
+            });
+        }
+        taken
+    }
+
+    /// The first step a blow passed between `who` and an enemy, landed or not.
+    /// `None` for one never in contact.
+    pub fn first_contact(&self, who: FighterId) -> Option<u32> {
+        self.events
+            .iter()
+            .find(|timed| match timed.event {
+                Event::Hurt { who: a, by: b, .. }
+                | Event::Fell { who: a, by: b, .. }
+                | Event::Blocked { who: a, by: b, .. }
+                | Event::GuardBroke { who: a, by: b }
+                | Event::Dodged { who: a, by: b }
+                | Event::Pinned { who: a, by: b }
+                | Event::ShoveResisted { who: a, by: b } => a == who || b == who,
+                Event::WindUpStarted { .. }
+                | Event::Swung { .. }
+                | Event::Staggered { .. }
+                | Event::TooTired { .. }
+                | Event::Feinted { .. } => false,
+            })
+            .map(|timed| timed.tick)
+    }
+}
+
+fn fighter(world: &World, id: FighterId) -> Option<&Fighter> {
+    usize::try_from(id.0)
+        .ok()
+        .and_then(|i| world.fighters.get(i))
+}

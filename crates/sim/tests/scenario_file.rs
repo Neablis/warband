@@ -221,7 +221,7 @@ fn many_fights_expand_the_file_for_each_seed() {
     let tuning = Tuning::default();
     let mut wins = [0, 0];
     for seed in 1..=30 {
-        let result = fight::run(&file.per_seed(seed), &tuning, seed, fight::MAX_STEPS);
+        let result = fight::run(&*file.per_seed(seed), &tuning, seed, fight::MAX_STEPS, None);
         assert_eq!(file.per_seed(seed).into_owned(), file.expand(seed));
         wins[usize::from(result.winner == Some(Side::Red))] += u32::from(result.winner.is_some());
     }

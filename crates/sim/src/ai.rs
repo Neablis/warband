@@ -412,7 +412,7 @@ fn weigh_habits(skill: f32, seen: Stance, mind: &mut Mind) {
 }
 
 /// 24 steps at no skill down to 15, a quarter of a second, at full skill.
-fn reaction_steps(skill: f32) -> u16 {
+pub(crate) fn reaction_steps(skill: f32) -> u16 {
     let wanted = 24.0 - 9.0 * skill;
     (15..24)
         .find(|&steps| f32::from(steps) + 0.5 > wanted)

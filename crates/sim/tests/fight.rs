@@ -26,7 +26,7 @@ fn any_number_of_jobs_gives_the_same_fights_in_seed_order() {
     assert_eq!(one, four);
     assert_eq!(control.done.load(Ordering::Relaxed), 200);
     for (seed, result) in (1..).zip(&four.0).step_by(37) {
-        let alone = fight::run(&duel, &tuning, seed, fight::MAX_STEPS);
+        let alone = fight::run(&duel, &tuning, seed, fight::MAX_STEPS, None);
         assert_eq!(*result, alone, "seed {seed}");
     }
     // Both sides win some of these, so every count is in the total.
@@ -80,7 +80,7 @@ fn twenty_seconds_without_a_blow_is_a_draw_unless_the_file_says_not() {
 #[test]
 fn a_long_fight_with_blows_is_not_cut_short() {
     let scenario = by_name("champion-v-twenty").expect("built in");
-    let result = fight::run(&scenario, &Tuning::default(), 1, fight::MAX_STEPS);
+    let result = fight::run(&scenario, &Tuning::default(), 1, fight::MAX_STEPS, None);
     assert_eq!((result.draw, result.steps), (None, 1626));
 }
 

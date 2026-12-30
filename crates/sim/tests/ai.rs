@@ -802,7 +802,7 @@ fn full_ai_duel_is_repeatable() {
 fn duel_always_ends() {
     let duel = scenario::by_name("duel").unwrap();
     for seed in 0..100 {
-        let result = fight::run(&duel, &Tuning::default(), seed, 120 * 60);
+        let result = fight::run(&duel, &Tuning::default(), seed, 120 * 60, None);
         assert!(
             result.standing.contains(&0),
             "seed {seed}: both still up after {} steps",

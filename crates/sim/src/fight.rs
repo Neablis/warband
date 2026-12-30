@@ -6,9 +6,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use crate::combat::Event;
 use crate::command::Command;
 use crate::driver::Driver;
-use crate::fighter::{Side, Stance};
+use crate::fighter::{FighterId, Side, Stance};
+use crate::policy::Player;
 use crate::scenario::Scenario;
 use crate::scenario_file::ScenarioFile;
+use crate::trace::StepView;
 use crate::tuning::Tuning;
 use crate::world::{STEPS_PER_SECOND, World};
 
@@ -27,7 +29,12 @@ pub struct FightResult {
     pub steps: u32,
     /// Fighters still up: Blue's, then Red's.
     pub standing: [u32; 2],
+    /// `World::state_hash` at the end.
+    pub state_hash: u64,
 }
+
+/// Shown a fight's start and then every step of it. It can only read.
+pub type Observer<'a> = &'a mut dyn FnMut(&StepView<'_>);
 
 /// Why a fight ended with no winner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,26 +101,59 @@ impl Default for Control {
     }
 }
 
-/// One fight, a draw if no blow lands for 20 seconds.
-pub fn run(scenario: &Scenario, tuning: &Tuning, seed: u64, max_steps: u32) -> FightResult {
-    fight(scenario, tuning, seed, max_steps, true)
-}
-
-fn fight(
-    scenario: &Scenario,
+/// One fight, a draw if no blow lands for 20 seconds unless the scenario says not.
+/// An observer changes nothing about the fight.
+pub fn run(
+    scenario: &impl PerSeed,
     tuning: &Tuning,
     seed: u64,
     max_steps: u32,
-    stalemate_draw: bool,
+    observer: Option<Observer<'_>>,
 ) -> FightResult {
+    fight(scenario, tuning, seed, max_steps, observer)
+}
+
+fn fight(
+    source: &impl PerSeed,
+    tuning: &Tuning,
+    seed: u64,
+    max_steps: u32,
+    mut observer: Option<Observer<'_>>,
+) -> FightResult {
+    let scenario = &*source.per_seed(seed);
+    let stalemate_draw = source.stalemate_draw();
+    let stand_in = source.player();
     let mut world = World::new(scenario, tuning.clone(), seed);
     let mut driver = Driver::new(&world, seed);
     let mut events = Vec::new();
+    // The slot is held when a stand-in fills it. Otherwise its AI fights it, and it is
+    // only pointed out to the observer.
+    let slot = scenario
+        .player
+        .and_then(|i| u32::try_from(i).ok())
+        .map(FighterId);
+    driver.possessed = slot.filter(|_| stand_in.is_some());
+    if let Some(observe) = observer.as_mut() {
+        observe(&StepView {
+            world: &world,
+            events: &events,
+            player: slot,
+            command: Command::default(),
+        });
+    }
     let mut last_blow = 0;
     let mut quiet = false;
     while !world.is_over() && world.tick < max_steps && !quiet {
         events.clear();
-        driver.step(&mut world, Command::default(), &mut events);
+        let command = driver.step_stood_in(&mut world, stand_in, &mut events);
+        if let Some(observe) = observer.as_mut() {
+            observe(&StepView {
+                world: &world,
+                events: &events,
+                player: slot,
+                command,
+            });
+        }
         let landed = |e: &Event| matches!(e, Event::Hurt { .. } | Event::Fell { .. });
         if events.iter().any(landed) {
             last_blow = world.tick;
@@ -139,6 +179,7 @@ fn fight(
         draw,
         steps: world.tick,
         standing,
+        state_hash: world.state_hash(),
     }
 }
 
@@ -149,6 +190,11 @@ pub trait PerSeed {
     /// Whether a fight with no blow landed for 20 seconds ends as a draw.
     fn stalemate_draw(&self) -> bool {
         true
+    }
+
+    /// Who stands in for the player. `None` leaves the slot to its own AI.
+    fn player(&self) -> Option<Player> {
+        None
     }
 }
 
@@ -188,6 +234,10 @@ impl<S: PerSeed> PerSeed for Swapped<'_, S> {
     fn stalemate_draw(&self) -> bool {
         self.0.stalemate_draw()
     }
+
+    fn player(&self) -> Option<Player> {
+        self.0.player()
+    }
 }
 
 /// Up to `count` fights on the seeds from `first_seed` up, in seed order, and
@@ -213,13 +263,7 @@ pub fn run_each(
                 break;
             }
             let seed = first_seed.wrapping_add(u64::from(i));
-            let result = fight(
-                &scenario.per_seed(seed),
-                tuning,
-                seed,
-                MAX_STEPS,
-                scenario.stalemate_draw(),
-            );
+            let result = fight(scenario, tuning, seed, MAX_STEPS, None);
             spent.fetch_add(u64::from(result.steps), Ordering::Relaxed);
             control.done.fetch_add(1, Ordering::Relaxed);
             ran.push((i, result));
