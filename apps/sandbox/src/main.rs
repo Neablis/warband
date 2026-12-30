@@ -1832,12 +1832,19 @@ mod tests {
         // A changed slider means the seed no longer gives that fight.
         let changed = Tuning {
             walk_speed: 2.0,
-            ..tuning
+            ..tuning.clone()
         };
         act(&mut app, Action::Tune(changed))?;
         let seed = pick.seed.wrapping_add(1);
         act(&mut app, Action::Load { seed, watch: false })?;
         assert_eq!(app.world().resource::<Game>().0.seed, pick.seed, "loaded");
+
+        // Nor does an edited draft, with the run's own numbers back.
+        act(&mut app, Action::Tune(tuning))?;
+        set_level(&mut app, 5)?;
+        act(&mut app, Action::Load { seed, watch: false })?;
+        let now = app.world().resource::<Game>().0.seed;
+        assert_eq!(now, pick.seed, "loaded over an edited draft");
         Ok(())
     }
 

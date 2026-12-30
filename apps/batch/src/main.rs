@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Parser, ValueEnum};
-use sim::battle::{self, Anomaly, Check, Odd, Party, Report, Unjudged, Why};
+use sim::battle::{self, Anomaly, Odd, Party, Report, Unjudged, Why};
 use sim::command::Command;
 use sim::driver::Driver;
 use sim::fight::{self, Control, Draw, PerSeed, Stopped, Summary, Swapped};
@@ -574,29 +574,6 @@ fn what(odd: Odd, fights: u32) -> String {
     }
 }
 
-fn not_judged(unjudged: Unjudged) -> String {
-    let check = match unjudged.check {
-        Check::OftenBest => "one place often being best",
-        Check::Standout => "a fight where one fighter did far more than usual",
-        Check::Return => "a level taking down little for its points",
-        Check::Untouched => "a fighter never in the fighting",
-        Check::Colour => "one colour winning more",
-        Check::TimedOut => "too many fights running out of time",
-    };
-    let why = match unjudged.why {
-        Why::Fewer(needs) => format!("needs {needs} fights"),
-        Why::FewerUsable(needs) => {
-            format!("needs {needs} fights in which enough was taken down")
-        }
-        Why::NoSpread => "most best fighters did exactly the same".to_owned(),
-        Why::NoPeers => "no two fighters are alike".to_owned(),
-        Why::SmallSides => {
-            "the sides are so small that one fighter doing everything is ordinary".to_owned()
-        }
-    };
-    format!("  not judged: {check}: {why}\n")
-}
-
 fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
     let of = r.fights;
     let [blue, red] = r.wins;
@@ -703,7 +680,7 @@ fn battle_text(name: &str, tuning: &str, r: &Report) -> String {
         out += "  to watch one: open the scenario in the sandbox, type the number in the Seed box, press Restart, then V to watch only.\n";
     }
     for &unjudged in &r.unjudged {
-        out += &not_judged(unjudged);
+        out += &format!("  not judged: {unjudged}\n");
     }
     out
 }

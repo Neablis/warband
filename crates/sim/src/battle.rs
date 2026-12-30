@@ -424,6 +424,31 @@ pub struct Unjudged {
     pub why: Why,
 }
 
+/// The check and why it was not made, said the same by every reader of a report.
+impl std::fmt::Display for Unjudged {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let check = match self.check {
+            Check::OftenBest => "one place often being best",
+            Check::Standout => "a fight where one fighter did far more than usual",
+            Check::Return => "a level taking down little for its points",
+            Check::Untouched => "a fighter never in the fighting",
+            Check::Colour => "one colour winning more",
+            Check::TimedOut => "too many fights running out of time",
+        };
+        write!(out, "{check}: ")?;
+        match self.why {
+            Why::Fewer(needs) => write!(out, "needs {needs} fights"),
+            Why::FewerUsable(needs) => {
+                write!(out, "needs {needs} fights in which enough was taken down")
+            }
+            Why::NoSpread => out.write_str("most best fighters did exactly the same"),
+            Why::NoPeers => out.write_str("no two fighters are alike"),
+            Why::SmallSides => out
+                .write_str("the sides are so small that one fighter doing everything is ordinary"),
+        }
+    }
+}
+
 /// One fight as written, to be played again by its seed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pick {

@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 
 use bevy::prelude::*;
 use bevy_egui::egui;
-use sim::battle::{self, Anomaly, Check, Odd, Party, Pick, Report, Unjudged, Why};
+use sim::battle::{self, Anomaly, Odd, Party, Pick, Report, Unjudged};
 use sim::fight::{self, Control, Draw, Stopped};
 use sim::fighter::FighterId;
 use sim::scenario_file::ScenarioFile;
@@ -16,8 +16,6 @@ use sim::world::STEPS_PER_SECOND;
 
 /// The first seed of every run, so that two runs differ only in what was changed.
 pub const FIRST_SEED: u64 = 1;
-/// Anomalies listed. `batch --battle --format json` has them all.
-const SHOWN: usize = 12;
 /// How wide a value beside its name may be before it wraps.
 const VALUE_WIDTH: f32 = 200.0;
 
@@ -182,7 +180,10 @@ pub fn show(ui: &mut egui::Ui, many: &Many, file: &ScenarioFile, tuning: &Tuning
             "The sliders or the editor changed since this run: run again to play one.",
         );
     } else if !playable {
-        ui.colored_label(AMBER, "Nobody is yours in this scenario: watch only.");
+        ui.colored_label(
+            AMBER,
+            "Nobody is yours in this scenario: Play one only watches.",
+        );
     }
     ui.strong(headline(run, report));
     grid(ui, "wins", &wins(report));
@@ -197,11 +198,12 @@ pub fn show(ui: &mut egui::Ui, many: &Many, file: &ScenarioFile, tuning: &Tuning
         ];
         for (name, pick) in offered {
             let button = egui::Button::new(name);
-            let enabled = playable && pick.is_some();
+            let enabled = !stale && pick.is_some();
             if ui.add_enabled(enabled, button).clicked()
                 && let Some(Pick { seed, .. }) = pick
             {
-                asked = Some(Asked::Load { seed, watch: false });
+                let watch = !playable;
+                asked = Some(Asked::Load { seed, watch });
             }
         }
     });
@@ -223,7 +225,7 @@ pub fn show(ui: &mut egui::Ui, many: &Many, file: &ScenarioFile, tuning: &Tuning
     ui.weak("Output: points of enemy taken down. Return: output for each point brought.");
     ui.separator();
     ui.strong(verdict(report));
-    for anomaly in report.odd.iter().take(SHOWN) {
+    for anomaly in &report.odd {
         ui.label(anomaly_line(report, *anomaly));
         ui.horizontal(|ui| {
             let seed = anomaly.seed;
@@ -238,12 +240,6 @@ pub fn show(ui: &mut egui::Ui, many: &Many, file: &ScenarioFile, tuning: &Tuning
                 asked = Some(Asked::Load { seed, watch: true });
             }
         });
-    }
-    if report.odd.len() > SHOWN {
-        ui.label(format!(
-            "and {} more: batch --battle --format json has all",
-            report.odd.len() - SHOWN
-        ));
     }
     for &unjudged in &report.unjudged {
         ui.colored_label(AMBER, not_judged(unjudged));
@@ -394,18 +390,25 @@ fn verdict(report: &Report) -> String {
     }
 }
 
+/// By group and place within it counted from 1, as the editor counts.
 fn name_of(report: &Report, fighter: FighterId) -> String {
     let id = fighter.0;
     let Some(place) = report.places.iter().find(|p| p.id == fighter) else {
         return format!("fighter {id}");
     };
-    let group = if place.group.is_empty() {
+    let group = &place.group;
+    let nth = report
+        .places
+        .iter()
+        .filter(|p| p.group == *group && p.id.0 <= id)
+        .count();
+    let of = if group.is_empty() {
         String::new()
     } else {
-        format!(" of {}", place.group)
+        format!(" of {group}")
     };
     format!(
-        "fighter {id}{group} ({:?}, level {})",
+        "fighter {nth}{of} ({:?}, level {})",
         place.side, place.level
     )
 }
@@ -451,22 +454,7 @@ fn anomaly_line(report: &Report, anomaly: Anomaly) -> String {
 }
 
 fn not_judged(unjudged: Unjudged) -> String {
-    let check = match unjudged.check {
-        Check::OftenBest => "one place often being best",
-        Check::Standout => "one fighter doing far more than usual",
-        Check::Return => "a level taking down little for its points",
-        Check::Untouched => "a fighter never in the fighting",
-        Check::Colour => "one colour winning more",
-        Check::TimedOut => "too many fights running out of time",
-    };
-    let why = match unjudged.why {
-        Why::Fewer(needs) => format!("needs {needs} fights"),
-        Why::FewerUsable(needs) => format!("needs {needs} fights with enough taken down"),
-        Why::NoSpread => "most best fighters did exactly the same".to_owned(),
-        Why::NoPeers => "no two fighters are alike".to_owned(),
-        Why::SmallSides => "one fighter doing everything is ordinary here".to_owned(),
-    };
-    format!("Not judged: {check}: {why}")
+    format!("Not judged: {unjudged}")
 }
 
 #[cfg(test)]
@@ -491,6 +479,119 @@ mod tests {
             said.contains(&"Not judged: one place often being best: needs 30 fights".to_owned()),
             "{said:?}"
         );
+        Ok(())
+    }
+
+    /// A finished run of `pairs`, and its report.
+    fn finished(player: bool) -> Result<(Many, ScenarioFile, Report), String> {
+        let mut file = pairs()?;
+        if player {
+            file.player = Some(sim::scenario_file::Slot {
+                group: "a".to_owned(),
+                slot: 0,
+            });
+        }
+        let report = battle::run(&file, &Tuning::default(), 1, 4, &Control::default());
+        let run = Run {
+            file: file.clone(),
+            tuning: Tuning::default(),
+            count: 4,
+            control: Arc::default(),
+        };
+        let mut many = Many::default();
+        many.result = Some(Box::new((run, report.clone())));
+        Ok((many, file, report))
+    }
+
+    type Drawn = (Option<Asked>, Vec<(String, egui::Pos2)>);
+
+    /// The tab drawn once: what it asked for, and each text with where it is.
+    fn draw(
+        context: &egui::Context,
+        many: &Many,
+        file: &ScenarioFile,
+        events: Vec<egui::Event>,
+    ) -> Drawn {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 20_000.0));
+        context.begin_pass(egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        });
+        let mut asked = None;
+        egui::Area::new(egui::Id::new("tab")).show(context, |ui| {
+            ui.set_width(400.0);
+            asked = show(ui, many, file, &Tuning::default());
+        });
+        let mut output = context.end_pass();
+        output.textures_delta.clear();
+        let texts = output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((
+                t.galley.text().to_owned(),
+                s.shape.visual_bounding_rect().center(),
+            )),
+            _ => None,
+        });
+        (asked, texts.collect())
+    }
+
+    fn click(many: &Many, file: &ScenarioFile, on: &str) -> Result<Option<Asked>, String> {
+        let context = egui::Context::default();
+        draw(&context, many, file, Vec::new());
+        let (_, texts) = draw(&context, many, file, Vec::new());
+        let pos = texts
+            .iter()
+            .find(|(text, _)| text == on)
+            .ok_or("not drawn")?
+            .1;
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let down = vec![egui::Event::PointerMoved(pos), button(true)];
+        draw(&context, many, file, down);
+        Ok(draw(&context, many, file, vec![button(false)]).0)
+    }
+
+    #[test]
+    fn a_picked_fight_is_watched_when_nobody_is_yours() -> Result<(), String> {
+        for player in [false, true] {
+            let (many, file, report) = finished(player)?;
+            let seed = report.picks.longest.ok_or("no pick")?.seed;
+            let asked = click(&many, &file, "longest")?;
+            let watch = !player;
+            assert_eq!(asked, Some(Asked::Load { seed, watch }), "player: {player}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_anomaly_is_listed() -> Result<(), String> {
+        let (mut many, file, _) = finished(true)?;
+        let (_, report) = many.result.as_deref_mut().ok_or("no report")?;
+        let odd = Anomaly {
+            odd: Odd::Untouched { fights: 3 },
+            fighter: FighterId(0),
+            seed: 1,
+        };
+        report.odd = vec![odd; 30];
+        let context = egui::Context::default();
+        draw(&context, &many, &file, Vec::new());
+        let (_, texts) = draw(&context, &many, &file, Vec::new());
+        let listed = texts.iter().filter(|(text, _)| text == "watch").count();
+        assert_eq!(listed, 30);
+        Ok(())
+    }
+
+    #[test]
+    fn a_fighter_is_named_as_the_editor_counts_him() -> Result<(), String> {
+        let (_, _, report) = finished(false)?;
+        let second = name_of(&report, FighterId(1));
+        assert_eq!(second, "fighter 2 of a (Blue, level 1)");
+        let other = name_of(&report, FighterId(2));
+        assert_eq!(other, "fighter 1 of b (Red, level 1)");
         Ok(())
     }
 }
