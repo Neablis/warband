@@ -1,13 +1,13 @@
 //! A trace is what the battle report and the fun scores read. It must not change
 //! the fight, and must not miss or make up any of it.
 
-use sim::combat::Event;
-use sim::fight::{self, PerSeed};
-use sim::fighter::{FighterId, Stance};
+use sim::combat::{Caught, Event};
+use sim::fight::{self, PerSeed, Swapped};
+use sim::fighter::{AttackKind, FighterId, Stance};
 use sim::policy::{Played, Player};
 use sim::scenario::{Scenario, by_name};
 use sim::scenario_file::ScenarioFile;
-use sim::trace::{Entrant, SAMPLE_EVERY, StepView, Trace};
+use sim::trace::{Entrant, SAMPLE_EVERY, StepView, Timed, Trace};
 use sim::tuning::Tuning;
 
 #[expect(clippy::expect_used, reason = "a test helper")]
@@ -68,6 +68,18 @@ fn a_trace_adds_up_to_the_health_lost_and_the_fallen() {
     let fell = fell.filter(|t| matches!(t.event, Event::Fell { .. }));
     assert_eq!(fell.count(), down);
     assert!(down > 0);
+    let hurt: Vec<_> = trace
+        .events
+        .iter()
+        .filter_map(|t| match t.event {
+            Event::Hurt { who, by, .. } => Some((t.tick, by, who)),
+            _ => None,
+        })
+        .collect();
+    let named: Vec<_> = damage.iter().map(|d| (d.tick, d.by, d.who)).collect();
+    assert_eq!(named, hurt);
+    let side = |id: FighterId| trace.fighters.iter().find(|f| f.id == id).map(|f| f.side);
+    assert!(damage.iter().all(|d| side(d.by) != side(d.who)));
     assert!(
         trace
             .events
@@ -133,13 +145,79 @@ fn a_trace_follows_the_player() {
     assert!(attacks > 0, "the player never pressed attack");
 }
 
-/// The slot is named even when its own AI fights it, as it does with no stand-in.
+/// The slot is named even when its own AI fights it, as it does with no stand-in,
+/// and what it did is what that AI chose.
 #[test]
 fn with_no_stand_in_the_slot_is_still_followed() {
     let duel = shipped("duel");
-    let (_, trace) = Trace::of(&duel, &Tuning::default(), 1, fight::MAX_STEPS);
+    let tuning = Tuning::default();
+    let (result, trace) = Trace::of(&duel, &tuning, 1, fight::MAX_STEPS);
     assert_eq!(trace.player, Some(FighterId(0)));
     assert!(!trace.samples.is_empty());
+    let own = duel.player.and_then(|i| duel.spawns.get(i));
+    let skill = own.map_or(-1.0, |s| s.ai_skill);
+    let stood = Played(&duel, Player::Ai(skill));
+    let (same, stood) = Trace::of(&stood, &tuning, 1, fight::MAX_STEPS);
+    assert_eq!(result, same);
+    assert_eq!(trace.commands, stood.commands);
+    assert!(trace.commands.iter().any(|c| c.attack_pressed));
+}
+
+/// Two blows on one step take what was left between them, by their size, so the one
+/// with the higher id is not left with nothing.
+#[test]
+fn blows_that_overshoot_on_one_step_share_what_was_left() {
+    let (_, mut trace) = Trace::of(&shipped("champion-v-twenty"), &Tuning::default(), 1, 0);
+    let (victim, first, second) = (FighterId(0), FighterId(1), FighterId(2));
+    let hurt = |tick, by, amount| Timed {
+        tick,
+        event: Event::Hurt {
+            who: victim,
+            by,
+            kind: AttackKind::Quick,
+            amount,
+            caught: Caught::Open,
+        },
+    };
+    if let Some(entrant) = trace.fighters.first_mut() {
+        entrant.max_health = 30.0;
+    }
+    trace.events = vec![
+        hurt(1, first, 20.0),
+        hurt(2, first, 20.0),
+        hurt(2, second, 45.0),
+    ];
+    let got: Vec<_> = trace.damage().iter().map(|d| (d.by, d.amount)).collect();
+    let want = [
+        (first, 20.0),
+        (first, 10.0 * 20.0 / 65.0),
+        (second, 10.0 * 45.0 / 65.0),
+    ];
+    assert_eq!(got.len(), want.len());
+    for ((by, amount), (who, wanted)) in got.iter().zip(want) {
+        assert_eq!(*by, who);
+        assert!((amount - wanted).abs() < 1e-4, "{got:?}");
+    }
+}
+
+#[test]
+fn an_entrant_carries_its_scenario_group() {
+    let file = ScenarioFile::from_ron(
+        "(version: 1, player: Some((group: \"a\", slot: 0)), groups: [\
+         (id: \"a\", side: Blue, count: 2, at: (-3.0, 0.0)),\
+         (id: \"b\", side: Red, count: 3, at: (3.0, 0.0))])",
+    )
+    .expect("a scenario");
+    let stood = Played(&file, Player::Absent);
+    let tuning = Tuning::default();
+    for (_, trace) in [
+        Trace::of(&file, &tuning, 1, 1),
+        Trace::of(&Swapped(&stood), &tuning, 1, 1),
+    ] {
+        let groups: Vec<_> = trace.fighters.iter().map(|f| trace.group(f.id)).collect();
+        let want = ["a", "a", "b", "b", "b"].map(Some);
+        assert_eq!(groups, want);
+    }
 }
 
 /// Openings, warnings and samples against what the world showed, in a melee where
@@ -155,6 +233,7 @@ fn the_players_openings_warnings_and_nearest_enemy_are_the_worlds() {
     let tuning = Tuning::default();
     let reach = tuning.heavy.reach + tuning.body_radius;
     let mut pinned_alone = 0;
+    let mut pinned_guarding = 0;
     for seed in 1..=10 {
         let mut trace = Trace::default();
         let mut openings = Vec::new();
@@ -183,9 +262,10 @@ fn the_players_openings_warnings_and_nearest_enemy_are_the_worlds() {
                     f.stance,
                     Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. }
                 );
-                let open = f.side != own.side
-                    && (reeling || f.pinned_left > 0)
-                    && f.pos.distance(own.pos) <= reach;
+                let pinned = f.pinned_left > 0 && f.stance != Stance::Guarding;
+                pinned_guarding += u32::from(f.pinned_left > 0 && f.stance == Stance::Guarding);
+                let open =
+                    f.side != own.side && (reeling || pinned) && f.pos.distance(own.pos) <= reach;
                 if open && !*was {
                     openings.push((tick, f.id));
                     pinned_alone += u32::from(!reeling);
@@ -215,6 +295,7 @@ fn the_players_openings_warnings_and_nearest_enemy_are_the_worlds() {
         }
     }
     assert!(pinned_alone > 0, "no enemy was open only for being pinned");
+    assert!(pinned_guarding > 0, "no enemy was pinned with its guard up");
 }
 
 #[test]

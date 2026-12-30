@@ -398,6 +398,14 @@ impl ScenarioFile {
         Ok(())
     }
 
+    /// The group of each fighter `expand` makes, in its order, under any seed.
+    pub(crate) fn group_of_each(&self) -> Vec<&str> {
+        self.groups
+            .iter()
+            .flat_map(|g| (0..g.count).map(|_| g.id.as_str()))
+            .collect()
+    }
+
     /// The fight this file makes under `seed`.
     pub fn expand(&self, seed: u64) -> Scenario {
         let mut spawns = Vec::new();

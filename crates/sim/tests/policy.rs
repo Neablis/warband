@@ -46,15 +46,71 @@ fn passive_never_attacks_in_400_duels() {
     }
 }
 
+/// A scripted player presses as a person can: once, then lets go, and not for an
+/// attack it has no stamina for.
+#[test]
+fn reckless_and_cautious_press_and_release() {
+    let crowd = shipped("champion-v-twenty");
+    for player in [Player::Reckless, Player::Cautious] {
+        let (mut presses, mut tired) = (0, 0);
+        for seed in 1..=20 {
+            let trace = trace(&Played(&crowd, player), seed);
+            let held = trace
+                .commands
+                .windows(2)
+                .any(|w| matches!(w, [a, b] if a.attack_pressed && b.attack_pressed));
+            assert!(!held, "{player}, seed {seed}: pressed two steps running");
+            presses += trace.commands.iter().filter(|c| c.attack_pressed).count();
+            let own = trace.player;
+            tired += trace
+                .events
+                .iter()
+                .filter(|t| matches!(t.event, Event::TooTired { who } if Some(who) == own))
+                .count();
+        }
+        assert!(presses > 0, "{player}");
+        assert_eq!(tired, 0, "{player}");
+    }
+}
+
 #[test]
 fn absent_leaves_the_slot_empty() {
     let duel = shipped("champion-v-twenty");
     let trace = trace(&Played(&duel, Player::Absent), 1);
     assert_eq!(trace.player, None);
     assert!(trace.commands.is_empty());
-    assert_eq!(trace.fighters.len(), duel.spawns.len() - 1);
-    let gone = duel.player.and_then(|i| duel.spawns.get(i)).map(|s| s.pos);
-    assert!(trace.fighters.iter().all(|f| Some(f.start) != gone));
+    for (at, f) in trace.fighters.iter().enumerate() {
+        let gone = duel.player == Some(at);
+        assert_eq!(f.absent, gone, "{:?}", f.id);
+        assert_eq!(f.points() == 0.0, gone, "{:?}", f.id);
+    }
+    let gone = trace.fighters.iter().find(|f| f.absent);
+    assert_eq!(gone.map(|f| trace.first_contact(f.id)), Some(None));
+}
+
+/// Taking the player out changes nobody else's id or dice. Here the player stands
+/// too far off to be met, so the others fight the same fight either way.
+#[test]
+fn an_absent_player_leaves_the_others_their_ids_and_dice() {
+    let file = ScenarioFile::from_ron(
+        "(version: 1, player: Some((group: \"p\", slot: 0)), groups: [\
+         (id: \"p\", side: Blue, count: 1, at: (-900.0, 0.0)),\
+         (id: \"a\", side: Blue, count: 3, at: (-3.0, 0.0)),\
+         (id: \"b\", side: Red, count: 3, at: (3.0, 0.0))])",
+    )
+    .expect("a scenario");
+    for seed in 1..=5 {
+        let with = trace(&Played(&file, Player::Passive), seed);
+        let without = trace(&Played(&file, Player::Absent), seed);
+        assert!(!without.events.is_empty(), "seed {seed}");
+        let shared = with.events.get(..without.events.len());
+        assert_eq!(shared, Some(without.events.as_slice()), "seed {seed}");
+        assert_eq!(
+            with.fighters.get(1..),
+            without.fighters.get(1..),
+            "seed {seed}"
+        );
+    }
 }
 
 #[test]
@@ -230,6 +286,9 @@ fn a_stand_in_lasts_through_a_swap_and_keeps_the_stalemate_rule() {
 fn an_absent_player_past_the_last_fighter_removes_nobody() {
     let mut duel = shipped("duel");
     duel.player = Some(duel.spawns.len());
-    let played = Played(&duel, Player::Absent).per_seed(1).into_owned();
-    assert_eq!(played.spawns, duel.spawns);
+    let tuning = Tuning::default();
+    let alone = fight::run(&duel, &tuning, 1, fight::MAX_STEPS, None);
+    let played = Played(&duel, Player::Absent);
+    let played = fight::run(&played, &tuning, 1, fight::MAX_STEPS, None);
+    assert_eq!(played, alone);
 }

@@ -62,21 +62,17 @@ impl fmt::Display for Player {
 }
 
 /// The same fights with a stand-in in the player's slot. A scenario with no player
-/// is fought as it is.
+/// is fought as it is. `Player::Absent` is carried out by the fight itself, which
+/// takes the fighter out without moving anyone else's id.
 pub struct Played<'a, S>(pub &'a S, pub Player);
 
 impl<S: PerSeed> PerSeed for Played<'_, S> {
     fn per_seed(&self, seed: u64) -> Cow<'_, Scenario> {
         let mut scenario = self.0.per_seed(seed).into_owned();
-        if let Some(at) = scenario.player.filter(|&at| at < scenario.spawns.len()) {
-            if self.1 == Player::Absent {
-                scenario.spawns.remove(at);
-                scenario.player = None;
-            } else if let Some(spawn) = scenario.spawns.get_mut(at) {
-                spawn.stands = false;
-                if let Player::Ai(skill) = self.1 {
-                    spawn.ai_skill = skill;
-                }
+        if let Some(spawn) = scenario.player.and_then(|at| scenario.spawns.get_mut(at)) {
+            spawn.stands = false;
+            if let Player::Ai(skill) = self.1 {
+                spawn.ai_skill = skill;
             }
         }
         Cow::Owned(scenario)
@@ -88,6 +84,10 @@ impl<S: PerSeed> PerSeed for Played<'_, S> {
 
     fn player(&self) -> Option<Player> {
         Some(self.1)
+    }
+
+    fn groups(&self) -> Vec<&str> {
+        self.0.groups()
     }
 }
 
@@ -121,6 +121,13 @@ fn scripted(player: Player, world: &World, me: FighterId) -> Command {
     let face = enemy.pos - own.pos;
     let reach = world.tuning.quick.reach + world.tuning.body_radius - 0.1;
     let in_reach = face.length() <= reach;
+    // A person presses and lets go: not on the step after a press, and again only
+    // when the one the fighter remembers is about to lapse, so not two steps running
+    // while a press is remembered for more than a step.
+    // Never for a swing it cannot pay for.
+    let ready = !matches!(own.stance, Stance::WindUp { elapsed: 0, .. })
+        && own.remembered.is_none_or(|r| r.left <= 1)
+        && own.stamina >= world.tuning.quick.stamina;
     let walk = if in_reach {
         glam::Vec2::ZERO
     } else {
@@ -130,16 +137,11 @@ fn scripted(player: Player, world: &World, me: FighterId) -> Command {
         Player::Reckless => Command {
             face,
             mv: walk,
-            attack_pressed: in_reach,
+            attack_pressed: in_reach && ready,
             ..Command::default()
         },
         Player::Cautious => {
-            let open = enemy.pinned
-                || matches!(
-                    enemy.stance,
-                    Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. }
-                );
-            let attack = in_reach && open;
+            let attack = in_reach && ready && unable_to_answer(enemy.stance, enemy.pinned);
             // While its own swing is under way the guard stays as it was, since a new
             // press would cancel it.
             let swinging = matches!(own.stance, Stance::WindUp { .. });
@@ -163,6 +165,20 @@ fn scripted(player: Player, world: &World, me: FighterId) -> Command {
     }
 }
 
+/// Whether an enemy in `stance` cannot strike back or block. A pin stops only walking
+/// and dodging, so one behind its guard can still answer.
+pub(crate) fn unable_to_answer(stance: Stance, pinned: bool) -> bool {
+    match stance {
+        Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. } => true,
+        Stance::Guarding => false,
+        Stance::Ready
+        | Stance::WindUp { .. }
+        | Stance::Active { .. }
+        | Stance::Dodging { .. }
+        | Stance::Down => pinned,
+    }
+}
+
 /// The nearest enemy still up, as `own` sees it. The first of equals.
 fn nearest(world: &World, own: &Fighter) -> Option<crate::world::Seen> {
     let delay = ai::reaction_steps(own.ai_skill.clamp(0.0, 1.0));
@@ -177,4 +193,41 @@ fn nearest(world: &World, own: &Fighter) -> Option<crate::world::Seen> {
             from(a).total_cmp(&from(b))
         })
         .copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario_file::ScenarioFile;
+    use crate::tuning::Tuning;
+
+    /// Cautious's command against an enemy within reach that it has seen pinned for
+    /// long enough, its guard up or not.
+    fn against_the_pinned(guarding: bool) -> Command {
+        let file = ScenarioFile::from_ron(&format!(
+            "(version: 1, groups: [\
+             (id: \"a\", side: Blue, count: 1, at: (-0.5, 0.0)),\
+             (id: \"b\", side: Red, count: 1, at: (0.5, 0.0), stands: {guarding})])"
+        ))
+        .expect("a scenario");
+        let mut world = World::new(&file.expand(1), Tuning::default(), 1);
+        for f in world.fighters.iter_mut().skip(1) {
+            f.pinned_left = 200;
+        }
+        let enemy = FighterId(1);
+        let hold = Command {
+            guard: guarding,
+            ..Command::default()
+        };
+        for _ in 0..40 {
+            world.step(&crate::command::orders([(enemy, hold)]), &mut Vec::new());
+        }
+        scripted(Player::Cautious, &world, FighterId(0))
+    }
+
+    #[test]
+    fn a_pinned_enemy_behind_its_guard_is_no_opening_for_cautious() {
+        assert!(against_the_pinned(false).attack_pressed);
+        assert!(!against_the_pinned(true).attack_pressed);
+    }
 }

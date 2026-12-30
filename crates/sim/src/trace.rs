@@ -8,6 +8,7 @@ use crate::command::Command;
 use crate::fight::{self, FightResult, PerSeed};
 use crate::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use crate::maths;
+use crate::policy::unable_to_answer;
 use crate::power::points;
 use crate::tuning::Tuning;
 use crate::world::World;
@@ -24,6 +25,8 @@ pub struct StepView<'a> {
     pub player: Option<FighterId>,
     /// What the player did this step.
     pub command: Command,
+    /// Each fighter's scenario group, at its id. Empty for a fight from no file.
+    pub groups: &'a [&'a str],
 }
 
 /// One fighter as it came to the fight.
@@ -35,11 +38,16 @@ pub struct Entrant {
     pub ai_skill: f32,
     pub start: Vec2,
     pub max_health: f32,
+    /// Taken out before the first step: it keeps its place in the list, and no more.
+    pub absent: bool,
+    /// Its place in `Trace::groups`, `None` for a fight from no file.
+    pub group: Option<u16>,
 }
 
 impl Entrant {
+    /// What it brought: nothing if it was not there.
     pub fn points(&self) -> f32 {
-        points(self.level)
+        if self.absent { 0.0 } else { points(self.level) }
     }
 }
 
@@ -92,11 +100,14 @@ pub struct Damage {
 pub struct Trace {
     /// Every fighter, each at its id.
     pub fighters: Vec<Entrant>,
+    /// The ids of the scenario's groups that have a fighter here.
+    pub groups: Vec<String>,
     pub player: Option<FighterId>,
     pub steps: u32,
     /// Everything that happened, in order. Deaths are its `Fell`s.
     pub events: Vec<Timed>,
-    /// The player's, one for each step. Empty with no player.
+    /// The player's, one for each step: with no stand-in, what its own AI chose. Empty
+    /// with no player.
     pub commands: Vec<Command>,
     pub samples: Vec<Sample>,
     pub openings: Vec<Opening>,
@@ -137,6 +148,8 @@ impl Trace {
                     ai_skill: f.ai_skill,
                     start: f.pos,
                     max_health: f.health,
+                    absent: f.stance == Stance::Down,
+                    group: self.group_index(view.groups, f.id),
                 })
                 .collect();
             self.player = view.player;
@@ -158,6 +171,18 @@ impl Trace {
         if own.stance != Stance::Down {
             self.look(view, own);
         }
+    }
+
+    fn group_index(&mut self, groups: &[&str], who: FighterId) -> Option<u16> {
+        let name = *groups.get(usize::try_from(who.0).ok()?)?;
+        let at = match self.groups.iter().position(|g| g == name) {
+            Some(at) => at,
+            None => {
+                self.groups.push(name.to_owned());
+                self.groups.len() - 1
+            }
+        };
+        u16::try_from(at).ok()
     }
 
     fn sample(&mut self, world: &World, own: &Fighter) {
@@ -184,12 +209,8 @@ impl Trace {
             if f.side == own.side {
                 continue;
             }
-            let unable = f.pinned_left > 0
-                || matches!(
-                    f.stance,
-                    Stance::Recovery { .. } | Stance::Staggered { .. } | Stance::Broken { .. }
-                );
-            let open = unable && f.pos.distance(own.pos) <= reach;
+            let open =
+                unable_to_answer(f.stance, f.pinned_left > 0) && f.pos.distance(own.pos) <= reach;
             if open && !*was_open {
                 self.openings.push(Opening {
                     tick: world.tick,
@@ -218,29 +239,48 @@ impl Trace {
         }
     }
 
-    /// Every blow that took health, with what overshot a fighter's last health left out.
+    /// The scenario group `who` came in.
+    pub fn group(&self, who: FighterId) -> Option<&str> {
+        let at = usize::try_from(who.0).ok()?;
+        let group = self.fighters.get(at)?.group?;
+        self.groups.get(usize::from(group)).map(String::as_str)
+    }
+
+    /// Every blow that took health, with what overshot a fighter's last health left
+    /// out. Blows on one fighter in one step that overshoot it together each lose the
+    /// same share, so who is listed first makes no difference.
     pub fn damage(&self) -> Vec<Damage> {
         let mut left: Vec<f32> = self.fighters.iter().map(|f| f.max_health).collect();
-        let mut taken = Vec::new();
-        for &Timed { tick, event } in &self.events {
-            let Event::Hurt {
-                who, by, amount, ..
-            } = event
-            else {
-                continue;
-            };
-            let at = usize::try_from(who.0).ok();
-            let Some(left) = at.and_then(|i| left.get_mut(i)) else {
-                continue;
-            };
-            let amount = amount.min(*left);
-            *left -= amount;
-            taken.push(Damage {
-                tick,
-                by,
-                who,
-                amount,
-            });
+        let mut taken: Vec<Damage> = Vec::new();
+        for step in self.events.chunk_by(|a, b| a.tick == b.tick) {
+            let blows: Vec<Damage> = step
+                .iter()
+                .filter_map(|&Timed { tick, event }| match event {
+                    Event::Hurt {
+                        who, by, amount, ..
+                    } => Some(Damage {
+                        tick,
+                        by,
+                        who,
+                        amount,
+                    }),
+                    _ => None,
+                })
+                .collect();
+            // One fighter's blows of a step come together.
+            for on_one in blows.chunk_by(|a, b| a.who == b.who) {
+                let at = on_one.first().and_then(|d| usize::try_from(d.who.0).ok());
+                let Some(left) = at.and_then(|i| left.get_mut(i)) else {
+                    continue;
+                };
+                let total: f32 = on_one.iter().map(|d| d.amount).sum();
+                let share = if total > *left { *left / total } else { 1.0 };
+                *left = (*left - total).max(0.0);
+                taken.extend(on_one.iter().map(|&d| Damage {
+                    amount: d.amount * share,
+                    ..d
+                }));
+            }
         }
         taken
     }

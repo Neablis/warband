@@ -34,15 +34,17 @@ impl Driver {
     /// Advances one step. `player` is what the possessed fighter does. What happens
     /// is added to `events`, which is not emptied first.
     pub fn step(&mut self, world: &mut World, player: Command, events: &mut Vec<Event>) {
-        self.advance(world, false, |_, _, _| player, events);
+        self.advance(world, false, None, |_, _, _| player, events);
     }
 
     /// `step` with a stand-in choosing the possessed fighter's command, which is
-    /// returned. With no stand-in it does nothing.
+    /// returned. With no stand-in nobody is possessed, and what is returned is what
+    /// the AI of `watched` chose.
     pub(crate) fn step_stood_in(
         &mut self,
         world: &mut World,
         stand_in: Option<Player>,
+        watched: Option<FighterId>,
         events: &mut Vec<Event>,
     ) -> Command {
         // The AI stand-in keeps a place and a target as any AI does, so that at a
@@ -57,13 +59,14 @@ impl Driver {
             }
             _ => Command::default(),
         };
-        self.advance(world, keeps, choose, events)
+        self.advance(world, keeps, watched, choose, events)
     }
 
     fn advance(
         &mut self,
         world: &mut World,
         keeps_as_ai: bool,
+        watched: Option<FighterId>,
         choose: impl FnOnce(&World, Option<&mut Mind>, &mut [u8]) -> Command,
         events: &mut Vec<Event>,
     ) -> Command {
@@ -91,7 +94,11 @@ impl Driver {
                 }
                 chosen
             } else {
-                ai::decide(world, f.id, mind, places)
+                let command = ai::decide(world, f.id, mind, places);
+                if watched == Some(f.id) {
+                    chosen = command;
+                }
+                command
             };
             command::put(&mut self.commands, f.id, command);
         }
