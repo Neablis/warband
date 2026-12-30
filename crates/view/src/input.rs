@@ -194,7 +194,7 @@ pub struct InputLatch {
     /// does nothing until it is let go or turned the other way.
     stale: Vec2,
     /// The held-over parts that are no more than a stick straying beside the
-    /// other. Such a part also counts again once it is the larger one.
+    /// other. Such a part also counts again once it is clearly the larger one.
     strayed: BVec2,
 }
 
@@ -336,9 +336,10 @@ impl InputLatch {
 const STRAY: f32 = 0.2;
 
 /// What a new frame's walk leaves of one held-over part, `other` being the
-/// other part. A part that sinks to a sliver beside it is straying from then on.
+/// other part. A part that sinks to a sliver beside it is straying from then on,
+/// until the stick has clearly turned its way.
 fn outlive(stale: &mut f32, strayed: &mut bool, part: f32, other: f32) {
-    if sign(part).total_cmp(stale).is_ne() || (*strayed && part.abs() > other.abs()) {
+    if sign(part).total_cmp(stale).is_ne() || (*strayed && part.abs() > other.abs() + STRAY) {
         *stale = 0.0;
         *strayed = false;
     } else if part.abs() < STRAY && other.abs() >= STRAY {
@@ -1018,6 +1019,34 @@ mod tests {
             latch.frame(walking(then.into()));
             assert_eq!(latch.take().mv, Vec2::ZERO, "held at {held:?}");
         }
+    }
+
+    #[test]
+    fn a_small_waver_about_the_diagonal_does_not_restart_a_walk() {
+        for path in [
+            [[0.19, 0.21], [0.21, 0.19], [0.19, 0.21]],
+            [[0.17, 0.18], [0.18, 0.17], [0.64, 0.77]],
+            [[0.15, 0.18], [0.15, 0.18], [0.78, 0.62]],
+        ] {
+            let mut latch = InputLatch::default();
+            latch.frame(walking(path[0].into()));
+            latch.let_go();
+            for mv in path {
+                latch.frame(walking(mv.into()));
+                assert_eq!(latch.take().mv, Vec2::ZERO, "at {mv:?} of {path:?}");
+            }
+        }
+    }
+
+    /// Only beside a part that is more than a sliver is a sliver a stick straying.
+    #[test]
+    fn a_stick_eased_off_and_pushed_again_stays_stopped() {
+        let mut latch = InputLatch::default();
+        latch.frame(walking(Vec2::new(0.7, 0.7)));
+        latch.let_go();
+        latch.frame(walking(Vec2::new(0.1, 0.15)));
+        latch.frame(walking(Vec2::new(0.9, 0.1)));
+        assert_eq!(latch.take().mv, Vec2::ZERO);
     }
 
     #[test]

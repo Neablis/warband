@@ -458,7 +458,7 @@ pub(crate) fn fighters(
                 sprite.image = art.get(Picture::Burst(frame.unwrap_or(0)), &mut images);
                 // Left where the blow was, on the shover's side of the body.
                 let back = f.knock.normalize_or_zero() * tuning.body_radius;
-                let from = shoved_from(f, age, tuning.knockback_steps) - back;
+                let from = flashes.shoved_at(f.id).unwrap_or(f.pos) - back;
                 let at = to_pixels(from) + Vec2::new(0.0, AIM_HEIGHT);
                 (snapped(at, zoom), 401.0)
             }
@@ -479,7 +479,7 @@ pub(crate) fn fighters(
                 sprite.color = Color::srgb_u8(214, 188, 130);
                 let size = if age < DUST_STEPS / 2 { 4.0 } else { 2.0 };
                 sprite.custom_size = Some(Vec2::splat(size));
-                let from = to_pixels(shoved_from(f, age, tuning.knockback_steps));
+                let from = to_pixels(flashes.shoved_at(f.id).unwrap_or(f.pos));
                 let path = to_pixels(f.pos) - from;
                 let along = (f32::from(n) + 0.5) / f32::from(SPARKS);
                 let side = if n % 2 == 0 { 3.0 } else { -3.0 };
@@ -515,11 +515,6 @@ pub(crate) fn fighters(
             Visibility::Hidden
         };
     }
-}
-
-/// Where `f` stood, in metres, when the shove that landed `age` steps ago did.
-fn shoved_from(f: &Fighter, age: u16, knock_steps: u16) -> Vec2 {
-    f.pos - f.knock * f32::from(age.min(knock_steps))
 }
 
 /// Where the shield is from the hand, in pixels.
@@ -637,11 +632,14 @@ pub(crate) fn camera(
 #[cfg(test)]
 mod tests {
     use bevy::ecs::system::RunSystemOnce;
+    use sim::combat::Event;
     use sim::driver::Driver;
     use sim::scenario::by_name;
     use sim::tuning::Tuning;
 
     use super::*;
+    use crate::feel::{FeelSettings, Impact, react};
+    use crate::sound::Wanted;
 
     /// How many fighters have sprites or bars, and how many of those there are.
     fn held(world: &mut bevy::prelude::World) -> (usize, usize) {
@@ -705,6 +703,15 @@ mod tests {
             shown(Part::Ring, world, &mut pieces),
             shown(Part::Puff, world, &mut pieces),
         ))
+    }
+
+    /// Where one piece of `who` was put, on the ground plane.
+    fn placed(world: &mut bevy::prelude::World, who: FighterId, part: Part) -> Option<Vec2> {
+        let mut pieces = world.query::<(&Piece, &Transform)>();
+        pieces
+            .iter(world)
+            .find(|(p, _)| p.who == who && p.part == part)
+            .map(|(_, t)| t.translation.truncate())
     }
 
     /// The picture of one of `who`'s pieces, and whether it is on screen.
@@ -774,6 +781,72 @@ mod tests {
             let (_, dust) = piece_of(&mut world, who, Part::Spark(0)).ok_or("no dust")?;
             assert_eq!((burst, dust), shown, "{age} steps after");
         }
+        // Pinned by a shove that knocks nowhere, there is no ground to raise dust from.
+        let mut sim = world.resource_mut::<SimState>();
+        let f = sim.world.fighters.get_mut(1).ok_or("no enemy")?;
+        f.pinned_left = pin;
+        f.knock = Vec2::ZERO;
+        world.run_system_once(fighters).map_err(|e| e.to_string())?;
+        let (_, dust) = piece_of(&mut world, who, Part::Spark(0)).ok_or("no dust")?;
+        assert!(!dust, "dust with no knock");
+        Ok(())
+    }
+
+    /// Those behind hold the target back, so it travels less than the whole knock.
+    #[test]
+    fn the_burst_and_dust_start_where_the_shove_landed() -> Result<(), String> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let fight = World::new(&scenario, Tuning::default(), 7);
+        let driver = Driver::new(&fight, 7);
+        let (pin, radius) = (fight.tuning.pin_steps, fight.tuning.body_radius);
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        });
+        world.init_resource::<Time<Fixed>>();
+        world.init_resource::<Flashes>();
+        world.init_resource::<FeelSettings>();
+        world.init_resource::<Impact>();
+        world.init_resource::<Shake>();
+        world.init_resource::<Wanted>();
+        world.init_resource::<Zoom>();
+        world.init_resource::<Art>();
+        world.init_resource::<Assets<Image>>();
+        world.run_system_once(spawn).map_err(|e| e.to_string())?;
+        let (who, by) = (FighterId(1), FighterId(0));
+        let mut sim = world.resource_mut::<SimState>();
+        sim.events = vec![Event::Pinned { who, by }];
+        let hit = sim.world.fighters.get(1).ok_or("no enemy")?.pos;
+        world.run_system_once(react).map_err(|e| e.to_string())?;
+        let mut frames = Vec::new();
+        // It has been driven half a metre of the knock's metre and a half.
+        for age in [5, BURST_STEPS - 1] {
+            let mut sim = world.resource_mut::<SimState>();
+            let f = sim.world.fighters.get_mut(1).ok_or("no enemy")?;
+            f.pos = hit + Vec2::new(0.5, 0.0);
+            f.prev_pos = f.pos;
+            f.pinned_left = pin - age;
+            f.knock = Vec2::new(0.15, 0.0);
+            world.run_system_once(fighters).map_err(|e| e.to_string())?;
+            let burst = placed(&mut world, who, Part::Burst).ok_or("no burst")?;
+            let behind = to_pixels(hit - Vec2::new(radius, 0.0));
+            let expected = snapped(behind + Vec2::new(0.0, AIM_HEIGHT), Zoom::default());
+            assert_eq!(burst, expected, "{age} steps after");
+            let clod = placed(&mut world, who, Part::Spark(0)).ok_or("no dust")?;
+            let (from, to) = (
+                to_pixels(hit).x,
+                to_pixels(hit).x + to_pixels(Vec2::X).x * 0.5,
+            );
+            assert!(
+                (from..to).contains(&clod.x),
+                "{clod} not from {from} to {to}"
+            );
+            let (image, _) = piece_of(&mut world, who, Part::Burst).ok_or("no burst")?;
+            frames.push(image);
+        }
+        assert_ne!(frames.first(), frames.last(), "the burst never spreads");
         Ok(())
     }
 
