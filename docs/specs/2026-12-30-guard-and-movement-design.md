@@ -1,7 +1,9 @@
 # Guard and movement: design
 
 Status: **the three rules of section 3 were chosen by Mitchell on 2026-12-30** ("Use the three rules"),
-and that ordinary walking counts as moving fast the same day ("Yes, walking counts"). Section 4 is still open. Not approved to build: planning is a separate session, after M3 and before M4.
+and the same day that ordinary walking counts as moving fast ("Yes, walking counts") and that an AI
+champion is worth about 8 recruits ("Accept about 8"). Only how it looks on screen is open (section 4).
+Not approved to build: planning is a separate session, after M3 and before M4.
 
 ## 1. What Mitchell asked for
 
@@ -147,10 +149,8 @@ the AI must learn, for what rules 2 and 3 already do).
 - **Turning and running** from an equal is still never caught. It gains nothing alone, and ending such a
   chase belongs to morale.
 
-## 4. Open questions
+## 4. Open question
 
-- **What a champion is worth.** Proposed: accept about 8 for the AI champion as the new test range, and do
-  not raise the champion's numbers, since in good hands it still beats twelve. Asked, not yet answered.
 - **How the player sees it:** that a block cost breath, and that moving gives none back. Planning brings
   pictures.
 
@@ -165,7 +165,8 @@ while moving let the look-ahead player win 25% (16 fights).
 - **These promises must still hold:** a quick beats a heavy, a guard beats a quick, a heavy beats a guard,
   a dodge beats a heavy; standing still loses to three; a mirrored duel is fair; a veteran beats an
   ordinary soldier at least 70% of the time; a champion beats five.
-- **This one changes,** and only Mitchell can change it: "a champion is an even match for about twelve"
+- **This one changes to about eight,** accepted by Mitchell on 2026-12-30, with the champion's numbers left
+  as they are: "a champion is an even match for about twelve"
   (`champion_is_an_even_match_for_twelve`, and the worth in the game design, section 3).
 - **Texts to correct:** the game design, section 4 (Guard, Stamina), and the README's controls if they
   describe either.
