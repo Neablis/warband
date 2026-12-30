@@ -9,7 +9,8 @@ use sim::command::Command;
 use sim::driver::Driver;
 use sim::fight::{self, Summary};
 use sim::fighter::Stance;
-use sim::scenario::{self, Scenario};
+use sim::scenario::Scenario;
+use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
 use sim::world::{STEPS_PER_SECOND, World};
 
@@ -18,9 +19,12 @@ const TIMED_STEPS: u32 = 60 * STEPS_PER_SECOND as u32;
 
 #[derive(Parser)]
 struct Args {
-    /// Which fight, such as `duel`.
+    /// Which fight: the name of a file in `--scenarios`, or a path to a `.ron` file.
     #[arg(long)]
     scenario: String,
+    /// Where the scenario files are.
+    #[arg(long, default_value = "content/scenarios")]
+    scenarios: PathBuf,
     /// How many to run.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..), required_unless_present = "timing")]
     fights: Option<u32>,
@@ -40,14 +44,12 @@ struct Args {
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    let Some(scenario) = scenario::by_name(&args.scenario) else {
-        let names: Vec<String> = scenario::builtin().into_iter().map(|s| s.name).collect();
-        eprintln!(
-            "unknown scenario `{}`; the scenarios are {}",
-            args.scenario,
-            names.join(", ")
-        );
-        return ExitCode::from(2);
+    let scenario = match ScenarioFile::find(&args.scenarios, &args.scenario) {
+        Ok(scenario) => scenario,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::from(2);
+        }
     };
     let mut paths = vec![args.tuning.as_path()];
     paths.extend(args.compare.as_deref());
@@ -63,7 +65,7 @@ fn main() -> ExitCode {
                 Some(fights) => report(&scenario, &tunings, seed, fights),
                 None => {
                     for (path, tuning) in tunings {
-                        time_steps(&scenario, path, tuning, seed);
+                        time_steps(&scenario.expand(seed), path, tuning, seed);
                     }
                 }
             }
@@ -133,7 +135,7 @@ impl Spread {
 }
 
 /// Prints one column of results for each tuning.
-fn report(scenario: &Scenario, tunings: &[(&Path, Tuning)], seed: u64, fights: u32) {
+fn report(scenario: &ScenarioFile, tunings: &[(&Path, Tuning)], seed: u64, fights: u32) {
     let results: Vec<(String, Summary, f64)> = tunings
         .iter()
         .map(|(path, tuning)| {
@@ -171,6 +173,37 @@ mod tests {
         assert!((spread.p99 - 198.0).abs() < 1e-9, "{}", spread.p99);
         assert!((spread.worst - 200.0).abs() < 1e-9, "{}", spread.worst);
         assert!((spread.mean - 100.5).abs() < 1e-9, "{}", spread.mean);
+        Ok(())
+    }
+
+    /// A file dropped in a folder is fought by name, with no Rust for it.
+    #[test]
+    fn a_new_file_is_fought_by_name() -> Result<(), String> {
+        let folder = std::env::temp_dir().join(format!("warband-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let args = Args::parse_from([
+            "batch",
+            "--scenario",
+            "ten-v-ten",
+            "--scenarios",
+            &folder.display().to_string(),
+            "--fights",
+            "1",
+            "--seed",
+            "1",
+        ]);
+        std::fs::write(
+            folder.join("ten-v-ten.ron"),
+            "(version: 1, groups: [\
+             (id: \"a\", side: Blue, count: 10, at: (-4.0, 0.0)),\
+             (id: \"b\", side: Red, count: 10, at: (4.0, 0.0))])",
+        )
+        .map_err(|e| e.to_string())?;
+        let found = ScenarioFile::find(&args.scenarios, &args.scenario);
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        let found = found?;
+        assert_eq!(found.name, "ten-v-ten");
+        assert_eq!(found.expand(1).spawns.len(), 20);
         Ok(())
     }
 }

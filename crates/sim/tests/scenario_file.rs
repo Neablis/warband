@@ -21,7 +21,8 @@ const TEN: &str = r#"(
 fn refusal(from: &str, to: &str) -> String {
     let text = TEN.replacen(from, to, 1);
     assert_ne!(text, TEN, "`{from}` is not in the file");
-    ScenarioFile::from_ron(&text).expect_err("it loaded")
+    let loaded = ScenarioFile::from_ron(&text).err();
+    loaded.unwrap_or_else(|| "it loaded".to_owned())
 }
 
 #[test]

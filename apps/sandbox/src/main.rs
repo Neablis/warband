@@ -1,4 +1,5 @@
-//! The permanent testing program: `cargo run -p sandbox -- [scenario]`.
+//! The permanent testing program: `cargo run -p sandbox -- [scenario]`, where the
+//! scenario is a name in `content/scenarios/` or a path to a `.ron` file.
 //!
 //! Every fight is written to `fight-logs/`; `cargo run -p sandbox -- log [file]`
 //! gives a readable account of one, by default the latest.
@@ -20,7 +21,7 @@ use bevy_egui::{
 };
 use sim::combat::Event;
 use sim::fighter::Side;
-use sim::scenario::{Scenario, builtin, by_name};
+use sim::scenario_file::ScenarioFile;
 use sim::tuning::{Field, Tuning};
 use view::feel::{FeelSettings, Flashes, Impact};
 use view::input::{InputLatch, PointerOverPanel};
@@ -33,6 +34,8 @@ use session::{Gate, SPEEDS, Session};
 
 /// Where the numbers are, however the program is started.
 const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.ron");
+/// Where the scenario files are, however the program is started.
+const SCENARIOS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
 /// Where the fight logs go, however the program is started.
 const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 const SEED: u64 = 1;
@@ -46,6 +49,10 @@ struct Game(Session);
 
 #[derive(Resource)]
 struct Logs(LogBook);
+
+/// The scenarios the panel offers, as they were when the program started.
+#[derive(Resource)]
+struct Offered(Vec<ScenarioFile>);
 
 /// How long the latest frames took.
 #[derive(Default)]
@@ -123,6 +130,7 @@ fn main() -> AppExit {
     if first.as_deref() == Some("log") {
         return tell(args.next().map(PathBuf::from));
     }
+    let offered = offered(Path::new(SCENARIOS));
     let mut session = match load(first) {
         Ok(session) => session,
         Err(message) => {
@@ -132,7 +140,7 @@ fn main() -> AppExit {
     };
     let (world, driver) = session.restart();
     let mut logs = LogBook::new(Some(PathBuf::from(LOGS)));
-    logs.begin(&session.scenario.name, session.seed, &world.tuning);
+    logs.begin(&session.scenario, session.seed, &world.tuning);
     App::new()
         .add_plugins(
             DefaultPlugins
@@ -154,6 +162,7 @@ fn main() -> AppExit {
         })
         .insert_resource(Game(session))
         .insert_resource(Logs(logs))
+        .insert_resource(Offered(offered))
         .init_resource::<FallLine>()
         .add_plugins(fight)
         .add_systems(
@@ -188,13 +197,21 @@ fn fight(app: &mut App) {
 
 fn load(scenario: Option<String>) -> Result<Session, String> {
     let name = scenario.unwrap_or_else(|| "duel".to_owned());
-    let scenario = by_name(&name).ok_or_else(|| {
-        let names: Vec<String> = builtin().into_iter().map(|s| s.name).collect();
-        format!("no scenario `{name}`; there are: {}", names.join(", "))
-    })?;
+    let file = ScenarioFile::find(Path::new(SCENARIOS), &name)?;
     let text = std::fs::read_to_string(TUNING).map_err(|e| format!("{TUNING}: {e}"))?;
     let tuning = Tuning::from_ron(&text).map_err(|e| format!("{TUNING}: {e}"))?;
-    Ok(Session::new(scenario, tuning, SEED))
+    Ok(Session::from_file(file, tuning, SEED))
+}
+
+/// The files of `folder` with someone to control: one with no one is for tests and
+/// `batch`. A file that will not load is said in the terminal and left out.
+fn offered(folder: &Path) -> Vec<ScenarioFile> {
+    let files = ScenarioFile::load_folder(folder).unwrap_or_else(|why| vec![Err(why)]);
+    files
+        .into_iter()
+        .filter_map(|file| file.inspect_err(|why| eprintln!("{why}")).ok())
+        .filter(|file| file.player.is_some())
+        .collect()
 }
 
 /// Prints the account of one fight's log.
@@ -429,7 +446,7 @@ enum Action {
     Restart,
     NewSeed,
     Seed(u64),
-    Scenario(Scenario),
+    Scenario(ScenarioFile),
     Pause,
     Step,
     Slower,
@@ -475,8 +492,8 @@ impl Stage<'_> {
                 session.seed = seed;
                 self.start_again();
             }
-            Action::Scenario(scenario) => {
-                session.scenario = scenario;
+            Action::Scenario(file) => {
+                session.choose(file);
                 self.start_again();
             }
             Action::Pause => {
@@ -526,7 +543,7 @@ impl Stage<'_> {
         let session = &self.game.0;
         self.logs
             .0
-            .begin(&session.scenario.name, session.seed, &world.tuning);
+            .begin(&session.scenario, session.seed, &world.tuning);
         *self.sim = SimState {
             world,
             driver,
@@ -625,6 +642,7 @@ fn panel(
     mut stage: Stage,
     mut over_panel: ResMut<PointerOverPanel>,
     mut typing: ResMut<Typing>,
+    offered: Res<Offered>,
     time: Res<Time<Real>>,
     mut frames: Local<FrameTimes>,
 ) -> Result {
@@ -660,7 +678,7 @@ fn panel(
             let most = ui.ctx().content_rect().height() - 60.0 - ui.min_rect().height();
             egui::ScrollArea::vertical()
                 .max_height(most.max(100.0))
-                .show(ui, |ui| tools(ui, &stage.game.0, &stage, &mut actions));
+                .show(ui, |ui| tools(ui, &offered.0, &stage, &mut actions));
         });
     let sim = &stage.sim;
     let winner = sim.world.winner().filter(|_| stage.fallen.0.is_none());
@@ -731,13 +749,13 @@ fn pointer_is_the_panels(context: &egui::Context) -> bool {
 }
 
 /// The tools panel. It only says what was asked for; `Stage::act` does it.
-fn tools(ui: &mut egui::Ui, session: &Session, stage: &Stage, actions: &mut Vec<Action>) {
+fn tools(ui: &mut egui::Ui, offered: &[ScenarioFile], stage: &Stage, actions: &mut Vec<Action>) {
+    let session = &stage.game.0;
     ui.strong("Scenario");
-    // One with no one to control is for tests and `batch`.
-    for scenario in builtin().into_iter().filter(|s| s.player.is_some()) {
-        let chosen = scenario.name == session.scenario.name;
-        if ui.selectable_label(chosen, &scenario.name).clicked() {
-            actions.push(Action::Scenario(scenario));
+    for file in offered {
+        let chosen = file.name == session.scenario.name;
+        if ui.selectable_label(chosen, &file.name).clicked() {
+            actions.push(Action::Scenario(file.clone()));
         }
     }
     ui.horizontal(|ui| {
@@ -1039,7 +1057,7 @@ mod tests {
     #[test]
     fn held_buttons_do_not_carry_to_the_new_body() -> Result<(), String> {
         let mut app = sandbox()?;
-        let recruits = by_name("champion-v-twenty").ok_or("no crowd")?;
+        let recruits = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-twenty")?;
         act(&mut app, Action::Scenario(recruits))?;
         start(&mut app);
         act(&mut app, Action::NextFighter)?;
@@ -1091,7 +1109,7 @@ mod tests {
     #[test]
     fn what_is_pressed_while_waiting_to_wake_counts() -> Result<(), String> {
         let mut app = sandbox()?;
-        let recruits = by_name("champion-v-twenty").ok_or("no crowd")?;
+        let recruits = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-twenty")?;
         act(&mut app, Action::Scenario(recruits))?;
         start(&mut app);
         act(&mut app, Action::NextFighter)?;
@@ -1119,6 +1137,31 @@ mod tests {
         hold(&mut app, Vec2::Y);
         let command = app.world_mut().resource_mut::<InputLatch>().take();
         assert_eq!(command.mv, Vec2::Y, "the walk was ignored");
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_file_is_played_by_name_and_offered() -> Result<(), String> {
+        let folder = std::env::temp_dir().join(format!("warband-offer-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+        let group = |id: &str, side: &str, x: f32| {
+            format!("(id: \"{id}\", side: {side}, count: 10, at: ({x}, 0.0))")
+        };
+        let groups = [group("a", "Blue", -4.0), group("b", "Red", 4.0)].join(", ");
+        let write = |name: &str, player: &str| {
+            let text = format!("(version: 1, groups: [{groups}], player: {player})");
+            std::fs::write(folder.join(name), text).map_err(|e| e.to_string())
+        };
+        write("ten-v-ten.ron", "Some((group: \"a\", slot: 4))")?;
+        write("watched.ron", "None")?;
+        let names: Vec<String> = offered(&folder).into_iter().map(|f| f.name).collect();
+        let found = load(Some(folder.join("ten-v-ten.ron").display().to_string()));
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        assert_eq!(names, ["ten-v-ten"]);
+        let mut session = found?;
+        let (world, driver) = session.restart();
+        assert_eq!(world.fighters.len(), 20);
+        assert_eq!(driver.possessed.map(|id| id.0), Some(4));
         Ok(())
     }
 
@@ -1521,7 +1564,7 @@ mod tests {
         let mut app = sandbox()?;
         let mut logs = LogBook::new(Some(folder.clone()));
         let session = &app.world().resource::<Game>().0;
-        logs.begin(&session.scenario.name, session.seed, &session.tuning);
+        logs.begin(&session.scenario, session.seed, &session.tuning);
         app.insert_resource(Logs(logs));
         Ok((app, folder))
     }
