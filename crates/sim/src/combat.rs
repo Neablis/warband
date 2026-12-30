@@ -364,7 +364,7 @@ fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Eve
                 let target = fighters.get(on)?;
                 let fresh = !attacker.struck.contains(&id) && !attacker.slipped.contains(&id);
                 let reached = target.side != attacker.side
-                    && within_arc(attacker, target.pos, numbers.arc_deg);
+                    && within_arc(attacker.pos, attacker.facing, target.pos, numbers.arc_deg);
                 (fresh && reached).then(|| (attacker.pos.distance(target.pos), on, target))
             })
             .collect();
@@ -408,7 +408,12 @@ fn collect_blows(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Eve
 /// What a blow does to this target: drains the guard, or hurts.
 fn force(attacker: &Fighter, target: &Fighter, numbers: &AttackTuning, tuning: &Tuning) -> Force {
     let mult = stat_mult(attacker.level);
-    let in_front = within_arc(target, attacker.pos, tuning.guard_arc_deg);
+    let in_front = within_arc(
+        target.pos,
+        target.facing,
+        attacker.pos,
+        tuning.guard_arc_deg,
+    );
     if target.stance == Stance::Guarding && in_front {
         return Force::Guard(numbers.guard_damage * mult);
     }
@@ -647,12 +652,12 @@ fn committed_steps(f: &Fighter, tuning: &Tuning) -> u16 {
 }
 
 /// Whether `point` lies within the arc of `arc_deg` degrees centred on `f`'s facing.
-fn within_arc(f: &Fighter, point: Vec2, arc_deg: f32) -> bool {
+pub(crate) fn within_arc(pos: Vec2, facing: Vec2, point: Vec2, arc_deg: f32) -> bool {
     // Someone on the very same spot is in front.
-    let Some(toward) = (point - f.pos).try_normalize() else {
+    let Some(toward) = (point - pos).try_normalize() else {
         return true;
     };
-    let angle = f.facing.perp_dot(toward).atan2(f.facing.dot(toward)).abs();
+    let angle = facing.perp_dot(toward).atan2(facing.dot(toward)).abs();
     angle <= arc_deg.to_radians() * 0.5 + 1e-4
 }
 

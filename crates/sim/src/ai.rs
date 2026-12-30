@@ -5,6 +5,7 @@ use std::f32::consts::PI;
 
 use glam::Vec2;
 
+use crate::combat;
 use crate::command::Command;
 use crate::dice::Dice;
 use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
@@ -37,7 +38,11 @@ const FEARED: f32 = 4.0;
 /// are `ENOUGH_ALLIES` of them.
 const CROWD: f32 = 3.0;
 const ENOUGH_ALLIES: u32 = 3;
-/// Allies this close to the target are sharing it, and are stepped round.
+/// At most this many go at a feared target at once, and the rest hang back. A stopgap
+/// until a group-tactics design replaces it.
+const PLACES: u8 = 2;
+/// Fighters this close to the target are sharing it: allies are stepped round, and
+/// other enemies are kept clear of.
 const SHARED: f32 = 8.0;
 /// How hard the wish for the target's back pulls, against an ally's push of up to 1.
 const BEHIND: f32 = 0.5;
@@ -92,6 +97,8 @@ pub struct Mind {
     /// move it until its chance has passed, or a second attacker would forever
     /// restart the wait.
     blocked_at: Option<u32>,
+    /// The feared target it holds one of the `PLACES` against.
+    pub(crate) engaging: Option<FighterId>,
     /// 1 or -1: which way round it circles.
     turn: f32,
     /// Which of every `THINK_EVERY` steps it rethinks on.
@@ -123,6 +130,7 @@ impl Mind {
             takes_opening: true,
             expects_blow: None,
             blocked_at: None,
+            engaging: None,
             turn,
             think_phase: u32::from(think_phase),
         }
@@ -148,7 +156,7 @@ struct Enemy {
     heavy_in: Option<u16>,
 }
 
-/// The allies who share an enemy, as far as one fighter knows.
+/// Everyone else near a fighter and its target, as far as it knows.
 struct Around {
     /// Those within `CROWD` of the enemy.
     allies: u32,
@@ -156,12 +164,18 @@ struct Around {
     /// positive: away from the allies within `SHARED` of it and toward its back. 0
     /// with none.
     step: f32,
-    /// Whether one of them can reach its side or back, past what its guard covers.
+    /// Added to any walk, to keep the other enemies on one side: round the target away
+    /// from them, and apart from each. Zero with no other enemy near.
+    clear: Vec2,
+    /// Whether another enemy could hit it where a guard toward the target does not reach.
     flanked: bool,
+    /// Whether an ally can reach the target's side or back, past what its guard covers.
+    ally_flanks: bool,
 }
 
-/// What `me` does this step.
-pub fn decide(world: &World, me: FighterId, mind: &mut Mind) -> Command {
+/// What `me` does this step. `places` counts, for each fighter, those holding a place
+/// against it, and is kept up to date.
+pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) -> Command {
     let Some(own) = usize::try_from(me.0)
         .ok()
         .and_then(|i| world.fighters.get(i))
@@ -202,7 +216,53 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind) -> Command {
         mind.has_thought = true;
         mind.intent = think(world, own, &enemy, &around, skill, mind);
     }
+    take_place(own, &enemy, mind, places);
     act(world, own, &enemy, &around, mind)
+}
+
+/// Gives up a place no longer used, and takes one before going at a feared enemy.
+/// First come, first served, in the order of the fighters. With none free it hangs back.
+fn take_place(own: &Fighter, enemy: &Enemy, mind: &mut Mind, places: &mut [u8]) {
+    // A swing under way, or a press that will become one, keeps the place.
+    let swinging = own.remembered.is_some()
+        || matches!(
+            own.stance,
+            Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
+        );
+    let holds_off = matches!(
+        mind.intent,
+        Intent::HangBack | Intent::BackOff | Intent::Dodge
+    );
+    let wanted = (feared(own, enemy) && !holds_off).then_some(enemy.id);
+    let count = |places: &mut [u8], who: FighterId, change: i8| {
+        if let Some(n) = usize::try_from(who.0).ok().and_then(|i| places.get_mut(i)) {
+            *n = n.saturating_add_signed(change);
+        }
+    };
+    if let Some(held) = mind.engaging
+        && wanted != Some(held)
+        && !swinging
+    {
+        count(places, held, -1);
+        mind.engaging = None;
+    }
+    let Some(target) = wanted else {
+        return;
+    };
+    if mind.engaging == Some(target) {
+        return;
+    }
+    let taken = usize::try_from(target.0)
+        .ok()
+        .and_then(|i| places.get(i))
+        .copied()
+        .unwrap_or(0);
+    if mind.engaging.is_none() && taken < PLACES {
+        count(places, target, 1);
+        mind.engaging = Some(target);
+    } else {
+        mind.intent = Intent::HangBack;
+    }
 }
 
 /// Takes up the latest blow on the guard, unless an earlier one is still to be answered.
@@ -225,6 +285,10 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     // How far round from `from` it stands, pushing on that way: hardest when level
     // with it, and not at all from the far side.
     let away_from = |from: Vec2| {
+        // On the very spot there is no side to step to.
+        if from == Vec2::ZERO || mine == Vec2::ZERO {
+            return 0.0;
+        }
         let angle = from.angle_to(mine);
         let way = if angle.abs() > 1e-3 {
             angle.signum()
@@ -236,22 +300,40 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     let mut allies = 0;
     let mut step = 0.0;
     let mut shared = false;
+    let toward = (enemy.pos - own.pos).normalize_or_zero();
+    let guarded = (world.tuning.guard_arc_deg.to_radians() / 2.0).cos();
+    let mut round_foes = 0.0;
+    let mut apart_from_foes = Vec2::ZERO;
     let mut flanked = false;
+    let mut ally_flanks = false;
     let strike = quick_range(world);
     for f in &world.fighters {
-        if f.side != own.side || f.id == own.id {
+        if f.id == own.id || f.id == enemy.id {
             continue;
         }
         let Some(seen) = world.seen(f.id, delay) else {
             continue;
         };
+        if seen.stance == Stance::Down {
+            continue;
+        }
+        if f.side != own.side {
+            let distance = seen.pos.distance(own.pos);
+            if distance <= SHARED {
+                round_foes += away_from(seen.pos - enemy.pos);
+                let away = (own.pos - seen.pos).normalize_or_zero();
+                apart_from_foes += away * (1.0 - distance / SHARED);
+                flanked |= distance <= danger_range(world) && toward.dot(-away) < guarded;
+            }
+            continue;
+        }
         let apart = seen.pos.distance_squared(enemy.pos);
-        if seen.stance == Stance::Down || apart > SHARED * SHARED {
+        if apart > SHARED * SHARED {
             continue;
         }
         shared = true;
         allies += u32::from(apart <= CROWD * CROWD);
-        flanked |= apart <= strike * strike && !guards(world, enemy, seen.pos);
+        ally_flanks |= apart <= strike * strike && !guards(world, enemy, seen.pos);
         step += away_from(seen.pos - enemy.pos);
     }
     if shared {
@@ -260,13 +342,15 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     Around {
         allies,
         step: step.clamp(-1.0, 1.0),
+        clear: -toward.perp() * round_foes.clamp(-1.0, 1.0) + apart_from_foes,
         flanked,
+        ally_flanks,
     }
 }
 
 /// Whether the enemy's guard would cover a blow from `from`.
 fn guards(world: &World, enemy: &Enemy, from: Vec2) -> bool {
-    enemy.facing.angle_to(from - enemy.pos).abs() <= world.tuning.guard_arc_deg.to_radians() * 0.5
+    combat::within_arc(enemy.pos, enemy.facing, from, world.tuning.guard_arc_deg)
 }
 
 /// Whether to pin the enemy for an ally. Only the one its guard is toward does, since
@@ -274,7 +358,7 @@ fn guards(world: &World, enemy: &Enemy, from: Vec2) -> bool {
 fn shove_is_worth_it(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> bool {
     world.tuning.pin_steps > 0
         && enemy.pinnable
-        && around.flanked
+        && around.ally_flanks
         && guards(world, enemy, own.pos)
         && enemy.distance <= danger_range(world)
         && own.stamina >= world.tuning.shove.stamina
@@ -454,6 +538,9 @@ fn think(
         Intent::Strike
     } else if enemy.distance > danger_range(world) + 1.0 {
         Intent::Approach
+    } else if around.flanked && enemy.distance <= danger_range(world) {
+        // Waiting behind a guard is for a duel: here it is struck from the side or back.
+        Intent::Strike
     } else if mind
         .dice
         .chance(RASH_AT_NO_SKILL + (RASH_AT_FULL_SKILL - RASH_AT_NO_SKILL) * skill)
@@ -590,6 +677,10 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
                 command.guard = own.guard_was_held;
             }
         }
+    }
+    // Its own wind-up returns above, and is not walked away with.
+    if around.clear != Vec2::ZERO {
+        command.mv += around.clear;
     }
     command
 }
