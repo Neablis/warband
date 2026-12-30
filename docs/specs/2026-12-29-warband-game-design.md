@@ -152,7 +152,7 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 - **Health** is hard to restore in battle.
 - **Guard** absorbs blows from the front, drains when blocking, and recovers with a moment of safety. At zero it breaks, leaving the fighter open to a serious hit.
 - **Stamina** pays for attacks, dodges and skills. It is what eventually stops a hero.
-- **Nerve** decides whether a soldier holds, hesitates or runs. Friends, officers, losses and visible threats move it.
+- **Nerve** decides whether a soldier holds, hesitates or runs. Friends, officers, losses and visible threats move it. It also decides how far down the ladder of `2026-12-29-group-tactics-design.md` a soldier falls.
 - **Openings** are visible states anyone can use: a broken guard, someone pinned or facing the wrong way, a packed crowd. Peak moments come from using one well, never from a hidden bonus.
 
 | Situation | How the same rules play out |
@@ -164,7 +164,7 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 
 **Better fighters choose better; they do not have faster reflexes than a person.** No AI answers something it sees in under 250 ms. Quick attacks land sooner than that, so everyone, player or AI, must expect them rather than react to them. Skill shows in spacing, timing, baiting and fewer mistakes.
 
-Enemies do not politely take turns. Low-nerve soldiers hang back because they are afraid, so a frightening fighter really does get more room.
+Enemies do not politely take turns. Low-nerve soldiers hang back because they are afraid, so a frightening fighter really does get more room. How groups fight together is in `2026-12-29-group-tactics-design.md`.
 
 ### Actions
 Every action has a wind-up, an active moment and a recovery. Wind-ups must be readable at 16 pixels through pose, flash and sound.
@@ -173,7 +173,7 @@ Every action has a wind-up, an active moment and a recovery. Wind-ups must be re
 
 A clean hit knocks its target out of step for a moment, so striking first is worth something. A blow too small for its target, like a recruit's on a champion, does not.
 
-**The shove** is how a weak soldier makes an opening for others. How it works is (my call): it does no damage. It pins the target for a moment: they can't walk, turn or dodge, though they can still strike and guard to the front. Alone it gains little, because the target still faces you. With a friend at the target's side or back, it gets past their guard. It works on a fighter of any level, guarding or not; a dodge avoids it, and someone just pinned can't be pinned again at once. Everyone has it, player and AI alike.
+**The shove** is how a weak soldier makes an opening for others. How it works is (my call): it does no damage. It knocks the target about 1.5 m straight back and pins it for a moment: they can't walk, turn or dodge, though they can still strike and guard to the front. Alone it gains little, because the target still faces you. With a friend at the target's side or back, it gets past their guard, though the knock moves the target and the friend may have to follow. It works on a fighter of any level, guarding or not; a dodge avoids it, and someone just pinned can't be pinned again at once. Everyone has it, player and AI alike.
 
 ### Controls (my call)
 | Input | Action |

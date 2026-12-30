@@ -51,6 +51,8 @@ bulk, and rallying suits officers and banner bearers.
 
 ### What they do without orders (my call)
 
+These are the floor of the ladder in `2026-12-29-group-tactics-design.md`: what a soldier falls back to.
+
 | Type | Default |
 |---|---|
 | Shield | Stay in line, face the nearest threat, keep guard up while threatened. Does not chase |
