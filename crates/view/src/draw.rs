@@ -15,14 +15,18 @@ use crate::SimState;
 use crate::feel::{Flash, Flashes, Shake};
 use crate::figure::{self, Look, Pose, Rgb};
 
-/// Screen pixels to one pixel of art.
-const ZOOM: f32 = 4.0;
+/// The least and most screen pixels to one pixel of art.
+const ZOOM_LEAST: u8 = 2;
+const ZOOM_MOST: u8 = 4;
+/// What one fighter is drawn over the next by. More than the parts of one picture
+/// are apart, and more than rounding can lose.
+const RANK_DEPTH: f32 = 1e-3;
 /// Art pixels above the feet that weapons, shields and aim are centred on.
 pub(crate) const AIM_HEIGHT: f32 = 6.0;
 /// Side of one square of grass.
 const TILE: f32 = 128.0;
-/// Squares of grass each way from the middle one.
-const TILES: i8 = 3;
+/// Squares of grass each way from the middle one: enough for a big window zoomed out.
+const TILES: i8 = 5;
 /// A fighter of this level or higher is drawn as a champion.
 const CHAMPION: u8 = 9;
 /// How far the camera leans towards the cursor, and no further than `LEAN_MOST` pixels.
@@ -42,19 +46,60 @@ pub(crate) fn to_pixels(metres: Vec2) -> Vec2 {
     metres * figure::PIXELS_PER_METRE
 }
 
+/// How many screen pixels each pixel of art is drawn as, always a whole number so
+/// that they stay square.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Zoom(u8);
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Zoom(ZOOM_MOST)
+    }
+}
+
+impl Zoom {
+    pub fn scale(self) -> f32 {
+        f32::from(self.0)
+    }
+
+    /// `notches` closer, or further if negative, as far as the limits.
+    pub(crate) fn stepped(self, notches: i8) -> Zoom {
+        Zoom(
+            self.0
+                .saturating_add_signed(notches)
+                .clamp(ZOOM_LEAST, ZOOM_MOST),
+        )
+    }
+}
+
 /// Where to draw something: on a screen pixel, so that no art pixel is smeared.
-pub(crate) fn snapped(pixels: Vec2) -> Vec2 {
-    (pixels * ZOOM).round() / ZOOM
+pub(crate) fn snapped(pixels: Vec2, zoom: Zoom) -> Vec2 {
+    (pixels * zoom.scale()).round() / zoom.scale()
 }
 
-/// Nearer the bottom of the screen is in front.
-fn depth(feet: f32) -> f32 {
-    -feet * 0.001
+/// The depth of each fighter's picture, given how high up the screen each one's
+/// feet are, in the order of the list. Lower is in front; of two level, the later
+/// one is. No two share a depth.
+pub(crate) fn layers(feet: impl Iterator<Item = f32>) -> Vec<f32> {
+    let mut back_to_front: Vec<(f32, usize)> = feet.zip(0..).collect();
+    back_to_front.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut depths = vec![0.0; back_to_front.len()];
+    for (rank, (_, index)) in (0u16..).zip(back_to_front) {
+        if let Some(depth) = depths.get_mut(index) {
+            *depth = f32::from(rank) * RANK_DEPTH;
+        }
+    }
+    depths
 }
 
-/// The depth of one fighter's picture, so that no two fighters share one.
-pub(crate) fn layer(feet: f32, who: FighterId) -> f32 {
-    depth(feet) + f32::from(u16::try_from(who.0).unwrap_or(u16::MAX)) * 2e-5
+/// `layers` of everyone in the fight as they are drawn.
+pub(crate) fn layers_of(world: &World, alpha: f32, zoom: Zoom) -> Vec<f32> {
+    layers(
+        world
+            .fighters
+            .iter()
+            .map(|f| snapped(feet(f, alpha), zoom).y),
+    )
 }
 
 /// The fighter with this id, which is also its place in the list.
@@ -63,9 +108,10 @@ pub(crate) fn fighter(world: &World, id: FighterId) -> Option<&Fighter> {
     world.fighters.get(index).filter(|f| f.id == id)
 }
 
-/// Where `f` stands, `alpha` of the way from the last step to this one.
+/// Where `f` stands, `alpha` of the way from the last step to this one. Art is
+/// drawn there once `snapped`.
 pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
-    snapped(to_pixels(f.prev_pos.lerp(f.pos, alpha)))
+    to_pixels(f.prev_pos.lerp(f.pos, alpha))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -185,7 +231,7 @@ pub(crate) fn setup(
 ) {
     let mut projection = OrthographicProjection::default_2d();
     projection.scaling_mode = ScalingMode::WindowSize;
-    projection.scale = 1.0 / ZOOM;
+    projection.scale = 1.0 / Zoom::default().scale();
     commands.spawn((Camera2d, Projection::Orthographic(projection)));
     let grass = art.get(Picture::Grass, &mut images);
     for x in -TILES..=TILES {
@@ -238,6 +284,16 @@ pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local
     *drawn = (*drawn).max(sim.world.fighters.len());
 }
 
+/// Brings the camera to a zoom just asked for.
+pub(crate) fn lens(zoom: Res<Zoom>, mut camera: Single<&mut Projection, With<Camera2d>>) {
+    if !zoom.is_changed() {
+        return;
+    }
+    if let Projection::Orthographic(projection) = &mut **camera {
+        projection.scale = 1.0 / zoom.scale();
+    }
+}
+
 /// The angle of the facing, and which way up the figure holds things.
 fn facing(f: &Fighter) -> (f32, f32) {
     let side = if f.facing.x >= 0.0 { 1.0 } else { -1.0 };
@@ -261,18 +317,22 @@ fn turn_of(angle: f32) -> (u8, Vec2) {
 pub(crate) fn fighters(
     sim: Res<SimState>,
     time: Res<Time<Fixed>>,
-    flashes: Res<Flashes>,
+    (flashes, zoom): (Res<Flashes>, Res<Zoom>),
     mut art: ResMut<Art>,
     mut images: ResMut<Assets<Image>>,
     mut pieces: Query<(&Piece, &mut Sprite, &mut Transform, &mut Visibility)>,
 ) {
     let alpha = time.overstep_fraction();
     let tuning = &sim.world.tuning;
+    let zoom = *zoom;
+    let depths = layers_of(&sim.world, alpha, zoom);
     for (piece, mut sprite, mut transform, mut visibility) in &mut pieces {
         let Some(f) = fighter(&sim.world, piece.who) else {
             *visibility = Visibility::Hidden;
             continue;
         };
+        let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
+        let depth = depth.copied().unwrap_or_default();
         let down = f.stance == Stance::Down;
         // Almost every spark, ring and puff is out of sight, so none of one is
         // worked out.
@@ -295,7 +355,7 @@ pub(crate) fn fighters(
             side: f.side,
             champion: f.level >= CHAMPION,
         };
-        let at = feet(f, alpha);
+        let at = snapped(feet(f, alpha), zoom);
         let hand = at + Vec2::new(0.0, AIM_HEIGHT);
         let hold = figure::hold(&f.stance, tuning);
         let (angle, up) = facing(f);
@@ -316,11 +376,12 @@ pub(crate) fn fighters(
                 let rise = f32::from(age.unwrap_or(0) / 3);
                 (at + Vec2::new(0.0, 3.0 + rise), 40.0)
             }
-            // Over the bars, so that no crowd hides it.
+            // Over its owner's bars, and in their order with everyone else's.
             Part::Arrow => {
                 shown = !down && sim.driver.possessed == Some(f.id);
                 sprite.image = art.get(Picture::Arrow, &mut images);
-                (at + Vec2::new(0.0, ARROW_HEIGHT_OVER), 60.0)
+                let z = crate::bars::bar_z(depth, false) + RANK_DEPTH / 4.0;
+                (at + Vec2::new(0.0, ARROW_HEIGHT_OVER), z)
             }
             Part::Body => {
                 let moving = f.prev_pos.distance_squared(f.pos) > 1e-6;
@@ -334,10 +395,7 @@ pub(crate) fn fighters(
                 };
                 sprite.image = art.get(Picture::Body(look, pose, flash), &mut images);
                 sprite.flip_x = up < 0.0;
-                (
-                    at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE),
-                    layer(at.y, f.id),
-                )
+                (at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE), depth)
             }
             Part::Weapon => {
                 shown = !down;
@@ -351,18 +409,15 @@ pub(crate) fn fighters(
                 } else {
                     behind
                 };
-                (
-                    snapped(hand + direction * out),
-                    layer(at.y, f.id) + 0.0002 * back,
-                )
+                (snapped(hand + direction * out, zoom), depth + 0.0002 * back)
             }
             Part::Shield => {
                 shown = !down;
                 let flash = flashes.shows(Flash::Shield(f.id)).then_some([255, 224, 96]);
                 sprite.image = art.get(Picture::Shield(look, flash), &mut images);
                 (
-                    snapped(hand + shield_from_hand(f, hold.shield_out)),
-                    layer(at.y, f.id) + 0.0001 * behind,
+                    snapped(hand + shield_from_hand(f, hold.shield_out), zoom),
+                    depth + 0.0001 * behind,
                 )
             }
             Part::Spark(n) => {
@@ -372,7 +427,7 @@ pub(crate) fn fighters(
                 let way =
                     Vec2::from_angle(f32::from(n) / f32::from(SPARKS) * std::f32::consts::TAU);
                 let shield = hand + shield_from_hand(f, hold.shield_out);
-                (snapped(shield + way * out), 400.0)
+                (snapped(shield + way * out, zoom), 400.0)
             }
             Part::Swoosh(dot) => {
                 // A shove cuts no air.
@@ -393,7 +448,7 @@ pub(crate) fn fighters(
                 };
                 let direction = Vec2::from_angle(angle + across * arc.to_radians());
                 let out = hold.weapon_reach * figure::PIXELS_PER_METRE;
-                (snapped(hand + direction * out), 400.0)
+                (snapped(hand + direction * out, zoom), 400.0)
             }
         };
         transform.translation = position.extend(z);
@@ -445,11 +500,11 @@ fn pose(stance: Stance, pinned: bool, moving: bool, tick: u32) -> Pose {
 
 /// How far the view leans from the fighter. With the cursor outside the window
 /// it stays where it was.
-fn lean(cursor: Option<Vec2>, window: Vec2, last: Vec2) -> Vec2 {
+fn lean(cursor: Option<Vec2>, window: Vec2, last: Vec2, zoom: Zoom) -> Vec2 {
     cursor.map_or(last, |cursor| {
         let from_middle = cursor - window / 2.0;
         // The window counts downwards and the world upwards.
-        (Vec2::new(from_middle.x, -from_middle.y) / ZOOM * LEAN).clamp_length_max(LEAN_MOST)
+        (Vec2::new(from_middle.x, -from_middle.y) / zoom.scale() * LEAN).clamp_length_max(LEAN_MOST)
     })
 }
 
@@ -469,7 +524,7 @@ pub(crate) struct Watched {
 /// the grass under the view.
 pub(crate) fn camera(
     sim: Res<SimState>,
-    (time, real): (Res<Time<Fixed>>, Res<Time<Real>>),
+    (time, real, zoom): (Res<Time<Fixed>>, Res<Time<Real>>, Res<Zoom>),
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Ground>)>,
     mut grass: Query<(&Ground, &mut Transform)>,
@@ -495,8 +550,9 @@ pub(crate) fn camera(
     let Some(f) = followed else {
         return;
     };
-    seen.leaning = lean(window.cursor_position(), window.size(), seen.leaning);
-    let over = feet(f, time.overstep_fraction()) + Vec2::new(0.0, AIM_HEIGHT);
+    let zoom = *zoom;
+    seen.leaning = lean(window.cursor_position(), window.size(), seen.leaning, zoom);
+    let over = snapped(feet(f, time.overstep_fraction()), zoom) + Vec2::new(0.0, AIM_HEIGHT);
     if seen.focus.is_some() && seen.focus != focus {
         seen.slide = seen.middle.map(|from| (from, Duration::ZERO));
     } else if let Some((_, run)) = &mut seen.slide {
@@ -508,7 +564,7 @@ pub(crate) fn camera(
         from.lerp(over, run.div_duration_f32(SLIDE))
     });
     seen.middle = Some(middle);
-    let at = snapped(middle + seen.leaning + to_pixels(shake.offset()));
+    let at = snapped(middle + seen.leaning + to_pixels(shake.offset()), zoom);
     camera.translation = at.extend(camera.translation.z);
     let under = (at / TILE).round() * TILE;
     for (Ground(offset), mut transform) in &mut grass {
@@ -568,6 +624,7 @@ mod tests {
         });
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<Flashes>();
+        world.init_resource::<Zoom>();
         world.init_resource::<Art>();
         world.init_resource::<Assets<Image>>();
         world.run_system_once(spawn).map_err(|e| e.to_string())?;
@@ -601,6 +658,7 @@ mod tests {
         });
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<Flashes>();
+        world.init_resource::<Zoom>();
         world.init_resource::<Art>();
         world.init_resource::<Assets<Image>>();
         world.run_system_once(spawn).map_err(|e| e.to_string())?;
@@ -653,6 +711,7 @@ mod tests {
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<Time<Real>>();
         world.init_resource::<Flashes>();
+        world.init_resource::<Zoom>();
         world.init_resource::<Shake>();
         world.init_resource::<Art>();
         world.init_resource::<Assets<Image>>();
@@ -737,19 +796,35 @@ mod tests {
     #[test]
     fn the_view_holds_when_the_cursor_leaves() {
         let window = Vec2::new(1280.0, 720.0);
-        let leaning = lean(Some(Vec2::new(1280.0, 360.0)), window, Vec2::ZERO);
+        let leaning = lean(
+            Some(Vec2::new(1280.0, 360.0)),
+            window,
+            Vec2::ZERO,
+            Zoom::default(),
+        );
         assert!(leaning.x > 0.0, "no lean towards the cursor");
-        assert_eq!(lean(None, window, leaning), leaning, "the view jumped");
+        let held = lean(None, window, leaning, Zoom::default());
+        assert_eq!(held, leaning, "the view jumped");
+    }
+
+    #[test]
+    fn lower_is_in_front_for_any_ids() {
+        // Five hundred, all level but the first, who is lowest, and the last, highest.
+        let mut feet = vec![0.5; 500];
+        if let [first, .., last] = &mut feet[..] {
+            (*first, *last) = (0.0, 1.0);
+        }
+        let depths = layers(feet.into_iter());
+        assert!(
+            depths[0] > depths[499],
+            "one higher up is drawn over one lower down"
+        );
+        assert!(depths[0] > depths[1], "nor over one a little higher");
     }
 
     #[test]
     fn level_fighters_have_their_own_depth() {
-        let (a, b) = (FighterId(0), FighterId(1));
-        assert!(
-            layer(12.25, a) < layer(12.25, b),
-            "two bodies share a depth"
-        );
-        // Still nearer the bottom in front, whoever it is.
-        assert!(layer(0.0, a) > layer(1.0, b));
+        let depths = layers([12.25, 12.25].into_iter());
+        assert!(depths[0] < depths[1], "two bodies share a depth");
     }
 }

@@ -100,13 +100,19 @@ impl Plugin for ViewPlugin {
             .init_resource::<feel::Shake>()
             .init_resource::<sound::Wanted>()
             .init_resource::<draw::Art>()
+            .init_resource::<draw::Zoom>()
             .init_resource::<overlay::Overlays>()
             .init_resource::<Blend>()
             .init_resource::<Kept>()
             .add_systems(Startup, (draw::setup, sound::setup))
             .add_systems(
                 PreUpdate,
-                (input::gather.in_set(Gathering), input::light_trigger).after(InputSystems),
+                (
+                    input::gather.in_set(Gathering),
+                    input::zoom,
+                    input::light_trigger,
+                )
+                    .after(InputSystems),
             )
             .add_systems(
                 FixedUpdate,
@@ -125,6 +131,7 @@ impl Plugin for ViewPlugin {
                     draw::spawn,
                     draw::fighters,
                     bars::draw,
+                    draw::lens,
                     draw::camera,
                     overlay::arcs,
                     overlay::intents,

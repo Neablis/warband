@@ -6,7 +6,7 @@ use sim::fighter::FighterId;
 use sim::power::stat_mult;
 
 use crate::SimState;
-use crate::draw::{feet, fighter, layer, snapped};
+use crate::draw::{Zoom, feet, fighter, layers_of, snapped};
 use crate::feel::{Flash, Flashes};
 
 /// Pixels a full bar is long.
@@ -37,10 +37,11 @@ pub(crate) fn spawn(commands: &mut Commands, who: FighterId) {
     }
 }
 
-/// Above every body. One fighter's bars are wholly over or under another's.
-fn bar_z(feet: f32, who: FighterId, back: bool) -> f32 {
-    let fill = if back { 0.0 } else { 1e-5 };
-    50.0 + layer(feet, who) + fill
+/// Above every body, in the order of the bodies: `depth` is the body's. One
+/// fighter's bars are wholly over or under another's.
+pub(crate) fn bar_z(depth: f32, back: bool) -> f32 {
+    let fill = if back { 0.0 } else { 1e-4 };
+    50.0 + depth + fill
 }
 
 /// Whole pixels of a bar to fill. Anything left at all shows one.
@@ -54,16 +55,18 @@ fn filled(value: f32, max: f32) -> f32 {
 pub(crate) fn draw(
     sim: Res<SimState>,
     time: Res<Time<Fixed>>,
-    flashes: Res<Flashes>,
+    (flashes, zoom): (Res<Flashes>, Res<Zoom>),
     mut bars: Query<(&BarSprite, &mut Sprite, &mut Transform)>,
 ) {
     let tuning = &sim.world.tuning;
+    let zoom = *zoom;
+    let depths = layers_of(&sim.world, time.overstep_fraction(), zoom);
     for (bar, mut sprite, mut transform) in &mut bars {
         let Some(f) = fighter(&sim.world, bar.who) else {
             continue;
         };
         let mult = stat_mult(f.level);
-        let at = feet(f, time.overstep_fraction());
+        let at = snapped(feet(f, time.overstep_fraction()), zoom);
         let (colour, width, height, below) = match bar.bar {
             Bar::Back => (Color::srgb_u8(24, 16, 28), LENGTH + 2.0, 7.0, 5.0),
             Bar::Health => (
@@ -97,24 +100,29 @@ pub(crate) fn draw(
             Bar::Back => -(LENGTH + 2.0) / 2.0,
             Bar::Health | Bar::Guard | Bar::Stamina => -LENGTH / 2.0,
         };
-        let z = bar_z(at.y, f.id, matches!(bar.bar, Bar::Back));
-        transform.translation = snapped(at + Vec2::new(left, -below)).extend(z);
+        let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
+        let depth = depth.copied().unwrap_or_default();
+        let z = bar_z(depth, matches!(bar.bar, Bar::Back));
+        transform.translation = snapped(at + Vec2::new(left, -below), zoom).extend(z);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::layers;
 
     #[test]
     fn overlapping_bars_do_not_interleave() {
-        let (a, b) = (FighterId(0), FighterId(1));
-        for y in [-300.0, 0.0, 300.25] {
+        // Level with each other, at the back of five hundred and at the front.
+        let depths = layers(std::iter::repeat_n(0.0, 500));
+        for pair in depths.windows(2) {
+            let &[a, b] = pair else { continue };
             assert!(
-                bar_z(y, a, false) < bar_z(y, b, true),
-                "one fighter's fill shows through the other's bar at {y}"
+                bar_z(a, false) < bar_z(b, true),
+                "one fighter's fill shows through the other's bar at {a}"
             );
-            assert!(bar_z(y, a, true) < bar_z(y, a, false));
+            assert!(bar_z(a, true) < bar_z(a, false));
         }
     }
 }

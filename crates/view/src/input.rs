@@ -4,6 +4,7 @@
 //! remembered until a step takes it.
 
 use bevy::input::gamepad::{ButtonSettings, GamepadSettings};
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use sim::command::Command;
@@ -11,7 +12,7 @@ use sim::fighter::{AttackKind, Fighter, Press, Stance};
 use sim::world::World as Fight;
 
 use crate::SimState;
-use crate::draw::{AIM_HEIGHT, to_pixels};
+use crate::draw::{AIM_HEIGHT, Zoom, to_pixels};
 use crate::feel::Shake;
 
 /// How far a stick has to lean before it counts: a resting stick is not still.
@@ -21,6 +22,8 @@ const AIM_DEADZONE: f32 = 0.3;
 /// asks for three quarters, and a lighter pull would do nothing, unrecorded.
 const TRIGGER_DOWN: f32 = 0.25;
 const TRIGGER_UP: f32 = 0.15;
+/// Pixels scrolled on a trackpad that count as one notch of a wheel.
+const SCROLL_NOTCH: f32 = 40.0;
 
 /// The keys whose press says the person is at the keyboard.
 const DESK_KEYS: [KeyCode; 6] = [
@@ -358,6 +361,33 @@ fn down<T: Copy + Eq + std::hash::Hash + Send + Sync + 'static>(
     button: T,
 ) -> bool {
     input.pressed(button) || input.just_pressed(button)
+}
+
+/// Zooms on the mouse wheel and the controller's d-pad, up being closer.
+pub(crate) fn zoom(
+    scroll: Res<AccumulatedMouseScroll>,
+    pads: Query<&Gamepad>,
+    over_panel: Res<PointerOverPanel>,
+    mut zoom: ResMut<Zoom>,
+    // The part of a notch scrolled so far.
+    mut built: Local<f32>,
+) {
+    // Over a panel, the wheel scrolls the panel.
+    if !over_panel.0 {
+        *built += match scroll.unit {
+            MouseScrollUnit::Line => scroll.delta.y,
+            MouseScrollUnit::Pixel => scroll.delta.y / SCROLL_NOTCH,
+        };
+    }
+    let whole = built.trunc();
+    *built -= whole;
+    let pressed = |button| i8::from(pads.iter().any(|p| p.just_pressed(button)));
+    // A float-to-integer `as` stops at the ends of the integer's range.
+    let notches = (whole as i8)
+        .saturating_add(pressed(GamepadButton::DPadUp) - pressed(GamepadButton::DPadDown));
+    let wanted = zoom.stepped(notches);
+    // Only a real change, so that the camera is left alone otherwise.
+    zoom.set_if_neq(wanted);
 }
 
 /// Reads the keyboard, mouse, controllers and window into the latch.
@@ -1190,6 +1220,46 @@ mod tests {
             tilt(&mut world, resting, GamepadAxis::LeftStickX, 0.0);
             tilt(&mut world, pushed, GamepadAxis::LeftStickX, 1.0);
             assert_eq!(gathered(&mut world)?.mv, Vec2::X, "{pushed} was not heard");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn zoom_stays_between_two_and_four() -> Result<(), String> {
+        let mut world = World::new();
+        world.init_resource::<AccumulatedMouseScroll>();
+        world.init_resource::<PointerOverPanel>();
+        world.init_resource::<Zoom>();
+        let pad = world.spawn(Gamepad::default()).id();
+        let mut frames = Schedule::default();
+        frames.add_systems(zoom);
+        let mut wheel = |world: &mut World, unit, y: f32| {
+            let mut scroll = world.resource_mut::<AccumulatedMouseScroll>();
+            (scroll.unit, scroll.delta) = (unit, Vec2::new(0.0, y));
+            frames.run(world);
+            world.resource::<Zoom>().scale()
+        };
+        let line = MouseScrollUnit::Line;
+        assert_eq!(wheel(&mut world, line, 0.0), 4.0, "not as it was");
+        assert_eq!(wheel(&mut world, line, 1.0), 4.0, "closer than four");
+        assert_eq!(wheel(&mut world, line, -1.0), 3.0);
+        assert_eq!(wheel(&mut world, line, -5.0), 2.0, "further than two");
+        assert_eq!(wheel(&mut world, line, 1.0), 3.0);
+        // A trackpad sends a notch in pieces.
+        let pixel = MouseScrollUnit::Pixel;
+        assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 3.0);
+        assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 4.0);
+        world.resource_mut::<PointerOverPanel>().0 = true;
+        assert_eq!(wheel(&mut world, line, -1.0), 4.0, "scrolled a panel");
+        for (button, levels) in [
+            (GamepadButton::DPadDown, [3.0, 2.0, 2.0]),
+            (GamepadButton::DPadUp, [3.0, 4.0, 4.0]),
+        ] {
+            for level in levels {
+                set_down(&mut world, pad, button, false);
+                set_down(&mut world, pad, button, true);
+                assert_eq!(wheel(&mut world, line, 0.0), level, "{button:?}");
+            }
         }
         Ok(())
     }

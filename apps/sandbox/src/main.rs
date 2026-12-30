@@ -6,7 +6,9 @@
 mod log;
 mod session;
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
 use bevy::ecs::system::SystemParam;
@@ -34,6 +36,8 @@ const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.
 /// Where the fight logs go, however the program is started.
 const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 const SEED: u64 = 1;
+/// Drawn frames the frame-time readout looks back over: two seconds at 60 a second.
+const FRAMES_TOLD: usize = 120;
 /// What is shown while the fight is held for a controller that dropped out.
 const PAD_LOST: &str = "The controller disconnected. A button or key goes on with the fight.";
 
@@ -42,6 +46,34 @@ struct Game(Session);
 
 #[derive(Resource)]
 struct Logs(LogBook);
+
+/// How long the latest frames took.
+#[derive(Default)]
+struct FrameTimes(VecDeque<Duration>);
+
+impl FrameTimes {
+    fn add(&mut self, frame: Duration) {
+        if self.0.len() >= FRAMES_TOLD {
+            self.0.pop_front();
+        }
+        self.0.push_back(frame);
+    }
+
+    fn told(&self) -> String {
+        let total: Duration = self.0.iter().sum();
+        let worst = self.0.iter().max().copied().unwrap_or_default();
+        let mean = total.as_secs_f64() / self.0.len().max(1) as f64;
+        if mean <= 0.0 {
+            return "Frame: -".to_owned();
+        }
+        format!(
+            "Frame: {:.1} ms ({:.0} a second), worst {:.1} ms",
+            mean * 1000.0,
+            1.0 / mean,
+            worst.as_secs_f64() * 1000.0
+        )
+    }
+}
 
 /// The line shown once the person's fighter has fallen.
 #[derive(Resource, Default)]
@@ -77,8 +109,13 @@ const NOT_A_START: [KeyCode; 17] = [
 ];
 
 /// The controller's own buttons that do not start the fight: Menu, which fights
-/// again, and the Xbox button, which is the computer's.
-const PAD_NOT_A_START: [GamepadButton; 2] = [GamepadButton::Start, GamepadButton::Mode];
+/// again, the Xbox button, which is the computer's, and the d-pad's zoom.
+const PAD_NOT_A_START: [GamepadButton; 4] = [
+    GamepadButton::Start,
+    GamepadButton::Mode,
+    GamepadButton::DPadUp,
+    GamepadButton::DPadDown,
+];
 
 fn main() -> AppExit {
     let mut args = std::env::args().skip(1);
@@ -552,7 +589,7 @@ fn hotkeys(
     }
 }
 
-const CONTROLS: [(&str, &str); 14] = [
+const CONTROLS: [(&str, &str); 15] = [
     ("W A S D", "move"),
     ("Mouse", "aim"),
     ("Left click", "quick attack; hold for a heavy"),
@@ -567,9 +604,10 @@ const CONTROLS: [(&str, &str); 14] = [
     ("Tab", "control the next fighter"),
     ("V", "watch only"),
     ("O", "overlays"),
+    ("Mouse wheel", "zoom"),
 ];
 
-const PAD_CONTROLS: [(&str, &str); 8] = [
+const PAD_CONTROLS: [(&str, &str); 9] = [
     ("Left stick", "move"),
     ("Right stick", "aim; let go to face the enemy"),
     ("RB", "quick attack"),
@@ -577,6 +615,7 @@ const PAD_CONTROLS: [(&str, &str); 8] = [
     ("LB", "guard; during your wind-up, feint"),
     ("A", "dodge"),
     ("X", "shove"),
+    ("D-pad up / down", "zoom"),
     ("Menu", "fight again"),
 ];
 
@@ -585,7 +624,10 @@ fn panel(
     mut stage: Stage,
     mut over_panel: ResMut<PointerOverPanel>,
     mut typing: ResMut<Typing>,
+    time: Res<Time<Real>>,
+    mut frames: Local<FrameTimes>,
 ) -> Result {
+    frames.add(time.delta());
     let context = contexts.ctx_mut()?;
     egui::Window::new("Controls")
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
@@ -610,6 +652,7 @@ fn panel(
         .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
         .resizable(false)
         .show(context, |ui| {
+            ui.label(frames.told());
             if let Some(message) = &stage.game.0.message {
                 ui.colored_label(egui::Color32::RED, message);
             }
@@ -876,6 +919,21 @@ mod tests {
     }
 
     #[test]
+    fn the_readout_tells_the_mean_and_the_worst_of_late() {
+        let mut frames = FrameTimes::default();
+        // One long ago, which is forgotten.
+        frames.add(Duration::from_millis(500));
+        for _ in 1..FRAMES_TOLD {
+            frames.add(Duration::from_millis(10));
+        }
+        frames.add(Duration::from_millis(130));
+        assert_eq!(
+            frames.told(),
+            "Frame: 11.0 ms (91 a second), worst 130.0 ms"
+        );
+    }
+
+    #[test]
     fn the_fight_waits_for_a_press() -> Result<(), String> {
         let mut app = sandbox()?;
         for _ in 0..5 {
@@ -904,6 +962,11 @@ mod tests {
         pad_press(&mut app, GamepadButton::Mode);
         frame(&mut app);
         assert_eq!(frame(&mut app), 0, "the Xbox button started the fight");
+        pad_press(&mut app, GamepadButton::DPadUp);
+        frame(&mut app);
+        pad_press(&mut app, GamepadButton::DPadDown);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "zooming started the fight");
         pad_press(&mut app, GamepadButton::RightTrigger2);
         frame(&mut app);
         assert!(frame(&mut app) > 0, "the trigger did not start the fight");
