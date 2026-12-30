@@ -271,10 +271,20 @@ impl InputLatch {
     pub fn take(&mut self) -> Command {
         // A guard tapped between two steps is still up for one, so that it can feint.
         let guard_tapped = self.guard.take_press() | self.pad_guard.take_press();
+        // While part of a walk is held over, a small other part is the stick
+        // wavering, and a dodge would take it at full speed.
+        let held_over = self.stale != Vec2::ZERO;
+        let counted = |part: f32, stale: f32| {
+            if stale != 0.0 || (held_over && part.abs() < STRAY) {
+                0.0
+            } else {
+                part
+            }
+        };
         Command {
             mv: Vec2::new(
-                if self.stale.x == 0.0 { self.mv.x } else { 0.0 },
-                if self.stale.y == 0.0 { self.mv.y } else { 0.0 },
+                counted(self.mv.x, self.stale.x),
+                counted(self.mv.y, self.stale.y),
             ),
             face: self.aim,
             attack_pressed: self.attack.take_press()
@@ -316,6 +326,9 @@ impl InputLatch {
         };
     }
 }
+
+/// The most of a walk that a stick held another way strays by.
+const STRAY: f32 = 0.2;
 
 /// 1, -1, or 0 for none.
 fn sign(part: f32) -> f32 {
@@ -934,6 +947,19 @@ mod tests {
         });
         latch.frame(walking(Vec2::X));
         assert_eq!(latch.take().mv, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_held_stick_that_wavers_does_not_walk() {
+        // From a little to one side, and from dead straight, to a little to the other.
+        for held in [0.02, 0.0] {
+            let mut latch = InputLatch::default();
+            latch.frame(walking(Vec2::new(held, 1.0)));
+            latch.let_go();
+            latch.frame(walking(Vec2::new(held, 1.0)));
+            latch.frame(walking(Vec2::new(-0.02, 1.0)));
+            assert_eq!(latch.take().mv, Vec2::ZERO, "held at {held}");
+        }
     }
 
     #[test]

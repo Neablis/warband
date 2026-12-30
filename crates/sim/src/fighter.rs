@@ -102,4 +102,7 @@ pub struct Fighter {
     pub pinned_left: u16,
     /// Steps after a pin in which another cannot take.
     pub pin_immune_left: u16,
+    /// The enemy its AI is keeping to. Always `None` for one a person holds, and with
+    /// `target_stickiness` at 0.
+    pub target: Option<FighterId>,
 }

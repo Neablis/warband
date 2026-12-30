@@ -74,6 +74,7 @@ impl World {
                     recoil: 0,
                     pinned_left: 0,
                     pin_immune_left: 0,
+                    target: None,
                 }
             })
             .collect();
@@ -202,7 +203,12 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         recoil,
         pinned_left,
         pin_immune_left,
+        target,
     } = fighter;
+    // Only when there is one, so that a fight without stickiness hashes as it did.
+    if let Some(target) = target {
+        target.hash(hasher);
+    }
     (id, side, level, remembered).hash(hasher);
     (struck, slipped, recoil).hash(hasher);
     (pinned_left, pin_immune_left).hash(hasher);
