@@ -375,6 +375,20 @@ fn the_bar_for_a_standout_rises_with_the_fights_compared() {
     assert_eq!(standouts(&usual_and_one(2000, 6.5)), 1);
 }
 
+/// One man taking the only tenth of an enemy his side got is not domination.
+#[test]
+fn a_side_that_took_down_under_one_fighters_worth_has_no_best_fighter() {
+    let run = |only: f32| {
+        let mut fights = with_best_of(std::iter::repeat_n(2.5, 100));
+        for (i, f) in fights[99].fighters.iter_mut().enumerate().take(10) {
+            f.output = if i == 6 { only } else { 0.0 };
+        }
+        standouts(&Report::of(&fights, &[]))
+    };
+    assert_eq!(run(0.9), 0);
+    assert_eq!(run(1.0), 1);
+}
+
 /// Where best fighters vary this much the spread alone would put the bar past
 /// 10, which is all that one of ten can do.
 #[test]
