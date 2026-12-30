@@ -173,7 +173,7 @@ Every action has a wind-up, an active moment and a recovery. Wind-ups must be re
 
 A clean hit knocks its target out of step for a moment, so striking first is worth something. A blow too small for its target, like a recruit's on a champion, does not.
 
-**The shove** is how a weak soldier makes an opening for others. How it works is (my call): it does no damage. It pins the target for a moment: they can't walk, turn or dodge, though they can still strike and guard to the front. Alone it gains little, because the target still faces you. With a friend at the target's side or back, it gets past their guard. It works on a fighter of any level, guarding or not; a dodge avoids it, and someone just pinned can't be pinned again at once. Everyone has it, player and AI alike.
+**The shove** is how a weak soldier makes an opening for others. How it works is (my call): it does no damage. It knocks the target about 1.5 m straight back and pins it for a moment: they can't walk, turn or dodge, though they can still strike and guard to the front. Alone it gains little, because the target still faces you. With a friend at the target's side or back, it gets past their guard, though the knock moves the target and the friend may have to follow. It works on a fighter of any level, guarding or not; a dodge avoids it, and someone just pinned can't be pinned again at once. Everyone has it, player and AI alike.
 
 ### Controls (my call)
 | Input | Action |
