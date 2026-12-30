@@ -245,8 +245,26 @@ pub(crate) fn setup(
     }
 }
 
-/// Gives sprites to any fighter without them. `drawn` counts those that have them.
-pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local<usize>) {
+/// Gives sprites to any fighter without them, and takes away those of a fighter
+/// the fight no longer has. `drawn` counts those that have them.
+pub(crate) fn spawn(
+    mut commands: Commands,
+    sim: Res<SimState>,
+    mut drawn: Local<usize>,
+    pieces: Query<(Entity, &Piece)>,
+    bars: Query<(Entity, &crate::bars::BarSprite)>,
+) {
+    let fighters = sim.world.fighters.len();
+    // A fight with fewer in it has replaced the last one. An id is a place in
+    // the list, so the sprites up to there serve whoever has it now.
+    if fighters < *drawn {
+        let owned = pieces.iter().map(|(entity, p)| (entity, p.who));
+        for (entity, who) in owned.chain(bars.iter().map(|(entity, b)| (entity, b.who))) {
+            if usize::try_from(who.0).is_ok_and(|place| place >= fighters) {
+                commands.entity(entity).despawn();
+            }
+        }
+    }
     for f in sim.world.fighters.iter().skip(*drawn) {
         let parts = [Part::Shadow, Part::Body, Part::Weapon, Part::Shield]
             .into_iter()
@@ -281,7 +299,7 @@ pub(crate) fn spawn(mut commands: Commands, sim: Res<SimState>, mut drawn: Local
         }
         crate::bars::spawn(&mut commands, f.id);
     }
-    *drawn = (*drawn).max(sim.world.fighters.len());
+    *drawn = fighters;
 }
 
 /// Brings the camera to a zoom just asked for.
@@ -580,6 +598,53 @@ mod tests {
     use sim::tuning::Tuning;
 
     use super::*;
+
+    /// How many fighters have sprites or bars, and how many of those there are.
+    fn held(world: &mut bevy::prelude::World) -> (usize, usize) {
+        let mut pieces = world.query::<&Piece>();
+        let mut bars = world.query::<&crate::bars::BarSprite>();
+        let owners: std::collections::HashSet<FighterId> = pieces
+            .iter(world)
+            .map(|p| p.who)
+            .chain(bars.iter(world).map(|b| b.who))
+            .collect();
+        let sprites = pieces.iter(world).count() + bars.iter(world).count();
+        (owners.len(), sprites)
+    }
+
+    #[test]
+    fn nothing_of_the_old_fight_is_left_on_screen() -> Result<(), String> {
+        let fight = |name: &str| -> Result<SimState, String> {
+            let scenario = by_name(name).ok_or(format!("no {name}"))?;
+            let world = World::new(&scenario, Tuning::default(), 7);
+            let driver = Driver::new(&world, 7);
+            Ok(SimState {
+                world,
+                driver,
+                events: Vec::new(),
+            })
+        };
+        let mut world = bevy::prelude::World::new();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(spawn);
+        let mut show = |world: &mut bevy::prelude::World, name: &str| {
+            let sim = fight(name)?;
+            let fighters = sim.world.fighters.len();
+            world.insert_resource(sim);
+            schedule.run(world);
+            Ok::<_, String>((fighters, held(world)))
+        };
+
+        let (two, (owners, duel)) = show(&mut world, "duel")?;
+        assert_eq!(owners, two);
+        let (many, (owners, crowd)) = show(&mut world, "crowd-500")?;
+        assert_eq!(owners, many, "the crowd was not all drawn");
+        let (_, after) = show(&mut world, "duel")?;
+        assert_eq!(after, (two, duel), "the crowd is still there in the duel");
+        let (_, again) = show(&mut world, "crowd-500")?;
+        assert_eq!(again, (many, crowd), "the crowd did not come back");
+        Ok(())
+    }
 
     /// Which of `who`'s ring and puff are on screen.
     fn marks(world: &mut bevy::prelude::World, who: FighterId) -> Result<(bool, bool), String> {

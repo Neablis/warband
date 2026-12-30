@@ -22,7 +22,7 @@ enum Bar {
 
 #[derive(Component)]
 pub(crate) struct BarSprite {
-    who: FighterId,
+    pub(crate) who: FighterId,
     bar: Bar,
 }
 
