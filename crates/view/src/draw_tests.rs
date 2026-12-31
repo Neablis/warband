@@ -6,6 +6,7 @@ use sim::tuning::Tuning;
 
 use super::*;
 use crate::feel::{FeelSettings, Impact, react};
+use crate::feel::{Flash, Flashes};
 use crate::sound::Wanted;
 
 /// How many fighters have sprites or bars, and how many of those there are.

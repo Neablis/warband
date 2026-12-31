@@ -144,118 +144,122 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
         }
     );
     match shown.device {
-        Device::Desk => {
-            let mut fight = Vec::new();
-            if watching {
-                fight.push(("Tab", "take control of the next fighter"));
-            } else if archer {
-                fight.push((
-                    "Left click",
-                    "flat shot: fast, first body stops it; spent arrows can be scavenged",
-                ));
-                fight.push((
-                    "Right click",
-                    "arcing shot: hold, ring starts near and speeds up, circle grows, release",
-                ));
-                fight.push(("Shift", "guard: time the raise; holding drains stamina"));
-                fight.push(("Space", "dodge"));
-                fight.push(("F", "shove: pins the feet, does no harm"));
-            } else {
-                fight.push(("Left click", "quick attack"));
-                fight.push(("Right click", "heavy attack: breaks guards"));
-                fight.push((
-                    "Shift",
-                    "guard: time the raise to intercept; holding drains stamina",
-                ));
-                fight.push(("Space", "dodge"));
-                fight.push(("F", "shove: pins the feet, does no harm"));
-            }
-            vec![
-                group("Move", vec![("W A S D", "move"), ("Mouse", "aim and face")]),
-                group("Fight", fight),
-                group(
-                    &format!("Orders · {orders_now}"),
-                    vec![
-                        ("1 / 2 / 3", "pick shield, warrior or archer"),
-                        ("Z", "the picked type holds here"),
-                        ("X", "the picked type advances"),
-                        ("C", "the picked type falls back"),
-                        ("G", "the picked type fires anyway, or holds fire again"),
-                    ],
-                ),
-                group(
-                    "Sandbox",
-                    vec![
-                        ("Mouse wheel", "zoom"),
-                        ("R", "fight again"),
-                        ("T", "fight again with a new seed"),
-                        ("P", "pause"),
-                        ("N", "one step while paused"),
-                        ("- / =", "slower / faster"),
-                        ("Tab", "control the next fighter"),
-                        ("V", "watch only"),
-                        ("O", "overlays"),
-                    ],
-                ),
-            ]
-        }
-        Device::Pad(kind) => {
-            let b = buttons(kind);
-            let mut fight: Vec<(String, String)> = Vec::new();
-            let mut row = |input: &str, does: &str| {
-                fight.push((input.to_owned(), does.to_owned()));
-            };
-            if watching {
-                row(b.menu, "fight again");
-            } else if archer {
-                row(
-                    b.lb,
-                    "flat shot: fast, first body stops it; spent arrows can be scavenged",
-                );
-                row(
-                    b.rb,
-                    "arcing shot: hold, ring starts near and speeds up, circle grows, release",
-                );
-                row(b.lt, "guard: time the raise; holding drains stamina");
-                row(b.bottom, "dodge");
-                row(b.left, "shove: pins the feet, does no harm");
-            } else {
-                row(b.lb, "quick attack");
-                row(b.rb, "heavy attack: breaks guards");
-                row(
-                    b.lt,
-                    "guard: time the raise to intercept; holding drains stamina",
-                );
-                row(b.bottom, "dodge");
-                row(b.left, "shove: pins the feet, does no harm");
-            }
-            vec![
-                group(
-                    "Move",
-                    vec![
-                        ("Left stick", "move"),
-                        ("Right stick", "aim; lean further to cap the ring further"),
-                    ],
-                ),
-                Group {
-                    title: "Fight".to_owned(),
-                    rows: fight,
-                },
-                group(
-                    &format!("Orders · {orders_now}"),
-                    vec![
-                        ("D-pad left / right", "pick shield, warrior or archer"),
-                        (b.right, "next order: hold, advance, fall back"),
-                        (b.view, "the picked type fires anyway, or holds fire again"),
-                    ],
-                ),
-                group(
-                    "Sandbox",
-                    vec![("D-pad up / down", "zoom"), (b.menu, "fight again")],
-                ),
-            ]
-        }
+        Device::Desk => desk_groups(archer, watching, &orders_now),
+        Device::Pad(kind) => pad_groups(kind, archer, watching, &orders_now),
     }
+}
+
+fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
+    let mut fight = Vec::new();
+    if watching {
+        fight.push(("Tab", "take control of the next fighter"));
+    } else if archer {
+        fight.push((
+            "Left click",
+            "flat shot: fast, first body stops it; spent arrows can be scavenged",
+        ));
+        fight.push((
+            "Right click",
+            "arcing shot: hold, ring starts near and speeds up, circle grows, release",
+        ));
+        fight.push(("Shift", "guard: time the raise; holding drains stamina"));
+        fight.push(("Space", "dodge"));
+        fight.push(("F", "shove: pins the feet, does no harm"));
+    } else {
+        fight.push(("Left click", "quick attack"));
+        fight.push(("Right click", "heavy attack: breaks guards"));
+        fight.push((
+            "Shift",
+            "guard: time the raise to intercept; holding drains stamina",
+        ));
+        fight.push(("Space", "dodge"));
+        fight.push(("F", "shove: pins the feet, does no harm"));
+    }
+    vec![
+        group("Move", vec![("W A S D", "move"), ("Mouse", "aim and face")]),
+        group("Fight", fight),
+        group(
+            &format!("Orders · {orders_now}"),
+            vec![
+                ("1 / 2 / 3", "pick shield, warrior or archer"),
+                ("Z", "the picked type holds here"),
+                ("X", "the picked type advances"),
+                ("C", "the picked type falls back"),
+                ("G", "the picked type fires anyway, or holds fire again"),
+            ],
+        ),
+        group(
+            "Sandbox",
+            vec![
+                ("Mouse wheel", "zoom"),
+                ("R", "fight again"),
+                ("T", "fight again with a new seed"),
+                ("P", "pause"),
+                ("N", "one step while paused"),
+                ("- / =", "slower / faster"),
+                ("Tab", "control the next fighter"),
+                ("V", "watch only"),
+                ("O", "overlays"),
+            ],
+        ),
+    ]
+}
+
+fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
+    let b = buttons(kind);
+    let mut fight: Vec<(String, String)> = Vec::new();
+    let mut row = |input: &str, does: &str| {
+        fight.push((input.to_owned(), does.to_owned()));
+    };
+    if watching {
+        row(b.menu, "fight again");
+    } else if archer {
+        row(
+            b.lb,
+            "flat shot: fast, first body stops it; spent arrows can be scavenged",
+        );
+        row(
+            b.rb,
+            "arcing shot: hold, ring starts near and speeds up, circle grows, release",
+        );
+        row(b.lt, "guard: time the raise; holding drains stamina");
+        row(b.bottom, "dodge");
+        row(b.left, "shove: pins the feet, does no harm");
+    } else {
+        row(b.lb, "quick attack");
+        row(b.rb, "heavy attack: breaks guards");
+        row(
+            b.lt,
+            "guard: time the raise to intercept; holding drains stamina",
+        );
+        row(b.bottom, "dodge");
+        row(b.left, "shove: pins the feet, does no harm");
+    }
+    vec![
+        group(
+            "Move",
+            vec![
+                ("Left stick", "move"),
+                ("Right stick", "aim; lean further to cap the ring further"),
+            ],
+        ),
+        Group {
+            title: "Fight".to_owned(),
+            rows: fight,
+        },
+        group(
+            &format!("Orders · {orders_now}"),
+            vec![
+                ("D-pad left / right", "pick shield, warrior or archer"),
+                (b.right, "next order: hold, advance, fall back"),
+                (b.view, "the picked type fires anyway, or holds fire again"),
+            ],
+        ),
+        group(
+            "Sandbox",
+            vec![("D-pad up / down", "zoom"), (b.menu, "fight again")],
+        ),
+    ]
 }
 
 #[cfg(test)]

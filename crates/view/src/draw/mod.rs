@@ -5,19 +5,18 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
-use sim::troops::TroopKind;
 use sim::world::World;
 
 use crate::SimState;
-use crate::feel::{Flash, Flashes, Shake};
-use crate::figure::{self, BowState, Look, Pose};
+use crate::feel::Shake;
+use crate::figure::{self, Pose};
 
 /// The least and most screen pixels to one pixel of art.
 const ZOOM_LEAST: u8 = 2;
 const ZOOM_MOST: u8 = 4;
 /// What one fighter is drawn over the next by. More than the parts of one picture
 /// are apart, and more than rounding can lose.
-const RANK_DEPTH: f32 = 1e-3;
+pub(super) const RANK_DEPTH: f32 = 1e-3;
 /// Art pixels above the feet that weapons, shields and aim are centred on.
 pub(crate) const AIM_HEIGHT: f32 = 6.0;
 /// Side of one square of grass.
@@ -25,7 +24,7 @@ const TILE: f32 = 128.0;
 /// Squares of grass each way from the middle one: enough for a big window zoomed out.
 const TILES: i8 = 7;
 /// A fighter of this level or higher is drawn as a champion.
-const CHAMPION: u8 = 9;
+pub(super) const CHAMPION: u8 = 9;
 /// How far the camera leans towards the cursor, and no further than `LEAN_MOST` pixels.
 const LEAN: f32 = 0.2;
 const LEAN_MOST: f32 = 32.0;
@@ -33,14 +32,14 @@ const LEAN_MOST: f32 = 32.0;
 /// It is real time, so that Tab in a held fight still gets there.
 const SLIDE: Duration = Duration::from_nanos(20 * (1_000_000_000 / 60));
 /// Art pixels from the feet to the middle of the arrow.
-const ARROW_HEIGHT_OVER: f32 = 23.0;
-const SWOOSH_DOTS: u8 = 7;
+pub(super) const ARROW_HEIGHT_OVER: f32 = 23.0;
+pub(super) const SWOOSH_DOTS: u8 = 7;
 /// Sparks thrown off a shield that blocks. The same sprites are the dust behind
 /// one who is shoved.
-const SPARKS: u8 = 8;
+pub(super) const SPARKS: u8 = 8;
 /// Steps after a shove lands that its burst, and its dust, are on screen.
-const BURST_STEPS: u16 = 18;
-const DUST_STEPS: u16 = 30;
+pub(super) const BURST_STEPS: u16 = 18;
+pub(super) const DUST_STEPS: u16 = 30;
 
 /// World metres as art pixels, the unit everything is drawn in.
 pub(crate) fn to_pixels(metres: Vec2) -> Vec2 {
@@ -115,10 +114,14 @@ pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
     to_pixels(f.prev_pos.lerp(f.pos, alpha))
 }
 
+mod place;
 mod sprites;
 
-use sprites::Picture;
-pub(crate) use sprites::{Art, Ground, Part, Piece, projectiles, setup, spawn};
+pub(crate) use place::fighters;
+
+pub(crate) use sprites::{Art, Ground, projectiles, setup, spawn};
+#[cfg(test)]
+pub(crate) use sprites::{Part, Piece};
 
 /// Brings the camera to a zoom just asked for.
 pub(crate) fn lens(zoom: Res<Zoom>, mut camera: Single<&mut Projection, With<Camera2d>>) {
@@ -131,13 +134,13 @@ pub(crate) fn lens(zoom: Res<Zoom>, mut camera: Single<&mut Projection, With<Cam
 }
 
 /// The angle of the facing, and which way up the figure holds things.
-fn facing(f: &Fighter) -> (f32, f32) {
+pub(super) fn facing(f: &Fighter) -> (f32, f32) {
     let side = if f.facing.x >= 0.0 { 1.0 } else { -1.0 };
     (f.facing.y.atan2(f.facing.x), side)
 }
 
 /// The direction of the weapon's picture nearest to `angle`, and its number.
-fn turn_of(angle: f32) -> (u8, Vec2) {
+pub(super) fn turn_of(angle: f32) -> (u8, Vec2) {
     let turns = f32::from(figure::WEAPON_TURNS);
     let turn = (angle / std::f32::consts::TAU * turns)
         .round()
@@ -152,7 +155,7 @@ fn turn_of(angle: f32) -> (u8, Vec2) {
 
 /// Gives a sprite its picture. Written only if it differs: Bevy works again
 /// through whatever is written to, and most sprites are as they were.
-fn show(sprite: &mut Mut<Sprite>, image: Handle<Image>) {
+pub(super) fn show(sprite: &mut Mut<Sprite>, image: Handle<Image>) {
     sprite
         .reborrow()
         .map_unchanged(|s| &mut s.image)
@@ -160,7 +163,7 @@ fn show(sprite: &mut Mut<Sprite>, image: Handle<Image>) {
 }
 
 /// Colours and sizes a spark or a clod, likewise.
-fn speck(sprite: &mut Mut<Sprite>, colour: Color, size: f32) {
+pub(super) fn speck(sprite: &mut Mut<Sprite>, colour: Color, size: f32) {
     let size = Some(Vec2::splat(size));
     if sprite.color != colour || sprite.custom_size != size {
         sprite.color = colour;
@@ -168,276 +171,8 @@ fn speck(sprite: &mut Mut<Sprite>, colour: Color, size: f32) {
     }
 }
 
-pub(crate) fn fighters(
-    sim: Res<SimState>,
-    time: Res<Time<Fixed>>,
-    (flashes, zoom): (Res<Flashes>, Res<Zoom>),
-    mut art: ResMut<Art>,
-    mut images: ResMut<Assets<Image>>,
-    mut pieces: Query<(&Piece, &mut Sprite, &mut Transform, &mut Visibility)>,
-) {
-    let alpha = time.overstep_fraction();
-    let zoom = *zoom;
-    let depths = layers_of(&sim.world, alpha, zoom);
-    let frame = PieceFrame {
-        sim: &sim,
-        flashes: &flashes,
-        zoom,
-        alpha,
-        depths: &depths,
-    };
-    for (piece, mut sprite, mut transform, mut visibility) in &mut pieces {
-        frame.place(
-            piece,
-            &mut sprite,
-            &mut transform,
-            &mut visibility,
-            &mut art,
-            &mut images,
-        );
-    }
-}
-
-/// One drawn frame, shared by every piece placed in it.
-struct PieceFrame<'a> {
-    sim: &'a SimState,
-    flashes: &'a Flashes,
-    zoom: Zoom,
-    alpha: f32,
-    depths: &'a [f32],
-}
-
-impl PieceFrame<'_> {
-    /// Places one sprite part of one fighter for this frame.
-    fn place(
-        &self,
-        piece: &Piece,
-        sprite: &mut Mut<Sprite>,
-        transform: &mut Mut<Transform>,
-        visibility: &mut Mut<Visibility>,
-        art: &mut Art,
-        images: &mut Assets<Image>,
-    ) {
-        let (sim, flashes, zoom, alpha, depths) =
-            (self.sim, self.flashes, self.zoom, self.alpha, self.depths);
-        let tuning = &sim.world.tuning;
-        let Some(f) = fighter(&sim.world, piece.who) else {
-            visibility.set_if_neq(Visibility::Hidden);
-            return;
-        };
-        let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
-        let depth = depth.copied().unwrap_or_default();
-        let down = f.stance == Stance::Down;
-        // Steps since the shove that is pinning it landed.
-        let shoved =
-            (!down && f.pinned_left > 0).then(|| tuning.pin_steps.saturating_sub(f.pinned_left));
-        let dust = shoved.is_some_and(|age| age < DUST_STEPS) && f.knock != Vec2::ZERO;
-        // Almost every spark, ring and puff is out of sight, so none of one is
-        // worked out.
-        let unseen = match piece.part {
-            Part::Spark(_) => down || !(flashes.shows(Flash::Shield(f.id)) || dust),
-            Part::Burst => shoved.is_none_or(|age| age >= BURST_STEPS),
-            Part::Ring => down || f.pinned_left == 0,
-            Part::Puff => flashes.age(Flash::Puff(f.id)).is_none(),
-            Part::Shadow
-            | Part::Body
-            | Part::Weapon
-            | Part::Shield
-            | Part::Swoosh(_)
-            | Part::Arrow => false,
-        };
-        if unseen {
-            visibility.set_if_neq(Visibility::Hidden);
-            return;
-        }
-        let look = Look {
-            side: f.side,
-            champion: f.level >= CHAMPION,
-            troop: f.troop,
-        };
-        let at = snapped(feet(f, alpha), zoom);
-        let hand = at + Vec2::new(0.0, AIM_HEIGHT);
-        let hold = figure::hold(&f.stance, tuning);
-        let (angle, up) = facing(f);
-        // Held things go behind a body that faces away.
-        let behind = if f.facing.y > 0.5 { -1.0 } else { 1.0 };
-        let mut shown = true;
-        let (position, z) = match piece.part {
-            Part::Shadow => (at, -500.0),
-            // On the ground, over the shadow and under every body.
-            Part::Ring => {
-                show(sprite, art.get(Picture::Ring, images));
-                (at, -450.0)
-            }
-            Part::Puff => {
-                let age = flashes.age(Flash::Puff(f.id));
-                show(sprite, art.get(Picture::Puff, images));
-                // It lifts off the ground, in front of the bodies and under the bars.
-                let rise = f32::from(age.unwrap_or(0) / 3);
-                (at + Vec2::new(0.0, 3.0 + rise), 40.0)
-            }
-            // Over its owner's bars, and in their order with everyone else's.
-            Part::Arrow => {
-                shown = !down && sim.driver.possessed == Some(f.id);
-                show(sprite, art.get(Picture::Arrow, images));
-                let z = crate::bars::bar_z(depth, false) + RANK_DEPTH / 4.0;
-                (at + Vec2::new(0.0, ARROW_HEIGHT_OVER), z)
-            }
-            Part::Body => {
-                let moving = f.prev_pos.distance_squared(f.pos) > 1e-6;
-                let pose = pose(
-                    f.stance,
-                    f.pinned_left > 0,
-                    moving,
-                    sim.world.tick,
-                    tuning.quick.windup,
-                );
-                let flash = if flashes.shows(Flash::Broke(f.id)) {
-                    Some([232, 72, 56])
-                } else if flashes.shows(Flash::Hurt(f.id)) {
-                    Some([255, 255, 255])
-                } else {
-                    None
-                };
-                show(sprite, art.get(Picture::Body(look, pose, flash), images));
-                sprite
-                    .reborrow()
-                    .map_unchanged(|s| &mut s.flip_x)
-                    .set_if_neq(up < 0.0);
-                (at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE), depth)
-            }
-            Part::Weapon => {
-                shown = !down;
-                let (turn, direction) = turn_of(angle + up * hold.weapon_angle);
-                if f.troop == TroopKind::Archer {
-                    // The bow is always in hand, so an archer reads as one
-                    // before they draw; the draw state says which shot.
-                    let state = match f.stance {
-                        Stance::Drawing { arcing: true, .. } => BowState::DrawingArcing,
-                        Stance::Drawing { .. } => BowState::DrawingFlat,
-                        _ => BowState::Resting,
-                    };
-                    show(sprite, art.get(Picture::Bow(look, turn, state), images));
-                    let out = 0.55 * figure::PIXELS_PER_METRE;
-                    let at = snapped(hand + direction * out, zoom);
-                    (at, depth + 0.0002 * behind)
-                } else {
-                    show(
-                        sprite,
-                        art.get(Picture::Weapon(look, turn, hold.tip_flash), images),
-                    );
-                    // Placed so that the painted tip is exactly the reach away.
-                    let out = hold.weapon_reach * figure::PIXELS_PER_METRE - figure::WEAPON_TIP;
-                    // Raised over the shoulder, it must not cover the face.
-                    let back = if hold.weapon_angle.abs() > 1.2 {
-                        -1.0
-                    } else {
-                        behind
-                    };
-                    (snapped(hand + direction * out, zoom), depth + 0.0002 * back)
-                }
-            }
-            Part::Shield => {
-                // At a glance: a shield troop's shield is half again as big,
-                // and an archer carries none.
-                shown = !down && f.troop != TroopKind::Archer;
-                // The tower shield picture is painted big; no scaling, so
-                // its pixels stay square like everyone else's.
-                if sprite.custom_size.is_some() {
-                    sprite.custom_size = None;
-                }
-                let flash = flashes.shows(Flash::Shield(f.id)).then_some([255, 224, 96]);
-                show(sprite, art.get(Picture::Shield(look, flash), images));
-                (
-                    snapped(hand + shield_from_hand(f, hold.shield_out), zoom),
-                    depth + 0.0001 * behind,
-                )
-            }
-            Part::Burst => {
-                let age = shoved.unwrap_or(0);
-                let frame = u8::try_from(age * u16::from(figure::BURST_FRAMES) / BURST_STEPS);
-                show(sprite, art.get(Picture::Burst(frame.unwrap_or(0)), images));
-                // Left where the blow was, on the shover's side of the body.
-                let back = f.knock.normalize_or_zero() * tuning.body_radius;
-                let from = flashes.shoved_at(f.id).unwrap_or(f.pos) - back;
-                let at = to_pixels(from) + Vec2::new(0.0, AIM_HEIGHT);
-                (snapped(at, zoom), 401.0)
-            }
-            Part::Spark(n) if flashes.shows(Flash::Shield(f.id)) => {
-                // Flying out from the shield for as long as it is lit.
-                speck(sprite, Color::srgb_u8(255, 240, 150), 2.0);
-                let age = flashes.age(Flash::Shield(f.id));
-                let out = 4.0 + f32::from(age.unwrap_or(0));
-                let way =
-                    Vec2::from_angle(f32::from(n) / f32::from(SPARKS) * std::f32::consts::TAU);
-                let shield = hand + shield_from_hand(f, hold.shield_out);
-                (snapped(shield + way * out, zoom), 400.0)
-            }
-            Part::Spark(n) => {
-                // Clods strung out along the ground it has been driven over.
-                let age = shoved.unwrap_or(0);
-                let size = if age < DUST_STEPS / 2 { 4.0 } else { 2.0 };
-                speck(sprite, Color::srgb_u8(214, 188, 130), size);
-                let from = to_pixels(flashes.shoved_at(f.id).unwrap_or(f.pos));
-                let path = to_pixels(f.pos) - from;
-                let along = (f32::from(n) + 0.5) / f32::from(SPARKS);
-                let side = if n % 2 == 0 { 3.0 } else { -3.0 };
-                let aside = path.normalize_or_zero().perp() * side;
-                (snapped(from + path * along + aside, zoom), -440.0)
-            }
-            Part::Swoosh(dot) => {
-                // A shove cuts no air.
-                shown = matches!(
-                    f.stance,
-                    Stance::Active {
-                        kind: AttackKind::Quick | AttackKind::Heavy,
-                        ..
-                    }
-                );
-                let across = dot as f32 / f32::from(SWOOSH_DOTS - 1) - 0.5;
-                let arc = match f.stance {
-                    Stance::Active {
-                        kind: AttackKind::Heavy,
-                        ..
-                    } => tuning.heavy.arc_deg,
-                    _ => tuning.quick.arc_deg,
-                };
-                let direction = Vec2::from_angle(angle + across * arc.to_radians());
-                let out = hold.weapon_reach * figure::PIXELS_PER_METRE;
-                // A heavy's sweep is gold and fat; a quick's is thin white.
-                let heavy = matches!(
-                    f.stance,
-                    Stance::Active {
-                        kind: AttackKind::Heavy,
-                        ..
-                    }
-                );
-                speck(
-                    sprite,
-                    if heavy {
-                        Color::srgb_u8(255, 190, 60)
-                    } else {
-                        Color::srgba(1.0, 1.0, 1.0, 0.6)
-                    },
-                    if heavy { 4.0 } else { 2.0 },
-                );
-                (snapped(hand + direction * out, zoom), 400.0)
-            }
-        };
-        transform
-            .reborrow()
-            .map_unchanged(|t| &mut t.translation)
-            .set_if_neq(position.extend(z));
-        visibility.set_if_neq(if shown {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-}
-
 /// Where the shield is from the hand, in pixels.
-fn shield_from_hand(f: &Fighter, shield_out: f32) -> Vec2 {
+pub(super) fn shield_from_hand(f: &Fighter, shield_out: f32) -> Vec2 {
     // Seen from a little above, what is out in front is less far up the screen.
     let out = f.facing * shield_out * figure::PIXELS_PER_METRE;
     let sag = if matches!(f.stance, Stance::Staggered { .. } | Stance::Broken { .. }) {
@@ -448,7 +183,13 @@ fn shield_from_hand(f: &Fighter, shield_out: f32) -> Vec2 {
     Vec2::new(out.x, out.y * 0.6 - sag)
 }
 
-fn pose(stance: Stance, pinned: bool, moving: bool, tick: u32, quick_windup: u16) -> Pose {
+pub(super) fn pose(
+    stance: Stance,
+    pinned: bool,
+    moving: bool,
+    tick: u32,
+    quick_windup: u16,
+) -> Pose {
     match stance {
         Stance::WindUp {
             kind: AttackKind::Shove,

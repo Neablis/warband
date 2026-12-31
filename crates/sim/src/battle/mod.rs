@@ -445,6 +445,81 @@ pub fn run(
     report
 }
 
+/// Every oddity check that has enough fights to judge, and why the rest
+/// were not judged. Order matters: `odd` and `unjudged` are read as written.
+#[allow(clippy::too_many_arguments)]
+fn oddities(
+    fights: &[Fought],
+    swapped: &[Fought],
+    places: &[Place],
+    levels: &[(u8, Party)],
+    top: Option<Top>,
+    colours: Option<Colours>,
+    peers: &[Vec<&Place>],
+) -> (Vec<Anomaly>, Vec<Unjudged>) {
+    let count = fights.len();
+    let mut odd = Vec::new();
+    let mut unjudged = Vec::new();
+    let mut judged = |check, needs: usize| {
+        let enough = count >= needs;
+        if !enough {
+            let why = Why::Fewer(u32::try_from(needs).unwrap_or(u32::MAX));
+            unjudged.push(Unjudged {
+                check,
+                why,
+                like: None,
+            });
+        }
+        enough
+    };
+    let often = judged(Check::OftenBest, ENOUGH_FIGHTS);
+    let standout = judged(Check::Standout, ENOUGH_FOR_STANDOUTS);
+    let returns = levels.len() > 1 && judged(Check::Return, ENOUGH_FIGHTS);
+    let contact = judged(Check::Untouched, ENOUGH_FIGHTS);
+    let colour = colours.is_some() && judged(Check::Colour, ENOUGH_FIGHTS);
+    let time = judged(Check::TimedOut, ENOUGH_FIGHTS);
+    if often {
+        if peers.iter().all(|class| class.len() < 2) {
+            unjudged.push(Unjudged {
+                check: Check::OftenBest,
+                why: Why::NoPeers,
+                like: None,
+            });
+        }
+        for like in often_best(fights, peers, &mut odd) {
+            unjudged.push(Unjudged {
+                check: Check::OftenBest,
+                why: too_few_usable(ENOUGH_FIGHTS),
+                like,
+            });
+        }
+    }
+    let mut skip = |check, why| {
+        unjudged.push(Unjudged {
+            check,
+            why,
+            like: None,
+        });
+    };
+    if standout && let Some(why) = standouts(fights, top, &mut odd) {
+        skip(Check::Standout, why);
+    }
+    if returns && let Some(why) = level_returns(fights, places, levels, &mut odd) {
+        skip(Check::Return, why);
+    }
+    if contact {
+        untouched(fights, places, &mut odd);
+    }
+    if colour && let Some(colours) = colours {
+        colour_matters(fights, swapped, colours, &mut odd);
+    }
+    if time {
+        timed_out(fights, &mut odd);
+    }
+
+    (odd, unjudged)
+}
+
 impl Report {
     /// Adds up fights of one scenario. `swapped` holds the same seeds with the
     /// colours exchanged, in the same order, or nothing.
@@ -486,64 +561,7 @@ impl Report {
         let peers = peers(&places);
         let most_best = most_best(fights, &places, &peers);
 
-        let mut odd = Vec::new();
-        let mut unjudged = Vec::new();
-        let mut judged = |check, needs: usize| {
-            let enough = count >= needs;
-            if !enough {
-                let why = Why::Fewer(u32::try_from(needs).unwrap_or(u32::MAX));
-                unjudged.push(Unjudged {
-                    check,
-                    why,
-                    like: None,
-                });
-            }
-            enough
-        };
-        let often = judged(Check::OftenBest, ENOUGH_FIGHTS);
-        let standout = judged(Check::Standout, ENOUGH_FOR_STANDOUTS);
-        let returns = levels.len() > 1 && judged(Check::Return, ENOUGH_FIGHTS);
-        let contact = judged(Check::Untouched, ENOUGH_FIGHTS);
-        let colour = colours.is_some() && judged(Check::Colour, ENOUGH_FIGHTS);
-        let time = judged(Check::TimedOut, ENOUGH_FIGHTS);
-        if often {
-            if peers.iter().all(|class| class.len() < 2) {
-                unjudged.push(Unjudged {
-                    check: Check::OftenBest,
-                    why: Why::NoPeers,
-                    like: None,
-                });
-            }
-            for like in often_best(fights, &peers, &mut odd) {
-                unjudged.push(Unjudged {
-                    check: Check::OftenBest,
-                    why: too_few_usable(ENOUGH_FIGHTS),
-                    like,
-                });
-            }
-        }
-        let mut skip = |check, why| {
-            unjudged.push(Unjudged {
-                check,
-                why,
-                like: None,
-            });
-        };
-        if standout && let Some(why) = standouts(fights, top, &mut odd) {
-            skip(Check::Standout, why);
-        }
-        if returns && let Some(why) = level_returns(fights, &places, &levels, &mut odd) {
-            skip(Check::Return, why);
-        }
-        if contact {
-            untouched(fights, &places, &mut odd);
-        }
-        if colour && let Some(colours) = colours {
-            colour_matters(fights, swapped, colours, &mut odd);
-        }
-        if time {
-            timed_out(fights, &mut odd);
-        }
+        let (odd, unjudged) = oddities(fights, swapped, &places, &levels, top, colours, &peers);
 
         Report {
             first_seed: fights.first().map_or(0, |f| f.seed),
