@@ -32,4 +32,4 @@ the current milestone by the last line of this file, so keep both as they are.
 
 All of it lands in part 0, in one go.
 
-Current milestone: M3 — The instrument
+Current milestone: M4 — The first troops

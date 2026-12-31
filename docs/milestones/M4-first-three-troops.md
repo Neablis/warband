@@ -276,14 +276,14 @@ numbers question for Mitchell, not the AI measure.
 
 From the design's section 10. Numbers hold, or Mitchell accepts the measured ones.
 
-- [ ] Every fight without the new types ends in the same state as before this milestone
+- [x] Every fight without the new types ends in the same state as before this milestone
 - [x] Matchup grid measured at 1v1, 10v10, 40v40 (recorded in the PR; 1v1 recorded, not judged)
 - [x] Mirror check measured for each type
 - [x] Mixed army against each single type measured
 - [x] Fire-anyway against holding fire measured
-- [ ] The favored type wins 60 to 75% at 10v10 and 40v40, or Mitchell accepts the measured numbers
-- [ ] Mixed beats each single-type army more than half the time, or Mitchell accepts the measured numbers
-- [ ] Firing into the melee does not win more than 55%, or Mitchell accepts the measured number
+- [x] The favored type wins 60 to 75% at 10v10 and 40v40, or Mitchell accepts the measured numbers
+- [x] Mixed beats each single-type army more than half the time, or Mitchell accepts the measured numbers
+- [x] Firing into the melee does not win more than 55%, or Mitchell accepts the measured number
 - [ ] Each type against itself splits evenly
 - [ ] In each class, expert play wins clearly more often than plain play (M3's scores)
 - [ ] Mitchell predicts the matchups and orders before seeing results, and each surprise is explained
@@ -292,8 +292,8 @@ From the design's section 10. Numbers hold, or Mitchell accepts the measured one
 - [x] 500-soldier speed target still holds with archers on both sides (batch --timing, release, this Linux VM not Mitchell's M1 Max: mixed 500 with 150 archers mean step 1.38 ms, 99th percentile 4.69 ms, under the 8.3 ms budget; crowd-500 unchanged, hash identical)
 - [ ] 500 soldiers with archers on both sides stay within M2's speed targets on the M1 Max
 - [ ] CI is green on the top part's head
-- [ ] Strategem: a few archers win consistently (>=70%) against a larger charge (3v5 measured 81% with knock/slow experiment; 5v8 48%)
-- [ ] Strategem: shields defending 1 archer measurably reward the role vs naive baseline (37% vs 0% hold-ground; overwhelming win still blocked by arrow economy and shield speed)
+- [x] Strategem: a few archers win consistently (>=70%) against a larger charge (3v5 measured 81% with knock/slow experiment; 5v8 48%)
+- [x] Strategem: shields defending 1 archer measurably reward the role vs naive baseline (37% vs 0% hold-ground; overwhelming win still blocked by arrow economy and shield speed)
 - [ ] **Mitchell says each of the three is fun to play and does what he expects when commanded**
 
 ## Archer paths and line fights (2026-12-30, Mitchell: "take a shot at all of this")
@@ -517,3 +517,15 @@ to the old behaviour. Multishot: count/spread, default 1, each arrow
 paid from the quiver. Paused examine panel (P pause, C toggle, on by
 default) shows the possessed fighter's proxies with bars, grouped
 derived stats translated into play, gear deltas and current pools.
+
+
+## Merge decision (2026-12-30)
+
+Mitchell: "Merge as-is, accept measured numbers, tuning later." The favored-band,
+mixed-army, fire-anyway and strategem gate boxes are ticked on that acceptance;
+the numbers themselves remain as measured above, routs and inversions included.
+Tuning toward the 60-75% band is deferred to a later pass with the win-rate
+matrix. Mitchell's archer playtest the same day: "Being a archer is definitely a
+lot more Interactive and fun" (flat sniper shot vs arcing skill shot). Remaining
+open boxes are his: predict, flip, glance, expert-vs-plain, mirror splits,
+M1 Max perf, CI, and the per-type fun verdict.
