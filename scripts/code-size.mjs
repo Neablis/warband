@@ -25,7 +25,6 @@ export const GRANDFATHERED = {
   "apps/sandbox/src/main.rs": 1392,
   "crates/sim/src/ai.rs": 1977,
   "crates/sim/src/arrows.rs": 612,
-  "crates/sim/src/battle.rs": 1217,
   "crates/sim/src/combat.rs": 952,
   "crates/sim/src/fun.rs": 881,
   "crates/sim/src/scenario_file.rs": 634,
