@@ -60,6 +60,8 @@ dbg_macro = "deny"
 let_underscore_must_use = "deny"
 # `a == b` on computed floats is almost never true, so the rule never fires.
 float_cmp = "deny"
+# A function longer than this is two functions. Threshold in clippy.toml.
+too_many_lines = "deny"
 # The bans in `crates/sim/clippy.toml`; denied so they fail without `-D warnings`.
 disallowed_types = "deny"
 disallowed_methods = "deny"

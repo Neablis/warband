@@ -15,22 +15,7 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
     if !world.line_fight && world.objective == Objective::None {
         return;
     }
-    // Engagement: an enemy within reach-and-a-step pins you to the fight.
-    let snapshot: Vec<(Side, glam::Vec2, bool, u8)> = world
-        .fighters
-        .iter()
-        .map(|f| (f.side, f.pos, f.stance != Stance::Down, f.level))
-        .collect();
-    for (i, f) in world.fighters.iter_mut().enumerate() {
-        if f.stance == Stance::Down {
-            f.engaged = false;
-            continue;
-        }
-        f.engaged = snapshot.iter().enumerate().any(|(j, (side, pos, up, _))| {
-            j != i && *up && *side != f.side && pos.distance_squared(f.pos) <= 5.29
-        });
-        f.opportunity_left = f.opportunity_left.saturating_sub(1);
-    }
+    let snapshot = engagement(world);
     // Nerve shocks from this step's events, applied by proximity.
     let mut shocks: Vec<(glam::Vec2, Side, f32)> = Vec::new();
     for e in events.iter() {
@@ -147,4 +132,24 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
             }
         }
     }
+}
+
+/// Engagement: an enemy within reach-and-a-step pins you to the fight.
+fn engagement(world: &mut World) -> Vec<(Side, glam::Vec2, bool, u8)> {
+    let snapshot: Vec<(Side, glam::Vec2, bool, u8)> = world
+        .fighters
+        .iter()
+        .map(|f| (f.side, f.pos, f.stance != Stance::Down, f.level))
+        .collect();
+    for (i, f) in world.fighters.iter_mut().enumerate() {
+        if f.stance == Stance::Down {
+            f.engaged = false;
+            continue;
+        }
+        f.engaged = snapshot.iter().enumerate().any(|(j, (side, pos, up, _))| {
+            j != i && *up && *side != f.side && pos.distance_squared(f.pos) <= 5.29
+        });
+        f.opportunity_left = f.opportunity_left.saturating_sub(1);
+    }
+    snapshot
 }
