@@ -3,7 +3,8 @@
 Status: **the three rules of section 3 were chosen by Mitchell on 2026-12-30** ("Use the three rules"),
 and the same day that ordinary walking counts as moving fast ("Yes, walking counts") and that an AI
 champion is worth about 8 recruits ("Accept about 8"). Only how it looks on screen is open (section 4).
-Not approved to build: planning is a separate session, after M3 and before M4.
+Not approved to build: planning is a separate session. It is now part of M5, after M4
+(`2026-12-30-roadmap-order-design.md`).
 
 ## 1. What Mitchell asked for
 

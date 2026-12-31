@@ -1,6 +1,7 @@
 # AI iteration strategy: commands, local AI, veterans
 
 Status: proposed by Sunny, 2026-12-30, at Mitchell's request. Not approved to build.
+Since 2026-12-30 "The company" is M6, with a smaller scope: `2026-12-30-roadmap-order-design.md`.
 Mitchell's decision this records: **stop tweaking shield AI in M4.** Shield troops
 "hover in a pile near the archer" and need battlefield flexibility, but fixing that
 by local tweaks is the wrong loop. Commands, local AI, and veteran logic have to be

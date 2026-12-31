@@ -137,15 +137,15 @@ The replacement (my call):
 
 M2 does not change, and nothing here starts before stop rule 1 is met.
 
+Moved on 2026-12-30, approved by Mitchell: `2026-12-30-roadmap-order-design.md`.
+
 | Step | What arrives |
 |---|---|
-| The first three troops | The ladder's lower rungs, the veteran who calls, and the first tactics |
-| First command | Veterans and recruits as a choice at the muster |
-| The ford | Tactic orders, the ragged version, fear pushing down the ladder, with squads and nerve |
+| M6, The company | The ladder, the veteran who calls, fear pushing down it, and the first two tactics: Surround and Screen |
+| M7, First command | Veterans and recruits as a choice at the muster |
+| Not placed yet | The other six tactics, and ordering a tactic nobody in the group knows |
 
-Which tactics come first (my call): Surround, Wait for the opening, Shield wall, Screen and Fall back
-to friends. Ring, Flank and Hunt the soft target follow. Each step is planned separately and may move
-these.
+Each step is planned separately and may move these.
 
 ## 8. Approaches considered
 

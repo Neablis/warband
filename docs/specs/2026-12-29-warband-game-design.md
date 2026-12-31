@@ -338,19 +338,23 @@ Replace 10% of one side's points with a role and run hundreds of mirrored battle
 1. **Duel:** movement, attack, guard, dodge, stamina, one capable AI, restart, live tuning, and a minimal no-graphics runner.
 2. **Outnumbered:** 1 v 3, champion v 20, the shove, waking as an ally, and an early 500-soldier speed check.
 3. **The first three troops:** shield, warrior and archer, each countering the next, with arrows, friendly fire and a few basic orders. Tested as the basic troops design says.
-4. **First command:** a small test of the loop and both careers, described below.
-5. **Ability primitives:** content files, reload, and one relic, the cleric and the mage as proof.
-6. **The ford:** squads, orders, nerve, terrain.
-7. **The lines:** 40 v 40 with all five basic troops, and the specialists.
-8. **Balance tools:** full batch comparisons, replays, and the 500-soldier target.
-9. **Ultimates:** one per class, once every basic class is fun without one.
+4. **Ground rules:** guard and movement, class stats and nerve as data, then tuning.
+5. **The company:** groups with leaders, places in a line, retreat, veterans who call two tactics.
+6. **First command:** a small test of the loop and both careers, described below.
+7. **Terrain:** ground that blocks, slows or gives height, and the ford.
+8. **Abilities as data:** the archer's skills first, then reload, one relic, the cleric and the mage as proof.
+9. **The lines:** 40 v 40 with all five basic troops, the specialists, and role swaps.
+10. **Quick battles and the career table:** unwatched battles settled in moments and still fair.
+11. **Ultimates:** one per class, once every basic class is fun without one.
+
+Steps 4 to 11 were reordered on 2026-12-30, approved by Mitchell: `2026-12-30-roadmap-order-design.md`.
 
 **Stop rules:**
 - Do not move past step 2 until the owner finds both the duel and the crowd fun.
-- Do not move past step 4 until the owner has played First command both ways: as a commander, and wants to take the force they built into the next battle; as a soldier, and wants the next job. Good combat alone does not prove this game.
+- Do not move past step 6 until the owner has played First command both ways: as a commander, and wants to take the force they built into the next battle; as a soldier, and wants the next job. Good combat alone does not prove this game.
 
 ### First command
-Steps 1 to 3 test only the fighting. This step tests the loop around it as cheaply as possible, before relics and classes are built on top.
+Steps 1 to 5 test only the fighting. This step tests the loop around it as cheaply as possible, before relics and classes are built on top.
 
 - Three linked battles, played twice: once leading a handful of troops, once as a soldier in the ranks.
 - At least one doubtful order, which can be obeyed, exceeded or refused, with consequences in the next battle.
@@ -358,7 +362,7 @@ Steps 1 to 3 test only the fighting. This step tests the loop around it as cheap
 - A small muster after each report. The commander hires, outfits and upgrades shields, warriors and archers on a tight budget. The soldier spends on their own gear and chooses between offers.
 - Whoever dies stays dead.
 
-It uses the fighting from steps 1 to 3 with the simplest orders that make it work. It has no relics, clerics, mages, terrain, diplomacy or world. The rest is designed when it is planned.
+It uses the fighting and groups from steps 1 to 5. It has no relics, clerics, mages, terrain, diplomacy or world. The rest is designed when it is planned.
 
 **The questions it answers:** as a commander, do you want to take the force you just built into the next battle? As a soldier, do you want the next job?
 
@@ -388,7 +392,7 @@ Each gets its own design and plan.
 | Bevy upgrades break things | Engine-free `sim`, pinned version |
 | Primitives become an over-general puzzle | Add one only when a real skill or relic needs it |
 | Points mispredict real fights | Correct them from batch results, including matchups |
-| The fighting is fun but the loop around it is not | First command tests it in step 4, before relics, magic and the world |
+| The fighting is fun but the loop around it is not | First command tests it in step 6, before relics, magic and the world |
 | A soldier's late game is the same battle with bigger numbers | Harder jobs and elite posts; the soldier's side is played in First command, not left for later |
 | Hiring and outfitting feels like other warband games | It happens inside a chain of command, where someone above can waste what you built |
 | Scope | The sandbox must earn each later stage |

@@ -21,29 +21,37 @@ M3 is scenarios as data, fast batch, and the fun-evidence profile, chosen by Mit
 2026-12-29 to run before the first three troops: instruments before the content they judge.
 Design: `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`.
 
-**Stop rule 1:** nothing below starts until Mitchell finds both the duel and the crowd fun.
+**Stop rule 1 (met):** nothing after M2 starts until Mitchell finds both the duel and the crowd fun.
+
+## Next, in the order approved 2026-12-30
+
+Why this order, what each is for, and the cheap tests between them: `docs/specs/2026-12-30-roadmap-order-design.md`.
+A milestone gets its file when it is planned. None is approved to build.
+
+- [ ] **M5 Ground rules:** guard and movement, class stats and nerve as data, then one tuning pass.
+  Design: `docs/specs/2026-12-30-guard-and-movement-design.md`
+- [ ] **M6 The company:** groups with leaders, places in a line, retreat, veterans who call two tactics.
+  Before planning: a design session on morale and retreat, and the paper test of First command.
+  Start from `docs/specs/2026-12-30-ai-iteration-strategy.md` (not approved) and
+  `docs/specs/2026-12-29-group-tactics-design.md`
+- [ ] **M7 First command:** three linked battles, a doubtful order, a report and a small muster after each,
+  played as a commander and as a soldier (game design, section 9)
+
+**Stop rule 2:** nothing below starts until Mitchell has played First command both ways and wants to take
+the force into the next battle as a commander, and wants the next job as a soldier.
+
+- [ ] **M8 Terrain:** ground that blocks, slows or gives height, and the ford
+- [ ] **M9 Abilities as data:** the archer's skills moved over first, then live reload, one relic, the cleric
+  and the mage. No new class skills in Rust before this
+- [ ] **M10 The lines:** 40 v 40 with all five basic troops, support roles worth playing, role-swap checks
+- [ ] **M11 Quick battles and the career table:** unwatched battles settled in moments and still fair
 
 ## Later, in this order, not yet scoped
 
-No milestone numbers until each is planned, because playing M1 and M2 will change them.
+No milestone numbers until each is planned, because playing the ones above will change them.
 
-1. The first group tactics: `docs/specs/2026-12-29-group-tactics-design.md`, section 7. The three troops that
-   came before it here are now M4
-2. First command: three linked battles, a doubtful order, a report and a small muster after each, played
-   as a commander and as a soldier (spec section 9)
-
-   Veterans and recruits at the muster: the group tactics design, section 7
-
-   **Stop rule 2:** nothing below starts until Mitchell has played it both ways and wants to take the
-   force into the next battle as a commander, and wants the next job as a soldier.
-3. Ability primitives: content files, live reload, and one relic, the cleric and the mage as proof
-   Before planning: the same guide
-4. The ford: squads, orders, nerve, terrain
-   Tactic orders and fear: the group tactics design, section 7
-5. The lines: 40 v 40 with all five basic troops, and support roles that are worth playing
-6. Balance tools: batch comparisons, role swaps, replays
-7. Ultimates: one per class, once every basic class is fun without one
+1. Ultimates: one per class, once every basic class is fun without one
    (`docs/specs/2026-12-29-class-roles-design.md`)
-8. One war, both careers: one army, the full loop, to captain or as a soldier to the end
-9. The world: factions, towns, distant armies, every start
-10. Legends: near-gods, pacts, relics, continuing after death
+2. One war, both careers: one army, the full loop, to captain or as a soldier to the end
+3. The world: factions, towns, distant armies, every start
+4. Legends: near-gods, pacts, relics, continuing after death

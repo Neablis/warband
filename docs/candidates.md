@@ -10,6 +10,7 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
   of careers with simple bots. It should show whether one troop build always wins, whether money stops
   mattering, and whether commander or soldier is always richer, safer or faster. Real fights could
   replace the quick ones later. It needs its own design, approved by Mitchell, before anything is built.
+  M11's gate deletes this entry.
 - **A minimum supported computer** (2026-12-29)
   The speed target is Mitchell's M1 Max. Pick the weakest machine worth supporting before the game,
   not the sandbox, sets its zone sizes.
@@ -30,9 +31,9 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
   die in failed battles, retreating should not only be viable, but a real process to fight another day".
   Its own design session, before First command. It builds on nerve in the game design, section 4. The
   guard and movement design (`docs/specs/2026-12-30-guard-and-movement-design.md`) must leave room for
-  it: breaking away is costly alone and possible with cover.
+  it: breaking away is costly alone and possible with cover. M6's gate deletes this entry.
 - **AI iteration: commands, assignment, veterans** (2026-12-30)
   Mitchell: stop tweaking shield AI in M4 ("they hover in a pile near the archer"); plan how
   commands, local AI, and veteran logic compose and iterate in a future milestone instead.
-  Strategy: `docs/specs/2026-12-30-ai-iteration-strategy.md`. Proposed milestone "The company",
-  unnumbered and unscheduled; Mitchell schedules it.
+  Strategy: `docs/specs/2026-12-30-ai-iteration-strategy.md`. Now M6, The company.
+  M6's gate deletes this entry.
