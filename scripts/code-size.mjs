@@ -4,7 +4,7 @@
 // Wired into scripts/lint.mjs, so it fails there too.
 //
 // Production lines are the lines before a file's first `#[cfg(test)]` module.
-// Sibling `*_tests.rs` files are test-only and never count. 600 is the cap,
+// Sibling `*_tests.rs` and `tests.rs` module files are test-only and never count. 600 is the cap,
 // 510 warns. Files already over the cap when the wall went up are
 // grandfathered at their exact count: growing fails, and shrinking below the
 // entry also fails until the entry is lowered or removed in the same change,
@@ -20,9 +20,6 @@ export const WARN_AT = 510;
 // Exact production counts on main 2c66a75 (2026-12-30). Lower or delete an
 // entry when its file shrinks; never raise one to get past a red check.
 export const GRANDFATHERED = {
-  "apps/batch/src/main.rs": 1131,
-  "apps/sandbox/src/log.rs": 1109,
-  "apps/sandbox/src/main.rs": 1392,
   "crates/sim/src/ai.rs": 1977,
   "crates/sim/src/arrows.rs": 612,
   "crates/sim/src/combat.rs": 952,
@@ -57,7 +54,7 @@ export function measure(root, grandfathered = GRANDFATHERED) {
     return readdirSync(base).flatMap((pkg) => rustFiles(join(base, pkg, "src")));
   });
   return files
-    .filter((path) => !path.endsWith("_tests.rs"))
+    .filter((path) => !path.endsWith("_tests.rs") && !path.endsWith("/tests.rs"))
     .map((path) => {
       const rel = path.slice(root.length + 1).split("\\").join("/");
       return { rel, lines: productionLines(readFileSync(path, "utf8")), grandfathered: grandfathered[rel] };
