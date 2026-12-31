@@ -77,6 +77,29 @@ it is probably wrong.
 
 ## 4. The mage and the cleric in general
 
+### How they fit the first triangle
+Approved by Mitchell, 2026-12-30. Shield, warrior and archer answer who beats whom. The mage and the
+cleric do not join that circle: **they change the conditions of the fight.**
+
+| Class | Punishes | Strongest against | Loses to |
+|---|---|---|---|
+| **Mage** | Standing close together | A shield wall held in place | Archers, who can interrupt a cast; warriors who reach them; troops who spread out |
+| **Cleric** | Slow, spread-out damage | Archers wearing down a line | Sudden damage: a breakthrough, or a spell that drops several at once |
+
+- **The mage makes formation a choice.** Standing tight resists warriors and invites the spell. Spreading
+  out wastes the spell and lets warriors through.
+- **The cleric beats nobody directly.** They make whoever they protect last, so the enemy must break
+  through or go after the cleric.
+- **Pairings that should follow:** shield and cleric hold; mage and warrior break lines; archers stop mages.
+
+What to watch for:
+- **Shields losing twice,** to warriors and to mages. A spell scatters or shakes a wall; warriors are still
+  needed to finish it.
+- **Shield and cleric never ending.** In the line a cleric buys time and does not restore health.
+- **A broken base.** The first triangle has to work before either is balanced against it.
+- **Always or never worth bringing.** Swapping part of an army for either should help in some battles and
+  hurt in others.
+
 ### Mage
 - **Slow, visible and worth fearing.** Both sides can see a big spell coming.
 - **Patience is the skill.** Casting early wastes it. Waiting until the lines meet pays, because people
