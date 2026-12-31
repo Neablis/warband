@@ -1,0 +1,15 @@
+// A mixed army each side, archers firing anyway: shields in front, warriors behind, archers at the back.
+// Keys 1/2/3 pick a type; Z hold, X advance, C fall back, G fire anyway or hold
+// fire, left click flat shot, right click arcing. You are a warrior.
+(
+    version: 1,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 4, class: Shield, order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors", side: Blue, count: 3, class: Warrior, order: Some(Advance), at: (-14.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 3, class: Archer, order: Some(Advance), fire_anyway: true, at: (-16.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-shields", side: Red, count: 4, class: Shield, order: Some(Advance), at: (12.5, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-warriors", side: Red, count: 3, class: Warrior, order: Some(Advance), at: (14.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 3, class: Archer, order: Some(Advance), fire_anyway: true, at: (16.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-warriors", slot: 0)),
+)

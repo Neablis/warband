@@ -31,3 +31,8 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
   Its own design session, before First command. It builds on nerve in the game design, section 4. The
   guard and movement design (`docs/specs/2026-12-30-guard-and-movement-design.md`) must leave room for
   it: breaking away is costly alone and possible with cover.
+- **AI iteration: commands, assignment, veterans** (2026-12-30)
+  Mitchell: stop tweaking shield AI in M4 ("they hover in a pile near the archer"); plan how
+  commands, local AI, and veteran logic compose and iterate in a future milestone instead.
+  Strategy: `docs/specs/2026-12-30-ai-iteration-strategy.md`. Proposed milestone "The company",
+  unnumbered and unscheduled; Mitchell schedules it.

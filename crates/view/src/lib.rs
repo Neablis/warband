@@ -131,10 +131,12 @@ impl Plugin for ViewPlugin {
                     lend,
                     draw::spawn,
                     draw::fighters,
+                    draw::projectiles,
                     bars::draw,
                     draw::lens,
                     draw::camera,
                     overlay::arcs,
+                    overlay::aim_indicator,
                     overlay::intents,
                     give_back,
                 )

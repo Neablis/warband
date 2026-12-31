@@ -7,6 +7,7 @@
 //! Every fight is written to `fight-logs/`; `cargo run -p sandbox -- log [file]`
 //! gives a readable account of one, by default the latest.
 
+mod controls;
 mod editor;
 mod log;
 mod many;
@@ -186,15 +187,27 @@ struct Waiting(Gate);
 #[derive(Resource, Default)]
 struct Typing(bool);
 
+/// Whether the paused character examine panel shows. On by default:
+/// pausing is how you look at who you are holding. C toggles it.
+#[derive(Resource)]
+struct ExamineShown(bool);
+
+impl Default for ExamineShown {
+    fn default() -> Self {
+        ExamineShown(true)
+    }
+}
+
 /// Keys that belong to the computer, such as those of Cmd-Tab, and the
 /// sandbox's own, which do their one job and do not start the fight.
-const NOT_A_START: [KeyCode; 17] = [
+const NOT_A_START: [KeyCode; 18] = [
     KeyCode::KeyR,
     KeyCode::KeyT,
     KeyCode::KeyP,
     KeyCode::KeyN,
     KeyCode::KeyV,
     KeyCode::KeyO,
+    KeyCode::KeyC,
     KeyCode::Minus,
     KeyCode::Equal,
     KeyCode::Tab,
@@ -297,6 +310,7 @@ fn main() -> AppExit {
 fn fight(app: &mut App) {
     app.init_resource::<Waiting>()
         .init_resource::<Typing>()
+        .init_resource::<ExamineShown>()
         .init_resource::<Many>()
         .add_systems(
             PreUpdate,
@@ -354,6 +368,7 @@ fn editing(session: &Session, scenarios: &Scenarios, wanted: Option<&str>) -> (D
         groups: Vec::new(),
         player: None,
         stalemate_draw: true,
+        line_fight: false,
         objective: Default::default(),
         player_policy: Default::default(),
     });
@@ -626,6 +641,7 @@ enum Action {
     Watch,
     WakeAsAlly(bool),
     Overlays,
+    Examine,
     Tune(Tuning),
     Save,
     Reload,
@@ -657,6 +673,7 @@ struct Stage<'w> {
     waiting: ResMut<'w, Waiting>,
     latch: ResMut<'w, InputLatch>,
     overlays: ResMut<'w, Overlays>,
+    examine: ResMut<'w, ExamineShown>,
     blend: ResMut<'w, Blend>,
     logs: ResMut<'w, Logs>,
     scenarios: ResMut<'w, Scenarios>,
@@ -735,6 +752,7 @@ impl Stage<'_> {
             }
             Action::WakeAsAlly(on) => session.wake_as_ally = on,
             Action::Overlays => self.overlays.0 = !self.overlays.0,
+            Action::Examine => self.examine.0 = !self.examine.0,
             Action::Tune(tuning) => {
                 session.set_tuning(tuning);
                 self.retune();
@@ -902,41 +920,12 @@ fn hotkeys(
             KeyCode::Tab => Action::NextFighter,
             KeyCode::KeyV => Action::Watch,
             KeyCode::KeyO => Action::Overlays,
+            KeyCode::KeyC => Action::Examine,
             _ => continue,
         };
         stage.act(action);
     }
 }
-
-const CONTROLS: [(&str, &str); 15] = [
-    ("W A S D", "move"),
-    ("Mouse", "aim"),
-    ("Left click", "quick attack; hold for a heavy"),
-    ("Right click", "guard; during your wind-up, feint"),
-    ("Space", "dodge"),
-    ("F", "shove: pins the feet, does no harm"),
-    ("R", "fight again"),
-    ("T", "fight again with a new seed"),
-    ("P", "pause"),
-    ("N", "one step while paused"),
-    ("- / =", "slower / faster"),
-    ("Tab", "control the next fighter"),
-    ("V", "watch only"),
-    ("O", "overlays"),
-    ("Mouse wheel", "zoom"),
-];
-
-const PAD_CONTROLS: [(&str, &str); 9] = [
-    ("Left stick", "move"),
-    ("Right stick", "aim; let go to face the enemy"),
-    ("RB", "quick attack"),
-    ("RT", "heavy attack"),
-    ("LB", "guard; during your wind-up, feint"),
-    ("A", "dodge"),
-    ("X", "shove"),
-    ("D-pad up / down", "zoom"),
-    ("Menu", "fight again"),
-];
 
 fn panel(
     mut contexts: EguiContexts,
@@ -961,7 +950,7 @@ fn panel(
             tabs(ui, &mut tab);
             ui.separator();
             match *tab {
-                Tab::Controls => controls(ui),
+                Tab::Controls => controls(ui, &stage),
                 Tab::Editor => {
                     let most = ui.ctx().content_rect().height() - 70.0;
                     let area = egui::ScrollArea::vertical().max_height(most.max(100.0));
@@ -1032,7 +1021,21 @@ fn panel(
                     ui.vertical_centered(|ui| {
                         let white = egui::Color32::WHITE;
                         ui.label(egui::RichText::new(headline).size(24.0).color(white));
-                        ui.label(egui::RichText::new("R or Menu: fight again").color(white));
+                        if !sim.world.friendly_hits.is_empty() {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Friendly hits: {}",
+                                    sim.world.friendly_hits.len()
+                                ))
+                                .color(white),
+                            );
+                        }
+                        let again = if stage.latch.on_pad() {
+                            "Menu: fight again"
+                        } else {
+                            "R: fight again"
+                        };
+                        ui.label(egui::RichText::new(again).color(white));
                     });
                 });
             });
@@ -1046,8 +1049,10 @@ fn panel(
         )
     } else if waiting.0.paused() {
         Some("Paused while the window is not in front")
+    } else if stage.game.0.paused && stage.latch.on_pad() {
+        Some("Paused")
     } else if stage.game.0.paused {
-        Some("Paused. N: one step. P: go on")
+        Some("Paused. N: one step. P: go on. C: character")
     } else {
         None
     };
@@ -1062,12 +1067,137 @@ fn panel(
                 });
             });
     }
+    // The picked type for orders, always on screen. Shot kind is chosen
+    // per shot by the bumper or click, so there is no mode to show.
+    {
+        let latch = &stage.latch;
+        let picked = match latch.picked() {
+            sim::troops::TroopKind::Shield => "shield",
+            sim::troops::TroopKind::Warrior => "warrior",
+            sim::troops::TroopKind::Archer => "archer",
+        };
+        egui::Area::new(egui::Id::new("orders-picked"))
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0])
+            .interactable(false)
+            .show(context, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Orders: {picked}"))
+                            .color(egui::Color32::WHITE),
+                    );
+                    // Quiver count for the archer in hand: a number, not
+                    // just a bar, with low and empty called out in colour.
+                    if let Some(me) = sim
+                        .driver
+                        .possessed
+                        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
+                        .filter(|f| sim::troops::troop(f.troop).bow.is_some())
+                    {
+                        let max = sim::skills::profile(&me.skills, me.level).arrows;
+                        let colour = if me.arrows_left == 0 {
+                            egui::Color32::from_rgb(255, 80, 64)
+                        } else if me.arrows_left <= 4 {
+                            egui::Color32::from_rgb(255, 176, 64)
+                        } else {
+                            egui::Color32::from_rgb(255, 224, 150)
+                        };
+                        let note = if me.arrows_left == 0 {
+                            "  EMPTY: scavenge or fall back"
+                        } else if me.arrows_left <= 4 {
+                            "  low"
+                        } else {
+                            ""
+                        };
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Arrows: {} / {max}{note}",
+                                me.arrows_left
+                            ))
+                            .size(18.0)
+                            .strong()
+                            .color(colour),
+                        );
+                    }
+                });
+            });
+    }
+    examine_window(context, &stage);
     over_panel.0 = pointer_is_the_panels(context);
     typing.0 = is_typing(context);
     for action in actions {
         stage.act(action);
     }
     Ok(())
+}
+
+/// The paused character examine panel: who you are holding, proxies with
+/// bars, and the derived numbers grouped with what they mean in play.
+/// Shown only while paused and toggled on; the words come from
+/// `sim::stats::examine`, this only draws them.
+fn examine_window(context: &egui::Context, stage: &Stage) {
+    if !stage.game.0.paused || !stage.examine.0 {
+        return;
+    }
+    let sim = &stage.sim;
+    let Some(me) = sim
+        .driver
+        .possessed
+        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
+    else {
+        return;
+    };
+    let panel = sim::stats::examine(me, &sim.world.tuning);
+    egui::Window::new("Character")
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .resizable(false)
+        .show(context, |ui| {
+            ui.set_width(440.0);
+            ui.strong(&panel.title);
+            ui.label(format!("Skills: {}", panel.skills));
+            ui.label(&panel.current);
+            ui.separator();
+            for proxy in &panel.proxies {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{} {:>2}", proxy.name, proxy.score));
+                    ui.add(
+                        egui::ProgressBar::new(proxy.fill)
+                            .desired_width(120.0)
+                            .show_percentage(),
+                    );
+                    ui.weak(proxy.moves);
+                });
+            }
+            let most = ui.ctx().content_rect().height() - 320.0;
+            egui::ScrollArea::vertical()
+                .max_height(most.max(140.0))
+                .show(ui, |ui| {
+                    for (group, lines) in &panel.groups {
+                        ui.separator();
+                        ui.strong(*group);
+                        for line in lines {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{}: {}", line.label, line.value));
+                            });
+                            ui.weak(format!("    {}", line.plain));
+                        }
+                    }
+                    ui.separator();
+                    ui.strong("Gear");
+                    if panel.modifiers.is_empty() {
+                        ui.weak("no modifiers: the class sheet as written");
+                    }
+                    for modifier in &panel.modifiers {
+                        ui.label(modifier);
+                    }
+                });
+            ui.separator();
+            // Hints for the device in hand.
+            if stage.latch.on_pad() {
+                ui.weak("Paused. Keyboard: P go on · N one step · Tab next fighter · C hide");
+            } else {
+                ui.weak("P go on · N one step · Tab next fighter · C hide");
+            }
+        });
 }
 
 /// Whether the keys pressed now are being typed into a panel.
@@ -1088,21 +1218,40 @@ fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
     });
 }
 
-/// The Controls tab.
-fn controls(ui: &mut egui::Ui) {
-    let grid = |ui: &mut egui::Ui, id: &str, rows: &[(&str, &str)]| {
-        egui::Grid::new(id).show(ui, |ui| {
-            for &(input, does) in rows {
-                ui.strong(input);
-                ui.label(does);
-                ui.end_row();
-            }
-        });
+/// The Controls tab: only the device last used, only the fighter in hand.
+fn controls(ui: &mut egui::Ui, stage: &Stage) {
+    let sim = &stage.sim;
+    let me = sim
+        .driver
+        .possessed
+        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id));
+    let picked = stage.latch.picked();
+    let shown = controls::Shown {
+        device: stage.latch.device(),
+        fighter: me.map(|f| f.troop),
+        picked,
+        // Orders are read for the side in hand; watching, the blue side's.
+        order: sim.world.order(me.map_or(Side::Blue, |f| f.side), picked),
+        fire_anyway: sim
+            .world
+            .fire_anyway(me.map_or(Side::Blue, |f| f.side), picked),
     };
-    grid(ui, "controls", &CONTROLS);
-    ui.separator();
-    ui.strong("Xbox controller");
-    grid(ui, "pad controls", &PAD_CONTROLS);
+    ui.strong(controls::heading(&shown));
+    ui.label("Touch the other device and this page follows it.");
+    for group in controls::groups(&shown) {
+        ui.separator();
+        ui.strong(&group.title);
+        egui::Grid::new(&group.title)
+            .num_columns(2)
+            .striped(true)
+            .show(ui, |ui| {
+                for (input, does) in &group.rows {
+                    ui.strong(input);
+                    ui.label(does);
+                    ui.end_row();
+                }
+            });
+    }
 }
 
 /// Whether a click made now belongs to a panel. `egui_wants_pointer_input` will
@@ -1162,6 +1311,13 @@ fn tools(ui: &mut egui::Ui, stage: &Stage, actions: &mut Vec<Action>) {
         let mut shown = stage.overlays.0;
         if ui.checkbox(&mut shown, "Overlays").changed() {
             actions.push(Action::Overlays);
+        }
+        let mut examine = stage.examine.0;
+        if ui
+            .checkbox(&mut examine, "Character when paused (C)")
+            .changed()
+        {
+            actions.push(Action::Examine);
         }
     });
     let mut wake = session.wake_as_ally;
@@ -1391,11 +1547,11 @@ mod tests {
         let mut app = sandbox()?;
         start(&mut app);
         let mut latch = app.world_mut().resource_mut::<InputLatch>();
-        for heavy_down in [true, false] {
+        for secondary_down in [true, false] {
             latch.frame(RawInput {
                 focused: true,
                 pad: RawPad {
-                    heavy_down,
+                    secondary_down,
                     ..RawPad::default()
                 },
                 ..RawInput::default()
@@ -1436,7 +1592,7 @@ mod tests {
         let held = RawInput {
             focused: true,
             mv: Vec2::X,
-            attack_down: true,
+            primary_down: true,
             guard_down: true,
             ..RawInput::default()
         };
@@ -1556,7 +1712,7 @@ mod tests {
         app.world_mut()
             .resource_mut::<InputLatch>()
             .frame(RawInput {
-                attack_down: true,
+                primary_down: true,
                 focused: true,
                 ..RawInput::default()
             });
@@ -1605,6 +1761,41 @@ mod tests {
         frame(&mut app);
         assert_eq!(frame(&mut app), held + 1, "N did not step once");
         assert_eq!(frame(&mut app), held + 1, "N stepped again");
+        Ok(())
+    }
+
+    #[test]
+    fn c_toggles_the_character_panel_without_starting_the_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        frame(&mut app);
+        assert!(app.world().resource::<ExamineShown>().0, "shown by default");
+        press(&mut app, KeyCode::KeyC);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "C started the fight");
+        assert!(
+            !app.world().resource::<ExamineShown>().0,
+            "C did not hide it"
+        );
+        press(&mut app, KeyCode::KeyC);
+        frame(&mut app);
+        assert!(
+            app.world().resource::<ExamineShown>().0,
+            "C did not show it"
+        );
+        // Paused with the panel on, the panels draw without complaint.
+        start(&mut app);
+        press(&mut app, KeyCode::KeyP);
+        frame(&mut app);
+        app.insert_resource(Tab::Controls)
+            .init_resource::<bevy_egui::EguiUserTextures>();
+        let entity = app.world_mut().spawn(bevy_egui::PrimaryEguiContext).id();
+        let mut context = app
+            .world_mut()
+            .get_mut::<bevy_egui::EguiContext>(entity)
+            .ok_or("no context")?
+            .get_mut()
+            .clone();
+        draw_panel(&mut app, &mut context)?;
         Ok(())
     }
 
@@ -1722,7 +1913,7 @@ mod tests {
         };
         latch.frame(guarding);
         latch.frame(RawInput {
-            attack_down: true,
+            primary_down: true,
             over_panel,
             ..guarding
         });
@@ -2014,7 +2205,7 @@ mod tests {
                 ..RawInput::default()
             });
             latch.frame(RawInput {
-                attack_down: true,
+                primary_down: true,
                 focused: true,
                 ..RawInput::default()
             });
@@ -2393,7 +2584,7 @@ mod tests {
             mouse.release(MouseButton::Left);
         }
         world.resource_mut::<InputLatch>().frame(RawInput {
-            attack_down: down,
+            primary_down: down,
             focused: true,
             ..RawInput::default()
         });
@@ -2414,7 +2605,7 @@ mod tests {
         }
         let account = account_in(&folder)?;
         assert!(
-            account.contains("attack: button held 128 ms (8 steps) -> quick"),
+            account.contains("attack: button held 128 ms (0 steps"),
             "{account}"
         );
         Ok(())
@@ -2474,8 +2665,8 @@ mod tests {
         let mut pads = world.query::<&mut Gamepad>();
         for mut on in pads.iter_mut(world) {
             for (button, down) in [
-                (GamepadButton::RightTrigger, pad.quick_down),
-                (GamepadButton::RightTrigger2, pad.heavy_down),
+                (GamepadButton::RightTrigger, pad.primary_down),
+                (GamepadButton::RightTrigger2, pad.secondary_down),
                 (GamepadButton::LeftTrigger, pad.guard_down),
                 (GamepadButton::South, pad.dodge_down),
                 (GamepadButton::West, pad.shove_down),
@@ -2495,15 +2686,19 @@ mod tests {
     }
 
     const RB: RawPad = RawPad {
-        quick_down: true,
-        heavy_down: false,
+        primary_down: true,
+        secondary_down: false,
         guard_down: false,
         dodge_down: false,
         shove_down: false,
+        pick_prev_down: false,
+        pick_next_down: false,
+        order_down: false,
+        fire_down: false,
     };
     const RT: RawPad = RawPad {
-        quick_down: false,
-        heavy_down: true,
+        primary_down: false,
+        secondary_down: true,
         ..RB
     };
 
@@ -2588,7 +2783,7 @@ mod tests {
             pad.digital_mut().clear();
         }
         let both = RawPad {
-            quick_down: true,
+            primary_down: true,
             ..RT
         };
         pad_taps(&mut app, both, 100);

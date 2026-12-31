@@ -1,0 +1,12 @@
+// Strategem test: five archers against eight charging warriors, starting
+// at bow range. Mitchell's criterion: a few archers should win
+// consistently against a larger number of charging warriors. You are an
+// archer. Orders keys 1/2/3, Z/X/C, G fire anyway.
+(
+    version: 1,
+    groups: [
+        (id: "blue-archers", side: Blue, count: 5, class: Archer, order: Some(Hold), at: (-15.0, 0.0), shape: Line(ranks: 1, spacing: 1.6)),
+        (id: "red-warriors", side: Red, count: 8, class: Warrior, order: Some(Advance), at: (10.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-archers", slot: 0)),
+)

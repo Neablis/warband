@@ -20,6 +20,13 @@ fn spawn(side: Side, level: u8, pos: Vec2) -> Spawn {
         ai_skill: 0.5,
         pos,
         stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
+        arrows: None,
+        skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }
 }
 
@@ -29,6 +36,8 @@ fn world_of(spawns: Vec<Spawn>) -> World {
         spawns,
         player: None,
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     };
     World::new(&scenario, Tuning::default(), 1)
 }
@@ -115,6 +124,7 @@ fn stance_decides_speed() {
             Stance::Active { .. }
             | Stance::Recovery { .. }
             | Stance::Staggered { .. }
+            | Stance::Drawing { .. }
             | Stance::Broken { .. }
             | Stance::Down => Vec2::ZERO,
         };
@@ -156,6 +166,7 @@ fn stance_decides_turning() {
             | Stance::Guarding
             | Stance::WindUp { .. }
             | Stance::Recovery { .. }
+            | Stance::Drawing { .. }
             | Stance::Dodging { .. } => true,
             Stance::Active { .. }
             | Stance::Staggered { .. }

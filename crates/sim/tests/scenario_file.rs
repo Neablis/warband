@@ -56,18 +56,18 @@ fn an_unknown_field_is_refused_by_name() {
 fn what_is_not_built_is_refused_by_name() {
     for (from, to, named) in [
         ("version: 1,", "version: 1, terrain: Hill,", "terrain: Hill"),
-        ("count: 10,", "count: 10, class: Archer,", "Archer"),
+        ("count: 10,", "count: 10, class: Cleric,", "Cleric"),
         ("count: 10,", "count: 10, gear: [\"axe\"],", "gear, not yet"),
         (
             "count: 10,",
             "count: 10, skills: [\"rally\"],",
-            "skills, not yet",
+            "unknown skill rally",
         ),
         ("version: 1,", "version: 2,", "version is 2"),
         (
             "version: 1,",
             "version: 1, objective: Eliminate,",
-            "objective, not yet",
+            "Eliminate",
         ),
         (
             "version: 1,",

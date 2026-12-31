@@ -25,6 +25,7 @@ fn name(kind: AttackKind) -> &'static str {
         AttackKind::Heavy => "a heavy",
         // A shove fells no one, so no fall line reaches this.
         AttackKind::Shove => "a shove",
+        AttackKind::Arrow => "an arrow",
     }
 }
 

@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use sim::command::Command;
 use sim::fighter::{AttackKind, Fighter, Press, Stance};
+use sim::troops::{Order, TroopKind};
 use sim::world::World as Fight;
 
 use crate::SimState;
@@ -35,20 +36,72 @@ const DESK_KEYS: [KeyCode; 6] = [
     KeyCode::KeyF,
 ];
 
+/// Which controller is in hand, by the names on its buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PadKind {
+    #[default]
+    Xbox,
+    PlayStation,
+    Nintendo,
+    Generic,
+}
+
+/// The device last used, for writing controls for the hands in use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Device {
+    #[default]
+    Desk,
+    Pad(PadKind),
+}
+
+/// Whose pad this is, from its name and USB vendor. Unknown pads keep
+/// plain place names rather than borrowed letters.
+pub fn pad_kind(name: &str, vendor_id: Option<u16>) -> PadKind {
+    let name = name.to_ascii_lowercase();
+    if vendor_id == Some(0x045e) || name.contains("xbox") || name.contains("xinput") {
+        PadKind::Xbox
+    } else if vendor_id == Some(0x054c)
+        || name.contains("dualsense")
+        || name.contains("dualshock")
+        || name.contains("playstation")
+        || name.contains("wireless controller")
+    {
+        PadKind::PlayStation
+    } else if vendor_id == Some(0x057e)
+        || name.contains("nintendo")
+        || name.contains("pro controller")
+    {
+        PadKind::Nintendo
+    } else if name.is_empty() && vendor_id.is_none() {
+        // Bevy's unnamed pad, and the pads in tests: the letters the
+        // sandbox has always shown.
+        PadKind::Xbox
+    } else {
+        PadKind::Generic
+    }
+}
+
 /// A controller's fighting buttons, each down now or pressed and let go since
 /// the last frame. Its sticks arrive in `RawInput`'s `mv` and `aim`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RawPad {
-    /// Right bumper.
-    pub quick_down: bool,
-    /// Right trigger.
-    pub heavy_down: bool,
-    /// Left bumper.
+    /// Left bumper: the primary verb (quick, or a flat shot).
+    pub primary_down: bool,
+    /// Right bumper: the secondary verb (heavy, or an arcing shot).
+    pub secondary_down: bool,
+    /// Left trigger: guard.
     pub guard_down: bool,
     /// The bottom face button (A).
     pub dodge_down: bool,
     /// The left face button (X).
     pub shove_down: bool,
+    /// D-pad left and right: pick the type orders go to, as 1/2/3.
+    pub pick_prev_down: bool,
+    pub pick_next_down: bool,
+    /// The right face button (B): the picked type's next order.
+    pub order_down: bool,
+    /// View/Select: fire anyway or hold fire, as G.
+    pub fire_down: bool,
 }
 
 /// The controls as one drawn frame saw them.
@@ -59,11 +112,21 @@ pub struct RawInput {
     /// where the controller says.
     pub aim: Vec2,
     /// Down now, or pressed and let go since the last frame.
-    pub attack_down: bool,
+    /// Left click: the primary verb (quick, or a flat shot).
+    pub primary_down: bool,
+    /// Right click: the secondary verb (heavy, or an arcing shot).
+    pub secondary_down: bool,
+    /// Shift: guard.
     pub guard_down: bool,
     pub dodge_down: bool,
     /// F.
     pub shove_down: bool,
+    /// 1, 2 or 3: which type orders go to.
+    pub pick: Option<TroopKind>,
+    /// Z hold, X advance, C fall back, for the picked type.
+    pub order: Option<Order>,
+    /// G: fire anyway, or hold fire again, for the picked type.
+    pub fire_toggle: bool,
     pub focused: bool,
     /// The cursor is over a panel, so a click belongs to the panel.
     pub over_panel: bool,
@@ -115,6 +178,8 @@ impl Button {
 #[derive(Clone, Copy, Debug, Default)]
 struct Hands {
     on_pad: bool,
+    /// Whose pad was last used.
+    pad: PadKind,
     /// The mouse or keyboard has been used since the last pad button or right
     /// stick, so walking on the left stick leaves the aim where it is.
     at_desk: bool,
@@ -177,16 +242,31 @@ enum Pull {
 pub struct InputLatch {
     mv: Vec2,
     aim: Vec2,
-    attack: Button,
+    primary: Button,
+    secondary: Button,
     guard: Button,
     dodge: Button,
     shove: Button,
-    pad_quick: Button,
-    pad_heavy: Button,
+    pad_primary: Button,
+    pad_secondary: Button,
     pad_guard: Button,
     pad_dodge: Button,
     pad_shove: Button,
+    pad_pick_prev: Button,
+    pad_pick_next: Button,
+    pad_order: Button,
+    pad_fire: Button,
+    /// The last order sent to each type, so the pad can cycle it.
+    sent_order: [Option<Order>; 3],
     pull: Pull,
+    /// The type orders go to.
+    picked: TroopKind,
+    /// The next shot arcs, chosen by the button that asked for it.
+    next_arcing: bool,
+    /// Fire-anyway as last sent, by type, so G can flip it.
+    fire: [bool; 3],
+    pending_order: Option<(TroopKind, Order)>,
+    pending_fire: Option<(TroopKind, bool)>,
     hands: Hands,
     /// The last frame's window was not in front.
     away: bool,
@@ -220,20 +300,77 @@ impl InputLatch {
         outlive(&mut self.stale.x, &mut self.strayed.x, x, y);
         outlive(&mut self.stale.y, &mut self.strayed.y, y, x);
         self.aim = raw.aim;
-        self.attack
-            .frame(raw.attack_down, raw.over_panel || returning);
+        let primary_new = self
+            .primary
+            .frame(raw.primary_down, raw.over_panel || returning);
+        let secondary_new = self
+            .secondary
+            .frame(raw.secondary_down, raw.over_panel || returning);
+        if secondary_new {
+            self.pull = Pull::Waiting;
+            self.next_arcing = true;
+        } else if primary_new {
+            self.next_arcing = false;
+        }
         // Where the cursor is has nothing to do with a controller's buttons.
-        let bumped = self.pad_quick.frame(raw.pad.quick_down, returning);
-        let pulled = self.pad_heavy.frame(raw.pad.heavy_down, returning);
+        let bumped = self.pad_primary.frame(raw.pad.primary_down, returning);
+        let pulled = self.pad_secondary.frame(raw.pad.secondary_down, returning);
         let guarded = self.pad_guard.frame(raw.pad.guard_down, returning);
         let dodged = self.pad_dodge.frame(raw.pad.dodge_down, returning);
         // A later bumper or click does not take a trigger's heavy back.
         if pulled {
             self.pull = Pull::Waiting;
+            self.next_arcing = true;
+        } else if bumped {
+            self.next_arcing = false;
         }
         let shoved = self.pad_shove.frame(raw.pad.shove_down, returning);
+        let picked_prev = self.pad_pick_prev.frame(raw.pad.pick_prev_down, returning);
+        let picked_next = self.pad_pick_next.frame(raw.pad.pick_next_down, returning);
+        let ordered = self.pad_order.frame(raw.pad.order_down, returning);
+        let fired = self.pad_fire.frame(raw.pad.fire_down, returning);
         if bumped || pulled || guarded || dodged || shoved {
             self.hands.took_pad();
+        }
+        if !returning && (picked_prev || picked_next || ordered || fired) {
+            self.hands.took_pad();
+            let step = i32::from(picked_next) - i32::from(picked_prev);
+            if step != 0 {
+                let at = (self.picked.index() as i32 + step).rem_euclid(3) as usize;
+                self.picked = TroopKind::ALL[at];
+            }
+            if ordered {
+                let at = self.picked.index();
+                let next = match self.sent_order[at] {
+                    None => Order::Hold,
+                    Some(Order::Hold) => Order::Advance,
+                    Some(Order::Advance) => Order::FallBack,
+                    Some(Order::FallBack) => Order::Reserve,
+                    Some(Order::Reserve) => Order::Commit,
+                    Some(Order::Commit) => Order::Hold,
+                };
+                self.sent_order[at] = Some(next);
+                self.pending_order = Some((self.picked, next));
+            }
+            if fired {
+                let at = self.picked.index();
+                self.fire[at] = !self.fire[at];
+                self.pending_fire = Some((self.picked, self.fire[at]));
+            }
+        }
+        if !returning && !raw.over_panel {
+            if let Some(pick) = raw.pick {
+                self.picked = pick;
+            }
+            if let Some(order) = raw.order {
+                self.sent_order[self.picked.index()] = Some(order);
+                self.pending_order = Some((self.picked, order));
+            }
+            if raw.fire_toggle {
+                let at = self.picked.index();
+                self.fire[at] = !self.fire[at];
+                self.pending_fire = Some((self.picked, self.fire[at]));
+            }
         }
         self.guard
             .frame(raw.guard_down, raw.over_panel || returning);
@@ -244,15 +381,20 @@ impl InputLatch {
     /// Whatever is pressed now does nothing until it is pressed again. Movement
     /// is not a press, and carries on.
     pub fn swallow(&mut self) {
-        self.attack.swallow();
+        self.primary.swallow();
+        self.secondary.swallow();
         self.guard.swallow();
         self.dodge.swallow();
         self.shove.swallow();
-        self.pad_quick.swallow();
-        self.pad_heavy.swallow();
+        self.pad_primary.swallow();
+        self.pad_secondary.swallow();
         self.pad_guard.swallow();
         self.pad_dodge.swallow();
         self.pad_shove.swallow();
+        self.pad_pick_prev.swallow();
+        self.pad_pick_next.swallow();
+        self.pad_order.swallow();
+        self.pad_fire.swallow();
         self.pull = Pull::Spent;
     }
 
@@ -272,6 +414,20 @@ impl InputLatch {
         self.hands.on_pad
     }
 
+    /// The device last used, for the controls written for it.
+    pub fn device(&self) -> Device {
+        if self.hands.on_pad {
+            Device::Pad(self.hands.pad)
+        } else {
+            Device::Desk
+        }
+    }
+
+    /// The type orders go to, for the hint that says so.
+    pub fn picked(&self) -> TroopKind {
+        self.picked
+    }
+
     /// Once per simulation step.
     pub fn take(&mut self) -> Command {
         // A guard tapped between two steps is still up for one, so that it can feint.
@@ -286,21 +442,33 @@ impl InputLatch {
                 part
             }
         };
+        let attack_pressed = self.primary.take_press()
+            | self.secondary.take_press()
+            | self.pad_primary.take_press()
+            | self.pad_secondary.take_press();
         Command {
             mv: Vec2::new(
                 counted(self.mv.x, self.stale.x),
                 counted(self.mv.y, self.stale.y),
             ),
             face: self.aim,
-            attack_pressed: self.attack.take_press()
-                | self.pad_quick.take_press()
-                | self.pad_heavy.take_press(),
-            // The right bumper is never held: it is the quick button, however
-            // long the finger stays on it.
-            attack_held: self.attack.held() || self.pull != Pull::Spent,
+            attack_pressed,
+            // The secondary button asks for a heavy (or an arcing shot);
+            // the pull keeps asking through the wind-up tell.
+            attack_held: self.pull != Pull::Spent,
             guard: self.guard.held() || self.pad_guard.held() || guard_tapped,
             dodge_pressed: self.dodge.take_press() | self.pad_dodge.take_press(),
             shove_pressed: self.shove.take_press() | self.pad_shove.take_press(),
+            // The attack button draws a bow too; the sim ignores it for the rest.
+            shoot_pressed: attack_pressed,
+            shoot_held: self.primary.held()
+                || self.secondary.held()
+                || self.pad_primary.held()
+                || self.pad_secondary.held(),
+            arcing: self.next_arcing,
+            aim: self.aim / crate::figure::PIXELS_PER_METRE,
+            order: self.pending_order.take(),
+            fire_anyway: self.pending_fire.take(),
         }
     }
 
@@ -361,7 +529,7 @@ pub(crate) fn light_trigger(mut pads: Query<&mut GamepadSettings, Added<GamepadS
     for mut settings in &mut pads {
         settings
             .button_settings
-            .insert(GamepadButton::RightTrigger2, light.clone());
+            .insert(GamepadButton::LeftTrigger2, light.clone());
     }
 }
 
@@ -430,12 +598,27 @@ pub(crate) fn zoom(
     zoom.set_if_neq(wanted);
 }
 
+/// Every controller connected, with the name the system gave it.
+type Pads<'w, 's> = Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>;
+
+/// A right stick's aim, in the pixels the latch carries: direction from the
+/// stick, distance from how far it leans. For an arcing shot the lean caps
+/// where the held ring's sweep stops; holding sweeps it from near to that
+/// cap, so range is chosen by when the button is released.
+fn pad_aim(point: Vec2) -> Vec2 {
+    let bow = sim::troops::troop(sim::troops::TroopKind::Archer).bow;
+    let (min, max) = bow.map_or((12.0, 40.0), |b| (b.arc_min_range, b.arc_max_range));
+    let lean = point.length().clamp(0.0, 1.0);
+    let metres = min + (max - min) * lean;
+    point.normalize_or_zero() * metres * crate::figure::PIXELS_PER_METRE
+}
+
 /// Reads the keyboard, mouse, controllers and window into the latch.
 pub(crate) fn gather(
     (keys, mouse, pads): (
         Res<ButtonInput<KeyCode>>,
         Res<ButtonInput<MouseButton>>,
-        Query<&Gamepad>,
+        Pads,
     ),
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform)>,
@@ -450,21 +633,39 @@ pub(crate) fn gather(
     // With more than one controller, the stick pushed furthest is the one in use.
     let furthest = |stick: fn(&Gamepad) -> Vec2| {
         pads.iter()
-            .map(stick)
+            .map(|(pad, _)| stick(pad))
             .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
             .unwrap_or_default()
     };
     let walk = lean(furthest(Gamepad::left_stick), MOVE_DEADZONE);
     let point = lean(furthest(Gamepad::right_stick), AIM_DEADZONE);
-    let pad = |button| pads.iter().any(|p| down(p.digital(), button));
-    let pad_pressed = pads.iter().any(|p| p.get_just_pressed().next().is_some());
+    let pad = |button| pads.iter().any(|(p, _)| down(p.digital(), button));
+    let pad_pressed = pads
+        .iter()
+        .any(|(p, _)| p.get_just_pressed().next().is_some());
+    // The pad in use names the buttons: the one pressed, or leaning furthest.
+    if let Some((used, name)) = pads
+        .iter()
+        .filter(|(p, _)| {
+            p.get_just_pressed().next().is_some()
+                || lean(p.left_stick(), MOVE_DEADZONE) != Vec2::ZERO
+                || lean(p.right_stick(), AIM_DEADZONE) != Vec2::ZERO
+        })
+        .max_by(|(a, _), (b, _)| {
+            let lean_of =
+                |p: &Gamepad| p.left_stick().length_squared() + p.right_stick().length_squared();
+            lean_of(a).total_cmp(&lean_of(b))
+        })
+    {
+        latch.hands.pad = pad_kind(name.map_or("", |name| name.as_str()), used.vendor_id());
+    }
     let desk_pressed = mouse.get_just_pressed().next().is_some()
         || DESK_KEYS.iter().any(|&key| keys.just_pressed(key));
     latch.hands.frame(Seen {
         cursor: window.cursor_position(),
         desk: desk_pressed,
         pressed: pad_pressed,
-        holding: pads.iter().any(|p| p.get_pressed().next().is_some()),
+        holding: pads.iter().any(|(p, _)| p.get_pressed().next().is_some()),
         walking: walk != Vec2::ZERO,
         aiming: point != Vec2::ZERO,
     });
@@ -476,9 +677,9 @@ pub(crate) fn gather(
             let fighter = sim.world.fighters.iter().find(|f| f.id == player)?;
             if latch.hands.on_pad {
                 return Some(if point == Vec2::ZERO {
-                    nearest_enemy(&sim.world, fighter)
+                    nearest_enemy(&sim.world, fighter) * crate::figure::PIXELS_PER_METRE
                 } else {
-                    point
+                    pad_aim(point)
                 });
             }
             let cursor = window.cursor_position()?;
@@ -497,18 +698,42 @@ pub(crate) fn gather(
     latch.frame(RawInput {
         mv: if walk == Vec2::ZERO { keyed } else { walk },
         aim,
-        attack_down: down(&mouse, MouseButton::Left),
-        guard_down: down(&mouse, MouseButton::Right),
+        primary_down: down(&mouse, MouseButton::Left),
+        secondary_down: down(&mouse, MouseButton::Right),
+        guard_down: down(&keys, KeyCode::ShiftLeft) || down(&keys, KeyCode::ShiftRight),
         dodge_down: down(&keys, KeyCode::Space),
         shove_down: down(&keys, KeyCode::KeyF),
+        pick: if keys.just_pressed(KeyCode::Digit1) {
+            Some(TroopKind::Shield)
+        } else if keys.just_pressed(KeyCode::Digit2) {
+            Some(TroopKind::Warrior)
+        } else if keys.just_pressed(KeyCode::Digit3) {
+            Some(TroopKind::Archer)
+        } else {
+            None
+        },
+        order: if keys.just_pressed(KeyCode::KeyZ) {
+            Some(Order::Hold)
+        } else if keys.just_pressed(KeyCode::KeyX) {
+            Some(Order::Advance)
+        } else if keys.just_pressed(KeyCode::KeyC) {
+            Some(Order::FallBack)
+        } else {
+            None
+        },
+        fire_toggle: keys.just_pressed(KeyCode::KeyG),
         focused: window.focused,
         over_panel: over_panel.0,
         pad: RawPad {
-            quick_down: pad(GamepadButton::RightTrigger),
-            heavy_down: pad(GamepadButton::RightTrigger2),
-            guard_down: pad(GamepadButton::LeftTrigger),
+            primary_down: pad(GamepadButton::LeftTrigger),
+            secondary_down: pad(GamepadButton::RightTrigger),
+            guard_down: pad(GamepadButton::LeftTrigger2),
             dodge_down: pad(GamepadButton::South),
             shove_down: pad(GamepadButton::West),
+            pick_prev_down: pad(GamepadButton::DPadLeft),
+            pick_next_down: pad(GamepadButton::DPadRight),
+            order_down: pad(GamepadButton::East),
+            fire_down: pad(GamepadButton::Select),
         },
     });
 }
@@ -563,8 +788,8 @@ mod tests {
     fn an_unfocused_window_is_gathered_as_released() -> Result<(), String> {
         let mut world = screen();
         world
-            .resource_mut::<ButtonInput<MouseButton>>()
-            .press(MouseButton::Right);
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ShiftLeft);
         read(&mut world)?;
         assert!(world.resource_mut::<InputLatch>().take().guard);
         let mut window = world.query::<&mut Window>();
@@ -657,7 +882,7 @@ mod tests {
 
     fn attacking() -> RawInput {
         RawInput {
-            attack_down: true,
+            primary_down: true,
             ..idle()
         }
     }
@@ -691,7 +916,8 @@ mod tests {
         let mut latch = InputLatch::default();
         let held = RawInput {
             guard_down: true,
-            ..attacking()
+            secondary_down: true,
+            ..idle()
         };
         latch.frame(held);
         // A slow frame runs several steps, with no new frame between them.
@@ -742,7 +968,7 @@ mod tests {
     fn trigger() -> RawInput {
         RawInput {
             pad: RawPad {
-                heavy_down: true,
+                secondary_down: true,
                 ..RawPad::default()
             },
             ..idle()
@@ -752,7 +978,7 @@ mod tests {
     fn bumper() -> RawInput {
         RawInput {
             pad: RawPad {
-                quick_down: true,
+                primary_down: true,
                 ..RawPad::default()
             },
             ..idle()
@@ -853,8 +1079,8 @@ mod tests {
         let mut latch = InputLatch::default();
         latch.frame(RawInput {
             pad: RawPad {
-                quick_down: true,
-                heavy_down: true,
+                primary_down: true,
+                secondary_down: true,
                 ..RawPad::default()
             },
             ..idle()
@@ -926,11 +1152,15 @@ mod tests {
         let mut latch = InputLatch::default();
         let all = RawInput {
             pad: RawPad {
-                quick_down: true,
-                heavy_down: true,
+                primary_down: true,
+                secondary_down: true,
                 guard_down: true,
                 dodge_down: true,
                 shove_down: true,
+                pick_prev_down: true,
+                pick_next_down: true,
+                order_down: true,
+                fire_down: true,
             },
             ..idle()
         };
@@ -952,7 +1182,7 @@ mod tests {
             over_panel: true,
             pad: RawPad {
                 guard_down: true,
-                quick_down: true,
+                primary_down: true,
                 ..RawPad::default()
             },
             ..idle()
@@ -1201,9 +1431,9 @@ mod tests {
     #[test]
     fn the_controller_buttons_are_gathered() -> Result<(), String> {
         for (button, expect) in [
-            (GamepadButton::RightTrigger, (true, false, false, false)),
-            (GamepadButton::RightTrigger2, (true, true, false, false)),
-            (GamepadButton::LeftTrigger, (false, false, true, false)),
+            (GamepadButton::LeftTrigger, (true, false, false, false)),
+            (GamepadButton::RightTrigger, (true, true, false, false)),
+            (GamepadButton::LeftTrigger2, (false, false, true, false)),
             (GamepadButton::South, (false, false, false, true)),
         ] {
             let (mut world, pad) = with_pad()?;
@@ -1215,6 +1445,132 @@ mod tests {
             assert_eq!(got, expect, "{button:?}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_pad_is_named_by_its_maker() {
+        assert_eq!(pad_kind("Xbox Wireless Controller", None), PadKind::Xbox);
+        assert_eq!(
+            pad_kind("DualSense Wireless Controller", None),
+            PadKind::PlayStation
+        );
+        assert_eq!(
+            pad_kind("Wireless Controller", Some(0x054c)),
+            PadKind::PlayStation
+        );
+        assert_eq!(
+            pad_kind("Nintendo Switch Pro Controller", None),
+            PadKind::Nintendo
+        );
+        assert_eq!(pad_kind("8BitDo Pro 2", Some(0x2dc8)), PadKind::Generic);
+    }
+
+    #[test]
+    fn the_device_follows_the_hands() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        assert_eq!(world.resource::<InputLatch>().device(), Device::Desk);
+        set_down(&mut world, pad, GamepadButton::South, true);
+        read(&mut world)?;
+        assert_eq!(
+            world.resource::<InputLatch>().device(),
+            Device::Pad(PadKind::Xbox),
+            "pad press not heard"
+        );
+        set_down(&mut world, pad, GamepadButton::South, false);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        read(&mut world)?;
+        assert_eq!(
+            world.resource::<InputLatch>().device(),
+            Device::Desk,
+            "key press not heard"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_pad_picks_orders_and_fire() {
+        let press = |latch: &mut InputLatch, pad: RawPad| {
+            latch.frame(RawInput { pad, ..idle() });
+            latch.frame(idle());
+            latch.take()
+        };
+        let mut latch = InputLatch::default();
+        // D-pad right cycles the picked type: warrior, archer, shield.
+        let command = press(
+            &mut latch,
+            RawPad {
+                pick_next_down: true,
+                ..RawPad::default()
+            },
+        );
+        assert_eq!(latch.picked(), TroopKind::Archer);
+        assert_eq!(command.order, None);
+        // B cycles the picked type's order: hold, advance, fall back, hold.
+        for want in [
+            Order::Hold,
+            Order::Advance,
+            Order::FallBack,
+            Order::Reserve,
+            Order::Commit,
+            Order::Hold,
+        ] {
+            let command = press(
+                &mut latch,
+                RawPad {
+                    order_down: true,
+                    ..RawPad::default()
+                },
+            );
+            assert_eq!(command.order, Some((TroopKind::Archer, want)));
+        }
+        // View flips fire-anyway for the picked type.
+        let command = press(
+            &mut latch,
+            RawPad {
+                fire_down: true,
+                ..RawPad::default()
+            },
+        );
+        assert_eq!(command.fire_anyway, Some((TroopKind::Archer, true)));
+        assert!(latch.on_pad(), "orders are not the pad");
+    }
+
+    #[test]
+    fn the_bumpers_choose_the_shot_kind() -> Result<(), String> {
+        let (mut world, pad) = with_pad()?;
+        // Left bumper: flat. Right bumper: arcing. No toggle anywhere.
+        set_down(&mut world, pad, GamepadButton::LeftTrigger, true);
+        let flat = gathered(&mut world)?;
+        assert!(flat.shoot_pressed && !flat.arcing, "LB did not shoot flat");
+        set_down(&mut world, pad, GamepadButton::LeftTrigger, false);
+        gathered(&mut world)?;
+        set_down(&mut world, pad, GamepadButton::RightTrigger, true);
+        let arcing = gathered(&mut world)?;
+        assert!(arcing.shoot_pressed && arcing.arcing, "RB did not arc");
+        // Y does nothing to the shot kind now.
+        set_down(&mut world, pad, GamepadButton::RightTrigger, false);
+        gathered(&mut world)?;
+        set_down(&mut world, pad, GamepadButton::North, true);
+        let after_y = gathered(&mut world)?;
+        assert!(!after_y.shoot_pressed, "Y shot");
+        Ok(())
+    }
+
+    #[test]
+    fn a_stick_lean_chooses_where_an_arcing_shot_lands() {
+        // Aim is carried in pixels; metres are pixels over PIXELS_PER_METRE.
+        let near = pad_aim(Vec2::new(0.25, 0.0)).length() / crate::figure::PIXELS_PER_METRE;
+        let far = pad_aim(Vec2::X).length() / crate::figure::PIXELS_PER_METRE;
+        assert!(
+            far > near + 10.0,
+            "lean does not choose range: {near} to {far}"
+        );
+        assert!(
+            far <= 40.0 && near >= 12.0,
+            "range {near}..{far} outside the bow"
+        );
     }
 
     #[test]
@@ -1230,7 +1586,7 @@ mod tests {
         tilt(&mut world, pad, GamepadAxis::RightStickY, -1.0);
         let pushed = gathered(&mut world)?;
         assert_eq!(pushed.mv, Vec2::NEG_X);
-        assert_eq!(pushed.face, Vec2::NEG_Y);
+        assert_eq!(pushed.face.normalize(), Vec2::NEG_Y);
         Ok(())
     }
 
@@ -1249,7 +1605,7 @@ mod tests {
             fighters.get_mut(2).ok_or("no enemy")?.pos = Vec2::new(0.0, 3.0);
         }
         tilt(&mut world, pad, GamepadAxis::LeftStickX, 1.0);
-        assert_eq!(gathered(&mut world)?.face, Vec2::new(0.0, 3.0));
+        assert_eq!(gathered(&mut world)?.face.normalize(), Vec2::Y);
         Ok(())
     }
 
@@ -1267,7 +1623,11 @@ mod tests {
         cursor(&mut world, 700.0)?;
         read(&mut world)?;
         tilt(&mut world, pad, GamepadAxis::RightStickX, 1.0);
-        assert_eq!(gathered(&mut world)?.face, Vec2::X, "the stick did not aim");
+        assert_eq!(
+            gathered(&mut world)?.face.normalize(),
+            Vec2::X,
+            "the stick did not aim"
+        );
         tilt(&mut world, pad, GamepadAxis::RightStickX, 0.0);
         let auto = gathered(&mut world)?.face;
         assert_ne!(auto, Vec2::ZERO, "the resting cursor took the aim back");
@@ -1441,7 +1801,7 @@ mod tests {
             .run_system_once(light_trigger)
             .map_err(|e| e.to_string())?;
         let settings = world.get::<GamepadSettings>(pad).ok_or("no settings")?;
-        let trigger = settings.get_button_settings(GamepadButton::RightTrigger2);
+        let trigger = settings.get_button_settings(GamepadButton::LeftTrigger2);
         assert!(trigger.is_pressed(0.3), "a third of a pull did nothing");
         assert!(!trigger.is_pressed(0.1), "a resting finger pulled it");
         Ok(())

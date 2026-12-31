@@ -1,0 +1,12 @@
+// Strategem test: three shields defending one archer against ten archers.
+// Mitchell's criterion: shields should successfully defend one archer
+// against many archers to win an overwhelming fight. You are a shield. Empty attackers scavenge/replenish rather than meleeing the wall.
+(
+    version: 1,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 3, class: Shield, order: Some(Advance), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archer", side: Blue, count: 1, class: Archer, order: Some(Hold), at: (-13.0, 0.0)),
+        (id: "red-archers", side: Red, count: 10, class: Archer, order: Some(Advance), at: (12.0, 0.0), shape: Line(ranks: 2, spacing: 1.4)),
+    ],
+    player: Some((group: "blue-shields", slot: 0)),
+)

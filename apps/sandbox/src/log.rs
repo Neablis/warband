@@ -570,7 +570,7 @@ fn account(lines: &[Line]) -> Result<String, String> {
                     AttackKind::Quick => quicks += 1,
                     AttackKind::Heavy => heavies += 1,
                     // Told by `blow`; no attack press begins one.
-                    AttackKind::Shove => {}
+                    AttackKind::Shove | AttackKind::Arrow => {}
                 }
                 told.push((step.step, said));
             }
@@ -615,9 +615,9 @@ fn account(lines: &[Line]) -> Result<String, String> {
     writeln!(
         out,
         "{scenario}, seed {seed}: {last} steps ({}), {replay_says}, state {:016x}\n\
-         A quick becomes a heavy if the button is down when its wind-up ends (held more than \
-         {quick} steps from where the wind-up begins, or clicked again and still down then) and \
-         there is stamina for it.\n\
+         The secondary button (right click, right bumper) asks for a heavy: the input holds the \
+         attack through the quick wind-up tell ({quick} steps) for it, and there must be \
+         stamina for it. The primary button is always a quick, however long it is held.\n\
          Steps are the fight's own, 60 to a second at full speed. The ms are real time.\n\
          Attacks: {quicks} quick, {heavies} heavy.\n",
         seconds(last),
@@ -627,10 +627,9 @@ fn account(lines: &[Line]) -> Result<String, String> {
     if changes.iter().any(|c| c.device == Device::Pad) {
         writeln!(
             out,
-            "On the controller, the right trigger is the heavy button: the input holds the \
-             attack for it, however briefly it is pulled. The right bumper is the quick button, \
-             and holding it never makes a heavy. A bumper or click after the trigger does not \
-             take its heavy back.\n"
+            "On the controller, the left bumper is the primary verb (quick, flat shot) and the right \
+             bumper the secondary (heavy, arcing shot); the left trigger guards. A primary press \
+             after the secondary does not take its heavy back.\n"
         )
         .map_err(|why| why.to_string())?;
     }
@@ -823,7 +822,10 @@ fn drops(event: &Event, you: Option<FighterId>) -> bool {
         | Event::GuardBroke { .. }
         | Event::Dodged { .. }
         | Event::Pinned { .. }
-        | Event::ShoveResisted { .. } => None,
+        | Event::ShoveResisted { .. }
+        | Event::Shot { .. }
+        | Event::Routed { .. }
+        | Event::Rallied { .. } => None,
     };
     whose.is_some() && whose == you
 }
@@ -924,7 +926,10 @@ fn attack(
                 | Event::GuardBroke { .. }
                 | Event::Dodged { .. }
                 | Event::Pinned { .. }
-                | Event::ShoveResisted { .. } => {}
+                | Event::ShoveResisted { .. }
+                | Event::Shot { .. }
+                | Event::Routed { .. }
+                | Event::Rallied { .. } => {}
             }
         }
     }
@@ -932,6 +937,7 @@ fn attack(
         AttackKind::Quick => "quick",
         AttackKind::Heavy => "HEAVY",
         AttackKind::Shove => "shove",
+        AttackKind::Arrow => "arrow",
     };
     let Some(press) = press else {
         let said = format!("attack: no click recorded -> {name}, {fate}");
@@ -1068,7 +1074,10 @@ fn blow(event: &Event, you: FighterId) -> Option<String> {
         | Event::Dodged { .. }
         | Event::Feinted { .. }
         | Event::Pinned { .. }
-        | Event::ShoveResisted { .. } => None,
+        | Event::ShoveResisted { .. }
+        | Event::Shot { .. }
+        | Event::Routed { .. }
+        | Event::Rallied { .. } => None,
     }
 }
 
@@ -1077,6 +1086,7 @@ fn kind_name(kind: AttackKind) -> &'static str {
         AttackKind::Quick => "quick",
         AttackKind::Heavy => "heavy",
         AttackKind::Shove => "shove",
+        AttackKind::Arrow => "arrow",
     }
 }
 
@@ -1088,6 +1098,7 @@ fn doing(caught: Caught) -> &'static str {
         Caught::WindingUp(AttackKind::Quick) => "while winding up a quick",
         Caught::WindingUp(AttackKind::Heavy) => "while winding up a heavy",
         Caught::WindingUp(AttackKind::Shove) => "while winding up a shove",
+        Caught::WindingUp(AttackKind::Arrow) => "while drawing a bow",
         Caught::Swinging => "while swinging",
         Caught::Recovering => "while recovering",
         Caught::Staggered => "while staggered",
@@ -1285,7 +1296,10 @@ mod tests {
             "{account}"
         );
         assert!(account.contains("The ms are real time"), "{account}");
-        assert!(account.contains("more than 14 steps"), "{account}");
+        assert!(
+            account.contains("quick wind-up tell (14 steps)"),
+            "{account}"
+        );
     }
 
     #[test]
@@ -1310,7 +1324,10 @@ mod tests {
             |_, tuning| tuning.quick.windup = 20,
             |_| Command::default(),
         );
-        assert!(account.contains("more than 20 steps"), "{account}");
+        assert!(
+            account.contains("quick wind-up tell (20 steps)"),
+            "{account}"
+        );
         assert!(account.contains("quick wind-up: 20 steps"), "{account}");
     }
 
@@ -1353,7 +1370,10 @@ mod tests {
             (15, "held 15 steps (no release recorded) -> HEAVY"),
         ] {
             let account = account_of("edge", &[], |_, _| {}, |step| click(step, 0, to));
-            assert!(account.contains("more than 14 steps"), "{account}");
+            assert!(
+                account.contains("quick wind-up tell (14 steps)"),
+                "{account}"
+            );
             assert!(account.contains(told), "{account}");
         }
     }

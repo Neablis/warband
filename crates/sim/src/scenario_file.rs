@@ -15,7 +15,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::dice::Dice;
 use crate::fighter::Side;
 use crate::maths;
-use crate::scenario::{ORDINARY_SKILL, Scenario, SideData, Spawn};
+use crate::scenario::{ORDINARY_SKILL, Objective, Scenario, SideData, Spawn};
+use crate::skills::{self, Skill};
+use crate::stats::{Abilities, StatModifier};
+use crate::troops::{Order, TroopKind};
 use crate::tuning::Tuning;
 
 /// The only version of the format there is.
@@ -45,9 +48,10 @@ pub struct ScenarioFile {
     /// lets it run to the time limit.
     #[serde(default = "yes")]
     pub stalemate_draw: bool,
-    /// Not yet: must be left out.
-    #[serde(default, skip_serializing)]
-    pub objective: NotYet,
+    #[serde(default)]
+    pub line_fight: bool,
+    #[serde(default)]
+    pub objective: Objective,
     /// Not yet: must be left out.
     #[serde(default, skip_serializing)]
     pub player_policy: NotYet,
@@ -73,8 +77,22 @@ pub enum Terrain {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Class {
+    /// The warrior of M1-M3, under its old name.
     #[default]
     Fighter,
+    Shield,
+    Warrior,
+    Archer,
+}
+
+impl Class {
+    pub fn troop(self) -> TroopKind {
+        match self {
+            Class::Fighter | Class::Warrior => TroopKind::Warrior,
+            Class::Shield => TroopKind::Shield,
+            Class::Archer => TroopKind::Archer,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,6 +118,15 @@ pub struct Group {
     /// Their AI only turns to face and holds its guard up.
     #[serde(default)]
     pub stands: bool,
+    /// The order this group starts under. It goes to the whole type on the side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Order>,
+    /// Archers may fire with a friend at risk. Default: hold fire.
+    #[serde(default, skip_serializing_if = "is_no")]
+    pub fire_anyway: bool,
+    /// Arrows each of the group carries, overriding the bow's count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrows: Option<u16>,
     /// Fighters who differ from the rest of the group.
     #[serde(default)]
     pub except: Vec<Exception>,
@@ -109,6 +136,13 @@ pub struct Group {
     /// Not yet: must be empty.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// Proxy scores in place of the class base, for the whole group.
+    /// Left out, the class base stands and the fight is as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abilities: Option<Abilities>,
+    /// Gear-shaped modifiers to each member's derived sheet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifiers: Vec<StatModifier>,
 }
 
 /// Ranks run back from the enemy: towards -x for Blue and +x for Red. Files run
@@ -156,6 +190,10 @@ pub struct Slot {
 
 fn yes() -> bool {
     true
+}
+
+fn is_no(value: &bool) -> bool {
+    !*value
 }
 
 fn lowest_level() -> Vec<u8> {
@@ -374,13 +412,8 @@ impl ScenarioFile {
         if self.terrain != Terrain::Flat {
             return refuse(format!("terrain: {:?}, not yet: only Flat", self.terrain));
         }
-        for (field, given) in [
-            ("objective", self.objective),
-            ("player_policy", self.player_policy),
-        ] {
-            if given != NotYet::default() {
-                return refuse(format!("{field}, not yet"));
-            }
+        if self.player_policy != NotYet::default() {
+            return refuse("player_policy, not yet".to_owned());
         }
         let total: usize = self.groups.iter().map(|g| usize::from(g.count)).sum();
         if total == 0 || total > MOST_FIGHTERS {
@@ -486,6 +519,17 @@ impl ScenarioFile {
                     ai_skill,
                     pos,
                     stands: group.stands,
+                    troop: group.class.troop(),
+                    order: group.order,
+                    fire_anyway: group.fire_anyway,
+                    arrows: group.arrows,
+                    skills: group
+                        .skills
+                        .iter()
+                        .filter_map(|n| Skill::from_name(n))
+                        .collect(),
+                    abilities: group.abilities,
+                    modifiers: group.modifiers.clone(),
                 });
             }
         }
@@ -494,6 +538,8 @@ impl ScenarioFile {
             spawns,
             player,
             stalemate_draw: self.stalemate_draw,
+            line_fight: self.line_fight,
+            objective: self.objective,
         }
     }
 }
@@ -506,8 +552,20 @@ fn check(group: &Group) -> Result<(), String> {
     if !group.gear.is_empty() {
         return Err("gear, not yet".to_owned());
     }
-    if !group.skills.is_empty() {
-        return Err("skills, not yet".to_owned());
+    let parsed: Result<Vec<Skill>, String> = group
+        .skills
+        .iter()
+        .map(|n| Skill::from_name(n).ok_or_else(|| format!("unknown skill {n}")))
+        .collect();
+    let parsed = parsed?;
+    if let Some(abilities) = &group.abilities {
+        abilities.validate()?;
+    }
+    for modifier in &group.modifiers {
+        modifier.validate()?;
+    }
+    for level in &group.levels {
+        skills::validate(&parsed, *level)?;
     }
     if group.levels.is_empty() {
         return Err("levels is empty".to_owned());

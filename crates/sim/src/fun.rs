@@ -132,7 +132,9 @@ fn involves(event: Event, who: FighterId) -> bool {
         | Event::Swung { who: a, .. }
         | Event::Staggered { who: a }
         | Event::TooTired { who: a }
-        | Event::Feinted { who: a } => a == who,
+        | Event::Feinted { who: a }
+        | Event::Shot { who: a, .. } => a == who,
+        Event::Routed { who: a } | Event::Rallied { who: a } => a == who,
     }
 }
 
@@ -249,7 +251,7 @@ fn waiting(trace: &Trace, player: FighterId, tuning: &Tuning, facts: &mut Facts)
                     held.1 = HEAVY;
                 }
             }
-            AttackKind::Shove => actions.push((tick, 2)),
+            AttackKind::Shove | AttackKind::Arrow => actions.push((tick, 2)),
         }
     }
     // A press of guard raises it once, on the first step it is up, however long
@@ -366,7 +368,7 @@ fn over_too_soon(left: u16, kind: AttackKind, blocked: bool, into: u16, tuning: 
     let attack = match kind {
         AttackKind::Quick => &tuning.quick,
         AttackKind::Heavy => &tuning.heavy,
-        AttackKind::Shove => &tuning.shove,
+        AttackKind::Shove | AttackKind::Arrow => &tuning.shove,
     };
     let recoil = if blocked { attack.block_recoil } else { 0 };
     let busy = attack

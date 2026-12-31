@@ -25,6 +25,8 @@ enum Bar {
     Health,
     Guard,
     Stamina,
+    Nerve,
+    Quiver,
 }
 
 #[derive(Component)]
@@ -78,13 +80,23 @@ pub(crate) fn mark(sim: Res<SimState>, mut hits: ResMut<Hits>) {
             | Event::Dodged { .. }
             | Event::Feinted { .. }
             | Event::Pinned { .. }
-            | Event::ShoveResisted { .. } => {}
+            | Event::ShoveResisted { .. }
+            | Event::Shot { .. }
+            | Event::Routed { .. }
+            | Event::Rallied { .. } => {}
         }
     }
 }
 
 pub(crate) fn spawn(commands: &mut Commands, who: FighterId) {
-    for bar in [Bar::Back, Bar::Health, Bar::Guard, Bar::Stamina] {
+    for bar in [
+        Bar::Back,
+        Bar::Health,
+        Bar::Guard,
+        Bar::Stamina,
+        Bar::Nerve,
+        Bar::Quiver,
+    ] {
         commands.spawn((
             BarSprite { who, bar },
             Sprite::default(),
@@ -135,7 +147,7 @@ pub(crate) fn draw(
         let mult = stat_mult(f.level);
         let at = snapped(feet(f, time.overstep_fraction()), zoom);
         let (colour, width, height, below) = match bar.bar {
-            Bar::Back => (Color::srgb_u8(24, 16, 28), LENGTH + 2.0, 7.0, 5.0),
+            Bar::Back => (Color::srgb_u8(24, 16, 28), LENGTH + 2.0, 9.0, 6.0),
             Bar::Health => (
                 Color::srgb_u8(216, 72, 64),
                 filled(f.health, tuning.max_health * mult),
@@ -147,6 +159,36 @@ pub(crate) fn draw(
                 filled(f.guard, tuning.max_guard * mult),
                 1.0,
                 5.0,
+            ),
+            Bar::Nerve => (
+                if f.routed {
+                    Color::srgb_u8(255, 64, 64)
+                } else if f.nerve < 40.0 {
+                    Color::srgb_u8(240, 160, 64)
+                } else {
+                    Color::srgb_u8(150, 110, 220)
+                },
+                if sim.world.line_fight {
+                    filled(f.nerve, 100.0)
+                } else {
+                    0.0
+                },
+                1.0,
+                9.0,
+            ),
+            Bar::Quiver => (
+                if f.arrows_left == 0 && sim::troops::troop(f.troop).bow.is_some() {
+                    Color::srgb_u8(255, 64, 64)
+                } else {
+                    Color::srgb_u8(210, 170, 110)
+                },
+                if sim::troops::troop(f.troop).bow.is_some() {
+                    filled(f32::from(f.arrows_left), 20.0).max(1.0)
+                } else {
+                    0.0
+                },
+                1.0,
+                11.0,
             ),
             Bar::Stamina => {
                 let tired = flashes.shows(Flash::Stamina(f.id));
@@ -165,7 +207,7 @@ pub(crate) fn draw(
         *sprite = Sprite::from_color(colour, Vec2::new(width, height));
         let left = match bar.bar {
             Bar::Back => -(LENGTH + 2.0) / 2.0,
-            Bar::Health | Bar::Guard | Bar::Stamina => -LENGTH / 2.0,
+            Bar::Health | Bar::Guard | Bar::Stamina | Bar::Nerve | Bar::Quiver => -LENGTH / 2.0,
         };
         let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
         let depth = depth.copied().unwrap_or_default();
@@ -234,8 +276,8 @@ mod tests {
             .map(|(_, v)| *v != Visibility::Hidden)
             .collect();
         match seen.as_slice() {
-            [true, true, true, true] => Ok(true),
-            [false, false, false, false] => Ok(false),
+            [true, true, true, true, true, true] => Ok(true),
+            [false, false, false, false, false, false] => Ok(false),
             _ => Err(format!("part of a set of bars: {seen:?}")),
         }
     }

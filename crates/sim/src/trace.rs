@@ -305,7 +305,10 @@ impl Trace {
                 | Event::Swung { .. }
                 | Event::Staggered { .. }
                 | Event::TooTired { .. }
-                | Event::Feinted { .. } => false,
+                | Event::Feinted { .. }
+                | Event::Shot { .. }
+                | Event::Routed { .. }
+                | Event::Rallied { .. } => false,
             })
             .map(|timed| timed.tick)
     }

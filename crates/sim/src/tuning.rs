@@ -20,6 +20,14 @@ pub struct AttackTuning {
     pub health_damage: f32,
     pub stamina: f32,
     pub max_targets: u16,
+    /// Share of the blow further targets take: the primary takes it whole.
+    /// 1 is the old behaviour, every target in the arc at full damage.
+    #[serde(default = "full_share")]
+    pub splash_share: f32,
+    /// Metres from the primary target inside which further targets splash.
+    /// The shipped value is effectively "anywhere in the arc", as before.
+    #[serde(default = "anywhere")]
+    pub splash_radius: f32,
     /// Steps added to the attacker's recovery when the blow is blocked.
     pub block_recoil: u16,
     /// Steps the blocker is staggered.
@@ -70,6 +78,71 @@ pub struct Tuning {
     pub heavy: AttackTuning,
     /// Only its timing, reach, arc, stamina and targets count: a shove is not a blow.
     pub shove: AttackTuning,
+    /// The share of damage a projectile does to a friend. Melee never hurts friends.
+    pub friendly_damage: f32,
+    /// Metres an arrow that lands in health knocks its target back, away from
+    /// the shooter. A guard that stops arrows takes none of it. 0 is off.
+    /// Mitchell-proposed experiment, 2026-12-30; shipped value set by measure.
+    pub arrow_knockback: f32,
+    /// Share of walk speed kept while slowed by an arrow hit. 1 is no slow.
+    pub arrow_slow_speed: f32,
+    /// Steps an arrow hit slows for. Refreshes, never stacks. 0 is off.
+    pub arrow_slow_steps: u16,
+    /// Multiplier on arrow health damage against a guard raised in the arc
+    /// that does not stop arrows: guarding against a blade leaves a warrior
+    /// exposed to arrows, where a shield's guard stops them outright.
+    /// 1 is no difference. Mitchell-proposed experiment, 2026-12-30.
+    pub arrow_vs_guard_mult: f32,
+    /// Stamina to raise the guard. Re-raising inside the recovery window
+    /// costs double, so raise/lower spam is not free. 0 is off.
+    pub guard_raise_stamina: f32,
+    /// Stamina a second while the guard is held. Holding through a volley
+    /// is a commitment; a timed intercept is cheaper. 0 is off.
+    pub guard_hold_drain: f32,
+    /// Stamina a blocked arrow costs the blocker. A timed intercept
+    /// (raised within `guard_perfect_steps`) costs none of it.
+    pub guard_block_stamina: f32,
+    /// Steps after raising in which a block is a timed intercept: half
+    /// guard damage, no block stamina.
+    pub guard_perfect_steps: u16,
+    /// Steps after lowering before a re-raise is full price again.
+    pub guard_recovery_steps: u16,
+    /// Steps staggered when stamina runs out under a held guard.
+    pub guard_exhausted_steps: u16,
+    /// Share of the guard arc that actually intercepts arrows: facing the
+    /// shot matters more than the wide melee arc suggests. 1 is the arc.
+    pub guard_arrow_arc_share: f32,
+    /// Arrows an out-of-combat archer slowly replenishes up to. Conserving
+    /// arrows is anti-fun (Mitchell, 2026-12-30): the floor keeps shooting
+    /// possible, scavenging field arrows refills fast.
+    pub arrow_replenish_floor: u16,
+    /// Steps per replenished arrow while out of combat. 0 is off.
+    pub arrow_replenish_steps: u16,
+    /// Total quiet-replenished arrows per fighter per fight.
+    pub arrow_replenish_total: u16,
+    /// Arrows loosed in one shot. 1 is the single arrow there has always
+    /// been; more fan out by `multishot_spread` and each costs an arrow.
+    #[serde(default = "one_arrow")]
+    pub multishot_count: u16,
+    /// Radians between neighbouring arrows of a multishot.
+    #[serde(default = "default_multishot_spread")]
+    pub multishot_spread: f32,
+}
+
+fn full_share() -> f32 {
+    1.0
+}
+
+fn anywhere() -> f32 {
+    99.0
+}
+
+fn one_arrow() -> u16 {
+    1
+}
+
+fn default_multishot_spread() -> f32 {
+    0.06
 }
 
 impl Default for Tuning {
@@ -113,6 +186,8 @@ impl Default for Tuning {
                 health_damage: 25.0,
                 stamina: 12.0,
                 max_targets: 1,
+                splash_share: 1.0,
+                splash_radius: 99.0,
                 block_recoil: 8,
                 block_stagger: 0,
             },
@@ -126,6 +201,8 @@ impl Default for Tuning {
                 health_damage: 50.0,
                 stamina: 25.0,
                 max_targets: 3,
+                splash_share: 1.0,
+                splash_radius: 99.0,
                 block_recoil: 0,
                 block_stagger: 24,
             },
@@ -139,9 +216,28 @@ impl Default for Tuning {
                 health_damage: 0.0,
                 stamina: 15.0,
                 max_targets: 1,
+                splash_share: 1.0,
+                splash_radius: 99.0,
                 block_recoil: 0,
                 block_stagger: 0,
             },
+            friendly_damage: 0.5,
+            arrow_knockback: 0.3,
+            arrow_slow_speed: 0.6,
+            arrow_slow_steps: 60,
+            arrow_vs_guard_mult: 1.0,
+            guard_raise_stamina: 2.0,
+            guard_hold_drain: 4.0,
+            guard_block_stamina: 3.0,
+            guard_perfect_steps: 20,
+            guard_recovery_steps: 18,
+            guard_exhausted_steps: 36,
+            guard_arrow_arc_share: 0.65,
+            arrow_replenish_floor: 4,
+            arrow_replenish_steps: 360,
+            arrow_replenish_total: 6,
+            multishot_count: 1,
+            multishot_spread: 0.06,
         }
     }
 }
@@ -227,6 +323,8 @@ static FIELDS: &[Field] = &[
     real!(0.0, 500.0, quick.health_damage),
     real!(0.0, 100.0, quick.stamina),
     whole!(1.0, 20.0, quick.max_targets),
+    real!(0.0, 1.0, quick.splash_share),
+    real!(0.0, 99.0, quick.splash_radius),
     whole!(0.0, 120.0, quick.block_recoil),
     whole!(0.0, 120.0, quick.block_stagger),
     whole!(1.0, 120.0, heavy.windup),
@@ -238,6 +336,8 @@ static FIELDS: &[Field] = &[
     real!(0.0, 500.0, heavy.health_damage),
     real!(0.0, 100.0, heavy.stamina),
     whole!(1.0, 20.0, heavy.max_targets),
+    real!(0.0, 1.0, heavy.splash_share),
+    real!(0.0, 99.0, heavy.splash_radius),
     whole!(0.0, 120.0, heavy.block_recoil),
     whole!(0.0, 120.0, heavy.block_stagger),
     whole!(1.0, 120.0, shove.windup),
@@ -249,8 +349,27 @@ static FIELDS: &[Field] = &[
     real!(0.0, 500.0, shove.health_damage),
     real!(0.0, 100.0, shove.stamina),
     whole!(1.0, 20.0, shove.max_targets),
+    real!(0.0, 1.0, shove.splash_share),
+    real!(0.0, 99.0, shove.splash_radius),
     whole!(0.0, 120.0, shove.block_recoil),
     whole!(0.0, 120.0, shove.block_stagger),
+    real!(0.0, 1.0, friendly_damage),
+    real!(0.0, 2.0, arrow_knockback),
+    real!(0.1, 1.0, arrow_slow_speed),
+    whole!(0.0, 300.0, arrow_slow_steps),
+    real!(0.5, 3.0, arrow_vs_guard_mult),
+    real!(0.0, 100.0, guard_raise_stamina),
+    real!(0.0, 100.0, guard_hold_drain),
+    real!(0.0, 100.0, guard_block_stamina),
+    whole!(0.0, 120.0, guard_perfect_steps),
+    whole!(0.0, 300.0, guard_recovery_steps),
+    whole!(0.0, 300.0, guard_exhausted_steps),
+    real!(0.1, 1.0, guard_arrow_arc_share),
+    whole!(0.0, 60.0, arrow_replenish_floor),
+    whole!(0.0, 3600.0, arrow_replenish_steps),
+    whole!(0.0, 120.0, arrow_replenish_total),
+    whole!(1.0, 5.0, multishot_count),
+    real!(0.0, 1.0, multishot_spread),
 ];
 
 impl Tuning {

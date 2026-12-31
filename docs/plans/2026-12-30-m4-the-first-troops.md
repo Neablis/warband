@@ -1,6 +1,6 @@
 # Plan: M4, the first troops
 
-Milestone: `docs/milestones/M4-the-first-troops.md`. Design, which holds every number:
+Milestone: `docs/milestones/M4-first-three-troops.md`. Design, which holds every number:
 `docs/specs/2026-12-29-basic-troops-design.md`. Mitchell asked on 2026-12-30 for it to be built after M3,
 on Claude's recommendations. Each part branches from the one below; part 1 branches from M3's top part.
 

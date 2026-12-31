@@ -3,6 +3,10 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::skills::Skill;
+use crate::stats::{Abilities, DerivedStats, StatModifier};
+use crate::troops::TroopKind;
+
 /// A fighter's index into `World::fighters`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct FighterId(pub u32);
@@ -19,6 +23,8 @@ pub enum AttackKind {
     Heavy,
     /// Pins instead of hurting.
     Shove,
+    /// A projectile hit. Never a swing: it arrives by `combat`'s arrows.
+    Arrow,
 }
 
 /// What a fighter is doing. `elapsed` and `left` are steps.
@@ -49,6 +55,16 @@ pub enum Stance {
         left: u16,
     },
     Down,
+    /// Drawing a bow. Feet planted; a guard press or a staggering hit cancels it.
+    Drawing {
+        left: u16,
+        arcing: bool,
+        /// Where an arcing shot is aimed.
+        aim: Vec2,
+        /// Steps spent drawing, then holding at full draw.
+        drawn: u16,
+        held: u16,
+    },
 }
 
 /// A button that can be remembered when pressed too early.
@@ -70,6 +86,16 @@ pub struct Remembered {
 pub struct Fighter {
     pub id: FighterId,
     pub side: Side,
+    pub troop: TroopKind,
+    /// Where they started: what "hold" and a short chase are measured from.
+    pub home: Vec2,
+    /// Arrows still carried. 0 for a type with no bow.
+    pub arrows_left: u16,
+    /// Arrows quietly replenished this fight, capped by tuning so the
+    /// floor cannot cycle forever.
+    pub arrows_replenished: u16,
+    /// Steps before the next draw may start.
+    pub shot_left: u16,
     pub level: u8,
     /// 0 to 1.
     pub ai_skill: f32,
@@ -90,6 +116,11 @@ pub struct Fighter {
     pub since_stamina_use: u16,
     /// Last step's `Command::guard`, so a new press can be told from a hold.
     pub guard_was_held: bool,
+    /// Steps the guard has been up. A block inside the perfect window is
+    /// a timed intercept. 0 while the guard is down.
+    pub guard_age: u16,
+    /// Steps of guard recovery left: re-raising inside it costs double.
+    pub guard_cooldown_left: u16,
     /// A press made just too early.
     pub remembered: Option<Remembered>,
     /// Those the current swing has landed on, guard included.
@@ -105,7 +136,24 @@ pub struct Fighter {
     pub knock_left: u16,
     /// Steps after a pin in which another cannot take.
     pub pin_immune_left: u16,
+    /// Steps an arrow hit still slows walking for.
+    pub slowed_left: u16,
     /// The enemy its AI is keeping to. Always `None` for one a person holds, and with
     /// `target_stickiness` at 0.
     pub target: Option<FighterId>,
+    pub skills: Vec<Skill>,
+    /// The proxy sheet, and the modifiers gear or a scenario gave them.
+    pub abilities: Abilities,
+    pub modifiers: Vec<StatModifier>,
+    /// The real numbers this fighter fights with, derived at spawn from
+    /// class, level, skills, abilities and modifiers (see `stats`).
+    pub stats: DerivedStats,
+    /// The first target the current swing landed on: splash is measured
+    /// from them. `None` until a swing connects.
+    pub swing_primary: Option<FighterId>,
+    /// 0..100 in line fights; 100 and inert elsewhere.
+    pub nerve: f32,
+    pub routed: bool,
+    pub engaged: bool,
+    pub opportunity_left: u16,
 }

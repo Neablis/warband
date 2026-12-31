@@ -9,8 +9,10 @@ use crate::bodies;
 use crate::combat::{self, Event};
 use crate::command::Command;
 use crate::fighter::{Fighter, FighterId, Side, Stance};
-use crate::power::stat_mult;
-use crate::scenario::Scenario;
+use crate::scenario::{Objective, Scenario};
+use crate::skills;
+use crate::stats::{self, class_base};
+use crate::troops::{Order, TroopKind, troop};
 use crate::tuning::Tuning;
 
 pub const STEPS_PER_SECOND: u16 = 60;
@@ -27,6 +29,7 @@ pub struct Seen {
     pub facing: Vec2,
     pub stance: Stance,
     pub stamina: f32,
+    pub health: f32,
     pub pinned: bool,
     /// Neither pinned nor resting from a pin.
     pub pinnable: bool,
@@ -36,7 +39,28 @@ pub struct World {
     /// Newest first: each entry is every fighter, in order, after one step.
     history: VecDeque<Vec<Seen>>,
     pub tuning: Tuning,
+    /// The tuning the fighters' derived sheets were computed under. A
+    /// slider moved mid-fight recomputes them, as live tuning always did.
+    stats_tuning: Tuning,
     pub fighters: Vec<Fighter>,
+    /// Arrows in the air, in the order they were loosed.
+    pub projectiles: Vec<crate::arrows::Projectile>,
+    /// Spent arrows on the ground, walk-over pickups for bow fighters.
+    pub field_arrows: Vec<Vec2>,
+    /// Every friendly projectile hit, shooter then victim, for the report.
+    pub friendly_hits: Vec<(FighterId, FighterId)>,
+    /// Orders by side, then troop type. `None` is the type's default behavior.
+    orders: [[Option<Order>; 3]; 2],
+    /// Whether each side's type may fire with a friend at risk. Default: hold fire.
+    fire_anyway: [[bool; 3]; 2],
+    /// Arrows loosed so far; part of each arrow's dice seed.
+    pub(crate) shots: u64,
+    pub line_fight: bool,
+    pub objective: Objective,
+    pub hold_ticks: [u32; 2],
+    pub objective_winner: Option<Side>,
+    pub rout_winner: Option<Side>,
+    pub(crate) commands_snapshot: Vec<Command>,
     /// Steps taken so far.
     pub tick: u32,
     pub seed: u64,
@@ -51,7 +75,16 @@ impl World {
         let fighters = (0u32..)
             .zip(&scenario.spawns)
             .map(|(id, spawn)| {
-                let mult = stat_mult(spawn.level);
+                let abilities = spawn.abilities.unwrap_or_else(|| class_base(spawn.troop));
+                let stats = stats::derive(
+                    spawn.troop,
+                    spawn.level,
+                    spawn.ai_skill,
+                    &spawn.skills,
+                    abilities,
+                    &spawn.modifiers,
+                    &tuning,
+                );
                 Fighter {
                     id: FighterId(id),
                     side: spawn.side,
@@ -64,13 +97,26 @@ impl World {
                         Side::Blue => Vec2::X,
                         Side::Red => Vec2::NEG_X,
                     },
-                    health: tuning.max_health * mult,
-                    guard: tuning.max_guard * mult,
-                    stamina: tuning.max_stamina,
+                    troop: spawn.troop,
+                    home: spawn.pos,
+                    arrows_left: spawn.arrows.unwrap_or_else(|| {
+                        if spawn.skills.is_empty() {
+                            troop(spawn.troop).bow.map_or(0, |b| b.arrows)
+                        } else {
+                            skills::profile(&spawn.skills, spawn.level).arrows
+                        }
+                    }),
+                    shot_left: 0,
+                    arrows_replenished: 0,
+                    health: stats.max_health,
+                    guard: stats.max_guard,
+                    stamina: stats.max_stamina,
                     stance: Stance::Ready,
                     since_guard_hit: u16::MAX,
                     since_stamina_use: u16::MAX,
                     guard_was_held: false,
+                    guard_age: 0,
+                    guard_cooldown_left: 0,
                     remembered: None,
                     struck: Vec::new(),
                     slipped: Vec::new(),
@@ -79,14 +125,47 @@ impl World {
                     knock: Vec2::ZERO,
                     knock_left: 0,
                     pin_immune_left: 0,
+                    slowed_left: 0,
                     target: None,
+                    skills: spawn.skills.clone(),
+                    abilities,
+                    modifiers: spawn.modifiers.clone(),
+                    stats,
+                    swing_primary: None,
+                    nerve: stats.nerve,
+                    routed: false,
+                    engaged: false,
+                    opportunity_left: 0,
                 }
             })
             .collect();
+        let mut orders = [[None; 3]; 2];
+        let mut fire_anyway = [[false; 3]; 2];
+        for spawn in &scenario.spawns {
+            if spawn.order.is_some() {
+                orders[side_index(spawn.side)][spawn.troop.index()] = spawn.order;
+            }
+            if spawn.fire_anyway {
+                fire_anyway[side_index(spawn.side)][spawn.troop.index()] = true;
+            }
+        }
         let mut world = World {
             history: VecDeque::with_capacity(HISTORY),
+            stats_tuning: tuning.clone(),
             tuning,
             fighters,
+            projectiles: Vec::new(),
+            field_arrows: Vec::new(),
+            friendly_hits: Vec::new(),
+            orders,
+            fire_anyway,
+            shots: 0,
+            line_fight: scenario.line_fight,
+            objective: scenario.objective,
+            hold_ticks: [0; 2],
+            objective_winner: None,
+            rout_winner: None,
+            commands_snapshot: Vec::new(),
             tick: 0,
             seed,
             moving: bodies::Buffers::default(),
@@ -139,6 +218,7 @@ impl World {
             facing: f.facing,
             stance: f.stance,
             stamina: f.stamina,
+            health: f.health,
             pinned: f.pinned_left > 0,
             pinnable: f.pinned_left == 0 && f.pin_immune_left == 0,
         }));
@@ -148,7 +228,37 @@ impl World {
     /// Advances one step. `commands` holds each fighter's at its id (see
     /// `command::orders`); a fighter past its end does nothing. What happens is
     /// added to `events`, which is not emptied first.
+    /// The order in force for one side's type, if any.
+    pub fn order(&self, side: Side, kind: TroopKind) -> Option<Order> {
+        self.orders[side_index(side)][kind.index()]
+    }
+
+    pub fn set_order(&mut self, side: Side, kind: TroopKind, order: Order) {
+        self.orders[side_index(side)][kind.index()] = Some(order);
+    }
+
+    pub fn fire_anyway(&self, side: Side, kind: TroopKind) -> bool {
+        self.fire_anyway[side_index(side)][kind.index()]
+    }
+
+    pub fn set_fire_anyway(&mut self, side: Side, kind: TroopKind, anyway: bool) {
+        self.fire_anyway[side_index(side)][kind.index()] = anyway;
+    }
+
     pub fn step(&mut self, commands: &[Command], events: &mut Vec<Event>) {
+        self.refresh_stats();
+        self.commands_snapshot.clear();
+        self.commands_snapshot.extend_from_slice(commands);
+        // Orders ride on commands, so a player and the AI give them the same way.
+        for f in &self.fighters {
+            let command = crate::command::of(commands, f.id);
+            if let Some((kind, order)) = command.order {
+                self.orders[side_index(f.side)][kind.index()] = Some(order);
+            }
+            if let Some((kind, anyway)) = command.fire_anyway {
+                self.fire_anyway[side_index(f.side)][kind.index()] = anyway;
+            }
+        }
         for f in &mut self.fighters {
             f.prev_pos = f.pos;
         }
@@ -164,7 +274,9 @@ impl World {
         // Before the blows, so that a new pin holds for its full count of steps.
         combat::advance_pins(&mut self.fighters, &self.tuning);
         combat::resolve_hits(&mut self.fighters, &self.tuning, events, &mut self.striking);
-        combat::regenerate(&mut self.fighters, &self.tuning);
+        crate::arrows::loose_and_fly(self, events);
+        crate::line::update(self, events);
+        combat::regenerate(&mut self.fighters, &self.tuning, events);
         self.tick = self.tick.saturating_add(1);
         // Lent out, as `remember` needs the whole world, and put back.
         let knocked = std::mem::take(&mut self.moving.knocked);
@@ -172,9 +284,36 @@ impl World {
         self.moving.knocked = knocked;
     }
 
+    /// Recomputes every derived sheet if the tuning in force has moved
+    /// since they were derived. Current health, guard and stamina are
+    /// kept, capped at the new maxima: a slider neither heals nor wounds.
+    pub fn refresh_stats(&mut self) {
+        if self.tuning == self.stats_tuning {
+            return;
+        }
+        self.stats_tuning = self.tuning.clone();
+        for f in &mut self.fighters {
+            f.stats = stats::derive(
+                f.troop,
+                f.level,
+                f.ai_skill,
+                &f.skills,
+                f.abilities,
+                &f.modifiers,
+                &self.tuning,
+            );
+            f.health = f.health.min(f.stats.max_health);
+            f.guard = f.guard.min(f.stats.max_guard);
+            f.stamina = f.stamina.min(f.stats.max_stamina);
+        }
+    }
+
     /// The side still standing once the other has no one. `None` while both
     /// stand, and when neither does.
     pub fn winner(&self) -> Option<Side> {
+        if let Some(w) = self.objective_winner.or(self.rout_winner) {
+            return Some(w);
+        }
         match (self.stands(Side::Blue), self.stands(Side::Red)) {
             (true, false) => Some(Side::Blue),
             (false, true) => Some(Side::Red),
@@ -184,7 +323,7 @@ impl World {
 
     /// True once either side, or both, has no one standing.
     pub fn is_over(&self) -> bool {
-        !(self.stands(Side::Blue) && self.stands(Side::Red))
+        self.winner().is_some() || !(self.stands(Side::Blue) && self.stands(Side::Red))
     }
 
     fn stands(&self, side: Side) -> bool {
@@ -201,16 +340,56 @@ impl World {
             // What the past looked like follows from the states hashed before.
             history: _,
             tuning: _,
+            stats_tuning: _,
             fighters,
+            projectiles,
+            field_arrows,
+            friendly_hits,
+            orders,
+            fire_anyway,
+            shots,
             tick,
             seed: _,
             moving: _,
             striking: _,
+            line_fight,
+            objective: _,
+            hold_ticks,
+            objective_winner,
+            rout_winner,
+            commands_snapshot: _,
         } = self;
         let mut hasher = DefaultHasher::new();
         tick.hash(&mut hasher);
         for f in fighters {
             hash_fighter(f, &mut hasher);
+        }
+        // Only when there is something to hash, so a fight with no arrows, orders
+        // or friendly hits hashes as it did before M4.
+        if !field_arrows.is_empty() {
+            for at in field_arrows {
+                hash_vector(*at, &mut hasher);
+            }
+        }
+        if !projectiles.is_empty() || !friendly_hits.is_empty() || *shots > 0 {
+            shots.hash(&mut hasher);
+            friendly_hits.hash(&mut hasher);
+            for p in projectiles {
+                (p.by, p.side, p.arcing, p.left).hash(&mut hasher);
+                hash_vector(p.pos, &mut hasher);
+                hash_vector(p.vel, &mut hasher);
+                hash_vector(p.landing, &mut hasher);
+                p.height.to_bits().hash(&mut hasher);
+            }
+        }
+        if orders.iter().flatten().any(Option::is_some)
+            || fire_anyway.iter().flatten().any(|&anyway| anyway)
+        {
+            orders.hash(&mut hasher);
+            fire_anyway.hash(&mut hasher);
+        }
+        if *line_fight {
+            (hold_ticks, objective_winner, rout_winner).hash(&mut hasher);
         }
         hasher.finish()
     }
@@ -221,6 +400,11 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     let Fighter {
         id,
         side,
+        troop,
+        home: _,
+        arrows_left,
+        arrows_replenished,
+        shot_left,
         level,
         ai_skill,
         // Like the tuning, what a fighter is given, and nothing changes it.
@@ -235,6 +419,8 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         since_guard_hit,
         since_stamina_use,
         guard_was_held,
+        guard_age,
+        guard_cooldown_left,
         remembered,
         struck,
         slipped,
@@ -243,17 +429,60 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         knock,
         knock_left,
         pin_immune_left,
+        slowed_left,
         target,
+        skills,
+        abilities,
+        modifiers,
+        stats: _,
+        swing_primary,
+        nerve,
+        routed,
+        engaged,
+        opportunity_left,
     } = fighter;
     // Only when there is one, so that a fight without stickiness hashes as it did.
     if let Some(target) = target {
         target.hash(hasher);
     }
     (id, side, level, remembered).hash(hasher);
+    if *troop != TroopKind::Warrior || *arrows_left > 0 || *shot_left > 0 {
+        (troop, arrows_left, shot_left, arrows_replenished).hash(hasher);
+    }
     (struck, slipped, recoil).hash(hasher);
     (pinned_left, pin_immune_left, knock_left).hash(hasher);
+    // Only while slowed, so fights without the arrow slow hash as they did.
+    if *slowed_left > 0 {
+        slowed_left.hash(hasher);
+    }
+    if !skills.is_empty() {
+        skills.hash(hasher);
+    }
+    // Only off the class base, so a default fight hashes as it did before
+    // stats existed. The derived sheet follows from these and the tuning.
+    if *abilities != class_base(*troop) || !modifiers.is_empty() {
+        abilities.hash(hasher);
+        for m in modifiers {
+            m.field.hash(hasher);
+            m.add.to_bits().hash(hasher);
+            m.mult.to_bits().hash(hasher);
+        }
+    }
+    // Splash bookkeeping matters only where splash is not the old
+    // full-damage-to-everyone-in-the-arc.
+    if swing_primary.is_some()
+        && (fighter.stats.heavy_splash_share < 1.0 || fighter.stats.quick_splash_share < 1.0)
+    {
+        swing_primary.hash(hasher);
+    }
+    if *routed || *engaged || *nerve < 99.9 {
+        (nerve.to_bits(), routed, engaged, opportunity_left).hash(hasher);
+    }
     hash_vector(*knock, hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
+    if *troop == TroopKind::Shield && (*guard_age > 0 || *guard_cooldown_left > 0) {
+        (guard_age, guard_cooldown_left).hash(hasher);
+    }
     for number in [ai_skill, health, guard, stamina] {
         number.to_bits().hash(hasher);
     }
@@ -272,6 +501,23 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
             hash_vector(dir, hasher);
             left.hash(hasher);
         }
+        Stance::Drawing {
+            left,
+            arcing,
+            aim,
+            drawn,
+            held,
+        } => {
+            (left, arcing, drawn, held).hash(hasher);
+            hash_vector(aim, hasher);
+        }
+    }
+}
+
+fn side_index(side: Side) -> usize {
+    match side {
+        Side::Blue => 0,
+        Side::Red => 1,
     }
 }
 

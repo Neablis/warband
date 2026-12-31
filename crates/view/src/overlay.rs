@@ -52,6 +52,7 @@ fn shown(f: &Fighter) -> AttackKind {
         | Stance::Staggered { .. }
         | Stance::Dodging { .. }
         | Stance::Broken { .. }
+        | Stance::Drawing { .. }
         | Stance::Down => AttackKind::Quick,
     }
 }
@@ -94,7 +95,7 @@ pub(crate) fn arcs(
         let numbers = match shown(f) {
             AttackKind::Quick => &tuning.quick,
             AttackKind::Heavy => &tuning.heavy,
-            AttackKind::Shove => &tuning.shove,
+            AttackKind::Shove | AttackKind::Arrow => &tuning.shove,
         };
         // A blow lands on a body whose edge is inside this.
         let reach = to_pixels(Vec2::new(numbers.reach, 0.0)).x;
@@ -114,6 +115,81 @@ pub(crate) fn arcs(
             near,
             yellow,
         );
+    }
+}
+
+/// The leading indicator for the person's own draw: where the arrow will
+/// land, from the sim's own preview sums, so aiming an arcing shot is a
+/// choice rather than a guess. Always shown, overlays or not: it is part of
+/// playing an archer, not a debug view.
+pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
+    let Some(who) = sim.driver.possessed else {
+        return;
+    };
+    // Possessed guard arc, always: intercepting is facing plus timing.
+    // Bright inside the timed window, dim while merely holding.
+    if let Some(f) = sim.world.fighters.iter().find(|f| f.id == who)
+        && f.stance == Stance::Guarding
+    {
+        let centre = to_pixels(f.pos) + Vec2::new(0.0, AIM_HEIGHT);
+        let timed = f.guard_age <= sim.world.tuning.guard_perfect_steps;
+        let colour = if timed {
+            Color::srgba(1.0, 0.95, 0.4, 0.95)
+        } else {
+            Color::srgba(1.0, 0.9, 0.2, 0.4)
+        };
+        let arc_deg = sim::troops::troop(f.troop).guard_arc_deg * sim.world.tuning.guard_arc_deg
+            / 120.0
+            * sim.world.tuning.guard_arrow_arc_share;
+        arc(&mut gizmos, centre, f.facing, arc_deg, 14.0, colour);
+    }
+    let Some(shot) = sim::arrows::preview_shot(&sim.world, who) else {
+        return;
+    };
+    let start = to_pixels(shot.start) + Vec2::new(0.0, AIM_HEIGHT);
+    let landing = to_pixels(shot.landing);
+    if shot.arcing {
+        let gold = Color::srgba(1.0, 0.72, 0.2, 0.95);
+        // Trajectory dots along the arc the arrow will fly, height as drawn
+        // in flight, so the eye can follow it to the ring.
+        let span = shot.start.distance(shot.landing);
+        for dot in 1..=12 {
+            let part = dot as f32 / 13.0;
+            let at = to_pixels(shot.start.lerp(shot.landing, part));
+            let height = span * part * (1.0 - part);
+            gizmos.circle_2d(
+                at + Vec2::new(
+                    0.0,
+                    AIM_HEIGHT + height * crate::figure::PIXELS_PER_METRE * 0.6,
+                ),
+                1.8,
+                Color::srgba(1.0, 0.8, 0.35, 0.85),
+            );
+        }
+        // Landing ring sized to the scatter, centre marked, cross for the eye.
+        // Exactly the scatter circle: near tight, far wide, growing live
+        // as the hold sweeps the ring out.
+        let ring = shot.scatter * crate::figure::PIXELS_PER_METRE;
+        gizmos.circle_2d(landing, ring, gold);
+        gizmos.circle_2d(landing, 2.0, gold);
+        gizmos.line_2d(
+            landing - Vec2::new(ring, 0.0),
+            landing + Vec2::new(ring, 0.0),
+            gold,
+        );
+        gizmos.line_2d(
+            landing - Vec2::new(0.0, ring),
+            landing + Vec2::new(0.0, ring),
+            gold,
+        );
+    } else {
+        // Flat: a pale lane line and reticle at range, brightening with draw.
+        let alpha = 0.35 + 0.6 * shot.fraction;
+        let pale = Color::srgba(0.94, 0.9, 0.78, alpha);
+        let end = landing + Vec2::new(0.0, AIM_HEIGHT);
+        gizmos.line_2d(start, end, pale);
+        gizmos.circle_2d(end, 5.0, pale);
+        gizmos.circle_2d(end, 1.5, pale);
     }
 }
 

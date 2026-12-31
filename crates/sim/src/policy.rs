@@ -101,9 +101,10 @@ pub(crate) fn command(
     me: FighterId,
     mind: &mut Mind,
     places: &mut [u8],
+    accounts: &ai::Accounts,
 ) -> Command {
     match player {
-        Player::Ai(_) => ai::decide(world, me, mind, places),
+        Player::Ai(_) => ai::decide(world, me, mind, places, accounts),
         Player::Passive | Player::Reckless | Player::Cautious => scripted(player, world, me),
         Player::Absent => Command::default(),
     }
@@ -216,13 +217,14 @@ pub(crate) fn unable_to_answer(stance: Stance, pinned: bool) -> bool {
         | Stance::WindUp { .. }
         | Stance::Active { .. }
         | Stance::Dodging { .. }
+        | Stance::Drawing { .. }
         | Stance::Down => pinned,
     }
 }
 
 /// The nearest enemy still up, as `own` sees it. The first of equals.
 fn nearest(world: &World, own: &Fighter) -> Option<crate::world::Seen> {
-    let delay = ai::reaction_steps(own.ai_skill.clamp(0.0, 1.0));
+    let delay = own.stats.reaction_steps;
     world
         .fighters
         .iter()

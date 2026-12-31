@@ -1,0 +1,5 @@
+// One archer against one archer: draw, hold, dodge the release. Not mutual death.
+(version: 1, groups: [
+ (id: "blue", side: Blue, count: 1, class: Archer, levels: [3], skill: (0.6, 0.6), order: Some(Advance), at: (-9.0, 0.0)),
+ (id: "red", side: Red, count: 1, class: Archer, levels: [3], skill: (0.6, 0.6), order: Some(Advance), at: (9.0, 0.0)),
+], player: Some((group: "blue", slot: 0)))

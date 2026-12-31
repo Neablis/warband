@@ -33,6 +33,13 @@ fn duel(name: &str, level: u8, blue_skill: f32, red_skill: f32) -> Scenario {
         ai_skill,
         pos: Vec2::new(x, 0.0),
         stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
+        arrows: None,
+        skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     };
     Scenario {
         name: name.to_owned(),
@@ -42,6 +49,8 @@ fn duel(name: &str, level: u8, blue_skill: f32, red_skill: f32) -> Scenario {
         ],
         player: Some(0),
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     }
 }
 
@@ -54,6 +63,13 @@ fn against_three(name: &str, stands: bool) -> Scenario {
         ai_skill: 0.5,
         pos: Vec2::new(-3.0, 0.0),
         stands,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
+        arrows: None,
+        skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }];
     spawns.extend([-1.5, 0.0, 1.5].map(|y| recruit(Vec2::new(3.0, y))));
     Scenario {
@@ -61,6 +77,8 @@ fn against_three(name: &str, stands: bool) -> Scenario {
         spawns,
         player: (!stands).then_some(0),
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     }
 }
 
@@ -72,6 +90,13 @@ fn champion_against(name: &str, recruits: u16) -> Scenario {
         ai_skill: 0.8,
         pos: Vec2::new(-4.0, 0.0),
         stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
+        arrows: None,
+        skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }];
     spawns.extend((0..recruits).map(|i| {
         let (rank, place) = (f32::from(i / 5), f32::from(i % 5));
@@ -82,6 +107,8 @@ fn champion_against(name: &str, recruits: u16) -> Scenario {
         spawns,
         player: Some(0),
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     }
 }
 
@@ -105,6 +132,13 @@ fn crowd(name: &str) -> Scenario {
                     ai_skill: if champion { 0.8 } else { ORDINARY_SKILL },
                     pos: Vec2::new(way * (3.0 + 1.2 * f32::from(rank)), 1.2 * place),
                     stands: false,
+                    troop: Default::default(),
+                    order: None,
+                    fire_anyway: false,
+                    arrows: None,
+                    skills: Vec::new(),
+                    abilities: None,
+                    modifiers: Vec::new(),
                 });
             }
         }
@@ -114,6 +148,8 @@ fn crowd(name: &str) -> Scenario {
         spawns,
         player: Some(usize::from(FILES / 2 - 1)),
         stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
     }
 }
 
@@ -124,6 +160,13 @@ fn recruit(pos: Vec2) -> Spawn {
         ai_skill: ORDINARY_SKILL,
         pos,
         stands: false,
+        troop: Default::default(),
+        order: None,
+        fire_anyway: false,
+        arrows: None,
+        skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }
 }
 

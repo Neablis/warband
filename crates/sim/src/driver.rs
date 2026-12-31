@@ -14,6 +14,7 @@ pub struct Driver {
     pub minds: Vec<Mind>,
     /// Filled afresh each step, and kept so that a step allocates neither.
     places: Vec<u8>,
+    accounts: ai::Accounts,
     commands: Vec<Command>,
 }
 
@@ -27,6 +28,7 @@ impl Driver {
                 .map(|f| Mind::new(seed, f.id))
                 .collect(),
             places: Vec::new(),
+            accounts: ai::Accounts::default(),
             commands: Vec::new(),
         }
     }
@@ -34,7 +36,7 @@ impl Driver {
     /// Advances one step. `player` is what the possessed fighter does. What happens
     /// is added to `events`, which is not emptied first.
     pub fn step(&mut self, world: &mut World, player: Command, events: &mut Vec<Event>) {
-        self.advance(world, false, None, |_, _, _| player, events);
+        self.advance(world, false, None, |_, _, _, _| player, events);
     }
 
     /// `step` with a stand-in choosing the possessed fighter's command, which is
@@ -51,14 +53,15 @@ impl Driver {
         // fighter's own skill it fights just as that fighter would have.
         let keeps = matches!(stand_in, Some(Player::Ai(_)));
         let possessed = self.possessed;
-        let choose = |world: &World, mind: Option<&mut Mind>, places: &mut [u8]| match (
-            stand_in, possessed, mind,
-        ) {
-            (Some(player), Some(me), Some(mind)) => {
-                policy::command(player, world, me, mind, places)
-            }
-            _ => Command::default(),
-        };
+        let choose =
+            |world: &World, mind: Option<&mut Mind>, places: &mut [u8], accounts: &ai::Accounts| {
+                match (stand_in, possessed, mind) {
+                    (Some(player), Some(me), Some(mind)) => {
+                        policy::command(player, world, me, mind, places, accounts)
+                    }
+                    _ => Command::default(),
+                }
+            };
         self.advance(world, keeps, watched, choose, events)
     }
 
@@ -67,7 +70,7 @@ impl Driver {
         world: &mut World,
         keeps_as_ai: bool,
         watched: Option<FighterId>,
-        choose: impl FnOnce(&World, Option<&mut Mind>, &mut [u8]) -> Command,
+        choose: impl FnOnce(&World, Option<&mut Mind>, &mut [u8], &ai::Accounts) -> Command,
         events: &mut Vec<Event>,
     ) -> Command {
         let held_by_hand = self.possessed.filter(|_| !keeps_as_ai);
@@ -86,15 +89,16 @@ impl Driver {
                 *n = n.saturating_add(1);
             }
         }
+        self.accounts.refresh(world, &self.minds);
         self.commands.clear();
         for (f, mind) in world.fighters.iter().zip(&mut self.minds) {
             let command = if self.possessed == Some(f.id) {
                 if let Some(choose) = choose.take() {
-                    chosen = choose(world, Some(mind), places);
+                    chosen = choose(world, Some(mind), places, &self.accounts);
                 }
                 chosen
             } else {
-                let command = ai::decide(world, f.id, mind, places);
+                let command = ai::decide(world, f.id, mind, places, &self.accounts);
                 if watched == Some(f.id) {
                     chosen = command;
                 }

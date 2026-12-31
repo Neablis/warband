@@ -139,9 +139,14 @@ impl Draft {
                 spacing: SPACING,
             },
             stands: false,
+            order: None,
+            fire_anyway: false,
+            arrows: None,
             except: Vec::new(),
             gear: Vec::new(),
             skills: Vec::new(),
+            abilities: None,
+            modifiers: Vec::new(),
         };
         self.place(group);
     }
