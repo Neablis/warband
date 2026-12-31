@@ -29,7 +29,7 @@ test-only and never count as production.
 | `crates/sim/src/fun.rs` | 881 | 0 | grandfathered until touched |
 | `crates/sim/src/stats.rs` | 898 | 0 | grandfathered until touched |
 | `crates/view/src/draw.rs` | 847 | 497 | sprites + fighter drawing together |
-| `crates/view/src/input.rs` | 740 | 1069 | production is fine once tests move out |
+| `crates/view/src/input.rs` | 740 | 1069 | 740 production needs a real split, not just tests out |
 | `crates/view/src/figure.rs` | 635 | 234 | grandfathered until touched |
 | `crates/sim/src/scenario_file.rs` | 634 | 0 | grandfathered until touched |
 | `crates/sim/src/arrows.rs` | 612 | 101 | grandfathered until touched |
@@ -103,7 +103,7 @@ prove it.
 2. **sim**: `battle.rs` → `battle/{mod,stats,anomalies}.rs` (+ tests sibling).
    Public paths (`sim::battle::Report` etc.) unchanged via re-exports.
 3. **view**: `draw.rs` → `draw/{mod,sprites}.rs`, `fighters` broken up;
-   `input.rs` tests move to `input_tests.rs`.
+   `input.rs` → `input/{mod,gather}.rs`, tests to `input_tests.rs` (740 production lines: tests out alone would not clear the cap).
 4. **apps**: `batch` main → `{main,runner,format_text,format_json}.rs`;
    `log.rs` → `log/{mod,replay,narrate,tests}.rs`, `account` broken up;
    sandbox `main.rs` → `{main,cli,stage,panel,main_tests}.rs`, `panel`

@@ -29,9 +29,7 @@ export const GRANDFATHERED = {
   "crates/sim/src/fun.rs": 881,
   "crates/sim/src/scenario_file.rs": 634,
   "crates/sim/src/stats.rs": 898,
-  "crates/view/src/draw.rs": 847,
   "crates/view/src/figure.rs": 635,
-  "crates/view/src/input.rs": 740,
 };
 
 function rustFiles(dir) {
