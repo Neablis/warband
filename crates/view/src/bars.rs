@@ -25,6 +25,9 @@ enum Bar {
     Health,
     Guard,
     Stamina,
+    /// The pale chunk a blocked blow just knocked off the stamina bar:
+    /// blocking costs breath, and this is where it shows.
+    BreathLost,
     Nerve,
     Quiver,
 }
@@ -41,6 +44,9 @@ pub(crate) struct Hits {
     /// The latest step looked at.
     tick: u32,
     last: HashMap<FighterId, u32>,
+    /// Stamina a blocked blow last cost each fighter, and when: shown
+    /// briefly as a pale chunk at the end of the stamina bar.
+    breath: HashMap<FighterId, (u32, f32)>,
 }
 
 impl Hits {
@@ -48,8 +54,18 @@ impl Hits {
     fn look(&mut self, tick: u32) {
         if tick < self.tick {
             self.last.clear();
+            self.breath.clear();
         }
         self.tick = tick;
+    }
+
+    /// Breath a blocked blow cost `who` lately, if the tell is still up.
+    fn breath_lost(&self, who: FighterId) -> f32 {
+        let shown = u32::from(STEPS_PER_SECOND) / 2;
+        self.breath
+            .get(&who)
+            .filter(|(hit, _)| self.tick.saturating_sub(*hit) < shown)
+            .map_or(0.0, |(_, lost)| *lost)
     }
 
     fn lately(&self, who: FighterId) -> bool {
@@ -66,11 +82,16 @@ pub(crate) fn mark(sim: Res<SimState>, mut hits: ResMut<Hits>) {
     hits.look(tick);
     for event in &sim.events {
         match *event {
+            Event::Blocked {
+                who, stamina_lost, ..
+            } => {
+                hits.last.insert(who, tick);
+                if stamina_lost > 0.0 {
+                    hits.breath.insert(who, (tick, stamina_lost));
+                }
+            }
             // A blocked blow wears the guard, so it counts.
-            Event::Hurt { who, .. }
-            | Event::Blocked { who, .. }
-            | Event::GuardBroke { who, .. }
-            | Event::Fell { who, .. } => {
+            Event::Hurt { who, .. } | Event::GuardBroke { who, .. } | Event::Fell { who, .. } => {
                 hits.last.insert(who, tick);
             }
             Event::WindUpStarted { .. }
@@ -94,6 +115,7 @@ pub(crate) fn spawn(commands: &mut Commands, who: FighterId) {
         Bar::Health,
         Bar::Guard,
         Bar::Stamina,
+        Bar::BreathLost,
         Bar::Nerve,
         Bar::Quiver,
     ] {
@@ -112,6 +134,12 @@ pub(crate) fn spawn(commands: &mut Commands, who: FighterId) {
 pub(crate) fn bar_z(depth: f32, back: bool) -> f32 {
     let fill = if back { 0.0 } else { 1e-4 };
     50.0 + depth + fill
+}
+
+/// Moving fast enough that neither stamina nor guard recovers (M5):
+/// their bars dim, so the rule reads off the pools themselves.
+fn moving_fast(f: &sim::fighter::Fighter, tuning: &sim::tuning::Tuning) -> bool {
+    f.move_speed > tuning.recovery_max_speed_share * f.stats.walk_speed
 }
 
 /// Whole pixels of a bar to fill. Anything left at all shows one.
@@ -155,7 +183,11 @@ pub(crate) fn draw(
                 3.0,
             ),
             Bar::Guard => (
-                Color::srgb_u8(232, 192, 80),
+                if moving_fast(f, tuning) {
+                    Color::srgb_u8(150, 120, 58)
+                } else {
+                    Color::srgb_u8(232, 192, 80)
+                },
                 filled(f.guard, tuning.max_guard * mult),
                 1.0,
                 5.0,
@@ -195,6 +227,12 @@ pub(crate) fn draw(
                 let (colour, width) = if tired {
                     // Lit end to end, so that it shows even with nothing left.
                     (Color::WHITE, LENGTH)
+                } else if moving_fast(f, tuning) {
+                    // Dim while moving fast: no breath is coming back.
+                    (
+                        Color::srgb_u8(58, 108, 54),
+                        filled(f.stamina, tuning.max_stamina),
+                    )
                 } else {
                     (
                         Color::srgb_u8(96, 184, 80),
@@ -203,10 +241,19 @@ pub(crate) fn draw(
                 };
                 (colour, width, 1.0, 7.0)
             }
+            Bar::BreathLost => (
+                Color::srgb_u8(226, 240, 214),
+                filled(hits.breath_lost(f.id), tuning.max_stamina),
+                1.0,
+                7.0,
+            ),
         };
         *sprite = Sprite::from_color(colour, Vec2::new(width, height));
         let left = match bar.bar {
             Bar::Back => -(LENGTH + 2.0) / 2.0,
+            // The breath chunk sits where the stamina was, at the end
+            // of what is left.
+            Bar::BreathLost => -LENGTH / 2.0 + filled(f.stamina, tuning.max_stamina),
             Bar::Health | Bar::Guard | Bar::Stamina | Bar::Nerve | Bar::Quiver => -LENGTH / 2.0,
         };
         let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
@@ -276,8 +323,8 @@ mod tests {
             .map(|(_, v)| *v != Visibility::Hidden)
             .collect();
         match seen.as_slice() {
-            [true, true, true, true, true, true] => Ok(true),
-            [false, false, false, false, false, false] => Ok(false),
+            [true, true, true, true, true, true, true] => Ok(true),
+            [false, false, false, false, false, false, false] => Ok(false),
             _ => Err(format!("part of a set of bars: {seen:?}")),
         }
     }
@@ -298,6 +345,7 @@ mod tests {
                 by,
                 kind,
                 guard_lost: 1.0,
+                stamina_lost: 0.0,
             },
             Event::GuardBroke { who, by },
             Event::Fell {
@@ -333,6 +381,28 @@ mod tests {
         assert!(!shown(&mut world, THEM, 0, &[])?, "bar before any blow");
         assert!(!shown(&mut world, THEM, 1, &[])?, "bar from the old fight");
         Ok(())
+    }
+
+    #[test]
+    fn breath_tells_read_off_the_bars() {
+        let tuning = Tuning {
+            recovery_max_speed_share: 0.7,
+            ..Tuning::default()
+        };
+        let scenario = by_name("duel").expect("duel");
+        let fight = Fight::new(&scenario, tuning.clone(), 7);
+        let mut f = fight.fighters[0].clone();
+        f.move_speed = f.stats.walk_speed;
+        assert!(moving_fast(&f, &tuning), "ordinary walking is fast");
+        f.move_speed = f.stats.walk_speed * 0.5;
+        assert!(!moving_fast(&f, &tuning), "guarding pace breathes");
+        // A blocked heavy costs 12 of 100 stamina: two pixels of tell.
+        let mut hits = Hits::default();
+        hits.look(10);
+        hits.breath.insert(YOU, (10, 12.0));
+        assert_eq!(filled(hits.breath_lost(YOU), 100.0), 2.0);
+        hits.look(10 + u32::from(STEPS_PER_SECOND));
+        assert_eq!(hits.breath_lost(YOU), 0.0, "the tell fades");
     }
 
     #[test]

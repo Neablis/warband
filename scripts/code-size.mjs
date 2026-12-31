@@ -22,7 +22,7 @@ export const WARN_AT = 510;
 export const GRANDFATHERED = {
   "crates/sim/src/ai.rs": 1971,
   "crates/sim/src/arrows.rs": 612,
-  "crates/sim/src/combat.rs": 950,
+  "crates/sim/src/combat.rs": 928,
   "crates/sim/src/fun.rs": 881,
   "crates/sim/src/scenario_file.rs": 634,
   "crates/view/src/figure.rs": 635,

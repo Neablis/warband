@@ -463,6 +463,7 @@ fn heavy_stagger(left: u16, blocked: bool) -> Trace {
             by: ME,
             kind,
             guard_lost: 25.0,
+            stamina_lost: 0.0,
         }
     } else {
         Event::Hurt {
@@ -523,6 +524,7 @@ fn a_blocked_heavy_is_a_moment_and_a_blocked_quick_is_not() {
                 by: FOE,
                 kind,
                 guard_lost: 25.0,
+                stamina_lost: 0.0,
             },
         )];
         assert_eq!(scored(&trace, None).moments, moments, "{kind:?}");

@@ -9,7 +9,6 @@ use crate::fighter::{AttackKind, Fighter, FighterId, Press, Remembered, Stance};
 use crate::maths;
 use crate::troops::troop;
 use crate::tuning::{AttackTuning, Tuning};
-use crate::world::STEPS_PER_SECOND;
 
 /// What a target was doing when a blow landed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +60,8 @@ pub enum Event {
         by: FighterId,
         kind: AttackKind,
         guard_lost: f32,
+        /// Stamina stopping the blow cost the blocker: the breath tell.
+        stamina_lost: f32,
     },
     GuardBroke {
         who: FighterId,
@@ -102,6 +103,8 @@ struct Blow {
     on: usize,
     kind: AttackKind,
     force: Force,
+    /// 1 for the primary target, the splash share beyond it.
+    share: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -340,7 +343,7 @@ fn raise_guard(f: &mut Fighter, tuning: &Tuning, events: &mut Vec<Event>) -> boo
     true
 }
 
-fn lower_guard(f: &mut Fighter, tuning: &Tuning) {
+pub(crate) fn lower_guard(f: &mut Fighter, tuning: &Tuning) {
     f.guard_age = 0;
     f.guard_cooldown_left = tuning.guard_recovery_steps;
 }
@@ -530,6 +533,7 @@ fn collect_blows(
                 by,
                 on,
                 kind,
+                share,
                 force: match kind {
                     AttackKind::Quick | AttackKind::Heavy => {
                         force(attacker, target, kind, share, tuning)
@@ -628,24 +632,52 @@ fn apply_to_guard(
         return;
     };
     let who = target.id;
-    let broke = total >= target.guard;
+    // Stopping a blow costs breath, by the kind of blow and not by who
+    // threw it; a splash target pays the splash share. One charge per
+    // blow: this replaces the shield's M4 melee block stamina, which
+    // would otherwise double-charge the shield for the same blow. What
+    // stays M4's is the shield's raise cost, hold drain, and the arrow
+    // block cost (an arrow is neither a quick nor a heavy). A shield's
+    // timed melee intercept pays half, the skill the arrow rule rewards.
+    let timed = troop(target.troop).guard_stops_arrows && timed_intercept(target, tuning);
+    // Switched off, the shield's M4 melee cost stands exactly as it was,
+    // so the old fights hash as they did; switched on, the universal
+    // cost replaces it and there is still one charge per blow.
+    let universal = tuning.blocked_quick_stamina > 0.0 || tuning.blocked_heavy_stamina > 0.0;
+    let shield = troop(target.troop).guard_stops_arrows;
+    let cost_of = |blow: &Blow| {
+        if universal {
+            let base = match blow.kind {
+                AttackKind::Quick => tuning.blocked_quick_stamina,
+                AttackKind::Heavy => tuning.blocked_heavy_stamina,
+                AttackKind::Shove | AttackKind::Arrow => 0.0,
+            };
+            base * blow.share * if timed { 0.5 } else { 1.0 }
+        } else if shield && !timed {
+            tuning.guard_block_stamina
+                * match blow.kind {
+                    AttackKind::Heavy => 1.0,
+                    AttackKind::Quick => 0.5,
+                    AttackKind::Shove | AttackKind::Arrow => 0.0,
+                }
+        } else {
+            0.0
+        }
+    };
+    let cost: f32 = guarded().map(|(blow, _)| cost_of(blow)).sum();
+    // With too little breath left, the guard breaks however many guard
+    // points remain. The blows of one step are charged together, as
+    // guard damage is.
+    let paid = cost.min(target.stamina);
+    let breath_broke = universal && cost > target.stamina;
+    if cost > 0.0 {
+        target.stamina -= paid;
+        target.since_stamina_use = 0;
+        target.breath_broke = breath_broke;
+    }
+    let broke = total >= target.guard || breath_broke;
     target.guard = (target.guard - total).max(0.0);
     target.since_guard_hit = 0;
-    if !timed_intercept(target, tuning) && troop(target.troop).guard_stops_arrows {
-        let cost = tuning.guard_block_stamina
-            * guarded()
-                .filter(|(b, _)| b.kind == AttackKind::Heavy)
-                .count() as f32
-            + tuning.guard_block_stamina
-                * 0.5
-                * guarded()
-                    .filter(|(b, _)| b.kind == AttackKind::Quick)
-                    .count() as f32;
-        target.stamina = (target.stamina - cost).max(0.0);
-        if cost > 0.0 {
-            target.since_stamina_use = 0;
-        }
-    }
     for (blow, guard_lost) in guarded() {
         let Some(attacker) = fighters.get_mut(blow.by) else {
             continue;
@@ -659,6 +691,12 @@ fn apply_to_guard(
                 by,
                 kind: blow.kind,
                 guard_lost,
+                // This blow's share of what was actually paid.
+                stamina_lost: if cost > 0.0 {
+                    cost_of(blow) * paid / cost
+                } else {
+                    0.0
+                },
             });
         }
         // A guard that gives way holds no one's weapon.
@@ -694,7 +732,7 @@ fn apply_to_body(
         match blow.force {
             Force::Shove => {}
             Force::Guard(lost) => {
-                broke |= target.guard <= 0.0;
+                broke |= target.guard <= 0.0 || target.breath_broke;
                 let stagger = attack(tuning, blow.kind).block_stagger;
                 if stagger > 0 && lost >= heavy_block {
                     knocked = knocked.max(stagger.max(committed));
@@ -723,6 +761,7 @@ fn apply_to_body(
     let Some(target) = fighters.get_mut(on) else {
         return;
     };
+    target.breath_broke = false;
     target.health = (target.health - damage).max(0.0);
     if let Some(&(blow, by, caught)) = felled_by.as_ref()
         && target.health <= 0.0
@@ -759,68 +798,7 @@ fn largest<T>(blows: impl Iterator<Item = (T, f32)>) -> Option<T> {
         .map(|(blow, _)| blow)
 }
 
-/// Returns guard and stamina to those who have gone long enough without using them.
-pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Event>) {
-    let seconds = 1.0 / f32::from(STEPS_PER_SECOND);
-    for f in fighters {
-        if f.stance == Stance::Guarding {
-            f.guard_age = f.guard_age.saturating_add(1);
-            let drain = tuning.guard_hold_drain
-                * seconds
-                * if troop(f.troop).guard_stops_arrows {
-                    1.0
-                } else {
-                    0.0
-                };
-            if drain > 0.0 {
-                f.stamina -= drain;
-                f.since_stamina_use = 0;
-                if f.stamina <= 0.0 {
-                    f.stamina = 0.0;
-                    f.stance = Stance::Staggered {
-                        left: tuning.guard_exhausted_steps,
-                    };
-                    lower_guard(f, tuning);
-                    events.push(Event::TooTired { who: f.id });
-                    events.push(Event::Staggered { who: f.id });
-                }
-            }
-        } else {
-            f.guard_age = 0;
-            f.guard_cooldown_left = f.guard_cooldown_left.saturating_sub(1);
-        }
-        let (guard_rate, stamina_rate) = match f.stance {
-            Stance::Guarding => (
-                0.0,
-                if troop(f.troop).guard_stops_arrows {
-                    0.0
-                } else {
-                    0.5
-                },
-            ),
-            Stance::Broken { .. } => (0.0, 1.0),
-            Stance::Down => (0.0, 0.0),
-            Stance::Ready
-            | Stance::WindUp { .. }
-            | Stance::Active { .. }
-            | Stance::Recovery { .. }
-            | Stance::Staggered { .. }
-            | Stance::Drawing { .. }
-            | Stance::Dodging { .. } => (1.0, 1.0),
-        };
-        if guard_rate > 0.0 && f.since_guard_hit >= tuning.guard_regen_delay {
-            let gain = tuning.guard_regen * guard_rate * seconds;
-            f.guard = (f.guard + gain).min(max_guard(f, tuning));
-        }
-        if stamina_rate > 0.0 && f.since_stamina_use >= tuning.stamina_regen_delay {
-            let gain = tuning.stamina_regen * stamina_rate * seconds;
-            f.stamina = (f.stamina + gain).min(f.stats.max_stamina);
-        }
-        f.since_guard_hit = f.since_guard_hit.saturating_add(1);
-        f.since_stamina_use = f.since_stamina_use.saturating_add(1);
-    }
-}
-
+pub(crate) use crate::breath::regenerate;
 fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
     match kind {
         AttackKind::Quick => &tuning.quick,
@@ -898,7 +876,7 @@ pub(crate) fn max_health(f: &Fighter, _tuning: &Tuning) -> f32 {
     f.stats.max_health
 }
 
-fn max_guard(f: &Fighter, _tuning: &Tuning) -> f32 {
+pub(crate) fn max_guard(f: &Fighter, _tuning: &Tuning) -> f32 {
     f.stats.max_guard
 }
 

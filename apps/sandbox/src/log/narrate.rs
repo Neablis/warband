@@ -430,11 +430,17 @@ pub(super) fn blow(event: &Event, you: FighterId) -> Option<String> {
             by,
             kind,
             guard_lost,
+            stamina_lost,
         } if involved(who, by) => Some(format!(
-            "{} blocked a {} from {}, losing {guard_lost:.0} guard",
+            "{} blocked a {} from {}, losing {guard_lost:.0} guard{}",
             name(who),
             kind_name(kind),
-            name(by)
+            name(by),
+            if stamina_lost > 0.0 {
+                format!(" and {stamina_lost:.0} stamina")
+            } else {
+                String::new()
+            }
         )),
         Event::GuardBroke { who, by } if involved(who, by) => {
             Some(format!("{} broke the guard of {}", name(by), name(who)))

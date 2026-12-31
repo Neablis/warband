@@ -136,6 +136,8 @@ impl World {
                     routed: false,
                     engaged: false,
                     opportunity_left: 0,
+                    move_speed: 0.0,
+                    breath_broke: false,
                 }
             })
             .collect();
@@ -440,6 +442,11 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         routed,
         engaged,
         opportunity_left,
+        // Follows from the last command and stance, as the commands
+        // snapshot does; its effect (no recovery) is in the pools.
+        move_speed: _,
+        // Set and cleared within one step; always false between steps.
+        breath_broke: _,
     } = fighter;
     // Only when there is one, so that a fight without stickiness hashes as it did.
     if let Some(target) = target {

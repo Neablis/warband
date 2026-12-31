@@ -144,6 +144,29 @@ pub struct Tuning {
     pub nerve: NerveTuning,
     #[serde(default = "default_engagement")]
     pub engagement: EngagementTuning,
+    /// Stamina stopping a blow costs the blocker, by the kind of blow
+    /// (M5 ground rules). 0 is off. With too little left, the guard
+    /// breaks. Stamina does not grow with level, so a champion feels a
+    /// recruit's blows here and nowhere else.
+    #[serde(default)]
+    pub blocked_quick_stamina: f32,
+    #[serde(default)]
+    pub blocked_heavy_stamina: f32,
+    /// Share of speed kept walking backwards: the backward component of
+    /// a walk is scaled by this, sideways is untouched, so between
+    /// sideways and backwards the speed changes smoothly. 1 is off.
+    #[serde(default = "full_share")]
+    pub backward_speed_share: f32,
+    /// Above this share of a fighter's own walk speed, neither stamina
+    /// nor guard recovers: ordinary walking counts as moving fast.
+    /// Guarding and stepping straight backwards are slow enough.
+    /// A share no walk reaches is off.
+    #[serde(default = "recovery_off")]
+    pub recovery_max_speed_share: f32,
+}
+
+fn recovery_off() -> f32 {
+    10.0
 }
 
 fn full_share() -> f32 {
@@ -276,6 +299,12 @@ impl Default for Tuning {
             classes: default_classes(),
             nerve: default_nerve(),
             engagement: default_engagement(),
+            // The ground rules arrive switched off; the shipped tuning
+            // turns them on in the commit that moves the golden hashes.
+            blocked_quick_stamina: 0.0,
+            blocked_heavy_stamina: 0.0,
+            backward_speed_share: 1.0,
+            recovery_max_speed_share: recovery_off(),
         }
     }
 }

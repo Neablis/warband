@@ -1877,3 +1877,79 @@ fn the_possessed_and_the_fallen_keep_no_target() {
     assert_eq!(w.fighters[0].target, None, "possessed");
     assert_eq!(w.fighters[1].target, None, "down");
 }
+
+/// M5 breath: with the ground rules on, a tired fighter knows moving
+/// gives no breath back. It stands and breathes out of reach, turns its
+/// back to leave while no blow can reach it, and hangs back slowly
+/// enough to recover (and is caught if it only backs away facing).
+fn breath_world(distance: f32, foe_level: u8) -> World {
+    let mut w = world(1.0, distance, 7);
+    w.tuning.blocked_quick_stamina = 5.0;
+    w.tuning.blocked_heavy_stamina = 12.0;
+    w.tuning.backward_speed_share = 0.5;
+    w.tuning.recovery_max_speed_share = 0.7;
+    w.fighters[1].level = foe_level;
+    w.fighters[1].stats = sim::stats::derive(
+        w.fighters[1].troop,
+        foe_level,
+        0.5,
+        &[],
+        sim::stats::class_base(w.fighters[1].troop),
+        &[],
+        &w.tuning,
+    );
+    w
+}
+
+#[test]
+fn a_tired_fighter_stands_and_breathes_out_of_reach() {
+    let mut stood = 0;
+    for seed in 0..40 {
+        let mut w = breath_world(3.8, 1);
+        w.fighters[0].stamina = 10.0;
+        let mut mind = Mind::new(seed, AI);
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+        if command.mv == Vec2::ZERO && !command.guard {
+            stood += 1;
+        }
+    }
+    assert!(stood >= 30, "stood and breathed in {stood}/40");
+}
+
+#[test]
+fn a_tired_fighter_turns_its_back_to_leave() {
+    let mut turned = 0;
+    for seed in 0..40 {
+        let mut w = breath_world(3.0, 1);
+        w.fighters[0].stamina = 10.0;
+        // The foe is recovering: no blow can reach the tired fighter.
+        // Step so the recovery is in what the AI has seen.
+        w.fighters[1].stance = Stance::Recovery { left: 60 };
+        for _ in 0..20 {
+            w.step(&orders([]), &mut Vec::new());
+            w.fighters[0].pos = Vec2::ZERO;
+            w.fighters[1].pos = vec2(3.0, 0.0);
+        }
+        w.fighters[0].stamina = 10.0;
+        let mut mind = Mind::new(seed, AI);
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+        if command.face.x < 0.0 && command.mv.x < -0.5 {
+            turned += 1;
+        }
+    }
+    assert!(turned >= 30, "turned its back in {turned}/40");
+}
+
+#[test]
+fn hanging_back_is_slow_enough_to_breathe() {
+    let mut slow = 0;
+    for seed in 0..40 {
+        let w = breath_world(2.45, 9);
+        let mut mind = Mind::new(seed, AI);
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+        if mind.intent == Intent::HangBack && command.mv.length() <= 0.55 {
+            slow += 1;
+        }
+    }
+    assert!(slow >= 30, "hung back slowly in {slow}/40");
+}

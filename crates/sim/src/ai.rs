@@ -902,12 +902,9 @@ fn quick_range(world: &World) -> f32 {
 fn heavy_range(world: &World) -> f32 {
     world.tuning.heavy.reach + world.tuning.body_radius - 0.1
 }
-
 fn shove_range(world: &World) -> f32 {
     world.tuning.shove.reach + world.tuning.body_radius - 0.1
 }
-
-/// Inside this an enemy could hit.
 fn danger_range(world: &World) -> f32 {
     world.tuning.heavy.reach + world.tuning.body_radius + 0.2
 }
@@ -1027,18 +1024,23 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
         return command;
     }
     let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
+    let breath = crate::breath::on(&world.tuning); // breath.rs; off = as always
     match mind.intent {
         Intent::Approach => command.mv = toward + round,
         Intent::Circle => {
             let drift = (enemy.distance - danger_range(world)).clamp(-1.0, 1.0);
-            command.mv = toward.perp() * mind.turn + toward * drift;
+            command.mv = crate::breath::circle(toward.perp() * mind.turn + toward * drift, breath);
         }
-        Intent::BackOff => {
-            if enemy.distance < danger_range(world) + 1.5 {
-                command.mv = -toward;
-            }
-            command.guard = enemy.distance <= danger_range(world) && enemy.busy == 0;
-        }
+        Intent::BackOff => crate::breath::back_off(
+            &mut command,
+            breath,
+            enemy.distance,
+            enemy.busy,
+            enemy.stance,
+            danger_range(world),
+            toward,
+            face,
+        ),
         Intent::Block => {
             // Without the habit it closes in and waits there with its guard down.
             command.guard = mind.expects_blow != Some(false);
@@ -1051,18 +1053,16 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
                 .is_some_and(|steps| steps < world.tuning.dodge_safe_steps);
             command.dodge_pressed = free && in_time;
         }
-        Intent::HangBack => {
-            command.mv = round;
-            if enemy.distance < danger_range(world) + 0.2 {
-                command.mv -= toward;
-            } else if enemy.distance > danger_range(world) + 0.8 {
-                command.mv += toward;
-            }
-            // If it is come at, it guards as it goes.
-            command.guard = enemy.distance <= danger_range(world)
-                && enemy.busy == 0
-                && mind.expects_blow != Some(false);
-        }
+        Intent::HangBack => crate::breath::hang_back(
+            &mut command,
+            breath,
+            enemy.distance,
+            danger_range(world),
+            enemy.busy,
+            mind.expects_blow,
+            toward,
+            round,
+        ),
         Intent::Shove => {
             if enemy.distance > shove_range(world) {
                 command.mv = toward + round;

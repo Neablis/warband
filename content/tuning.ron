@@ -194,4 +194,8 @@
         opportunity_cooldown: 45,
         opportunity_min_move: 0.4,
     ),
+    blocked_quick_stamina: 0.0,
+    blocked_heavy_stamina: 0.0,
+    backward_speed_share: 1.0,
+    recovery_max_speed_share: 10.0,
 )

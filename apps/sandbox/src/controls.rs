@@ -162,7 +162,10 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
             "Right click",
             "arcing shot: hold, ring starts near and speeds up, circle grows, release",
         ));
-        fight.push(("Shift", "guard: time the raise; holding drains stamina"));
+        fight.push((
+            "Shift",
+            "guard: time the raise; holding drains stamina; a blocked blow costs breath",
+        ));
         fight.push(("Space", "dodge"));
         fight.push(("F", "shove: pins the feet, does no harm"));
     } else {
@@ -170,13 +173,22 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
         fight.push(("Right click", "heavy attack: breaks guards"));
         fight.push((
             "Shift",
-            "guard: time the raise to intercept; holding drains stamina",
+            "guard: time the raise to intercept; holding drains stamina; a blocked blow costs breath",
         ));
         fight.push(("Space", "dodge"));
         fight.push(("F", "shove: pins the feet, does no harm"));
     }
     vec![
-        group("Move", vec![("W A S D", "move"), ("Mouse", "aim and face")]),
+        group(
+            "Move",
+            vec![
+                (
+                    "W A S D",
+                    "move: backwards is half speed; moving fast gives no breath back",
+                ),
+                ("Mouse", "aim and face"),
+            ],
+        ),
         group("Fight", fight),
         group(
             &format!("Orders · {orders_now}"),
@@ -222,7 +234,10 @@ fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> 
             b.rb,
             "arcing shot: hold, ring starts near and speeds up, circle grows, release",
         );
-        row(b.lt, "guard: time the raise; holding drains stamina");
+        row(
+            b.lt,
+            "guard: time the raise; holding drains stamina; a blocked blow costs breath",
+        );
         row(b.bottom, "dodge");
         row(b.left, "shove: pins the feet, does no harm");
     } else {
@@ -230,7 +245,7 @@ fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> 
         row(b.rb, "heavy attack: breaks guards");
         row(
             b.lt,
-            "guard: time the raise to intercept; holding drains stamina",
+            "guard: time the raise to intercept; holding drains stamina; a blocked blow costs breath",
         );
         row(b.bottom, "dodge");
         row(b.left, "shove: pins the feet, does no harm");
@@ -239,7 +254,10 @@ fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> 
         group(
             "Move",
             vec![
-                ("Left stick", "move"),
+                (
+                    "Left stick",
+                    "move: backwards is half speed; moving fast gives no breath back; a light push is slow enough to breathe",
+                ),
                 ("Right stick", "aim; lean further to cap the ring further"),
             ],
         ),

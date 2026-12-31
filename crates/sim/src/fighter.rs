@@ -156,4 +156,12 @@ pub struct Fighter {
     pub routed: bool,
     pub engaged: bool,
     pub opportunity_left: u16,
+    /// Metres per second of voluntary movement on the last step (walking,
+    /// guarding pace, a dodge; not knockback or being pushed apart).
+    /// Breath recovery reads it: moving fast gives none back.
+    pub move_speed: f32,
+    /// A blocked blow this step cost more stamina than was left, so the
+    /// guard breaks however many guard points remain. Set and cleared
+    /// within the step that lands the blows.
+    pub breath_broke: bool,
 }

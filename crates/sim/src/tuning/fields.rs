@@ -220,4 +220,8 @@ pub(super) static FIELDS: &[Field] = &[
     real!(0.0, 200.0, engagement.opportunity_damage),
     whole!(0.0, 600.0, engagement.opportunity_cooldown),
     real!(0.0, 2.0, engagement.opportunity_min_move),
+    real!(0.0, 100.0, blocked_quick_stamina),
+    real!(0.0, 100.0, blocked_heavy_stamina),
+    real!(0.0, 1.0, backward_speed_share),
+    real!(0.0, 10.0, recovery_max_speed_share),
 ];

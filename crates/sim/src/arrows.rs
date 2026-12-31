@@ -496,7 +496,6 @@ fn land(
             combat::guard_arc(target, tuning) * tuning.guard_arrow_arc_share,
         );
     let timed = stops && combat::timed_intercept(target, tuning);
-    let target_pos = target.pos;
     if friendly {
         world.friendly_hits.push((arrow.by, who));
     }
@@ -506,7 +505,7 @@ fn land(
     {
         shooter.stamina = (shooter.stamina + arrow.stamina_refund).min(shooter.stats.max_stamina);
     }
-    let _ = target_pos; // arrows that hit break; only misses are scavengable
+    // Arrows that hit break; only misses are scavengable.
     let target = &mut world.fighters[at];
     if stops && arrow.pierce_share <= 0.0 {
         let lost = arrow.guard_damage * share * arrow.damage_mult * if timed { 0.5 } else { 1.0 };
@@ -527,6 +526,7 @@ fn land(
                 by: arrow.by,
                 kind: AttackKind::Arrow,
                 guard_lost: lost,
+                stamina_lost: tuning.guard_block_stamina * share * if timed { 0.0 } else { 1.0 },
             });
         }
         return;
