@@ -150,7 +150,9 @@ pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
             );
         }
         // Landing ring sized to the scatter, centre marked, cross for the eye.
-        let ring = (shot.scatter * crate::figure::PIXELS_PER_METRE).max(7.0);
+        // Exactly the scatter circle: near tight, far wide, growing live
+        // as the hold sweeps the ring out.
+        let ring = shot.scatter * crate::figure::PIXELS_PER_METRE;
         gizmos.circle_2d(landing, ring, gold);
         gizmos.circle_2d(landing, 2.0, gold);
         gizmos.line_2d(

@@ -61,7 +61,11 @@ pub struct Bow {
     pub arc_min_range: f32,
     pub arc_max_range: f32,
     pub arc_flight_steps: u16,
-    /// Scatter radius at 30 m, growing evenly with distance.
+    /// Steps of holding an arcing draw for its ring to sweep from minimum
+    /// range to maximum. The aim caps where the sweep stops.
+    pub arc_sweep_steps: u16,
+    /// Scatter radius at 30 m; the circle grows faster than range, so a
+    /// near arc lands tight and a far arc lands somewhere in a big circle.
     pub scatter_at_30: f32,
     pub arrows: u16,
 }
@@ -96,6 +100,7 @@ const BOW: Bow = Bow {
     arc_min_range: 12.0,
     arc_max_range: 40.0,
     arc_flight_steps: 72,
+    arc_sweep_steps: 150,
     scatter_at_30: 1.2,
     arrows: 20,
 };

@@ -354,3 +354,39 @@ pre-change head):
 - Protect switches away from a living threat: 42.6/min across all
   shields in mixed-40, 201/min in mixed-100 (both sides; roughly
   1-3/min/shield), bounded by the 180-step commitment.
+
+## Arc shot sweep and scatter circle (Mitchell, 2026-12-30)
+
+Mitchell: the arc shot "jumps from mid range to max range too quick" and
+"arrows cluster too much on a small target". His scheme, built: holding
+the button starts the gold ring near and sweeps it slowly farther, up to
+max range; the target circle spreads as it goes, so near is a small
+circle arrows land close in and far is a big circle they land somewhere
+in.
+
+Scheme: the ring sweeps 12 m to 40 m over 150 held steps (2.5 s; profile
+values: Skirmisher 90-105, Deadeye 165-180). Aim direction is stick or
+cursor; aim length (stick lean, cursor distance) caps where the sweep
+stops, so a capped ring can be held at full draw. Release looses at the
+ring. Scatter radius grows faster than range (`scatter_at_30` 1.2 m,
+exponent 1.6): about 0.3 m at 12 m, 0.8 m at 25 m, 1.7 m at 40 m for a
+plain archer, uniform in the disc. `arc_scatter_mult` on the profile is
+the accuracy-upgrade hook: Deadeye 0.45 then 0.7 (far circle about
+0.55 m), Skirmisher 1.15. The indicator ring is exactly the scatter
+circle and grows live. AI arcs use the same sums: it holds until the
+sweep reaches the led target (aim caps there), and friend-at-risk uses
+the same scatter. No damage numbers changed.
+
+Measured before/after (release, this VM, same harnesses):
+- `measure_strategems` x100: 3 archers v 5 warriors 61% -> 55% blue,
+  5v8 67% -> 69%, 5v10 2% -> 2%; hit rate 69.5% -> 68.7% (3v5).
+  Shields+1 archer v 6/8/10 archers: archer up 93/89/78 -> 92/86/77,
+  blocked 2778/3748/4844 -> 2812/3754/4878.
+- `measure_shield_role` x100: hold-ground role AI 17% -> 15% blue,
+  archer up 37 -> 35, trade 242/252 -> 231/258; flank split 26% -> 27%,
+  archer 35 -> 36; naive baselines still 0% everywhere.
+- `measure_ai_in_bulk`: mixed-40 x40 blue 15 -> 14, arrow hits
+  16.4% -> 11.2%, blocked 5648 -> 7539, concentration 0.50 -> 0.49
+  (far arcs now spend on shield guards and scatter wider, as asked);
+  mixed-100 x20 blue 11 -> 13, hits 32.4% -> 25.0%; archer-v-warrior
+  x40 blue 38 -> 39, hits 52.7% -> 52.2%.

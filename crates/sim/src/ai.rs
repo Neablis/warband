@@ -1549,7 +1549,8 @@ fn archer_shoot(
             && f.stance != Stance::Down
             && in_lane(own.pos, pos, f.pos)
     });
-    let scatter = bow.scatter_at_30 * distance / 30.0;
+    let profile = crate::skills::profile(&own.skills, own.level);
+    let scatter = crate::arrows::arc_scatter(&bow, distance, profile.arc_scatter_mult, 0.012);
     let friend_at_risk = world.fighters.iter().any(|f| {
         f.side == own.side
             && f.id != own.id
@@ -1578,10 +1579,25 @@ fn archer_shoot(
             * crate::skills::profile(&own.skills, own.level).spread_mult;
         mind.aim_error = mind.dice.range(-spread, spread);
     }
-    let draw_left = match own.stance {
-        Stance::Drawing { left, .. } => f32::from(left),
-        _ => f32::from(bow.draw_steps),
+    // Deadeye waits for full draw and a held beat; Skirmisher looses
+    // partials on the move; plain archers loose at full draw. An arcing
+    // shot also waits for its ring to sweep out to the target: loosing
+    // earlier lands near, however good the aim.
+    let path_want = match profile.path {
+        crate::skills::ArcherPath::Deadeye => profile.draw_steps + 4,
+        crate::skills::ArcherPath::Skirmisher => profile.draw_steps * 3 / 5,
+        _ => profile.draw_steps,
     };
+    let sweep_want = if arcing {
+        crate::arrows::arc_sweep_steps_to(&bow, profile.arc_sweep_steps, distance)
+    } else {
+        0
+    };
+    let drawn_now = match own.stance {
+        Stance::Drawing { drawn, .. } => drawn,
+        _ => 0,
+    };
+    let draw_left = f32::from(path_want.max(sweep_want).saturating_sub(drawn_now));
     let flight = if arcing {
         f32::from(bow.arc_flight_steps)
     } else {
@@ -1620,17 +1636,17 @@ fn archer_shoot(
         Vec2::ZERO
     } + spacing(world, own)
         + behind_shields(accounts, own, pos);
-    let profile = crate::skills::profile(&own.skills, own.level);
-    let drawn = match own.stance {
-        Stance::Drawing { drawn, .. } => drawn,
-        _ => 0,
-    };
-    // Deadeye waits for full draw and a held beat; Skirmisher looses
-    // partials on the move; plain archers loose at full draw.
-    let want = match profile.path {
-        crate::skills::ArcherPath::Deadeye => profile.draw_steps + 4,
-        crate::skills::ArcherPath::Skirmisher => profile.draw_steps * 3 / 5,
-        _ => profile.draw_steps,
+    let drawn = drawn_now;
+    // The aim caps the sweep at the predicted target, so holding past
+    // the sweep's arrival only builds draw; release when both are done.
+    let want = if arcing {
+        path_want.max(crate::arrows::arc_sweep_steps_to(
+            &bow,
+            profile.arc_sweep_steps,
+            own.pos.distance(aim_at),
+        ))
+    } else {
+        path_want
     };
     Some(Command {
         face: aim_at - own.pos,

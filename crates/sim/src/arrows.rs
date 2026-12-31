@@ -63,13 +63,37 @@ fn spread_of(world: &World, i: usize, fraction: f32) -> f32 {
         * (1.15 - fraction * 0.5)
 }
 
-/// The centre an arcing shot is scattered around, and how wide.
+/// The scatter circle's radius at `distance`: near arcs land tight, far
+/// arcs land somewhere in a big circle. `scatter_mult` is the accuracy
+/// upgrade hook (Deadeye tight, Skirmisher loose); `spread` is the moment's
+/// shake from pressure, exhaustion and a short draw.
+pub fn arc_scatter(bow: &crate::troops::Bow, distance: f32, scatter_mult: f32, spread: f32) -> f32 {
+    (bow.scatter_at_30 * crate::maths::powf(distance / 30.0, 1.6) * scatter_mult * (0.85 + spread * 8.0))
+        .max(0.3 * scatter_mult)
+}
+
+/// Steps of holding before the arc ring reaches `distance`, for the AI to
+/// loose when its sweep arrives at the target instead of overshooting.
+pub fn arc_sweep_steps_to(bow: &crate::troops::Bow, sweep_steps: u16, distance: f32) -> u16 {
+    let span = bow.arc_max_range - bow.arc_min_range;
+    let share = ((distance - bow.arc_min_range) / span).clamp(0.0, 1.0);
+    (share * f32::from(sweep_steps)).ceil() as u16
+}
+
+/// The centre an arcing shot is scattered around, and how wide. Holding
+/// sweeps the ring from minimum range toward the aim: the aim's length
+/// (stick lean or cursor distance) caps where the sweep stops, its
+/// direction is where the ring travels. Release looses at the ring.
+#[allow(clippy::too_many_arguments)]
 fn arc_centre(
     pos: Vec2,
     facing: Vec2,
     aim: Vec2,
     bow: &crate::troops::Bow,
     spread: f32,
+    scatter_mult: f32,
+    sweep_steps: u16,
+    drawn: u16,
 ) -> (Vec2, f32) {
     let wanted = if aim == Vec2::ZERO {
         pos + facing * 20.0
@@ -77,9 +101,13 @@ fn arc_centre(
         pos + aim
     };
     let to = wanted - pos;
-    let distance = to.length().clamp(bow.arc_min_range, bow.arc_max_range);
+    let cap = to.length().clamp(bow.arc_min_range, bow.arc_max_range);
+    let swept = bow.arc_min_range
+        + (bow.arc_max_range - bow.arc_min_range)
+            * (f32::from(drawn) / f32::from(sweep_steps.max(1))).clamp(0.0, 1.0);
+    let distance = cap.min(swept);
     let dir = to.try_normalize().unwrap_or(facing);
-    let scatter = bow.scatter_at_30 * distance / 30.0 * (0.4 + spread * 18.0);
+    let scatter = arc_scatter(bow, distance, scatter_mult, spread);
     (pos + dir * distance, scatter)
 }
 
@@ -99,7 +127,18 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
         (f32::from(drawn.min(profile.draw_steps)) / f32::from(profile.draw_steps)).clamp(0.0, 1.0);
     if arcing {
         let spread = spread_of(world, i, fraction);
-        let (landing, scatter) = arc_centre(f.pos, f.facing, aim, &bow, spread);
+        let (landing, scatter) = arc_centre(
+            f.pos,
+            f.facing,
+            aim,
+            &bow,
+            spread,
+            profile.arc_scatter_mult,
+            profile.arc_sweep_steps,
+            // The loose counts this step's draw first, so the ring shown
+            // is the ring a release now would loose at.
+            drawn.saturating_add(1),
+        );
         Some(ShotPreview {
             arcing: true,
             start: f.pos,
@@ -193,7 +232,16 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
             Dice::new(world.seed ^ world.shots.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA11CE);
         let error = dice.range(-spread, spread);
         if arcing {
-            let (centre, scatter) = arc_centre(pos, facing, aim, &bow, spread);
+            let (centre, scatter) = arc_centre(
+                pos,
+                facing,
+                aim,
+                &bow,
+                spread,
+                profile.arc_scatter_mult,
+                profile.arc_sweep_steps,
+                drawn,
+            );
             let angle = dice.range(0.0, std::f32::consts::TAU);
             let radius = scatter * dice.range(0.0, 1.0).sqrt();
             let landing = centre + Vec2::from_angle(angle) * radius;
@@ -483,5 +531,62 @@ mod tests {
             arrow.landing.distance(preview.landing),
             preview.scatter
         );
+    }
+
+    fn arc_preview(drawn: u16, aim_metres: f32) -> ShotPreview {
+        let scenario = by_name("duel").expect("scenario");
+        let mut world = World::new(&scenario, Tuning::default(), 7);
+        world.fighters[0].troop = crate::troops::TroopKind::Archer;
+        world.fighters[0].arrows_left = 20;
+        // No enemy on top of the archer: pressure spread is not range scatter.
+        world.fighters[1].pos = world.fighters[0].pos + Vec2::new(60.0, 0.0);
+        world.fighters[0].stance = Stance::Drawing {
+            left: 0,
+            arcing: true,
+            aim: Vec2::new(aim_metres, 0.0),
+            drawn,
+            held: 0,
+        };
+        preview_shot(&world, world.fighters[0].id).expect("preview")
+    }
+
+    #[test]
+    fn holding_an_arc_sweeps_its_range_smoothly_from_near_to_far() {
+        let ranges: Vec<f32> = (0..=10)
+            .map(|step| {
+                arc_preview(step * 15, 40.0)
+                    .landing
+                    .distance(arc_preview(step * 15, 40.0).start)
+            })
+            .collect();
+        assert!(ranges[0] <= 13.0, "starts near, got {}", ranges[0]);
+        assert!(
+            (ranges[10] - 40.0).abs() < 0.01,
+            "ends at max, got {}",
+            ranges[10]
+        );
+        for pair in ranges.windows(2) {
+            assert!(pair[1] > pair[0], "range must keep growing: {ranges:?}");
+            assert!(
+                pair[1] - pair[0] <= 3.0,
+                "range jumped {} in 15 steps: {ranges:?}",
+                pair[1] - pair[0]
+            );
+        }
+        // The aim caps the sweep: aiming at 25 m never overshoots it,
+        // however long the button is held.
+        let capped = arc_preview(300, 25.0);
+        assert!((capped.landing.distance(capped.start) - 25.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_scatter_circle_grows_with_range() {
+        let near = arc_preview(300, 12.0);
+        let mid = arc_preview(300, 25.0);
+        let far = arc_preview(300, 40.0);
+        assert!(near.scatter < 0.5, "near circle {}", near.scatter);
+        assert!(mid.scatter > near.scatter * 2.0, "mid {}", mid.scatter);
+        assert!(far.scatter > 1.5, "far circle {}", far.scatter);
+        assert!(far.scatter > mid.scatter * 1.4, "far {}", far.scatter);
     }
 }

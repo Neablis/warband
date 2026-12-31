@@ -602,9 +602,9 @@ pub(crate) fn zoom(
 type Pads<'w, 's> = Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>;
 
 /// A right stick's aim, in the pixels the latch carries: direction from the
-/// stick, distance from how far it leans, spanning an arcing shot's range
-/// so a person on a controller can choose where the arrow lands. A bare
-/// unit vector here clamped every arcing shot to minimum range.
+/// stick, distance from how far it leans. For an arcing shot the lean caps
+/// where the held ring's sweep stops; holding sweeps it from near to that
+/// cap, so range is chosen by when the button is released.
 fn pad_aim(point: Vec2) -> Vec2 {
     let bow = sim::troops::troop(sim::troops::TroopKind::Archer).bow;
     let (min, max) = bow.map_or((12.0, 40.0), |b| (b.arc_min_range, b.arc_max_range));

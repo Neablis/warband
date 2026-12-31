@@ -104,6 +104,11 @@ pub struct ArcherProfile {
     pub pierce_share: f32,
     pub stamina_refund_on_hit: f32,
     pub spread_mult: f32,
+    /// Multiplier on the arcing scatter circle: the late-game accuracy
+    /// upgrade. Deadeye's far circle stays tight; Skirmisher's is loose.
+    pub arc_scatter_mult: f32,
+    /// Steps for the arc ring to sweep minimum to maximum range.
+    pub arc_sweep_steps: u16,
     pub synergy: f32,
     points: f32,
 }
@@ -155,6 +160,8 @@ pub fn profile(skills: &[Skill], level: u8) -> ArcherProfile {
         pierce_share: 0.0,
         stamina_refund_on_hit: 0.0,
         spread_mult: 1.0,
+        arc_scatter_mult: 1.0,
+        arc_sweep_steps: 150,
         synergy,
         points: active
             .iter()
@@ -167,6 +174,8 @@ pub fn profile(skills: &[Skill], level: u8) -> ArcherProfile {
             Skill::SteadyHands => {
                 p.hold_drain_per_step *= 0.35;
                 p.spread_mult *= 0.18;
+                p.arc_scatter_mult *= 0.45;
+                p.arc_sweep_steps = 165;
                 p.draw_steps = 72;
             }
             Skill::QuickFingers => {
@@ -174,6 +183,8 @@ pub fn profile(skills: &[Skill], level: u8) -> ArcherProfile {
                 p.draw_steps = 52;
                 p.recover_steps = 46;
                 p.full_damage_mult *= 0.58;
+                p.arc_scatter_mult *= 1.15;
+                p.arc_sweep_steps = 105;
             }
             Skill::PiercingShot => {
                 p.pierce_share = 0.55;
@@ -184,6 +195,7 @@ pub fn profile(skills: &[Skill], level: u8) -> ArcherProfile {
             }
             Skill::MovingDraw => {
                 p.move_draw_share = 0.78;
+                p.arc_sweep_steps = p.arc_sweep_steps.min(90);
                 p.draw_steps = p.draw_steps.min(42);
                 p.recover_steps = p.recover_steps.min(30);
                 p.full_damage_mult *= 0.82;
@@ -191,6 +203,8 @@ pub fn profile(skills: &[Skill], level: u8) -> ArcherProfile {
             Skill::Patience => {
                 p.full_damage_mult *= 1.9;
                 p.hold_drain_per_step *= 0.45;
+                p.arc_scatter_mult *= 0.7;
+                p.arc_sweep_steps = p.arc_sweep_steps.max(180);
                 p.arrows = 8;
                 p.recover_steps = 58;
             }
