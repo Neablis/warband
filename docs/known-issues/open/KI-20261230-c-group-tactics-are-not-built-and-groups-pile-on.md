@@ -7,7 +7,7 @@
   built), `crates/sim/src/ai.rs`.
 - **What happens:** the strategems doc is real, but its first stage was
   resequenced out of the first-three-troops milestone into the next roadmap
-  step ("The first group tactics", TODO Later 1). M4's scope lists it as out.
+  step (now M6, The company). M4's scope lists it as out.
   There is no caller, no tactic knowledge, no copying a veteran, and none of
   the eight tactics (Surround, Ring, Shield wall, Flank, Screen, Hunt the
   soft target, Wait for the opening, Fall back to friends) as called
