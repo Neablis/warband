@@ -177,13 +177,53 @@ pub(crate) fn fighters(
     mut pieces: Query<(&Piece, &mut Sprite, &mut Transform, &mut Visibility)>,
 ) {
     let alpha = time.overstep_fraction();
-    let tuning = &sim.world.tuning;
     let zoom = *zoom;
     let depths = layers_of(&sim.world, alpha, zoom);
+    let frame = PieceFrame {
+        sim: &sim,
+        flashes: &flashes,
+        zoom,
+        alpha,
+        depths: &depths,
+    };
     for (piece, mut sprite, mut transform, mut visibility) in &mut pieces {
+        frame.place(
+            piece,
+            &mut sprite,
+            &mut transform,
+            &mut visibility,
+            &mut art,
+            &mut images,
+        );
+    }
+}
+
+/// One drawn frame, shared by every piece placed in it.
+struct PieceFrame<'a> {
+    sim: &'a SimState,
+    flashes: &'a Flashes,
+    zoom: Zoom,
+    alpha: f32,
+    depths: &'a [f32],
+}
+
+impl PieceFrame<'_> {
+    /// Places one sprite part of one fighter for this frame.
+    fn place(
+        &self,
+        piece: &Piece,
+        sprite: &mut Mut<Sprite>,
+        transform: &mut Mut<Transform>,
+        visibility: &mut Mut<Visibility>,
+        art: &mut Art,
+        images: &mut Assets<Image>,
+    ) {
+        let (sim, flashes, zoom, alpha, depths) =
+            (self.sim, self.flashes, self.zoom, self.alpha, self.depths);
+        let tuning = &sim.world.tuning;
         let Some(f) = fighter(&sim.world, piece.who) else {
             visibility.set_if_neq(Visibility::Hidden);
-            continue;
+            return;
         };
         let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
         let depth = depth.copied().unwrap_or_default();
@@ -208,7 +248,7 @@ pub(crate) fn fighters(
         };
         if unseen {
             visibility.set_if_neq(Visibility::Hidden);
-            continue;
+            return;
         }
         let look = Look {
             side: f.side,
@@ -226,12 +266,12 @@ pub(crate) fn fighters(
             Part::Shadow => (at, -500.0),
             // On the ground, over the shadow and under every body.
             Part::Ring => {
-                show(&mut sprite, art.get(Picture::Ring, &mut images));
+                show(sprite, art.get(Picture::Ring, images));
                 (at, -450.0)
             }
             Part::Puff => {
                 let age = flashes.age(Flash::Puff(f.id));
-                show(&mut sprite, art.get(Picture::Puff, &mut images));
+                show(sprite, art.get(Picture::Puff, images));
                 // It lifts off the ground, in front of the bodies and under the bars.
                 let rise = f32::from(age.unwrap_or(0) / 3);
                 (at + Vec2::new(0.0, 3.0 + rise), 40.0)
@@ -239,7 +279,7 @@ pub(crate) fn fighters(
             // Over its owner's bars, and in their order with everyone else's.
             Part::Arrow => {
                 shown = !down && sim.driver.possessed == Some(f.id);
-                show(&mut sprite, art.get(Picture::Arrow, &mut images));
+                show(sprite, art.get(Picture::Arrow, images));
                 let z = crate::bars::bar_z(depth, false) + RANK_DEPTH / 4.0;
                 (at + Vec2::new(0.0, ARROW_HEIGHT_OVER), z)
             }
@@ -259,10 +299,7 @@ pub(crate) fn fighters(
                 } else {
                     None
                 };
-                show(
-                    &mut sprite,
-                    art.get(Picture::Body(look, pose, flash), &mut images),
-                );
+                show(sprite, art.get(Picture::Body(look, pose, flash), images));
                 sprite
                     .reborrow()
                     .map_unchanged(|s| &mut s.flip_x)
@@ -280,17 +317,14 @@ pub(crate) fn fighters(
                         Stance::Drawing { .. } => BowState::DrawingFlat,
                         _ => BowState::Resting,
                     };
-                    show(
-                        &mut sprite,
-                        art.get(Picture::Bow(look, turn, state), &mut images),
-                    );
+                    show(sprite, art.get(Picture::Bow(look, turn, state), images));
                     let out = 0.55 * figure::PIXELS_PER_METRE;
                     let at = snapped(hand + direction * out, zoom);
                     (at, depth + 0.0002 * behind)
                 } else {
                     show(
-                        &mut sprite,
-                        art.get(Picture::Weapon(look, turn, hold.tip_flash), &mut images),
+                        sprite,
+                        art.get(Picture::Weapon(look, turn, hold.tip_flash), images),
                     );
                     // Placed so that the painted tip is exactly the reach away.
                     let out = hold.weapon_reach * figure::PIXELS_PER_METRE - figure::WEAPON_TIP;
@@ -313,10 +347,7 @@ pub(crate) fn fighters(
                     sprite.custom_size = None;
                 }
                 let flash = flashes.shows(Flash::Shield(f.id)).then_some([255, 224, 96]);
-                show(
-                    &mut sprite,
-                    art.get(Picture::Shield(look, flash), &mut images),
-                );
+                show(sprite, art.get(Picture::Shield(look, flash), images));
                 (
                     snapped(hand + shield_from_hand(f, hold.shield_out), zoom),
                     depth + 0.0001 * behind,
@@ -325,10 +356,7 @@ pub(crate) fn fighters(
             Part::Burst => {
                 let age = shoved.unwrap_or(0);
                 let frame = u8::try_from(age * u16::from(figure::BURST_FRAMES) / BURST_STEPS);
-                show(
-                    &mut sprite,
-                    art.get(Picture::Burst(frame.unwrap_or(0)), &mut images),
-                );
+                show(sprite, art.get(Picture::Burst(frame.unwrap_or(0)), images));
                 // Left where the blow was, on the shover's side of the body.
                 let back = f.knock.normalize_or_zero() * tuning.body_radius;
                 let from = flashes.shoved_at(f.id).unwrap_or(f.pos) - back;
@@ -337,7 +365,7 @@ pub(crate) fn fighters(
             }
             Part::Spark(n) if flashes.shows(Flash::Shield(f.id)) => {
                 // Flying out from the shield for as long as it is lit.
-                speck(&mut sprite, Color::srgb_u8(255, 240, 150), 2.0);
+                speck(sprite, Color::srgb_u8(255, 240, 150), 2.0);
                 let age = flashes.age(Flash::Shield(f.id));
                 let out = 4.0 + f32::from(age.unwrap_or(0));
                 let way =
@@ -349,7 +377,7 @@ pub(crate) fn fighters(
                 // Clods strung out along the ground it has been driven over.
                 let age = shoved.unwrap_or(0);
                 let size = if age < DUST_STEPS / 2 { 4.0 } else { 2.0 };
-                speck(&mut sprite, Color::srgb_u8(214, 188, 130), size);
+                speck(sprite, Color::srgb_u8(214, 188, 130), size);
                 let from = to_pixels(flashes.shoved_at(f.id).unwrap_or(f.pos));
                 let path = to_pixels(f.pos) - from;
                 let along = (f32::from(n) + 0.5) / f32::from(SPARKS);
@@ -385,7 +413,7 @@ pub(crate) fn fighters(
                     }
                 );
                 speck(
-                    &mut sprite,
+                    sprite,
                     if heavy {
                         Color::srgb_u8(255, 190, 60)
                     } else {
