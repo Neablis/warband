@@ -13,7 +13,7 @@ use sim::tuning::Tuning;
 use sim::world::World;
 
 const SEED: u64 = 1;
-const MOST_STEPS: u32 = 3600;
+const MOST_STEPS: u32 = 7200;
 
 /// Name, steps taken and `state_hash` at the end, under the shipped tuning,
 /// each read from its file in `content/scenarios`.
@@ -21,19 +21,23 @@ const MOST_STEPS: u32 = 3600;
 /// `state_hash` uses the standard library's `DefaultHasher`, which may change with
 /// Rust. The compiler is pinned, so a new compiler may need new values here even
 /// though no fight changed: check the steps still match before rewriting hashes.
-// M5 ground rules switched on (blocked blow breath 5/12, backwards
-// half speed, no recovery moving fast): every fight moved once, for
-// that reason. Duels end sooner (breath runs out), champion-v-twenty
-// much sooner (a champion's breath does not grow with level).
+// M6 part 5 execution: shipped groups carry their purpose as data
+// (Advance/Hold orders), macro AI purpose-choosing is stripped, verb
+// timing and aura channels resolve in the step. Every fight moved
+// once, for that reason: duels run longer (the advance gate hands to
+// the duel brain at danger range instead of pressing), champion
+// fights end sooner (dash timing), crowd-500 longer (lines execute
+// the advance instead of inventing rescues). MOST_STEPS is the fight
+// cap, so crowd-500 records its end, not the cap.
 const GOLDEN: [(&str, u32, u64); 8] = [
-    ("duel", 351, 0xe551_45d1_fd98_f438),
-    ("duel-veteran", 333, 0x0a75_6822_1f4f_7e60),
-    ("duel-master", 353, 0x1e50_97cb_e0f8_7903),
-    ("champions", 677, 0xeb42_2eee_1c06_1d68),
-    ("one-v-three", 320, 0xa5dd_c523_b3d6_243b),
-    ("champion-v-twenty", 1507, 0xa82c_fd2f_5325_05a7),
-    ("still-v-three", 175, 0x854b_40d1_d237_2b8c),
-    ("crowd-500", 2527, 0xfc07_bf2a_e19b_26f3),
+    ("duel", 757, 0x2630_7e7e_e38a_6086),
+    ("duel-veteran", 628, 0x3732_868e_d8d5_c48f),
+    ("duel-master", 549, 0x3d66_f312_dbbf_82bc),
+    ("champions", 453, 0xf1f8_1a85_f728_ce96),
+    ("one-v-three", 270, 0xb43a_fb8b_4447_458a),
+    ("champion-v-twenty", 1079, 0x4b7d_f1ef_4415_cdf6),
+    ("still-v-three", 174, 0xebb8_dd18_87dc_8b5f),
+    ("crowd-500", 3822, 0x6b30_fcc8_b799_4d83),
 ];
 
 /// Steps taken and `state_hash` when the fight is over or out of time.
@@ -90,6 +94,6 @@ fn a_fight_the_system_maths_would_change_ends_in_the_same_state() {
     let (steps, hash) = end_of(&scenario, tuning);
     assert_eq!(
         (steps, format!("{hash:016x}")),
-        (1175, "b047be3384d278ed".to_string())
+        (1199, "831e2e81fcde13bc".to_string())
     );
 }

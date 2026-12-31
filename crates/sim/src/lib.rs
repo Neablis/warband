@@ -15,6 +15,7 @@ pub mod command;
 pub mod company;
 pub mod dice;
 pub mod driver;
+pub mod execution;
 pub mod fight;
 pub mod fighter;
 pub mod fun;

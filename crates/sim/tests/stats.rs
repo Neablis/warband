@@ -463,28 +463,25 @@ fn nerve_recovery_runs_faster_inside_a_veterans_aura() {
 
 #[test]
 fn a_fallen_aura_source_dips_its_sides_nerve_once_more() {
-    use sim::combat::{Caught, Event};
-    use sim::fighter::AttackKind;
+    // The dip is the aura engine's source-loss shock, applied by the
+    // world step that first sees the source gone (part 5 wiring):
+    // one capped dip at full strength for the rookie 2 m away, on top
+    // of whatever the ordinary fall shock did in the same step. Here
+    // no blow falls, so the whole difference is the dip.
     let nerve_after_fall = |leader_level: u8| {
         let mut w = line_world(leader_level);
         w.fighters[0].stance = Stance::Down;
         w.fighters[1].nerve = 80.0;
-        let mut events = vec![Event::Fell {
-            who: FighterId(0),
-            by: FighterId(2),
-            kind: AttackKind::Quick,
-            caught: Caught::Open,
-        }];
-        sim::line::update(&mut w, &mut events);
+        let mut events = Vec::new();
+        w.step(&[IDLE, IDLE, IDLE], &mut events);
         w.fighters[1].nerve
     };
-    // The veteran's loss adds the capped dip (8 at full strength,
-    // rookie 2 m away) on top of the ordinary fall shock, which
-    // itself scales with the fallen level: (9-1) * (1 - 2/14).
     let plain = nerve_after_fall(1);
     let veteran = nerve_after_fall(9);
+    // The step's nerve recovery still read the field as it was, so
+    // the aided rookie recovered a little faster before the dip.
     assert!(
-        (plain - veteran - (8.0 + 8.0 * (1.0 - 2.0 / 14.0))).abs() < 0.01,
-        "dip on top of shock: plain {plain}, veteran {veteran}"
+        (7.5..=8.0).contains(&(plain - veteran)),
+        "capped dip: plain {plain}, veteran {veteran}"
     );
 }

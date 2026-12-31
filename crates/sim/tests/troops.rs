@@ -225,7 +225,7 @@ fn orders_hold_advance_and_fall_back_move_a_type() {
         w.set_order(Side::Blue, TroopKind::Warrior, order);
         let mut driver = Driver::new(&w, 7);
         let mut events = Vec::new();
-        for _ in 0..120 {
+        for _ in 0..300 {
             driver.step(&mut w, Command::default(), &mut events);
         }
         assert!(
@@ -1136,31 +1136,27 @@ fn measure_paths_and_line() {
 }
 
 #[test]
-fn a_shield_turns_for_an_enemy_who_slips_between_it_and_its_archer() {
-    // Shield at origin holding, archer behind it, one enemy in front close
-    // enough to be the generic nearest target, and a second who has slipped
-    // between shield and archer. Protecting means the slipper comes first.
+fn a_holding_shield_fights_the_enemy_inside_its_leash() {
+    // No protect assignment chooses this: the slipper between shield
+    // and archer is inside the shield's leash and is its policy
+    // (nearest) target, so local execution turns for it. Placement
+    // put the shield there; the order is hold.
     let mut w = world(vec![
-        spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
-        spawn(Side::Blue, TroopKind::Archer, -4.0, 0.0),
+        spawn(Side::Blue, TroopKind::Shield, -1.5, 0.0),
+        spawn(Side::Blue, TroopKind::Archer, -5.0, 0.0),
         spawn(Side::Red, TroopKind::Archer, 8.0, 0.0),
-        spawn(Side::Red, TroopKind::Warrior, -2.2, 0.7),
+        spawn(Side::Red, TroopKind::Warrior, -3.2, 0.7),
     ]);
     w.set_order(Side::Blue, TroopKind::Shield, Order::Hold);
     let mut driver = Driver::new(&w, 7);
-    driver.possessed = Some(FighterId(1)); // archer stands; shield must do it
+    driver.possessed = Some(FighterId(1));
     let mut events = Vec::new();
     let mut ever = false;
     for _ in 0..240 {
         driver.step(&mut w, Command::default(), &mut events);
-        ever |= driver.minds[0].protect_threat == Some(FighterId(3));
+        ever |= driver.minds[0].target == Some(FighterId(3));
     }
-    let shield = &w.fighters[0];
-    assert!(
-        ever,
-        "shield protect threat {:?}, pos {:?} facing {:?}",
-        driver.minds[0].protect_threat, shield.pos, shield.facing
-    );
+    assert!(ever, "shield never took the slipper as its target");
     assert!(
         w.fighters[1].health >= 30.0,
         "archer was reached: health {}",
@@ -1169,14 +1165,16 @@ fn a_shield_turns_for_an_enemy_who_slips_between_it_and_its_archer() {
 }
 
 #[test]
-fn protect_assignment_does_not_thrash_between_alternating_threats() {
-    // Two warriors closing on the archer from opposite flanks: the shield
-    // commits to one and does not flip every think step.
+fn a_holding_shield_does_not_leave_its_anchor_to_protect() {
+    // The macro protect assignment is stripped: an enemy closing on an
+    // archer placed far behind the line is outside the shield's leash,
+    // and the shield holds where the commander placed it instead of
+    // inventing a rescue. Archers placed exposed die exposed; moving
+    // the shield is an order.
     let mut w = world(vec![
         spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
-        spawn(Side::Blue, TroopKind::Archer, -4.0, 0.0),
-        spawn(Side::Red, TroopKind::Warrior, -2.0, 4.0),
-        spawn(Side::Red, TroopKind::Warrior, -2.0, -4.0),
+        spawn(Side::Blue, TroopKind::Archer, -14.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, -11.0, 0.0),
     ]);
     w.set_order(Side::Blue, TroopKind::Shield, Order::Hold);
     let mut driver = Driver::new(&w, 7);
@@ -1186,16 +1184,17 @@ fn protect_assignment_does_not_thrash_between_alternating_threats() {
         driver.step(&mut w, Command::default(), &mut events);
     }
     assert!(
-        driver.minds[0].protect_switches <= 3,
-        "protect target switched {} times in 10s",
-        driver.minds[0].protect_switches
+        w.fighters[0].pos.length() < 1.5,
+        "shield left its anchor to protect: {:?}",
+        w.fighters[0].pos
     );
 }
 
 #[test]
-fn shields_spread_across_protect_threats() {
-    // Three shields, one archer, three warriors closing from three sides:
-    // assignments distribute instead of all piling on one threat.
+fn holding_shields_spread_across_the_enemies_in_reach() {
+    // Three shields, three warriors closing from three sides: local
+    // target choice (nearest, stickiness, claimed accounting) spreads
+    // them instead of piling every shield on one enemy.
     let mut w = world(vec![
         spawn(Side::Blue, TroopKind::Shield, 0.0, -1.4),
         spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
@@ -1209,32 +1208,34 @@ fn shields_spread_across_protect_threats() {
     let mut driver = Driver::new(&w, 7);
     driver.possessed = Some(FighterId(3));
     let mut events = Vec::new();
-    let mut threats = Vec::new();
+    let mut targets = Vec::new();
     for _ in 0..180 {
         driver.step(&mut w, Command::default(), &mut events);
-        threats.extend(driver.minds[..3].iter().filter_map(|m| m.protect_threat));
+        targets.extend(driver.minds[..3].iter().filter_map(|m| m.target));
     }
-    threats.sort();
-    threats.dedup();
+    targets.sort();
+    targets.dedup();
     assert!(
-        threats.len() >= 2,
-        "3 shields chose only {} protect threats: {:?}",
-        threats.len(),
+        targets.len() >= 2,
+        "3 shields chose only {} targets: {:?}",
+        targets.len(),
         driver.minds[..3]
             .iter()
-            .map(|m| m.protect_threat)
+            .map(|m| m.target)
             .collect::<Vec<_>>()
     );
 }
 
-/// Protect-AI measures: archer survival, enemies reaching her, time spent
-/// past the shield line, and protect-target switches per minute (the
-/// thrashing metric Mitchell asked to watch in big fights).
-/// Run: cargo test --release -p sim --test troops measure_protect
+/// Naive-baseline execution measures (M6 part 5): the role scenarios
+/// under orders executed locally, no macro AI. Archer survival,
+/// enemies reaching her, time past the shield line, dead share per
+/// side and off-policy swaps per minute, recorded per composition so
+/// part 7 can judge "not visibly dumber than the naive baseline".
+/// Run: cargo test --release -p sim --test troops measure_execution
 /// -- --ignored --nocapture
 #[test]
 #[ignore = "a measuring run, not a gate"]
-fn measure_protect() {
+fn measure_execution_naive_baseline() {
     use sim::scenario_file::ScenarioFile;
     let scenarios: Vec<(&str, &str, u64)> = vec![
         (
@@ -1267,6 +1268,7 @@ fn measure_protect() {
         let file = ScenarioFile::from_ron(text).expect("scenario loads");
         let (mut blue, mut red, mut draws) = (0u64, 0u64, 0u64);
         let (mut archer_up, mut archer_all, mut red_down) = (0u64, 0u64, 0u64);
+        let (mut blue_down, mut blue_all, mut red_all) = (0u64, 0u64, 0u64);
         let (mut reaching, mut past_steps, mut switches, mut minutes) = (0u64, 0u64, 0u64, 0.0f64);
         for seed in 1..=seeds {
             let scenario = file.expand(seed);
@@ -1332,7 +1334,7 @@ fn measure_protect() {
             switches += driver
                 .minds
                 .iter()
-                .map(|m| u64::from(m.protect_switches))
+                .map(|m| u64::from(m.off_policy_swaps))
                 .sum::<u64>();
             match w.winner() {
                 Some(Side::Blue) => blue += 1,
@@ -1346,13 +1348,25 @@ fn measure_protect() {
                         archer_up += 1;
                     }
                 }
-                if f.side == Side::Red && f.stance == Stance::Down {
-                    red_down += 1;
+                if f.side == Side::Red {
+                    red_all += 1;
+                    if f.stance == Stance::Down {
+                        red_down += 1;
+                    }
+                }
+                if f.side == Side::Blue {
+                    blue_all += 1;
+                    if f.stance == Stance::Down {
+                        blue_down += 1;
+                    }
                 }
             }
         }
         println!(
-            "{name} x{seeds}: blue {blue} red {red} draws {draws} | blue archers up {archer_up}/{archer_all} red-down {red_down} | reaching-archer events {reaching} past-line enemy-seconds {:.1} | protect switches {switches} ({:.2}/min all shields)",
+            "{name} x{seeds}: blue {blue} red {red} draws {draws} | blue archers up {archer_up}/{archer_all} | dead blue {blue_down}/{blue_all} ({:.3}) red {red_down}/{red_all} ({:.3}) exchange {:.2} | reaching-archer events {reaching} past-line enemy-seconds {:.1} | off-policy swaps {switches} ({:.2}/min)",
+            blue_down as f64 / blue_all.max(1) as f64,
+            red_down as f64 / red_all.max(1) as f64,
+            red_down as f64 / blue_down.max(1) as f64,
             past_steps as f64 / 60.0,
             switches as f64 / minutes.max(0.01)
         );
@@ -1457,37 +1471,38 @@ fn a_timed_intercept_costs_less_than_holding_through_the_volley() {
 }
 
 #[test]
-fn an_empty_quiver_archer_falls_back_and_scavenges_instead_of_meleeing() {
-    let mut s = spawn(Side::Red, TroopKind::Archer, 8.0, 0.0);
-    s.order = Some(Order::Advance);
-    s.arrows = Some(0);
-    let mut fallen = spawn(Side::Red, TroopKind::Archer, 14.0, 0.0);
-    fallen.arrows = Some(9);
-    let mut w = world(vec![
-        spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
-        s,
-        fallen,
-    ]);
-    w.fighters[2].stance = Stance::Down;
-    w.fighters[2].health = 0.0;
-    let mut driver = Driver::new(&w, 7);
-    let mut events = Vec::new();
-    let mut closest = f32::MAX;
-    for _ in 0..(12 * 60) {
-        driver.step(&mut w, Command::default(), &mut events);
-        closest = closest.min(w.fighters[1].pos.distance(w.fighters[0].pos));
-        if w.fighters[1].arrows_left > 0 {
-            break;
+fn an_empty_quiver_archer_does_not_scavenge_on_its_own() {
+    // Scavenging was macro purpose and is stripped (M6 part 5): an
+    // empty quiver under hold stands where it was placed, and under
+    // advance it walks with the squad. Refilling her is an order or
+    // a verb, not a purpose she invents.
+    for (order, stays) in [(Order::Hold, true), (Order::Advance, false)] {
+        let mut s = spawn(Side::Red, TroopKind::Archer, 8.0, 0.0);
+        s.order = Some(order);
+        s.arrows = Some(0);
+        let mut fallen = spawn(Side::Red, TroopKind::Archer, 14.0, 0.0);
+        fallen.arrows = Some(9);
+        let mut w = world(vec![
+            spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
+            s,
+            fallen,
+        ]);
+        w.fighters[2].stance = Stance::Down;
+        w.fighters[2].health = 0.0;
+        let mut driver = Driver::new(&w, 7);
+        let mut events = Vec::new();
+        for _ in 0..(12 * 60) {
+            driver.step(&mut w, Command::default(), &mut events);
+        }
+        assert_eq!(w.fighters[1].arrows_left, 0, "{order:?} scavenged");
+        if stays {
+            assert!(
+                w.fighters[1].pos.x > 6.0,
+                "holding empty archer wandered to {}",
+                w.fighters[1].pos.x
+            );
         }
     }
-    assert!(
-        closest > 3.0,
-        "empty archer closed to {closest}m of the shield"
-    );
-    assert!(
-        w.fighters[1].arrows_left > 0,
-        "empty archer never scavenged"
-    );
 }
 
 #[test]

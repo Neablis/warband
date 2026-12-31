@@ -204,7 +204,12 @@ impl Default for ExecutionTuning {
 impl ExecutionTuning {
     fn validate(&self) -> Result<(), String> {
         for (name, value, min, max) in [
-            ("execution.off_policy_share", self.off_policy_share, 0.0, 1.0),
+            (
+                "execution.off_policy_share",
+                self.off_policy_share,
+                0.0,
+                1.0,
+            ),
             ("execution.correction_rate", self.correction_rate, 0.0, 1.0),
             ("execution.leash_metres", self.leash_metres, 0.0, 50.0),
         ] {

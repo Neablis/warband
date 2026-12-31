@@ -1,6 +1,7 @@
 //! State hashing, split from `world.rs` for the code-size cap.
 
 use super::*;
+use crate::breath::VerbState;
 
 pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     // Naming every field means a new one does not compile until it is hashed.
@@ -170,4 +171,23 @@ pub(super) fn hash_squad_order(order: SquadOrder, hasher: &mut DefaultHasher) {
 
 pub(super) fn hash_vector(vector: Vec2, hasher: &mut DefaultHasher) {
     (vector.x.to_bits(), vector.y.to_bits()).hash(hasher);
+}
+
+/// Verb bookkeeping that changes what can happen next.
+pub(super) fn hash_verb_state(state: &VerbState, hasher: &mut DefaultHasher) {
+    (
+        state.dash_cooldown_left,
+        state.brace_cooldown_left,
+        state.lane_cooldown_left,
+        state.personal_cooldown_left,
+        state.brace_left,
+    )
+        .hash(hasher);
+    if let Some(dash) = state.dash {
+        (dash.dir.x.to_bits(), dash.dir.y.to_bits()).hash(hasher);
+        (dash.step_distance.to_bits(), dash.left).hash(hasher);
+    }
+    if let Some(personal) = state.personal {
+        (personal.target, personal.arcing).hash(hasher);
+    }
 }

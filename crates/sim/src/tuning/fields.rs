@@ -282,56 +282,113 @@ pub(super) static FIELDS: &[Field] = &[
         min: 0.0,
         max: 200.0,
         get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.radius),
-        set: |t, v| if let Some((_, r)) = t.aura.skills.first_mut() { r.radius = v },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.radius = v
+            }
+        },
     },
     Field {
         name: "aura.skills.falloff",
         min: 0.0,
         max: 200.0,
         get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.falloff),
-        set: |t, v| if let Some((_, r)) = t.aura.skills.first_mut() { r.falloff = v },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.falloff = v
+            }
+        },
     },
     Field {
         name: "aura.skills.channels.latency",
         min: 0.0,
         max: 10.0,
-        get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.channels.latency),
-        set: |t, v| if let Some((_, r)) = t.aura.skills.first_mut() { r.channels.latency = v },
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| r.channels.latency)
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.latency = v
+            }
+        },
     },
     Field {
         name: "aura.skills.channels.correction",
         min: 0.0,
         max: 10.0,
-        get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.channels.correction),
-        set: |t, v| if let Some((_, r)) = t.aura.skills.first_mut() { r.channels.correction = v },
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| r.channels.correction)
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.correction = v
+            }
+        },
     },
     Field {
         name: "aura.skills.channels.discipline",
         min: 0.0,
         max: 10.0,
-        get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.channels.discipline),
-        set: |t, v| if let Some((_, r)) = t.aura.skills.first_mut() { r.channels.discipline = v },
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| r.channels.discipline)
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.discipline = v
+            }
+        },
     },
     Field {
         name: "aura.skills.channels.nerve",
         min: 0.0,
         max: 10.0,
         get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.channels.nerve),
-        set: |t, v| if let Some((_, r)) = t.aura.skills.first_mut() { r.channels.nerve = v },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.nerve = v
+            }
+        },
     },
     Field {
         name: "aura.skills.channels.recovery",
         min: 0.0,
         max: 10.0,
-        get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.channels.recovery),
-        set: |t, v| if let Some((_, r)) = t.aura.skills.first_mut() { r.channels.recovery = v },
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| r.channels.recovery)
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.recovery = v
+            }
+        },
     },
     Field {
         name: "aura.skills.stacking_group",
         min: 0.0,
         max: 20.0,
-        get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| f32::from(r.stacking_group)),
-        set: |t, v| if let Some((_, r)) = t.aura.skills.first_mut() { r.stacking_group = to_count(v) },
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| f32::from(r.stacking_group))
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.stacking_group = to_count(v)
+            }
+        },
     },
     Field {
         name: "aura.cha_threshold",

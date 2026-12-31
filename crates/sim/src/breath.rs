@@ -1,7 +1,6 @@
 //! Breath and the verbs it prices: what blocking costs, what moving
-//! fast denies, how a tired fighter leaves, and what a dash-strike, a
-//! brace-pulse, a lane-shove and a personal shot cost to start. The
-//! M5 ground rules live here so combat and the AI share one reading.
+//! fast denies, how a tired fighter leaves, and what each verb costs
+//! to start. Combat and the AI share this one reading.
 
 use glam::Vec2;
 
@@ -20,19 +19,15 @@ pub(crate) fn on(tuning: &Tuning) -> bool {
 }
 
 /// Whether this fighter should move at breathing pace: rules on, and
-/// a pool low enough that there is breath to win back. Fresh, it keeps
-/// its old pace and pressure.
+/// a pool low enough that there is breath to win back.
 pub(crate) fn needs(tuning: &Tuning, f: &Fighter) -> bool {
     on(tuning) && (f.stamina < 0.6 * f.stats.max_stamina || f.guard < 0.6 * f.stats.max_guard)
 }
 
-/// A tired fighter backing off. With the ground rules on, moving fast
-/// gives no breath back and backing away facing the enemy is half
-/// speed, so: while no blow can reach it, turn its back and leave at
-/// full pace; out of reach, stand still with the guard down and
-/// breathe; in reach, back off facing them (slow enough to breathe)
-/// with the guard up only for a blow actually coming, since a held
-/// guard halves recovery and a blocked blow costs breath of its own.
+/// A tired fighter backing off. With the ground rules on: while no
+/// blow can reach it, turn its back and leave at full pace; out of
+/// reach, stand still with the guard down and breathe; in reach, back
+/// off facing them with the guard up only for a blow actually coming.
 /// Switched off, the old backing-off exactly.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn back_off(
@@ -106,8 +101,7 @@ pub(crate) fn regenerate(
 ) {
     let seconds = 1.0 / f32::from(STEPS_PER_SECOND);
     for (at, f) in fighters.iter_mut().enumerate() {
-        // Aura recovery channel (M6 part 5): capped +5% on both pools,
-        // never damage or health. No field reads as unaided.
+        // Aura recovery: capped +5% on both pools, never health.
         let recovery = fields
             .get(at)
             .map_or(1.0, |field| crate::stats::aura::recovery_rate(1.0, field));
@@ -191,8 +185,7 @@ pub(crate) fn regenerate(
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerbTuning {
-    /// Dash-strike: close fast, strike on arrival. Dearer than a
-    /// dodge, on a cooldown long enough that saving it is a choice.
+    /// Dash-strike: close fast, strike on arrival. Dearer than a dodge.
     pub dash_stamina: f32,
     pub dash_cooldown_steps: u16,
     /// Metres at the tuning's walk speed; a slower fighter's dash is
@@ -204,15 +197,13 @@ pub struct VerbTuning {
     pub dash_damage_share: f32,
     /// Steps recovering after the strike, hit or miss.
     pub dash_recovery_steps: u16,
-    /// Brace-pulse: re-time an arrow-stopping guard. Inside the
-    /// window it takes `brace_guard_share`, stopping a blow costs no
-    /// breath, and a shove does not pin.
+    /// Brace-pulse: re-time an arrow-stopping guard; inside the
+    /// window it takes `brace_guard_share`, no breath, no pin.
     pub brace_stamina: f32,
     pub brace_cooldown_steps: u16,
     pub brace_window_steps: u16,
     pub brace_guard_share: f32,
-    /// Lane-shove: pin and displace everyone in a lane. Wider,
-    /// longer and capped at more targets than a single shove.
+    /// Lane-shove: pin and displace everyone in a lane.
     pub lane_stamina: f32,
     pub lane_cooldown_steps: u16,
     pub lane_distance: f32,
@@ -222,8 +213,7 @@ pub struct VerbTuning {
     pub lane_arc_deg: f32,
     pub lane_max_targets: u16,
     pub lane_recovery_steps: u16,
-    /// Personal shot: her target, arc and moment. Draw, quiver and
-    /// refire are the price, so this starts at no extra cost.
+    /// Personal shot: her target, arc and moment; draw is the price.
     pub personal_stamina: f32,
     pub personal_cooldown_steps: u16,
 }
@@ -366,26 +356,6 @@ impl VerbState {
             Verb::BracePulse => self.brace_cooldown_left = steps,
             Verb::LaneShove { .. } => self.lane_cooldown_left = steps,
             Verb::PersonalShot { .. } => self.personal_cooldown_left = steps,
-        }
-    }
-
-    /// Hashes every field that changes what can happen next.
-    pub(crate) fn hash_state(&self, hasher: &mut std::collections::hash_map::DefaultHasher) {
-        use std::hash::Hash;
-        (
-            self.dash_cooldown_left,
-            self.brace_cooldown_left,
-            self.lane_cooldown_left,
-            self.personal_cooldown_left,
-            self.brace_left,
-        )
-            .hash(hasher);
-        if let Some(dash) = self.dash {
-            (dash.dir.x.to_bits(), dash.dir.y.to_bits()).hash(hasher);
-            (dash.step_distance.to_bits(), dash.left).hash(hasher);
-        }
-        if let Some(personal) = self.personal {
-            (personal.target, personal.arcing).hash(hasher);
         }
     }
 

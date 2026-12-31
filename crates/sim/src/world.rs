@@ -18,9 +18,9 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use glam::Vec2;
 
 use crate::bodies;
+use crate::breath::{VerbBook, VerbState, apply_verb};
 use crate::combat::{self, Event};
 use crate::command::Command;
-use crate::breath::{VerbBook, VerbState, apply_verb};
 use crate::company::{
     Ablations, AdoptionEvent, AdoptionKind, Anchor, AuraField, AuraSourceId, CompanySnapshot,
     Squad, SquadId, SquadOrder, TargetPolicy, Verb,
@@ -34,10 +34,13 @@ use crate::troops::{Order, TroopKind, troop};
 use crate::tuning::Tuning;
 
 mod company;
+mod field;
 mod grouping;
 mod hash;
 
-use hash::{hash_fighter, hash_squad_order, hash_vector, legacy_order_of, squad_order_of};
+use hash::{
+    hash_fighter, hash_squad_order, hash_vector, hash_verb_state, legacy_order_of, squad_order_of,
+};
 
 pub const STEPS_PER_SECOND: u16 = 60;
 
@@ -240,80 +243,6 @@ impl World {
         world
     }
 
-    /// Recomputes aura sources and fields from who stands where now.
-    /// A source that ended since the last refresh costs the troops who
-    /// stood in it one capped nerve dip and a latency spike (the
-    /// engine's shock), never a chain. With the aura ablation off the
-    /// field is neutral and no shock is owed.
-    pub(crate) fn refresh_aura(&mut self) {
-        if !self.ablations.aura {
-            self.aura_sources.clear();
-            self.aura_fields = self
-                .fighters
-                .iter()
-                .map(|f| AuraField::unaided(f.id))
-                .collect();
-            self.aura_engine = AuraEngine::new(self.tuning.aura.clone());
-            return;
-        }
-        self.aura_sources = self
-            .fighters
-            .iter()
-            .filter(|f| f.stance != Stance::Down)
-            .filter_map(|f| {
-                aura_source_for(
-                    AuraSourceId(f.id.0),
-                    f.id,
-                    f.abilities,
-                    f.level,
-                    &f.skills,
-                    &self.tuning.aura,
-                )
-                .map(|source| ResolvedAura {
-                    source,
-                    pos: f.pos,
-                    side: f.side,
-                })
-            })
-            .collect();
-        let troops: Vec<_> = self
-            .fighters
-            .iter()
-            .map(|f| (f.id, f.pos, f.side))
-            .collect();
-        let update = self.aura_engine.update(self.tick, &self.aura_sources, &troops);
-        self.aura_fields = update.fields;
-        for (who, dip) in update.shocks_started {
-            if let Some(f) = self
-                .fighters
-                .get_mut(usize::try_from(who.0).unwrap_or(usize::MAX))
-                && f.stance != Stance::Down
-            {
-                f.nerve = (f.nerve - dip).max(0.0);
-            }
-        }
-    }
-
-    /// One fighter's aura field from the last refresh.
-    pub fn aura_field(&self, who: FighterId) -> AuraField {
-        self.aura_fields
-            .get(usize::try_from(who.0).unwrap_or(usize::MAX))
-            .cloned()
-            .unwrap_or_else(|| AuraField::unaided(who))
-    }
-
-    /// Every fighter's aura field, at fighter ids.
-    pub fn aura_fields(&self) -> &[AuraField] {
-        &self.aura_fields
-    }
-
-    /// Steps before `who` may fire `verb` again; 0 is ready.
-    pub fn verb_cooldown(&self, who: FighterId, verb: Verb) -> u16 {
-        self.verb_states
-            .get(usize::try_from(who.0).unwrap_or(usize::MAX))
-            .map_or(0, |state| state.cooldown_left(verb))
-    }
-
     /// Takes `who` out before the first step, as though never there, but keeps its
     /// place in the list, so that everyone else keeps their id and so their dice.
     pub(crate) fn withdraw(&mut self, who: FighterId) {
@@ -422,70 +351,7 @@ impl World {
             }
         }
         self.land_orders();
-        // Effective commands: hold fire strips a shot unless it is the
-        // shooter's own personal shot, and a locked shield wall holds
-        // shields' guards up. Everything else passes through untouched.
-        self.commands_snapshot.clear();
-        self.commands_snapshot.extend_from_slice(commands);
-        let mut effective = std::mem::take(&mut self.commands_snapshot);
-        for f in &self.fighters {
-            let Some(squad) = self.squad_of(f.id) else {
-                continue;
-            };
-            let Some(at) = self.squad_at(squad) else {
-                continue;
-            };
-            let index = usize::try_from(f.id.0).unwrap_or(usize::MAX);
-            let Some(command) = effective.get_mut(index) else {
-                continue;
-            };
-            if self.squad_extra[at].hold_fire
-                && !matches!(command.verb, Some(Verb::PersonalShot { .. }))
-            {
-                command.shoot_pressed = false;
-                command.shoot_held = false;
-            }
-            if matches!(command.verb, Some(Verb::BracePulse)) {
-                // The pulse is a timed guard; the same step must not
-                // lower it again for want of a guard press beside it.
-                command.guard = true;
-            }
-            if self.squad_extra[at].shield_wall
-                && troop(f.troop).guard_stops_arrows
-                && !command.attack_pressed
-                && !command.dodge_pressed
-            {
-                command.guard = true;
-            }
-        }
-        for f in &mut self.fighters {
-            f.prev_pos = f.pos;
-        }
-        // Verbs under way first, then new verbs on commands, then the
-        // ordinary step: a cooldown of N steps is ready N steps later,
-        // and a player and the AI resolve through the same door.
-        bodies::advance_verbs(
-            &mut self.fighters,
-            &mut self.verb_states,
-            &self.tuning,
-            &self.tuning.verbs,
-            events,
-        );
-        for (index, command) in effective.iter().enumerate() {
-            if let Some(verb) = command.verb
-                && let Some(who) = self.fighters.get(index).map(|f| f.id)
-            {
-                let _ = apply_verb(
-                    &mut self.fighters,
-                    &mut self.verb_states,
-                    who,
-                    verb,
-                    &self.tuning,
-                    &self.tuning.verbs,
-                    events,
-                );
-            }
-        }
+        let effective = self.effective_commands(commands, events);
         combat::advance_stances(&mut self.fighters, &effective, &self.tuning, events);
         combat::apply_commands(&mut self.fighters, &effective, &self.tuning, events);
         let knocked = &mut self.moving.knocked;
@@ -519,24 +385,9 @@ impl World {
         crate::arrows::loose_and_fly_verbs(self, book, events);
         self.verb_states = verb_states;
         crate::line::update(self, events);
-        crate::breath::regenerate(
-            &mut self.fighters,
-            &self.tuning,
-            &self.aura_fields,
-            events,
-        );
+        crate::breath::regenerate(&mut self.fighters, &self.tuning, &self.aura_fields, events);
         self.follow_anchors();
-        // Claims by or on the fallen are spent; the accounting must
-        // not keep bows off a target nobody is claiming any more.
-        for extra in &mut self.squad_extra {
-            extra.claims.retain(|(claimer, target)| {
-                [claimer, target].iter().all(|id| {
-                    self.fighters
-                        .get(usize::try_from(id.0).unwrap_or(usize::MAX))
-                        .is_some_and(|f| f.stance != Stance::Down)
-                })
-            });
-        }
+        self.prune_claims();
         self.refresh_aura();
         self.tick = self.tick.saturating_add(1);
         // Lent out, as `remember` needs the whole world, and put back.
@@ -708,9 +559,12 @@ impl World {
         // Verb bookkeeping and source-loss shocks change what can
         // happen next, so they hash when there is any. Aura fields and
         // sources follow from the fighters and tuning hashed above.
-        if verb_states.iter().any(|state| *state != VerbState::default()) {
+        if verb_states
+            .iter()
+            .any(|state| *state != VerbState::default())
+        {
             for state in verb_states {
-                state.hash_state(&mut hasher);
+                hash_verb_state(state, &mut hasher);
             }
         }
         if !aura_engine.shocks().is_empty() {

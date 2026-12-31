@@ -8,6 +8,7 @@ use sim::driver::Driver;
 use sim::fight;
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use sim::scenario::{self, Scenario, Spawn};
+use sim::troops::Order;
 use sim::tuning::Tuning;
 use sim::world::World;
 
@@ -24,7 +25,7 @@ fn world(skill: f32, distance: f32, seed: u64) -> World {
         pos: vec2(x, 0.0),
         stands: false,
         troop: Default::default(),
-        order: None,
+        order: Some(Order::Advance),
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
@@ -78,7 +79,7 @@ fn ai_commands(seed: u64, start: u32, foe: fn(u32) -> Command) -> Vec<Command> {
     let mut mind = Mind::new(seed, AI);
     (0u32..60)
         .map(|step| {
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
             let theirs = step.checked_sub(start).map_or_else(Command::default, foe);
             w.step(&orders([(AI, command), (FOE, theirs)]), &mut Vec::new());
             // Held where it started, or it would walk into reach and be hit.
@@ -528,7 +529,7 @@ fn commands_round_a_block(seed: u64, away: bool) -> (Vec<Command>, Option<usize>
     let mut blocked = None;
     let commands = (0usize..90)
         .map(|step| {
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
             let mut theirs = facing_ai(
                 &w,
                 Command {
@@ -743,7 +744,7 @@ fn aims_where_a_walking_enemy_has_got_to() {
         ..Command::default()
     };
     for step in 0..60 {
-        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
         // Once what it sees is of an enemy already walking.
         if step >= 30 {
             let there = w.fighters[1].pos - w.fighters[0].pos;
@@ -877,7 +878,7 @@ fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
         pos: vec2(x, 0.0),
         stands,
         troop: Default::default(),
-        order: None,
+        order: Some(Order::Advance),
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
@@ -980,7 +981,7 @@ fn recruits_commit_on_an_opening() {
                 pos,
                 stands,
                 troop: Default::default(),
-                order: None,
+                order: Some(Order::Advance),
                 fire_anyway: false,
                 arrows: None,
                 skills: Vec::new(),
@@ -1046,7 +1047,7 @@ fn counters_from_a_block_against_two() {
                 pos,
                 stands,
                 troop: Default::default(),
-                order: None,
+                order: Some(Order::Advance),
                 fire_anyway: false,
                 arrows: None,
                 skills: Vec::new(),
@@ -1129,7 +1130,7 @@ fn shoves_for_an_ally_behind_the_enemy() {
         pos: vec2(x, 0.0),
         stands: false,
         troop: Default::default(),
-        order: None,
+        order: Some(Order::Advance),
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
@@ -1154,7 +1155,7 @@ fn shoves_for_an_ally_behind_the_enemy() {
         let mut w = World::new(&scenario, Tuning::default(), seed);
         let mut mind = Mind::new(seed, AI);
         shoved += u32::from((0..12).any(|_| {
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3], &ai::Accounts::default());
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3]);
             w.step(&Vec::new(), &mut Vec::new());
             command.shove_pressed
         }));
@@ -1173,7 +1174,7 @@ fn hang_back_ends_when_the_champion_is_pinned() {
         for _ in 0..30 {
             w.step(&Vec::new(), &mut Vec::new());
         }
-        ai::decide(&w, FOE, &mut mind, &mut [0; 2], &ai::Accounts::default());
+        ai::decide(&w, FOE, &mut mind, &mut [0; 2]);
         assert_ne!(mind.intent, Intent::HangBack, "seed {seed}");
     }
 }
@@ -1200,7 +1201,7 @@ fn standing_at(level: u8, at: &[Vec2], stands: bool, seed: u64) -> World {
             pos,
             stands: stands && i > 0,
             troop: Default::default(),
-            order: None,
+            order: Some(Order::Advance),
             fire_anyway: false,
             arrows: None,
             skills: Vec::new(),
@@ -1231,7 +1232,7 @@ fn share_striking(at: &[Vec2]) -> f32 {
             for f in &mut w.fighters {
                 f.stance = Stance::Ready;
             }
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3], &ai::Accounts::default());
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 3]);
             w.step(&orders([(AI, command)]), &mut Vec::new());
             striking += u16::from(step >= 60 && mind.intent == Intent::Strike);
         }
@@ -1452,7 +1453,7 @@ fn never_steps_back_from_the_one_it_means_to_attack() {
             if recovering {
                 w.fighters[1].stance = Stance::Recovery { left: 200 };
             }
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4], &ai::Accounts::default());
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4]);
             if matches!(
                 mind.intent,
                 Intent::Approach | Intent::Strike | Intent::Punish | Intent::Feint | Intent::Block
@@ -1488,7 +1489,7 @@ fn dodges_away_from_a_heavy_with_foes_behind() {
         let mut mind = Mind::new(seed, AI);
         for step in 0..120 {
             hold(&mut w, &at);
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 5], &ai::Accounts::default());
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 5]);
             if command.dodge_pressed {
                 dodges += 1;
                 let toward = command.face.normalize();
@@ -1522,7 +1523,7 @@ fn strikes_a_tired_champion_that_is_not_guarding() {
             pos: vec2(x, 0.0),
             stands: false,
             troop: Default::default(),
-            order: None,
+            order: Some(Order::Advance),
             fire_anyway: false,
             arrows: None,
             skills: Vec::new(),
@@ -1562,13 +1563,7 @@ fn fighters_on_one_spot_still_walk() {
     let at = [Vec2::ZERO, vec2(4.0, 0.0), Vec2::ZERO];
     let mut w = standing_at(1, &at, false, 1);
     // The attacker is the second; the third, on its side, stands on the target.
-    let command = ai::decide(
-        &w,
-        FOE,
-        &mut Mind::new(1, FOE),
-        &mut [0; 3],
-        &ai::Accounts::default(),
-    );
+    let command = ai::decide(&w, FOE, &mut Mind::new(1, FOE), &mut [0; 3]);
     assert!(command.mv.is_finite(), "{:?}", command.mv);
     w.step(&orders([(FOE, command)]), &mut Vec::new());
     assert_ne!(w.fighters[1].pos, at[1], "it did not walk");
@@ -1588,7 +1583,7 @@ fn shove_scene(levels: [u8; 3], at: [Vec2; 3], seed: u64) -> World {
             pos,
             stands: false,
             troop: Default::default(),
-            order: None,
+            order: Some(Order::Advance),
             fire_anyway: false,
             arrows: None,
             skills: Vec::new(),
@@ -1626,13 +1621,7 @@ fn means_to_shove(mut w: World, seed: u64, places: [u8; 3], set: fn(&mut World))
     }
     (0..30).any(|_| {
         held(&mut w);
-        let command = ai::decide(
-            &w,
-            AI,
-            &mut mind,
-            &mut places.clone(),
-            &ai::Accounts::default(),
-        );
+        let command = ai::decide(&w, AI, &mut mind, &mut places.clone());
         w.step(&Vec::new(), &mut Vec::new());
         command.shove_pressed || mind.intent == Intent::Shove
     })
@@ -1714,7 +1703,7 @@ fn a_shover_does_not_give_ground_to_keep_two_enemies_on_one_side() {
         for _ in 0..60 {
             hold(&mut w, &at);
             w.fighters[1].facing = Vec2::NEG_X;
-            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4], &ai::Accounts::default());
+            let command = ai::decide(&w, AI, &mut mind, &mut [0; 4]);
             w.step(&Vec::new(), &mut Vec::new());
             if mind.intent == Intent::Shove {
                 let forward = command.mv.x;
@@ -1740,7 +1729,7 @@ fn crowd(spawns: &[(Side, u8, Vec2, bool)]) -> World {
                 pos,
                 stands,
                 troop: Default::default(),
-                order: None,
+                order: Some(Order::Advance),
                 fire_anyway: false,
                 arrows: None,
                 skills: Vec::new(),
@@ -1908,7 +1897,7 @@ fn a_tired_fighter_stands_and_breathes_out_of_reach() {
         let mut w = breath_world(3.8, 1);
         w.fighters[0].stamina = 10.0;
         let mut mind = Mind::new(seed, AI);
-        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
         if command.mv == Vec2::ZERO && !command.guard {
             stood += 1;
         }
@@ -1932,7 +1921,7 @@ fn a_tired_fighter_turns_its_back_to_leave() {
         }
         w.fighters[0].stamina = 10.0;
         let mut mind = Mind::new(seed, AI);
-        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
         if command.face.x < 0.0 && command.mv.x < -0.5 {
             turned += 1;
         }
@@ -1947,7 +1936,7 @@ fn hanging_back_is_slow_enough_to_breathe() {
         let mut w = breath_world(2.45, 9);
         w.fighters[0].stamina = 40.0; // breath to win back
         let mut mind = Mind::new(seed, AI);
-        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
+        let command = ai::decide(&w, AI, &mut mind, &mut [0; 2]);
         if mind.intent == Intent::HangBack && command.mv.length() <= 0.55 {
             slow += 1;
         }
@@ -2098,4 +2087,106 @@ fn tuning_rows_carry_the_verb_and_aura_numbers() {
     assert_eq!(tuning, Tuning::default());
     assert!(tuning.verbs.dash_stamina > 0.0);
     assert_eq!(tuning.aura.rookie_latency_ticks, 72);
+}
+
+#[test]
+fn survivors_redress_to_the_ordered_width_faster_inside_an_aura() {
+    // Five in a line, the middle falls: the four survivors re-dress to
+    // the anchor's width (no slot-chasing, no conga line), and the
+    // correction channel makes it happen sooner.
+    let ticks_to_dress = |aided: bool| {
+        let mut spawns: Vec<Spawn> = (0..5)
+            .map(|i| {
+                company_spawn(
+                    Side::Blue,
+                    Default::default(),
+                    if aided && i == 0 { 9 } else { 1 },
+                    vec2(0.0, -2.4 + 1.2 * i as f32),
+                )
+            })
+            .collect();
+        spawns.push(company_spawn(
+            Side::Red,
+            Default::default(),
+            1,
+            vec2(30.0, 0.0),
+        ));
+        let mut w = company_world(spawns, Tuning::default(), 11);
+        w.fighters[5].stands = true;
+        let squad = w.squad_of(AI).expect("squad");
+        let anchor = sim::company::Anchor {
+            pos: Vec2::ZERO,
+            facing: Vec2::X,
+            width: 4.8,
+        };
+        assert!(w.issue_squad_order(squad, sim::company::SquadOrder::MoveTo(anchor)));
+        let mut driver = Driver::new(&w, 11);
+        // Let the order land and the line dress, then the middle falls.
+        for _ in 0..240 {
+            driver.step(&mut w, Command::default(), &mut Vec::new());
+        }
+        w.fighters[2].health = 0.0;
+        w.fighters[2].stance = Stance::Down;
+        for tick in 0..600 {
+            driver.step(&mut w, Command::default(), &mut Vec::new());
+            let ys: Vec<f32> = w.fighters[..5]
+                .iter()
+                .filter(|f| f.stance != Stance::Down)
+                .map(|f| f.pos.y)
+                .collect();
+            // New dressed slots across the same 4.8 m width.
+            let slots = [-2.4, -0.8, 0.8, 2.4];
+            let error: f32 = ys.iter().zip(slots).map(|(y, slot)| (y - slot).abs()).sum();
+            if error < 0.3 {
+                return tick;
+            }
+        }
+        600
+    };
+    let unaided = ticks_to_dress(false);
+    let aided = ticks_to_dress(true);
+    assert!(unaided < 600, "unaided survivors never re-dressed");
+    assert!(
+        aided < unaided,
+        "aura correction {aided} should beat unaided {unaided}"
+    );
+}
+
+#[test]
+fn discipline_channel_cuts_off_policy_target_swaps() {
+    // Policy says focus the far enemy; the nearest tempts. Same seed,
+    // the discipline channel means fewer off-policy choices.
+    let swaps = |aided: bool| {
+        let mut spawns = vec![
+            company_spawn(Side::Blue, Default::default(), 1, Vec2::ZERO),
+            company_spawn(
+                Side::Blue,
+                Default::default(),
+                if aided { 9 } else { 1 },
+                vec2(0.0, 1.0),
+            ),
+            company_spawn(Side::Red, Default::default(), 1, vec2(3.0, 0.0)),
+            company_spawn(Side::Red, Default::default(), 1, vec2(10.0, 0.0)),
+        ];
+        spawns[2].stands = true;
+        spawns[3].stands = true;
+        let mut w = company_world(spawns, Tuning::default(), 13);
+        let squad = w.squad_of(AI).expect("squad");
+        assert!(w.set_target_policy(squad, sim::company::TargetPolicy::Focus(FighterId(3))));
+        assert!(w.issue_squad_order(squad, sim::company::SquadOrder::Advance));
+        let mut mind = Mind::new(13, AI);
+        for _ in 0..1200 {
+            let _ = ai::decide(&w, AI, &mut mind, &mut [0; 4]);
+            w.step(&orders([]), &mut Vec::new());
+            w.fighters[0].pos = Vec2::ZERO;
+        }
+        mind.off_policy_swaps
+    };
+    let unaided = swaps(false);
+    let aided = swaps(true);
+    assert!(unaided > 0, "no off-policy swaps to cut");
+    assert!(
+        aided < unaided,
+        "discipline swaps aided {aided} should beat unaided {unaided}"
+    );
 }
