@@ -161,17 +161,30 @@ pub(crate) fn move_fighters(
             | Stance::Down => Vec2::ZERO,
         };
         let mut velocity = velocity;
-        if f.engaged && !f.routed && mv.dot(f.facing) < -0.25 {
+        // Walking backwards is slower: the backward component of the
+        // walk is scaled, sideways untouched, so the change between
+        // sideways and backwards is smooth. A dodge is a burst, not a
+        // walk, and keeps its speed; to get away at full pace you turn
+        // your back, which a guard does not cover.
+        if !matches!(f.stance, Stance::Dodging { .. }) {
+            let forward = velocity.dot(f.facing);
+            if forward < 0.0 {
+                velocity -= f.facing * forward * (1.0 - tuning.backward_speed_share);
+            }
+        }
+        let engagement = tuning.engagement;
+        if f.engaged && !f.routed && mv.dot(f.facing) < engagement.give_ground_dot {
             // Giving ground in contact is slow and invites a hit.
-            velocity *= 0.42;
-            if f.opportunity_left == 0 && mv.length() > 0.4 {
-                f.health = (f.health - 4.0).max(0.0);
-                f.opportunity_left = 45;
+            velocity *= engagement.give_ground_speed;
+            if f.opportunity_left == 0 && mv.length() > engagement.opportunity_min_move {
+                f.health = (f.health - engagement.opportunity_damage).max(0.0);
+                f.opportunity_left = engagement.opportunity_cooldown;
                 if f.health <= 0.0 {
                     f.stance = Stance::Down;
                 }
             }
         }
+        f.move_speed = velocity.length();
         f.pos += velocity * seconds;
         // Whatever they are doing, unless a blow has felled them on the way.
         if f.knock_left > 0 && f.stance != Stance::Down {

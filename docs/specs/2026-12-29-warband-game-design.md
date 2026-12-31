@@ -117,12 +117,12 @@ Point value doubles every two levels: `points = 2^((level - 1) / 2)`.
 |---|---|---|
 | 1 | Recruit | 1 |
 | 5 | Veteran | 4 |
-| 9 | Famous champion | about 12, as measured |
+| 9 | Famous champion | about 8, as measured with the ground rules on |
 | 13 | Hero of the realm | 64 |
 | 17 | Archmage, ancient vampire | 256 |
 | 20 | Near-god | about 700 |
 
-The other rows are the formula's. At level 9 it gives 16; simulated fights against recruits put a champion's worth at about 12, and the game still computes 16 (`crates/sim/src/power.rs`).
+The other rows are the formula's. At level 9 it gives 16; simulated fights against recruits put a champion's worth at about 8 since the M5 ground rules (a champion's stamina does not grow with level, so recruits' blocked blows cost it breath; measured break-even just past nine), and the game still computes 16 (`crates/sim/src/power.rs`).
 
 Points are a prediction of worth, not a stat. As a first guess, offense and durability each grow by the **square root** of points, so a level 9 champion is about 4x a recruit in each, not 16x. Automatic battles then correct the guess.
 
@@ -152,8 +152,9 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 
 ### One rule set for duels and crowds
 - **Health** is hard to restore in battle.
-- **Guard** absorbs blows from the front, drains when blocking, and recovers with a moment of safety. At zero it breaks, leaving the fighter open to a serious hit.
-- **Stamina** pays for attacks, dodges and skills. It is what eventually stops a hero.
+- **Guard** absorbs blows from the front and recovers with a moment of safety. At zero it breaks, leaving the fighter open to a serious hit. Stopping a blow also costs stamina by the kind of blow, not by who threw it (a quick 5, a heavy 12); with too little left the guard breaks however many guard points remain.
+- **Stamina** pays for attacks, dodges, skills and blocked blows, and does not grow with level. It is what eventually stops a hero.
+- **Breath and movement** (M5 ground rules, chosen by Mitchell 2026-12-30): walking backwards is half speed, smoothly between sideways and backwards, guarding included, so getting away at full pace means turning your back, which a guard does not cover. Moving fast (above about 70% of your own walk speed, ordinary walking included) gives neither stamina nor guard back; standing, guarding pace and stepping straight backwards are slow enough to breathe.
 - **Nerve** decides whether a soldier holds, hesitates or runs. Friends, officers, losses and visible threats move it. It also decides how far down the ladder of `2026-12-29-group-tactics-design.md` a soldier falls.
 - **Openings** are visible states anyone can use: a broken guard, someone pinned or facing the wrong way, a packed crowd. Peak moments come from using one well, never from a hidden bonus.
 

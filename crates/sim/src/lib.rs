@@ -9,6 +9,7 @@ pub mod alarm;
 pub mod arrows;
 pub mod battle;
 pub mod bodies;
+pub(crate) mod breath;
 pub mod combat;
 pub mod command;
 pub mod dice;

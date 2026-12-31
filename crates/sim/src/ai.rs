@@ -902,12 +902,9 @@ fn quick_range(world: &World) -> f32 {
 fn heavy_range(world: &World) -> f32 {
     world.tuning.heavy.reach + world.tuning.body_radius - 0.1
 }
-
 fn shove_range(world: &World) -> f32 {
     world.tuning.shove.reach + world.tuning.body_radius - 0.1
 }
-
-/// Inside this an enemy could hit.
 fn danger_range(world: &World) -> f32 {
     world.tuning.heavy.reach + world.tuning.body_radius + 0.2
 }
@@ -1027,18 +1024,23 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
         return command;
     }
     let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
+    let breath = crate::breath::needs(&world.tuning, own);
     match mind.intent {
         Intent::Approach => command.mv = toward + round,
         Intent::Circle => {
             let drift = (enemy.distance - danger_range(world)).clamp(-1.0, 1.0);
-            command.mv = toward.perp() * mind.turn + toward * drift;
+            command.mv = crate::breath::circle(toward.perp() * mind.turn + toward * drift, breath);
         }
-        Intent::BackOff => {
-            if enemy.distance < danger_range(world) + 1.5 {
-                command.mv = -toward;
-            }
-            command.guard = enemy.distance <= danger_range(world) && enemy.busy == 0;
-        }
+        Intent::BackOff => crate::breath::back_off(
+            &mut command,
+            breath,
+            enemy.distance,
+            enemy.busy,
+            enemy.stance,
+            danger_range(world),
+            toward,
+            face,
+        ),
         Intent::Block => {
             // Without the habit it closes in and waits there with its guard down.
             command.guard = mind.expects_blow != Some(false);
@@ -1051,18 +1053,16 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
                 .is_some_and(|steps| steps < world.tuning.dodge_safe_steps);
             command.dodge_pressed = free && in_time;
         }
-        Intent::HangBack => {
-            command.mv = round;
-            if enemy.distance < danger_range(world) + 0.2 {
-                command.mv -= toward;
-            } else if enemy.distance > danger_range(world) + 0.8 {
-                command.mv += toward;
-            }
-            // If it is come at, it guards as it goes.
-            command.guard = enemy.distance <= danger_range(world)
-                && enemy.busy == 0
-                && mind.expects_blow != Some(false);
-        }
+        Intent::HangBack => crate::breath::hang_back(
+            &mut command,
+            breath,
+            enemy.distance,
+            danger_range(world),
+            enemy.busy,
+            mind.expects_blow,
+            toward,
+            round,
+        ),
         Intent::Shove => {
             if enemy.distance > shove_range(world) {
                 command.mv = toward + round;
@@ -1319,10 +1319,8 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
     } else {
         own.pos
     };
-    // Guard discipline: up against arrows in flight, a drawing bow in
-    // range, or a heavy tell; down between volleys so pace is full and
-    // the guard mends. A worn guard is rested unless an arrow is about
-    // to land on it.
+    // Guard discipline: up against arrows in flight or a drawing bow;
+    // down between volleys. A worn guard rests unless an arrow lands.
     let guard_frac = own.guard / own.stats.max_guard.max(1.0);
     let bows_drawing = world.fighters.iter().any(|f| {
         f.side != own.side
@@ -1346,9 +1344,7 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
     if nearest_shield > 2.6 && shields > 1 {
         mv += (line - own.pos).normalize_or_zero() * 0.5; // plug toward the line
     }
-    // Protect the assigned archer: stand on the line between her and the
-    // assigned threat, face that threat, and if it is past the line or on
-    // her, go and pin it rather than holding a post beside the fight.
+    // Protect the assigned archer: stand between her and the threat.
     let mut interpose = Vec2::ZERO;
     let mut protect_face: Option<Vec2> = None;
     let mut protect_urgent = false;
@@ -1382,8 +1378,7 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
         }
     }
     if interpose == Vec2::ZERO && protect_face.is_none() {
-        // Against bows: stand in the lane of archers drawing on a nearby
-        // friendly archer, as before protect assignments existed.
+        // Against bows: stand in the lane of archers drawing on her.
         for a in world.fighters.iter().filter(|f| {
             f.side == own.side && f.troop == TroopKind::Archer && f.stance != Stance::Down
         }) {
@@ -1465,16 +1460,12 @@ fn ordered(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> Opti
     let face = enemy.pos - own.pos;
     let toward = face.normalize_or_zero();
     let far = enemy.distance > danger_range(world) + 0.5;
+    let bow = world.tuning.bow(own.troop);
     match world.order(own.side, own.troop) {
         // Hold is hold ground, not hold fire: an archer with a target in
         // bow range falls through to the archer brain, which stands and
         // shoots (and still falls back if someone gets on top of them).
-        Some(Order::Hold)
-            if far
-                && troop(own.troop)
-                    .bow
-                    .is_none_or(|bow| enemy.distance > bow.arc_max_range) =>
-        {
+        Some(Order::Hold) if far && bow.is_none_or(|bow| enemy.distance > bow.arc_max_range) => {
             Some(Command {
                 face,
                 mv: if own.pos.distance(own.home) > 1.0 {
@@ -1492,9 +1483,7 @@ fn ordered(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> Opti
         Some(Order::Advance) | Some(Order::Commit)
             if far
                 && !feared(own, enemy)
-                && troop(own.troop)
-                    .bow
-                    .is_none_or(|bow| enemy.distance > bow.flat_range) =>
+                && bow.is_none_or(|bow| enemy.distance > bow.flat_range) =>
         {
             Some(Command {
                 face,
@@ -1549,7 +1538,7 @@ fn archer_shoot(
     vel: Vec2,
     distance: f32,
 ) -> Option<Command> {
-    let bow = troop(own.troop).bow?;
+    let bow = world.tuning.bow(own.troop)?;
     let anyway = world.fire_anyway(own.side, own.troop);
     let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
     let ready = free && own.shot_left == 0;
@@ -1683,7 +1672,7 @@ fn archer_shoot(
 /// cornered, or ordered into a fight already joined. Never a suicide
 /// charge by default. `None` hands to melee.
 fn empty_quiver_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
-    if troop(own.troop).bow.is_none() || own.arrows_left > 0 {
+    if !troop(own.troop).has_bow || own.arrows_left > 0 {
         return None;
     }
     let face = enemy.pos - own.pos;
@@ -1763,7 +1752,7 @@ fn archer_act(
     skill: f32,
     accounts: &Accounts,
 ) -> Option<Command> {
-    let bow = troop(own.troop).bow?;
+    let bow = world.tuning.bow(own.troop)?;
     if own.arrows_left == 0 || enemy.distance <= 3.5 {
         return None;
     }

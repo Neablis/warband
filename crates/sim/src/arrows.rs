@@ -123,7 +123,7 @@ fn arc_centre(
 pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
     let i = world.fighters.iter().position(|f| f.id == who)?;
     let f = &world.fighters[i];
-    let bow = troop(f.troop).bow?;
+    let bow = world.tuning.bow(f.troop)?;
     let Stance::Drawing {
         arcing, aim, drawn, ..
     } = f.stance
@@ -170,10 +170,10 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
 /// Looses finished draws and flies every arrow one step. Runs after melee, so a
 /// staggering blow can still stop a draw.
 pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
-    // Scavenging: a bow fighter beside a fallen quiver takes its arrows.
+    let carried = world.tuning.classes.archer.bow.arrows;
     for i in 0..world.fighters.len() {
         let f = &world.fighters[i];
-        if troop(f.troop).bow.is_none() || f.stance == Stance::Down || f.arrows_left > 4 {
+        if !troop(f.troop).has_bow || f.stance == Stance::Down || f.arrows_left > 4 {
             continue;
         }
         let (pos, id) = (f.pos, f.id);
@@ -191,10 +191,10 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
     // Walk-over field arrows: spent shots are ammunition again.
     for i in 0..world.fighters.len() {
         let f = &world.fighters[i];
-        if troop(f.troop).bow.is_none() || f.stance == Stance::Down {
+        if !troop(f.troop).has_bow || f.stance == Stance::Down {
             continue;
         }
-        let cap = crate::skills::profile(&f.skills, f.level).arrows.max(20);
+        let cap = carried.max(crate::skills::profile(&f.skills, f.level).arrows);
         if f.arrows_left >= cap || f.arrows_left >= 4 {
             continue;
         }
@@ -216,7 +216,7 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
     if world.tuning.arrow_replenish_steps > 0 {
         for i in 0..world.fighters.len() {
             let f = &world.fighters[i];
-            if troop(f.troop).bow.is_none()
+            if !troop(f.troop).has_bow
                 || f.stance == Stance::Down
                 || f.arrows_left >= world.tuning.arrow_replenish_floor
                 || f.arrows_replenished >= world.tuning.arrow_replenish_total
@@ -285,7 +285,7 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
             * patience_bonus;
         world.fighters[i].stance = Stance::Ready;
         let f = &world.fighters[i];
-        let Some(bow) = troop(f.troop).bow else {
+        let Some(bow) = tuning.bow(f.troop) else {
             continue;
         };
         if f.arrows_left == 0 {
@@ -496,7 +496,6 @@ fn land(
             combat::guard_arc(target, tuning) * tuning.guard_arrow_arc_share,
         );
     let timed = stops && combat::timed_intercept(target, tuning);
-    let target_pos = target.pos;
     if friendly {
         world.friendly_hits.push((arrow.by, who));
     }
@@ -506,7 +505,7 @@ fn land(
     {
         shooter.stamina = (shooter.stamina + arrow.stamina_refund).min(shooter.stats.max_stamina);
     }
-    let _ = target_pos; // arrows that hit break; only misses are scavengable
+    // Arrows that hit break; only misses are scavengable.
     let target = &mut world.fighters[at];
     if stops && arrow.pierce_share <= 0.0 {
         let lost = arrow.guard_damage * share * arrow.damage_mult * if timed { 0.5 } else { 1.0 };
@@ -527,6 +526,7 @@ fn land(
                 by: arrow.by,
                 kind: AttackKind::Arrow,
                 guard_lost: lost,
+                stamina_lost: tuning.guard_block_stamina * share * if timed { 0.0 } else { 1.0 },
             });
         }
         return;

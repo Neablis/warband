@@ -26,11 +26,18 @@ Design: `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`.
 ## Next, in the order approved 2026-12-30
 
 Why this order, what each is for, and the cheap tests between them: `docs/specs/2026-12-30-roadmap-order-design.md`.
-A milestone gets its file when it is planned. None is approved to build.
+A milestone gets its file when it is planned.
 
 - [ ] **M5 Ground rules:** guard and movement, class stats and nerve as data, then one tuning pass.
+  → `docs/milestones/M5-ground-rules.md`
   Design: `docs/specs/2026-12-30-guard-and-movement-design.md`
-- [ ] **M6 The company:** groups with leaders, places in a line, retreat, veterans who call two tactics.
+
+M5 started 2026-12-30 on Mitchell's word ("Can you start on milestone 5
+next?"): building is authorized, merging is not. M4's gate boxes above stay
+open and Mitchell's; starting M5 does not close M4. The roadmap cheap test
+(playing `mixed-40` as one warrior, giving orders) is recorded in the M5
+file as a scripted proxy only; Mitchell's sitting is still owed.
+- [ ] **M6 The company:** verbs first (warrior mobility/versatility, shield active mechanic), then groups with leaders, places in a line, retreat, veterans who call two tactics. Reshaped 2026-12-30 by Mitchell M5 verdict: stop tuning stat blocks, strip individual intelligence and rebuild squad AI in layers around classes that are fun to be.
   Before planning: a design session on morale and retreat, and the paper test of First command.
   Start from `docs/specs/2026-12-30-ai-iteration-strategy.md` (not approved) and
   `docs/specs/2026-12-29-group-tactics-design.md`

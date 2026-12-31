@@ -15,6 +15,9 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
     if !world.line_fight && world.objective == Objective::None {
         return;
     }
+    // Every number below is tuning data (M5 part 1), at the values the
+    // literals here used to carry.
+    let nerve = world.tuning.nerve;
     let snapshot = engagement(world);
     // Nerve shocks from this step's events, applied by proximity.
     let mut shocks: Vec<(glam::Vec2, Side, f32)> = Vec::new();
@@ -22,72 +25,23 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
         if let Event::Fell { who, .. } = e
             && let Some(f) = world.fighters.iter().find(|f| f.id == *who)
         {
-            shocks.push((f.pos, f.side, 7.0 + f32::from(f.level)));
+            shocks.push((
+                f.pos,
+                f.side,
+                nerve.shock_base + nerve.shock_per_level * f32::from(f.level),
+            ));
         }
     }
     // Local odds and flank pressure, sampled from positions every sixth
     // step (nerve is slow; the crowd budget is not).
-    if world.tick % 6 != 0 && shocks.is_empty() {
+    if !world
+        .tick
+        .is_multiple_of(u32::from(nerve.sample_every.max(1)))
+        && shocks.is_empty()
+    {
         // Still check rout/objective below with current nerve.
     } else {
-        let counts: Vec<(f32, f32, bool)> = world
-            .fighters
-            .iter()
-            .map(|f| {
-                let mut friends = 0.0;
-                let mut enemies = 0.0;
-                let mut behind = false;
-                for (side, pos, up, level) in &snapshot {
-                    if !up || pos.distance(f.pos) > 9.0 {
-                        continue;
-                    }
-                    if *side == f.side {
-                        friends += 1.0 + f32::from(*level) * 0.15;
-                    } else {
-                        enemies += 1.0 + f32::from(*level) * 0.15;
-                        if (*pos - f.pos).normalize_or_zero().dot(f.facing) < -0.35 {
-                            behind = true;
-                        }
-                    }
-                }
-                (friends, enemies, behind)
-            })
-            .collect();
-        for (i, f) in world.fighters.iter_mut().enumerate() {
-            if f.stance == Stance::Down {
-                continue;
-            }
-            for (pos, side, amount) in &shocks {
-                if *side == f.side && pos.distance(f.pos) <= 10.0 {
-                    f.nerve -= amount * (1.0 - pos.distance(f.pos) / 14.0);
-                }
-            }
-            let (friends, enemies, behind) = counts[i];
-            if enemies > friends + 3.0 {
-                f.nerve -= 0.33 * (enemies - friends - 3.0);
-            }
-            if behind && f.engaged {
-                f.nerve -= 0.54;
-            }
-            if f.health < 30.0 {
-                f.nerve -= 0.18;
-            }
-            // Recovery away from contact, faster behind friends; champions steady.
-            if !f.engaged && enemies <= friends + 1.0 {
-                f.nerve += if f.routed { 0.60 } else { 0.27 };
-            }
-            if friends >= 6.0 {
-                f.nerve += 0.12;
-            }
-            f.nerve = f.nerve.clamp(0.0, f.stats.nerve);
-            if !f.routed && f.nerve <= 18.0 * f.stats.nerve / 100.0 {
-                f.routed = true;
-                events.push(Event::Routed { who: f.id });
-            } else if f.routed && f.nerve >= 55.0 * f.stats.nerve / 100.0 && !f.engaged {
-                f.routed = false;
-                events.push(Event::Rallied { who: f.id });
-            }
-        }
+        nerve_sample(world, &snapshot, &shocks, events);
     }
     // Rout victory: a side whose standing fighters are mostly routed has lost.
     for side in [Side::Blue, Side::Red] {
@@ -96,9 +50,9 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
             .iter()
             .filter(|f| f.side == side && f.stance != Stance::Down)
             .collect();
-        if up.len() >= 8 {
+        if up.len() >= usize::from(nerve.rout_min_standing) {
             let routed = up.iter().filter(|f| f.routed).count();
-            if routed * 5 >= up.len() * 3 {
+            if routed * 100 >= up.len() * usize::from(nerve.rout_share_percent) {
                 world.rout_winner = Some(match side {
                     Side::Blue => Side::Red,
                     Side::Red => Side::Blue,
@@ -134,6 +88,79 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
     }
 }
 
+/// One nerve sample: local odds and flank pressure from the snapshot,
+/// shocks by proximity, recovery, rout and rally.
+fn nerve_sample(
+    world: &mut World,
+    snapshot: &[(Side, glam::Vec2, bool, u8)],
+    shocks: &[(glam::Vec2, Side, f32)],
+    events: &mut Vec<Event>,
+) {
+    let nerve = world.tuning.nerve;
+    let counts: Vec<(f32, f32, bool)> = world
+        .fighters
+        .iter()
+        .map(|f| {
+            let mut friends = 0.0;
+            let mut enemies = 0.0;
+            let mut behind = false;
+            for (side, pos, up, level) in snapshot {
+                if !up || pos.distance(f.pos) > nerve.odds_radius {
+                    continue;
+                }
+                if *side == f.side {
+                    friends += 1.0 + f32::from(*level) * nerve.level_weight;
+                } else {
+                    enemies += 1.0 + f32::from(*level) * nerve.level_weight;
+                    if (*pos - f.pos).normalize_or_zero().dot(f.facing) < nerve.behind_dot {
+                        behind = true;
+                    }
+                }
+            }
+            (friends, enemies, behind)
+        })
+        .collect();
+    for (i, f) in world.fighters.iter_mut().enumerate() {
+        if f.stance == Stance::Down {
+            continue;
+        }
+        for (pos, side, amount) in shocks {
+            if *side == f.side && pos.distance(f.pos) <= nerve.shock_radius {
+                f.nerve -= amount * (1.0 - pos.distance(f.pos) / nerve.shock_falloff);
+            }
+        }
+        let (friends, enemies, behind) = counts[i];
+        if enemies > friends + nerve.outnumbered_by {
+            f.nerve -= nerve.outnumbered_rate * (enemies - friends - nerve.outnumbered_by);
+        }
+        if behind && f.engaged {
+            f.nerve -= nerve.behind_rate;
+        }
+        if f.health < nerve.low_health {
+            f.nerve -= nerve.low_health_rate;
+        }
+        // Recovery away from contact, faster behind friends; champions steady.
+        if !f.engaged && enemies <= friends + 1.0 {
+            f.nerve += if f.routed {
+                nerve.routed_recovery_rate
+            } else {
+                nerve.recovery_rate
+            };
+        }
+        if friends >= nerve.friends_steady {
+            f.nerve += nerve.friends_rate;
+        }
+        f.nerve = f.nerve.clamp(0.0, f.stats.nerve);
+        if !f.routed && f.nerve <= nerve.rout_at * f.stats.nerve / nerve.pool {
+            f.routed = true;
+            events.push(Event::Routed { who: f.id });
+        } else if f.routed && f.nerve >= nerve.rally_at * f.stats.nerve / nerve.pool && !f.engaged {
+            f.routed = false;
+            events.push(Event::Rallied { who: f.id });
+        }
+    }
+}
+
 /// Engagement: an enemy within reach-and-a-step pins you to the fight.
 fn engagement(world: &mut World) -> Vec<(Side, glam::Vec2, bool, u8)> {
     let snapshot: Vec<(Side, glam::Vec2, bool, u8)> = world
@@ -146,8 +173,9 @@ fn engagement(world: &mut World) -> Vec<(Side, glam::Vec2, bool, u8)> {
             f.engaged = false;
             continue;
         }
+        let radius = world.tuning.engagement.radius;
         f.engaged = snapshot.iter().enumerate().any(|(j, (side, pos, up, _))| {
-            j != i && *up && *side != f.side && pos.distance_squared(f.pos) <= 5.29
+            j != i && *up && *side != f.side && pos.distance_squared(f.pos) <= radius * radius
         });
         f.opportunity_left = f.opportunity_left.saturating_sub(1);
     }

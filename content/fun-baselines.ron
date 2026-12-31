@@ -56,11 +56,16 @@
                 players: ["ai:0.3", "ai:0.5", "ai:0.8"],
                 reason: "One against three, and a guard covers one arc: nearly every unseen death was a blow from outside it.",
             ),
+            (
+                alarm: TopActionShare,
+                players: ["ai:0.8"],
+                reason: "With M5 ground rules on, a skilled lone fighter against three mostly guards: top action 74% (72 to 76). Recorded at M5 close, no line moved; M6 verbs/squad work revisits.",
+            ),
         ]),
         (name: "champion-v-twenty", known: [
             (
                 alarm: WinOverPassive,
-                players: ["ai:0.3", "ai:0.5"],
+                players: ["ai:0.3", "ai:0.5", "ai:0.8"],
                 reason: "The AI champion almost never beats twenty (KI-20261229-h).",
             ),
             (
@@ -69,7 +74,13 @@
                 reason: "One against twenty, and a guard covers one arc: most unseen deaths were a blow from outside it, the rest from inside it but wound up beyond heavy reach.",
             ),
         ]),
-        (name: "recruit-in-forty"),
+        (name: "recruit-in-forty", known: [
+            (
+                alarm: WinOverPassive,
+                players: ["ai:0.5"],
+                reason: "One recruit among forty moves its side's win rate little. With the M5 ground rules on, acting measured 6.0 points over passive (-0.5 to 12.8), down from 14.0 (8.0 to 20.0) before them; tuning stopped at M5 close by Mitchell call; M6 revisits whether the edge is real.",
+            ),
+        ]),
     ],
     left_out: [
         (name: "crowd-500", reason: "400 fights of 500 soldiers for four players is over an hour of CPU: 4 fights for two players took 16 to 22 CPU seconds."),

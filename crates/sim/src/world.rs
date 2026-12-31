@@ -12,7 +12,7 @@ use crate::fighter::{Fighter, FighterId, Side, Stance};
 use crate::scenario::{Objective, Scenario};
 use crate::skills;
 use crate::stats::{self, class_base};
-use crate::troops::{Order, TroopKind, troop};
+use crate::troops::{Order, TroopKind};
 use crate::tuning::Tuning;
 
 pub const STEPS_PER_SECOND: u16 = 60;
@@ -101,7 +101,7 @@ impl World {
                     home: spawn.pos,
                     arrows_left: spawn.arrows.unwrap_or_else(|| {
                         if spawn.skills.is_empty() {
-                            troop(spawn.troop).bow.map_or(0, |b| b.arrows)
+                            tuning.bow(spawn.troop).map_or(0, |b| b.arrows)
                         } else {
                             skills::profile(&spawn.skills, spawn.level).arrows
                         }
@@ -136,6 +136,8 @@ impl World {
                     routed: false,
                     engaged: false,
                     opportunity_left: 0,
+                    move_speed: 0.0,
+                    breath_broke: false,
                 }
             })
             .collect();
@@ -440,6 +442,11 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         routed,
         engaged,
         opportunity_left,
+        // Follows from the last command and stance, as the commands
+        // snapshot does; its effect (no recovery) is in the pools.
+        move_speed: _,
+        // Set and cleared within one step; always false between steps.
+        breath_broke: _,
     } = fighter;
     // Only when there is one, so that a fight without stickiness hashes as it did.
     if let Some(target) = target {

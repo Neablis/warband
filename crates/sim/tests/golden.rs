@@ -21,15 +21,19 @@ const MOST_STEPS: u32 = 3600;
 /// `state_hash` uses the standard library's `DefaultHasher`, which may change with
 /// Rust. The compiler is pinned, so a new compiler may need new values here even
 /// though no fight changed: check the steps still match before rewriting hashes.
+// M5 ground rules switched on (blocked blow breath 5/12, backwards
+// half speed, no recovery moving fast): every fight moved once, for
+// that reason. Duels end sooner (breath runs out), champion-v-twenty
+// much sooner (a champion's breath does not grow with level).
 const GOLDEN: [(&str, u32, u64); 8] = [
-    ("duel", 325, 0x4620_c41a_f62f_402a),
-    ("duel-veteran", 793, 0x80b1_3147_cf76_4f06),
-    ("duel-master", 443, 0x5996_0185_0f77_3e17),
-    ("champions", 493, 0x002d_010e_a84d_8656),
-    ("one-v-three", 256, 0xfb17_01a3_1ff8_449f),
-    ("champion-v-twenty", 1626, 0xecae_c15d_edc4_dd64),
-    ("still-v-three", 175, 0x9ac6_3c32_d025_284c),
-    ("crowd-500", 3600, 0x57c0_3dc3_d88b_0770),
+    ("duel", 351, 0xe551_45d1_fd98_f438),
+    ("duel-veteran", 333, 0x0a75_6822_1f4f_7e60),
+    ("duel-master", 353, 0x1e50_97cb_e0f8_7903),
+    ("champions", 677, 0xeb42_2eee_1c06_1d68),
+    ("one-v-three", 320, 0xa5dd_c523_b3d6_243b),
+    ("champion-v-twenty", 1507, 0xa82c_fd2f_5325_05a7),
+    ("still-v-three", 175, 0x854b_40d1_d237_2b8c),
+    ("crowd-500", 2527, 0xfc07_bf2a_e19b_26f3),
 ];
 
 /// Steps taken and `state_hash` when the fight is over or out of time.
@@ -86,6 +90,6 @@ fn a_fight_the_system_maths_would_change_ends_in_the_same_state() {
     let (steps, hash) = end_of(&scenario, tuning);
     assert_eq!(
         (steps, format!("{hash:016x}")),
-        (1800, "0b9c6af4f001817c".to_string())
+        (1175, "b047be3384d278ed".to_string())
     );
 }

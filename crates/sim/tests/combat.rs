@@ -800,7 +800,10 @@ fn two_blows_in_one_step_break_a_guard_without_recoil() {
                 who: FighterId(2),
                 by: B,
                 kind: AttackKind::Quick,
-                guard_lost: 25.0
+                guard_lost: 25.0,
+                // One of the two blocked quicks' breath cost; the
+                // breaking blow reports as GuardBroke, not Blocked.
+                stamina_lost: 5.0
             }
         ]
     );
@@ -1548,4 +1551,140 @@ fn a_fall_stops_the_knock() {
     w.fighters[1].stance = Stance::Down;
     play(&mut w, 5, |_| (IDLE, IDLE));
     assert_eq!(w.fighters[1].pos, pos);
+}
+
+// M5 ground rules: breath. The tuning here switches the three rules on
+// explicitly, so these tests mean the same before and after the shipped
+// tuning turns them on.
+fn breath_tuning() -> Tuning {
+    Tuning {
+        blocked_quick_stamina: 5.0,
+        blocked_heavy_stamina: 12.0,
+        backward_speed_share: 0.5,
+        recovery_max_speed_share: 0.7,
+        ..Tuning::default()
+    }
+}
+
+fn breath_duel(distance: f32) -> World {
+    let mut w = duel_of(1, 1, distance);
+    w.tuning = breath_tuning();
+    w
+}
+
+#[test]
+fn a_blocked_blow_costs_breath_by_its_kind() {
+    // Quick: 5 stamina, whoever threw it and whoever stopped it.
+    let mut w = breath_duel(1.2);
+    let events = a_clicks(&mut w, 15, |_| GUARD);
+    assert_eq!(w.fighters[1].stamina, 95.0, "blocked quick");
+    assert!(
+        events.iter().any(|(_, e)| matches!(
+            e,
+            Event::Blocked { stamina_lost, .. } if (*stamina_lost - 5.0).abs() < 1e-4
+        )),
+        "the block event does not say what it cost: {events:?}"
+    );
+    // Heavy: 12.
+    let mut w = breath_duel(1.2);
+    play(&mut w, 60, |s| {
+        (
+            Command {
+                attack_pressed: s == 0,
+                attack_held: s < 45,
+                ..IDLE
+            },
+            GUARD,
+        )
+    });
+    assert_eq!(w.fighters[1].stamina, 88.0, "blocked heavy");
+}
+
+#[test]
+fn a_block_the_blocker_cannot_pay_for_breaks_the_guard() {
+    let mut w = breath_duel(1.2);
+    w.fighters[1].stamina = 4.0;
+    w.fighters[1].since_stamina_use = 0;
+    let events = a_clicks(&mut w, 15, |_| GUARD);
+    assert_eq!(w.fighters[1].stamina, 0.0);
+    assert!(
+        matches!(w.fighters[1].stance, Stance::Broken { .. }),
+        "guard points remained but breath ran out: {:?}",
+        w.fighters[1].stance
+    );
+    assert!(
+        events
+            .iter()
+            .any(|(_, e)| matches!(e, Event::GuardBroke { who: B, .. })),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn walking_backwards_is_half_speed_and_sideways_is_not() {
+    let moved = |mv: Vec2| {
+        let mut w = breath_duel(10.0);
+        let walk = Command {
+            mv,
+            face: Vec2::X,
+            ..IDLE
+        };
+        play(&mut w, 60, |_| (walk, IDLE));
+        w.fighters[0].pos
+    };
+    // Facing +x for a second: forward 3 m, back 1.5 m, sideways 3 m, and
+    // the back diagonal keeps its sideways part whole (smooth between).
+    assert!((moved(Vec2::X).x - 3.0).abs() < 0.01);
+    assert!((moved(Vec2::NEG_X).x + 1.5).abs() < 0.01);
+    assert!((moved(Vec2::Y).y - 3.0).abs() < 0.01);
+    let diagonal = moved(vec2(-1.0, 1.0).normalize());
+    assert!(
+        (diagonal.x + 1.5 / std::f32::consts::SQRT_2).abs() < 0.01
+            && (diagonal.y - 3.0 / std::f32::consts::SQRT_2).abs() < 0.01,
+        "back diagonal {diagonal:?}"
+    );
+    // With the guard up too: guard pace backwards is half of guard pace.
+    let mut w = breath_duel(10.0);
+    let walk = Command {
+        mv: Vec2::NEG_X,
+        face: Vec2::X,
+        guard: true,
+        ..IDLE
+    };
+    play(&mut w, 60, |_| (walk, IDLE));
+    assert!(
+        (w.fighters[0].pos.x + 0.75).abs() < 0.01,
+        "guarding backwards {}",
+        w.fighters[0].pos.x
+    );
+}
+
+#[test]
+fn no_breath_comes_back_while_moving_fast() {
+    // Walking at full pace (3 m/s, over 70% of own walk speed): neither
+    // stamina nor guard returns, however long since they were spent.
+    let mut w = breath_duel(30.0);
+    w.fighters[0].stamina = 10.0;
+    w.fighters[0].guard = 10.0;
+    let walk = Command {
+        mv: Vec2::X,
+        face: Vec2::X,
+        ..IDLE
+    };
+    play(&mut w, 120, |_| (walk, IDLE));
+    assert_eq!(w.fighters[0].stamina, 10.0, "stamina returned at a walk");
+    assert_eq!(w.fighters[0].guard, 10.0, "guard returned at a walk");
+    // Stepping straight backwards is slow enough: both return.
+    let back = Command {
+        mv: Vec2::NEG_X,
+        face: Vec2::X,
+        ..IDLE
+    };
+    play(&mut w, 60, |_| (back, IDLE));
+    assert!(w.fighters[0].stamina > 10.0, "no breath backing off");
+    assert!(w.fighters[0].guard > 10.0, "no guard backing off");
+    // Standing still returns both, as before.
+    let (stamina, guard) = (w.fighters[0].stamina, w.fighters[0].guard);
+    play(&mut w, 60, |_| (IDLE, IDLE));
+    assert!(w.fighters[0].stamina > stamina && w.fighters[0].guard > guard);
 }

@@ -587,7 +587,7 @@ fn a_run_is_of_the_draft_and_the_sliders_as_they_are() -> Result<(), String> {
         walk_speed: 2.0,
         ..app.world().resource::<Game>().0.tuning.clone()
     };
-    act(&mut app, Action::Tune(tuning.clone()))?;
+    act(&mut app, Action::Tune(Box::new(tuning.clone())))?;
     let mut draft = app.world_mut().resource_mut::<Draft>();
     let group = draft.file.groups.get_mut(1).ok_or("no second group")?;
     group.count = 2;
@@ -639,13 +639,13 @@ fn a_seed_of_the_run_plays_the_runs_fight() -> Result<(), String> {
         walk_speed: 2.0,
         ..tuning.clone()
     };
-    act(&mut app, Action::Tune(changed))?;
+    act(&mut app, Action::Tune(Box::new(changed)))?;
     let seed = pick.seed.wrapping_add(1);
     act(&mut app, Action::Load { seed, watch: false })?;
     assert_eq!(app.world().resource::<Game>().0.seed, pick.seed, "loaded");
 
     // Nor does an edited draft, with the run's own numbers back.
-    act(&mut app, Action::Tune(tuning))?;
+    act(&mut app, Action::Tune(Box::new(tuning)))?;
     set_level(&mut app, 5)?;
     act(&mut app, Action::Load { seed, watch: false })?;
     let now = app.world().resource::<Game>().0.seed;
@@ -666,7 +666,7 @@ fn panel_tuning_reaches_the_running_fight() -> Result<(), String> {
         walk_speed: 5.5,
         ..shipped.clone()
     };
-    act(&mut app, Action::Tune(tuned.clone()))?;
+    act(&mut app, Action::Tune(Box::new(tuned.clone())))?;
     assert_eq!(walk_speed(&app), 5.5, "a slider did not reach the fight");
     act(&mut app, Action::Reload)?;
     assert_eq!(
@@ -674,7 +674,7 @@ fn panel_tuning_reaches_the_running_fight() -> Result<(), String> {
         shipped.walk_speed,
         "Reload did not reach the fight"
     );
-    act(&mut app, Action::Tune(tuned))?;
+    act(&mut app, Action::Tune(Box::new(tuned)))?;
     act(&mut app, Action::Reset)?;
     assert_eq!(
         walk_speed(&app),
@@ -694,7 +694,7 @@ fn maximum_health_waits_for_a_restart() -> Result<(), String> {
         ..shipped.clone()
     };
     let health = |app: &App| app.world().resource::<SimState>().world.tuning.max_health;
-    act(&mut app, Action::Tune(tuned.clone()))?;
+    act(&mut app, Action::Tune(Box::new(tuned.clone())))?;
     assert_eq!(
         health(&app),
         shipped.max_health,
@@ -1253,7 +1253,7 @@ fn a_played_fight_leaves_a_log_that_replays() -> Result<(), String> {
                 walk_speed: 5.5,
                 ..app.world().resource::<Game>().0.tuning.clone()
             };
-            act(&mut app, Action::Tune(tuned))?;
+            act(&mut app, Action::Tune(Box::new(tuned)))?;
             app.world_mut()
                 .resource_mut::<ButtonInput<MouseButton>>()
                 .release(MouseButton::Left);

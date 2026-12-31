@@ -138,9 +138,7 @@ pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
         } else {
             Color::srgba(1.0, 0.9, 0.2, 0.4)
         };
-        let arc_deg = sim::troops::troop(f.troop).guard_arc_deg * sim.world.tuning.guard_arc_deg
-            / 120.0
-            * sim.world.tuning.guard_arrow_arc_share;
+        let arc_deg = f.stats.guard_arc_deg * sim.world.tuning.guard_arrow_arc_share;
         arc(&mut gizmos, centre, f.facing, arc_deg, 14.0, colour);
     }
     let Some(shot) = sim::arrows::preview_shot(&sim.world, who) else {

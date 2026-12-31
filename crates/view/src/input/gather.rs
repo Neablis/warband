@@ -103,8 +103,11 @@ type Pads<'w, 's> = Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>;
 /// where the held ring's sweep stops; holding sweeps it from near to that
 /// cap, so range is chosen by when the button is released.
 pub(super) fn pad_aim(point: Vec2) -> Vec2 {
-    let bow = sim::troops::troop(sim::troops::TroopKind::Archer).bow;
-    let (min, max) = bow.map_or((12.0, 40.0), |b| (b.arc_min_range, b.arc_max_range));
+    // The stick's lean spans the bow's arc ranges. The shipped tuning's
+    // ranges: a swept bow range moves the sim's ring, and the lean follows
+    // on the next tuning reload through the preview, not here.
+    let bow = sim::tuning::Tuning::default().classes.archer.bow;
+    let (min, max) = (bow.arc_min_range, bow.arc_max_range);
     let lean = point.length().clamp(0.0, 1.0);
     let metres = min + (max - min) * lean;
     point.normalize_or_zero() * metres * crate::figure::PIXELS_PER_METRE

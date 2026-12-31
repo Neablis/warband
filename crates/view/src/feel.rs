@@ -388,6 +388,7 @@ mod tests {
                 by,
                 kind,
                 guard_lost: amount,
+                stamina_lost: 0.0,
             },
             Event::GuardBroke { who, by },
             Event::Dodged { who, by },
@@ -462,6 +463,7 @@ mod tests {
             by,
             kind: AttackKind::Quick,
             guard_lost: 10.0,
+            stamina_lost: 0.0,
         };
         let shown = reaction(&blocked, Some(who));
         assert_eq!(shown.flash, Some(Flash::Shield(who)));

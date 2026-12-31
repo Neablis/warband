@@ -70,31 +70,36 @@ fn shoot_at(world: &mut World, steps: u32) {
 
 #[test]
 fn the_three_types_carry_the_design_numbers() {
+    // Identity in `troops`, numbers in the tuning data (M5 part 1).
+    let tuning = Tuning::default();
     let shield = troop(TroopKind::Shield);
-    assert_eq!((shield.health, shield.guard), (100.0, 150.0));
-    assert_eq!(shield.guard_arc_deg, 160.0);
-    assert!(shield.guard_stops_arrows);
-    assert_eq!(shield.walk_speed, 2.4);
-    assert_eq!((shield.quick_health, shield.quick_guard), (15.0, 20.0));
-    assert_eq!(shield.heavy, Some((25.0, 35.0)));
-    assert!(shield.bow.is_none());
+    assert!(shield.guard_stops_arrows && shield.has_heavy && !shield.has_bow);
+    let row = tuning.classes.shield;
+    assert_eq!((row.health, row.guard), (100.0, 150.0));
+    assert_eq!(row.guard_arc_deg, 160.0);
+    assert_eq!(row.walk_speed, 2.4);
+    assert_eq!((row.quick_health, row.quick_guard), (15.0, 20.0));
+    assert_eq!((row.heavy_health, row.heavy_guard), (25.0, 35.0));
 
     let warrior = troop(TroopKind::Warrior);
-    assert_eq!((warrior.health, warrior.guard), (100.0, 100.0));
-    assert_eq!(warrior.guard_arc_deg, 120.0);
-    assert!(!warrior.guard_stops_arrows);
-    assert_eq!(warrior.walk_speed, 3.0);
-    assert_eq!((warrior.quick_health, warrior.quick_guard), (25.0, 25.0));
+    assert!(!warrior.guard_stops_arrows && warrior.has_heavy && !warrior.has_bow);
+    let row = tuning.classes.warrior;
+    assert_eq!((row.health, row.guard), (100.0, 100.0));
+    assert_eq!(row.guard_arc_deg, 120.0);
+    assert_eq!(row.walk_speed, 3.0);
+    assert_eq!((row.quick_health, row.quick_guard), (25.0, 25.0));
     // M3's tuning wins over the design table's 50/60 where they differ.
-    assert_eq!(warrior.heavy, Some((50.0, 60.0)));
+    assert_eq!((row.heavy_health, row.heavy_guard), (50.0, 60.0));
 
     let archer = troop(TroopKind::Archer);
-    assert_eq!((archer.health, archer.guard), (80.0, 60.0));
-    assert_eq!(archer.heavy, None);
-    let bow = archer.bow.expect("archers carry a bow");
+    assert!(!archer.has_heavy && archer.has_bow);
+    let row = tuning.classes.archer;
+    assert_eq!((row.health, row.guard), (80.0, 60.0));
+    let bow = tuning.bow(TroopKind::Archer).expect("archers carry a bow");
     assert_eq!(bow.arrows, 20);
     assert_eq!(bow.damage, 25.0);
     assert_eq!(bow.guard_damage, 5.0);
+    assert!(tuning.bow(TroopKind::Warrior).is_none());
 }
 
 #[test]
@@ -1355,7 +1360,7 @@ fn measure_protect() {
 }
 
 #[test]
-fn holding_and_spamming_guard_drain_stamina_until_it_drops() {
+fn holding_guard_is_free_and_spamming_it_drains_stamina() {
     let mut w = world(vec![
         spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
         spawn(Side::Red, TroopKind::Warrior, 20.0, 0.0),
@@ -1374,8 +1379,11 @@ fn holding_and_spamming_guard_drain_stamina_until_it_drops() {
             &mut events,
         );
     }
+    // M5 reconciliation: holding a guard costs pace, not breath; the
+    // M4 hold drain is retired so a shield under fire is charged once
+    // per blocked blow, not for standing behind its shield.
     assert!(
-        w.fighters[0].stamina < 40.0,
+        w.fighters[0].stamina > 90.0,
         "holding guard 20s left stamina {}",
         w.fighters[0].stamina
     );
@@ -1441,7 +1449,7 @@ fn a_timed_intercept_costs_less_than_holding_through_the_volley() {
         held.fighters[1].guard
     );
     assert!(
-        timed.fighters[1].stamina > held.fighters[1].stamina + 5.0,
+        timed.fighters[1].stamina > held.fighters[1].stamina,
         "timed stamina {} vs held {}",
         timed.fighters[1].stamina,
         held.fighters[1].stamina
@@ -1572,5 +1580,172 @@ fn measure_guard_quiver() {
             "shield {label}: blocked {blocked} hits {hits} breaks {breaks} stamina-left {:.1}",
             stamina_left / 20.0
         );
+    }
+}
+
+#[test]
+fn class_stats_are_sweepable_data_with_todays_defaults() {
+    // M5 part 1: the class rows live in tuning data, defaults exactly the
+    // numbers the fight has always used, so hashes do not move.
+    let tuning = Tuning::default();
+    let shield = &tuning.classes.shield;
+    assert_eq!(
+        (shield.health, shield.guard, shield.walk_speed),
+        (100.0, 150.0, 2.4)
+    );
+    assert_eq!((shield.quick_health, shield.heavy_guard), (15.0, 35.0));
+    let archer = &tuning.classes.archer;
+    assert_eq!((archer.health, archer.guard), (80.0, 60.0));
+    assert_eq!(archer.bow.arrows, 20);
+    assert_eq!(archer.bow.damage, 25.0);
+    // Sweepable: every class and nerve number has a field.
+    for name in [
+        "classes.shield.guard",
+        "classes.warrior.quick_health",
+        "classes.archer.bow.damage",
+        "classes.archer.bow.draw_steps",
+        "nerve.rout_at",
+        "nerve.shock_base",
+        "engagement.radius",
+        "engagement.give_ground_speed",
+    ] {
+        assert!(
+            Tuning::fields().iter().any(|f| f.name == name),
+            "no sweepable field {name}"
+        );
+    }
+    // And a swept class number reaches the derived sheet.
+    let mut swept = Tuning::default();
+    swept.classes.shield.guard = 300.0;
+    let w = {
+        let scenario = Scenario {
+            name: "swept".into(),
+            spawns: vec![spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0)],
+            player: None,
+            stalemate_draw: true,
+            line_fight: false,
+            objective: Default::default(),
+        };
+        World::new(&scenario, swept, 7)
+    };
+    assert_eq!(w.fighters[0].stats.max_guard, 300.0);
+}
+
+/// The roadmap cheap test's proxy, not the test: a scripted warrior in
+/// `mixed-40`'s player slot fights the nearest enemy and issues a type
+/// order every ten seconds, and the measure records that the orders land
+/// and the warrior keeps acting while giving them. A script has no
+/// attention to run out of; whether Mitchell can fight and order at once
+/// is his gate box in the M5 file, not this measure's.
+/// Run: cargo test --release -p sim --test troops measure_mixed40_proxy -- --ignored --nocapture
+#[test]
+#[ignore = "a measuring run, not a gate; the cheap test itself is Mitchell's"]
+fn measure_mixed40_proxy() {
+    use sim::combat::Event;
+    use sim::scenario_file::ScenarioFile;
+    use std::path::Path;
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+    let file = ScenarioFile::find(Path::new(folder), "mixed-40").expect("mixed-40 loads");
+    for seed in 1..=10u64 {
+        let scenario = file.expand(seed);
+        let player_at = scenario.player.expect("mixed-40 has a player slot");
+        let mut world = World::new(&scenario, Tuning::default(), seed);
+        let me = world.fighters[player_at].id;
+        let mut driver = Driver::new(&world, seed);
+        driver.possessed = Some(me);
+        let mut events = Vec::new();
+        let orders = [
+            (TroopKind::Archer, Order::Hold),
+            (TroopKind::Shield, Order::Advance),
+            (TroopKind::Archer, Order::Advance),
+            (TroopKind::Warrior, Order::FallBack),
+            (TroopKind::Warrior, Order::Advance),
+        ];
+        let (mut given, mut landed, mut actions, mut caused, mut waiting, mut live) =
+            (0, 0, 0, 0, 0, 0);
+        let mut last_event = 0u32;
+        while !world.is_over() && world.tick < 3600 {
+            let own = &world.fighters[player_at];
+            // A warrior's job is past the shield line: nearest enemy who
+            // is not a shield, else the nearest shield.
+            let enemy = world
+                .fighters
+                .iter()
+                .filter(|f| {
+                    f.side != own.side && f.stance != Stance::Down && f.troop != TroopKind::Shield
+                })
+                .min_by(|a, b| a.pos.distance(own.pos).total_cmp(&b.pos.distance(own.pos)))
+                .or_else(|| {
+                    world
+                        .fighters
+                        .iter()
+                        .filter(|f| f.side != own.side && f.stance != Stance::Down)
+                        .min_by(|a, b| a.pos.distance(own.pos).total_cmp(&b.pos.distance(own.pos)))
+                });
+            let (face, distance) = enemy.map_or((Vec2::X, f32::MAX), |e| {
+                (e.pos - own.pos, e.pos.distance(own.pos))
+            });
+            if own.stance != Stance::Down {
+                live += 1;
+                if distance > 2.15 && world.tick.saturating_sub(last_event) > 120 {
+                    waiting += 1;
+                }
+            }
+            let mut command = Command {
+                face,
+                mv: if distance > 1.85 {
+                    // Round the shield line, not through it.
+                    (face.normalize_or_zero() + face.normalize_or_zero().perp() * 0.45)
+                        .normalize_or_zero()
+                } else {
+                    Vec2::ZERO
+                },
+                guard: distance <= 2.15 && own.stamina < 30.0,
+                attack_pressed: distance <= 1.85
+                    && matches!(own.stance, Stance::Ready | Stance::Guarding)
+                    && own.stamina >= 12.0,
+                ..Command::default()
+            };
+            // An order every ten seconds, whatever the fight is doing:
+            // the feasibility question is whether giving it costs the
+            // warrior its fight, which the action count answers.
+            if world.tick > 0 && world.tick.is_multiple_of(600) {
+                let (kind, order) = orders[given % orders.len()];
+                command.order = Some((kind, order));
+                given += 1;
+                driver.step(&mut world, command, &mut events);
+                if world.order(Side::Blue, kind) == Some(order) {
+                    landed += 1;
+                }
+            } else {
+                driver.step(&mut world, command, &mut events);
+            }
+            for event in events.drain(..) {
+                let mine = match event {
+                    Event::WindUpStarted { who, .. } => who == me,
+                    Event::Hurt { by, .. }
+                    | Event::Fell { by, .. }
+                    | Event::Blocked { by, .. }
+                    | Event::GuardBroke { by, .. }
+                    | Event::Pinned { by, .. } => by == me,
+                    _ => false,
+                };
+                if mine {
+                    last_event = world.tick;
+                    caused += 1;
+                    if matches!(event, Event::WindUpStarted { .. }) {
+                        actions += 1;
+                    }
+                }
+            }
+        }
+        println!(
+            "seed {seed}: winner {:?} ticks {} orders {landed}/{given} landed, \
+             warrior actions {actions}, caused events {caused}, no-contact-no-event {:.0}% of live steps (cruder than fun waiting)",
+            world.winner(),
+            world.tick,
+            100.0 * waiting as f32 / live.max(1) as f32
+        );
+        assert_eq!(landed, given, "an order given mid-fight did not land");
     }
 }
