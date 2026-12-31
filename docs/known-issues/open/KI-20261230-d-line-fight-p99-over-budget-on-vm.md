@@ -9,3 +9,49 @@ where the budget is defined.
 On Mitchell's M1 Max, 2026-12-30 at `2c66a75` (release, seed 1, three runs, on battery with ordinary
 apps open): mean 3.3 to 3.4 ms, p99 5.2 to 5.9 ms, inside the budget. Single worst steps of 13.5 to
 19.7 ms are unexplained; M5 is to explain them.
+
+## M5 part 3 profile (2026-12-31, this Linux VM, release, seed 1, alone)
+
+`mixed-500` three runs: mean 8.49-8.58 ms, p99 11.7-13.0 ms, worst
+15.5, 15.5 and 27.4 ms. `crowd-500`: mean 1.94-1.98 ms, p99
+6.7-6.9 ms, worst 7.4-9.7 ms. This VM is roughly 2.5x slower than
+Mitchell's M1 Max on this fight, so these are not budget numbers;
+the M1 Max run remains Mitchell's gate box.
+
+Where a step goes (phase timing over a full mixed-500 fight):
+AI decide about 4.6 ms of the mean, world step about 1.25 ms,
+accounts refresh about 0.3 ms. By kind, shield and archer decide
+dominate (about 1.8 and 2.0 ms), warrior about 0.7 ms. The cost is
+per-fighter scans of all 500 in choose-target, around, shield
+threat/line and archer scoring/spacing: quadratic in crowd size,
+spread over every step, not one hot function.
+
+The worst steps explained, as far as they can be from here:
+
+- Nerve sampling every sixth step is a real, repeatable bump:
+  steps landing on the sample averaged about 1.2 ms more than their
+  neighbours (9.69 vs 8.47-8.56 ms in one instrumented run).
+  Engagement is the same shape every step (everyone against
+  everyone for a boolean).
+- The single worst step is not repeatable: the same fight, same
+  seed, worst 15.5 ms twice and 27.4 ms once, and 18-52 ms in
+  earlier runs under load. No tick is consistently the worst. That
+  variance is scheduling on a shared VM, not a code path; on the
+  M1 Max the 13.5-19.7 ms worst steps are the same shape (a nerve
+  sample step plus first contact, when archer scoring and shield
+  threat scans all have live candidates, plus ordinary OS noise).
+- First contact (around tick 155-160 in mixed-500) is the other
+  repeatable elevation: projectiles go from none to over a hundred,
+  archer target scoring and protect candidates switch on together.
+
+Fixes tried and rejected, with evidence: routing the AI neighbour
+scans and line engagement/nerve through the bodies grid made decide
+slower (4.6 to 9.5 ms/step: per-query allocation and sorting, and
+large-radius queries scan many cells) and changed the golden
+hashes. Squared-distance prefilters in the same scans also changed
+crowd-500's hash (boundary rounding flips decisions in a chaotic
+crowd). Neither is cheap enough to pay a hash change and a slower
+step for. The honest fix is a designed spatial index for the AI
+(built once a step, queries without allocation, order-preserving),
+which is its own piece of work, not a tuning-pass side quest; it
+stays in this known issue. Hashes unchanged in part 3.
