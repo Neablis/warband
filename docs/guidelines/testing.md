@@ -23,6 +23,12 @@ names;
 never move a line or invent a reason to get a run through. None reads decisions a minute: Mitchell has not
 said what counts as one.
 
+**Verification scales to the change** (tiers in `AGENTS.md`). For gameplay tweaks during a
+playtest loop, fast feedback wins: targeted tests for the rule touched, plus the win-matrix CI
+subset for the matchups the tweak can move. The full matrix and full suite run at gate and
+merge, not per tweak. A tweak is done when it builds, its targeted checks pass, and nothing
+that would change what Mitchell is about to test regressed; CI carries the rest.
+
 ## 2. Three questions
 
 Can you name a change that breaks this test? Would that change break no other test? Would it be a real

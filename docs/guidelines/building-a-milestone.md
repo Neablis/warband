@@ -80,6 +80,26 @@ gate box only Mitchell could change.
 Builders run unattended, so a hook refuses them a history rewrite instead of asking. In M3 one waited
 80 minutes at that question overnight.
 
+## Fast feedback: batches that do not get stuck
+
+Playtest fix rounds follow the same decomposition as parts, at smaller scale. The failure this
+prevents (2026-12-31, M6): one coordinator handed 8–12 fixes at once serialized them through
+repeated Bevy builds, reported only at the end, and looked stuck for 40+ minutes at a time while
+Mitchell waited to test. Quiet compiling, quiet stuck, and quiet dead are indistinguishable.
+
+- **Fix batches are 2–3 related items.** Larger lists split into batches before dispatch, not
+  during. Items whose files do not overlap go to parallel subagents; overlapping items queue.
+- **Push code-complete, let CI verify in full.** A builder runs the targeted check for what it
+  touched (see tiered verification in `testing.md`), pushes, and reports. Full suite and full
+  matrix are gate/merge work, not iteration work; waiting on them locally is the stall.
+- **Status every part, not every batch.** Each part reports when it lands: done, remaining,
+  blocker. A subagent quiet for 15 minutes gets interrupted for status by the coordinator
+  without Mitchell having to ask.
+- **New feedback queues as the next batch.** It does not extend a running batch and move its
+  finish line, unless it blocks Mitchell testing what is already pushed.
+- **One goal per milestone.** Fixes that serve the milestone's goal (M6: ordering squads) are
+  in; adjacent polish is named as drift, recorded deferred, and left for its own milestone.
+
 ## 4. Test and play
 
 When every part is done, `main` is merged in from the bottom, the top PR is retargeted to `main` and
