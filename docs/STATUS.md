@@ -5,18 +5,17 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 
 ## Where the work is right now
 
-**M3, the instrument, is built and merged** (PR #41, 2026-12-30, CI green). Its exit gate is still open:
-`docs/milestones/M3-the-instrument.md`. The plan is `docs/plans/2026-12-30-m3-the-instrument.md`. Part 0 is
-PR #30. M2's record is in `docs/milestones/M2-the-crowd.md`.
+**M3, the instrument, is closed** (2026-12-31). Its gate, evidence and retro are in
+`docs/milestones/M3-the-instrument.md`. M2's record is in `docs/milestones/M2-the-crowd.md`.
+
+The current milestone is now M4, the first troops: `docs/milestones/M4-the-first-troops.md`.
 
 ## Next action
 
-1. Mitchell merges part 0 (PR #30).
-2. Mitchell measures on the M1 Max and tries the editor and run many. Gate boxes are ticked from that and
-   the CI run, then the milestone is closed (`close-a-milestone`, steps 4 to 6, in a fresh session).
-3. M4 was held (Mitchell, 2026-12-30: "Hold M4 after M3"). PR #42 says M4 was later started on Mitchell's
-   word, from another session: confirm which stands before touching it.
-4. Guard and movement: see the design merged in PR #39. Mitchell's earlier design input is in
+1. Mitchell merges the PR that closes M3.
+2. M4, the first troops: PR #42 is open and says it was started early on Mitchell's word on 2026-12-30,
+   while M3 finished. Mitchell also said "Hold M4 after M3" that day; M3 is now closed.
+3. Guard and movement: the design is merged (PR #39). Mitchell's earlier design input is in
    `docs/plans/2026-12-30-decisions-while-away.md`.
 
 Cloud sessions: use the **warband** environment (`docs/guidelines/cloud.md`).

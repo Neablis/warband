@@ -16,14 +16,6 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
 - **Licence texts in a released game** (2026-12-29)
   A release must ship the licence texts of what it bundles, starting with egui's two font licences:
   OFL-1.1 and Ubuntu-font-1.0.
-- **Fun-evidence profile and flexible scenarios** (2026-12-29)
-  Scenarios as RON data runnable identically in the sandbox ("me playing") and headless
-  hyper-fast N times, with a fun-evidence profile (engagement, agency, openings, fairness
-  subscores from the event stream) as a regression gate for new functionality. Design:
-  `docs/specs/2026-12-29-fun-score-and-scenarios-design.md`; research and pressure tests:
-  `docs/specs/2026-12-29-fun-research-and-pressure-test.md` and
-  `docs/specs/2026-12-29-core-loop-review.md`. Absorbed into M3 The instrument by Mitchell's choice 2026-12-29.
-  M3's gate deletes this entry.
 - **Smarter shoving** (2026-12-29)
   Moved out of M2, not approved work. Recruits in front open the champion up for friends behind. Its
   requirement, once M2's gate box: recruits beat a champion more often with the shove than without it
