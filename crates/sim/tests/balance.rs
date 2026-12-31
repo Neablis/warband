@@ -259,6 +259,8 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     };
     let scenario = Scenario {
         name: "bout".to_owned(),

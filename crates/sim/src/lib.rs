@@ -20,6 +20,7 @@ pub mod power;
 pub mod scenario;
 pub mod scenario_file;
 pub mod skills;
+pub mod stats;
 pub mod trace;
 pub mod troops;
 pub mod tuning;

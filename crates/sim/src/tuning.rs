@@ -20,6 +20,14 @@ pub struct AttackTuning {
     pub health_damage: f32,
     pub stamina: f32,
     pub max_targets: u16,
+    /// Share of the blow further targets take: the primary takes it whole.
+    /// 1 is the old behaviour, every target in the arc at full damage.
+    #[serde(default = "full_share")]
+    pub splash_share: f32,
+    /// Metres from the primary target inside which further targets splash.
+    /// The shipped value is effectively "anywhere in the arc", as before.
+    #[serde(default = "anywhere")]
+    pub splash_radius: f32,
     /// Steps added to the attacker's recovery when the blow is blocked.
     pub block_recoil: u16,
     /// Steps the blocker is staggered.
@@ -112,6 +120,29 @@ pub struct Tuning {
     pub arrow_replenish_steps: u16,
     /// Total quiet-replenished arrows per fighter per fight.
     pub arrow_replenish_total: u16,
+    /// Arrows loosed in one shot. 1 is the single arrow there has always
+    /// been; more fan out by `multishot_spread` and each costs an arrow.
+    #[serde(default = "one_arrow")]
+    pub multishot_count: u16,
+    /// Radians between neighbouring arrows of a multishot.
+    #[serde(default = "default_multishot_spread")]
+    pub multishot_spread: f32,
+}
+
+fn full_share() -> f32 {
+    1.0
+}
+
+fn anywhere() -> f32 {
+    99.0
+}
+
+fn one_arrow() -> u16 {
+    1
+}
+
+fn default_multishot_spread() -> f32 {
+    0.06
 }
 
 impl Default for Tuning {
@@ -155,6 +186,8 @@ impl Default for Tuning {
                 health_damage: 25.0,
                 stamina: 12.0,
                 max_targets: 1,
+                splash_share: 1.0,
+                splash_radius: 99.0,
                 block_recoil: 8,
                 block_stagger: 0,
             },
@@ -168,6 +201,8 @@ impl Default for Tuning {
                 health_damage: 50.0,
                 stamina: 25.0,
                 max_targets: 3,
+                splash_share: 1.0,
+                splash_radius: 99.0,
                 block_recoil: 0,
                 block_stagger: 24,
             },
@@ -181,6 +216,8 @@ impl Default for Tuning {
                 health_damage: 0.0,
                 stamina: 15.0,
                 max_targets: 1,
+                splash_share: 1.0,
+                splash_radius: 99.0,
                 block_recoil: 0,
                 block_stagger: 0,
             },
@@ -199,6 +236,8 @@ impl Default for Tuning {
             arrow_replenish_floor: 4,
             arrow_replenish_steps: 360,
             arrow_replenish_total: 6,
+            multishot_count: 1,
+            multishot_spread: 0.06,
         }
     }
 }
@@ -284,6 +323,8 @@ static FIELDS: &[Field] = &[
     real!(0.0, 500.0, quick.health_damage),
     real!(0.0, 100.0, quick.stamina),
     whole!(1.0, 20.0, quick.max_targets),
+    real!(0.0, 1.0, quick.splash_share),
+    real!(0.0, 99.0, quick.splash_radius),
     whole!(0.0, 120.0, quick.block_recoil),
     whole!(0.0, 120.0, quick.block_stagger),
     whole!(1.0, 120.0, heavy.windup),
@@ -295,6 +336,8 @@ static FIELDS: &[Field] = &[
     real!(0.0, 500.0, heavy.health_damage),
     real!(0.0, 100.0, heavy.stamina),
     whole!(1.0, 20.0, heavy.max_targets),
+    real!(0.0, 1.0, heavy.splash_share),
+    real!(0.0, 99.0, heavy.splash_radius),
     whole!(0.0, 120.0, heavy.block_recoil),
     whole!(0.0, 120.0, heavy.block_stagger),
     whole!(1.0, 120.0, shove.windup),
@@ -306,6 +349,8 @@ static FIELDS: &[Field] = &[
     real!(0.0, 500.0, shove.health_damage),
     real!(0.0, 100.0, shove.stamina),
     whole!(1.0, 20.0, shove.max_targets),
+    real!(0.0, 1.0, shove.splash_share),
+    real!(0.0, 99.0, shove.splash_radius),
     whole!(0.0, 120.0, shove.block_recoil),
     whole!(0.0, 120.0, shove.block_stagger),
     real!(0.0, 1.0, friendly_damage),
@@ -323,6 +368,8 @@ static FIELDS: &[Field] = &[
     whole!(0.0, 60.0, arrow_replenish_floor),
     whole!(0.0, 3600.0, arrow_replenish_steps),
     whole!(0.0, 120.0, arrow_replenish_total),
+    whole!(1.0, 5.0, multishot_count),
+    real!(0.0, 1.0, multishot_spread),
 ];
 
 impl Tuning {

@@ -187,15 +187,27 @@ struct Waiting(Gate);
 #[derive(Resource, Default)]
 struct Typing(bool);
 
+/// Whether the paused character examine panel shows. On by default:
+/// pausing is how you look at who you are holding. C toggles it.
+#[derive(Resource)]
+struct ExamineShown(bool);
+
+impl Default for ExamineShown {
+    fn default() -> Self {
+        ExamineShown(true)
+    }
+}
+
 /// Keys that belong to the computer, such as those of Cmd-Tab, and the
 /// sandbox's own, which do their one job and do not start the fight.
-const NOT_A_START: [KeyCode; 17] = [
+const NOT_A_START: [KeyCode; 18] = [
     KeyCode::KeyR,
     KeyCode::KeyT,
     KeyCode::KeyP,
     KeyCode::KeyN,
     KeyCode::KeyV,
     KeyCode::KeyO,
+    KeyCode::KeyC,
     KeyCode::Minus,
     KeyCode::Equal,
     KeyCode::Tab,
@@ -298,6 +310,7 @@ fn main() -> AppExit {
 fn fight(app: &mut App) {
     app.init_resource::<Waiting>()
         .init_resource::<Typing>()
+        .init_resource::<ExamineShown>()
         .init_resource::<Many>()
         .add_systems(
             PreUpdate,
@@ -628,6 +641,7 @@ enum Action {
     Watch,
     WakeAsAlly(bool),
     Overlays,
+    Examine,
     Tune(Tuning),
     Save,
     Reload,
@@ -659,6 +673,7 @@ struct Stage<'w> {
     waiting: ResMut<'w, Waiting>,
     latch: ResMut<'w, InputLatch>,
     overlays: ResMut<'w, Overlays>,
+    examine: ResMut<'w, ExamineShown>,
     blend: ResMut<'w, Blend>,
     logs: ResMut<'w, Logs>,
     scenarios: ResMut<'w, Scenarios>,
@@ -737,6 +752,7 @@ impl Stage<'_> {
             }
             Action::WakeAsAlly(on) => session.wake_as_ally = on,
             Action::Overlays => self.overlays.0 = !self.overlays.0,
+            Action::Examine => self.examine.0 = !self.examine.0,
             Action::Tune(tuning) => {
                 session.set_tuning(tuning);
                 self.retune();
@@ -904,6 +920,7 @@ fn hotkeys(
             KeyCode::Tab => Action::NextFighter,
             KeyCode::KeyV => Action::Watch,
             KeyCode::KeyO => Action::Overlays,
+            KeyCode::KeyC => Action::Examine,
             _ => continue,
         };
         stage.act(action);
@@ -1035,7 +1052,7 @@ fn panel(
     } else if stage.game.0.paused && stage.latch.on_pad() {
         Some("Paused")
     } else if stage.game.0.paused {
-        Some("Paused. N: one step. P: go on")
+        Some("Paused. N: one step. P: go on. C: character")
     } else {
         None
     };
@@ -1104,12 +1121,83 @@ fn panel(
                 });
             });
     }
+    examine_window(context, &stage);
     over_panel.0 = pointer_is_the_panels(context);
     typing.0 = is_typing(context);
     for action in actions {
         stage.act(action);
     }
     Ok(())
+}
+
+/// The paused character examine panel: who you are holding, proxies with
+/// bars, and the derived numbers grouped with what they mean in play.
+/// Shown only while paused and toggled on; the words come from
+/// `sim::stats::examine`, this only draws them.
+fn examine_window(context: &egui::Context, stage: &Stage) {
+    if !stage.game.0.paused || !stage.examine.0 {
+        return;
+    }
+    let sim = &stage.sim;
+    let Some(me) = sim
+        .driver
+        .possessed
+        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
+    else {
+        return;
+    };
+    let panel = sim::stats::examine(me, &sim.world.tuning);
+    egui::Window::new("Character")
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .resizable(false)
+        .show(context, |ui| {
+            ui.set_width(440.0);
+            ui.strong(&panel.title);
+            ui.label(format!("Skills: {}", panel.skills));
+            ui.label(&panel.current);
+            ui.separator();
+            for proxy in &panel.proxies {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{} {:>2}", proxy.name, proxy.score));
+                    ui.add(
+                        egui::ProgressBar::new(proxy.fill)
+                            .desired_width(120.0)
+                            .show_percentage(),
+                    );
+                    ui.weak(proxy.moves);
+                });
+            }
+            let most = ui.ctx().content_rect().height() - 320.0;
+            egui::ScrollArea::vertical()
+                .max_height(most.max(140.0))
+                .show(ui, |ui| {
+                    for (group, lines) in &panel.groups {
+                        ui.separator();
+                        ui.strong(*group);
+                        for line in lines {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{}: {}", line.label, line.value));
+                            });
+                            ui.weak(format!("    {}", line.plain));
+                        }
+                    }
+                    ui.separator();
+                    ui.strong("Gear");
+                    if panel.modifiers.is_empty() {
+                        ui.weak("no modifiers: the class sheet as written");
+                    }
+                    for modifier in &panel.modifiers {
+                        ui.label(modifier);
+                    }
+                });
+            ui.separator();
+            // Hints for the device in hand.
+            if stage.latch.on_pad() {
+                ui.weak("Paused. Keyboard: P go on · N one step · Tab next fighter · C hide");
+            } else {
+                ui.weak("P go on · N one step · Tab next fighter · C hide");
+            }
+        });
 }
 
 /// Whether the keys pressed now are being typed into a panel.
@@ -1223,6 +1311,13 @@ fn tools(ui: &mut egui::Ui, stage: &Stage, actions: &mut Vec<Action>) {
         let mut shown = stage.overlays.0;
         if ui.checkbox(&mut shown, "Overlays").changed() {
             actions.push(Action::Overlays);
+        }
+        let mut examine = stage.examine.0;
+        if ui
+            .checkbox(&mut examine, "Character when paused (C)")
+            .changed()
+        {
+            actions.push(Action::Examine);
         }
     });
     let mut wake = session.wake_as_ally;
@@ -1666,6 +1761,41 @@ mod tests {
         frame(&mut app);
         assert_eq!(frame(&mut app), held + 1, "N did not step once");
         assert_eq!(frame(&mut app), held + 1, "N stepped again");
+        Ok(())
+    }
+
+    #[test]
+    fn c_toggles_the_character_panel_without_starting_the_fight() -> Result<(), String> {
+        let mut app = sandbox()?;
+        frame(&mut app);
+        assert!(app.world().resource::<ExamineShown>().0, "shown by default");
+        press(&mut app, KeyCode::KeyC);
+        frame(&mut app);
+        assert_eq!(frame(&mut app), 0, "C started the fight");
+        assert!(
+            !app.world().resource::<ExamineShown>().0,
+            "C did not hide it"
+        );
+        press(&mut app, KeyCode::KeyC);
+        frame(&mut app);
+        assert!(
+            app.world().resource::<ExamineShown>().0,
+            "C did not show it"
+        );
+        // Paused with the panel on, the panels draw without complaint.
+        start(&mut app);
+        press(&mut app, KeyCode::KeyP);
+        frame(&mut app);
+        app.insert_resource(Tab::Controls)
+            .init_resource::<bevy_egui::EguiUserTextures>();
+        let entity = app.world_mut().spawn(bevy_egui::PrimaryEguiContext).id();
+        let mut context = app
+            .world_mut()
+            .get_mut::<bevy_egui::EguiContext>(entity)
+            .ok_or("no context")?
+            .get_mut()
+            .clone();
+        draw_panel(&mut app, &mut context)?;
         Ok(())
     }
 

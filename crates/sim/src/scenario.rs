@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::fighter::Side;
 use crate::scenario_file::ScenarioFile;
 use crate::skills::Skill;
+use crate::stats::{Abilities, StatModifier};
 use crate::troops::{Order, TroopKind};
 
 /// The skill of an ordinary soldier, who has the habits of one (see `ai`).
@@ -41,6 +42,12 @@ pub struct Spawn {
     pub arrows: Option<u16>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<Skill>,
+    /// Proxy scores in place of the class base, where a scenario says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abilities: Option<Abilities>,
+    /// Gear-shaped modifiers to the derived sheet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifiers: Vec<StatModifier>,
 }
 
 fn is_warrior(kind: &TroopKind) -> bool {

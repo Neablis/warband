@@ -38,6 +38,8 @@ fn duel(name: &str, level: u8, blue_skill: f32, red_skill: f32) -> Scenario {
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     };
     Scenario {
         name: name.to_owned(),
@@ -66,6 +68,8 @@ fn against_three(name: &str, stands: bool) -> Scenario {
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }];
     spawns.extend([-1.5, 0.0, 1.5].map(|y| recruit(Vec2::new(3.0, y))));
     Scenario {
@@ -91,6 +95,8 @@ fn champion_against(name: &str, recruits: u16) -> Scenario {
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }];
     spawns.extend((0..recruits).map(|i| {
         let (rank, place) = (f32::from(i / 5), f32::from(i % 5));
@@ -131,6 +137,8 @@ fn crowd(name: &str) -> Scenario {
                     fire_anyway: false,
                     arrows: None,
                     skills: Vec::new(),
+                    abilities: None,
+                    modifiers: Vec::new(),
                 });
             }
         }
@@ -157,6 +165,8 @@ fn recruit(pos: Vec2) -> Spawn {
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }
 }
 

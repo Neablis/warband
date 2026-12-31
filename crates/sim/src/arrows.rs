@@ -5,7 +5,6 @@
 use crate::combat::{self, Caught, Event};
 use crate::dice::Dice;
 use crate::fighter::{AttackKind, FighterId, Side, Stance};
-use crate::power::stat_mult;
 use crate::troops::troop;
 use crate::tuning::Tuning;
 use crate::world::{STEPS_PER_SECOND, World};
@@ -31,6 +30,9 @@ pub struct Projectile {
     /// The shooter's level, for damage.
     pub level: u8,
     pub damage_mult: f32,
+    /// The shooter's derived arrow damage, taken at the loose.
+    pub damage: f32,
+    pub guard_damage: f32,
     pub pierce_share: f32,
     pub stamina_refund: f32,
 }
@@ -53,12 +55,11 @@ pub struct ShotPreview {
 
 fn spread_of(world: &World, i: usize, fraction: f32) -> f32 {
     let f = &world.fighters[i];
-    let profile = crate::skills::profile(&f.skills, f.level);
     let pressure = world
         .fighters
         .iter()
         .any(|e| e.side != f.side && e.stance != Stance::Down && e.pos.distance(f.pos) < 7.0);
-    profile.spread_mult
+    f.stats.flat_spread_mult
         * (0.012 + if pressure { 0.035 } else { 0.0 } + if f.stamina <= 1.0 { 0.05 } else { 0.0 })
         * (1.15 - fraction * 0.5)
 }
@@ -129,9 +130,8 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
     else {
         return None;
     };
-    let profile = crate::skills::profile(&f.skills, f.level);
     let fraction =
-        (f32::from(drawn.min(profile.draw_steps)) / f32::from(profile.draw_steps)).clamp(0.0, 1.0);
+        (f32::from(drawn.min(f.stats.draw_steps)) / f32::from(f.stats.draw_steps)).clamp(0.0, 1.0);
     if arcing {
         let spread = spread_of(world, i, fraction);
         let (landing, scatter) = arc_centre(
@@ -140,8 +140,8 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
             aim,
             &bow,
             spread,
-            profile.arc_scatter_mult,
-            profile.arc_sweep_steps,
+            f.stats.arc_scatter_mult,
+            f.stats.arc_sweep_steps,
             // The loose counts this step's draw first, so the ring shown
             // is the ring a release now would loose at.
             drawn.saturating_add(1),
@@ -158,9 +158,10 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
         Some(ShotPreview {
             arcing: false,
             start: f.pos,
-            landing: f.pos + f.facing * bow.flat_range,
+            landing: f.pos + f.facing * f.stats.arrow_range,
             scatter: 0.0,
-            flight_steps: (bow.flat_range / bow.flat_speed * f32::from(STEPS_PER_SECOND)) as u16,
+            flight_steps: (f.stats.arrow_range / f.stats.arrow_speed * f32::from(STEPS_PER_SECOND))
+                as u16,
             fraction,
         })
     }
@@ -246,7 +247,7 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
         };
         let command = crate::command::of(&world.commands_snapshot, world.fighters[i].id);
         let profile = crate::skills::profile(&world.fighters[i].skills, world.fighters[i].level);
-        let full = profile.draw_steps;
+        let full = world.fighters[i].stats.draw_steps;
         let drawn = drawn.saturating_add(1);
         let held = if drawn > full {
             held.saturating_add(1)
@@ -291,8 +292,12 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
             continue;
         }
         let (id, side, pos, facing, level) = (f.id, f.side, f.pos, f.facing, f.level);
-        world.fighters[i].arrows_left -= 1;
-        world.fighters[i].shot_left = profile.recover_steps;
+        let stats = f.stats;
+        // A multishot looses its arrows together and pays for each; a
+        // quiver short of the count looses what it has.
+        let count = stats.multishot_count.min(f.arrows_left).max(1);
+        world.fighters[i].arrows_left -= count;
+        world.fighters[i].shot_left = stats.refire_steps;
         world.shots += 1;
         events.push(Event::Shot { who: id, arcing });
         // Spread: calm, still, skilled and focused hands shoot straighter;
@@ -300,64 +305,77 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
         let spread = spread_of(world, i, fraction);
         let mut dice =
             Dice::new(world.seed ^ world.shots.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA11CE);
-        let error = dice.range(-spread, spread);
-        if arcing {
-            let (centre, scatter) = arc_centre(
-                pos,
-                facing,
-                aim,
-                &bow,
-                spread,
-                profile.arc_scatter_mult,
-                profile.arc_sweep_steps,
-                drawn,
-            );
-            let angle = dice.range(0.0, std::f32::consts::TAU);
-            let radius = scatter * dice.range(0.0, 1.0).sqrt();
-            let landing = centre + Vec2::from_angle(angle) * radius;
-            world.projectiles.push(Projectile {
-                by: id,
-                side,
-                pos,
-                height: 0.0,
-                vel: Vec2::ZERO,
-                arcing: true,
-                landing,
-                start: pos,
-                left: bow.arc_flight_steps,
-                flight: bow.arc_flight_steps,
-                level,
-                damage_mult,
-                pierce_share: profile.pierce_share,
-                stamina_refund: profile.stamina_refund_on_hit,
-            });
-        } else {
-            let speed = bow.flat_speed
-                * (0.62 + 0.38 * fraction)
-                * if profile.pierce_share > 0.0 {
-                    1.45
-                } else {
-                    1.0
-                };
-            let flight = (bow.flat_range / speed * f32::from(STEPS_PER_SECOND)) as u16;
-            let dir = facing.rotate(Vec2::from_angle(error));
-            world.projectiles.push(Projectile {
-                by: id,
-                side,
-                pos,
-                height: 1.2,
-                vel: dir * speed,
-                arcing: false,
-                landing: pos,
-                start: pos,
-                left: flight,
-                flight,
-                level,
-                damage_mult,
-                pierce_share: profile.pierce_share,
-                stamina_refund: profile.stamina_refund_on_hit,
-            });
+        for n in 0..count {
+            // Fanned evenly about the aim; a single arrow is centred, and
+            // rolls its dice in the order it always has.
+            let fan = (f32::from(n) - f32::from(count - 1) / 2.0) * stats.multishot_spread;
+            let error = dice.range(-spread, spread);
+            if arcing {
+                let (centre, scatter) = arc_centre(
+                    pos,
+                    facing,
+                    aim,
+                    &bow,
+                    spread,
+                    stats.arc_scatter_mult,
+                    stats.arc_sweep_steps,
+                    drawn,
+                );
+                let centre = pos + (centre - pos).rotate(Vec2::from_angle(fan));
+                let angle = dice.range(0.0, std::f32::consts::TAU);
+                let radius = scatter * dice.range(0.0, 1.0).sqrt();
+                let landing = centre + Vec2::from_angle(angle) * radius;
+                world.projectiles.push(Projectile {
+                    by: id,
+                    side,
+                    pos,
+                    height: 0.0,
+                    vel: Vec2::ZERO,
+                    arcing: true,
+                    landing,
+                    start: pos,
+                    left: bow.arc_flight_steps,
+                    flight: bow.arc_flight_steps,
+                    level,
+                    damage_mult,
+                    damage: stats.arrow_damage,
+                    guard_damage: stats.arrow_guard_damage,
+                    pierce_share: profile.pierce_share,
+                    stamina_refund: profile.stamina_refund_on_hit,
+                });
+            } else {
+                let speed = stats.arrow_speed
+                    * (0.62 + 0.38 * fraction)
+                    * if profile.pierce_share > 0.0 {
+                        1.45
+                    } else {
+                        1.0
+                    };
+                let flight = (stats.arrow_range / speed * f32::from(STEPS_PER_SECOND)) as u16;
+                let dir = facing.rotate(Vec2::from_angle(error + fan));
+                world.projectiles.push(Projectile {
+                    by: id,
+                    side,
+                    pos,
+                    height: 1.2,
+                    vel: dir * speed,
+                    arcing: false,
+                    landing: pos,
+                    start: pos,
+                    left: flight,
+                    flight,
+                    level,
+                    damage_mult,
+                    damage: stats.arrow_damage,
+                    guard_damage: stats.arrow_guard_damage,
+                    pierce_share: profile.pierce_share,
+                    stamina_refund: profile.stamina_refund_on_hit,
+                });
+            }
         }
+        // Further arrows count as shots for the field-arrow rhythm; the
+        // first kept the seed it always had.
+        world.shots += u64::from(count - 1);
     }
     let mut flying = std::mem::take(&mut world.projectiles);
     flying.retain_mut(|arrow| fly(world, &tuning, arrow, events));
@@ -462,7 +480,6 @@ fn land(
     } else {
         1.0
     };
-    let mult = stat_mult(arrow.level);
     // Intercept, not presence: the shield must face the incoming shot
     // inside the tighter arrow arc, at impact.
     let incoming = if arrow.arcing {
@@ -487,12 +504,12 @@ fn land(
         && !friendly
         && let Some(shooter) = world.fighters.iter_mut().find(|f| f.id == arrow.by)
     {
-        shooter.stamina = (shooter.stamina + arrow.stamina_refund).min(tuning.max_stamina);
+        shooter.stamina = (shooter.stamina + arrow.stamina_refund).min(shooter.stats.max_stamina);
     }
     let _ = target_pos; // arrows that hit break; only misses are scavengable
     let target = &mut world.fighters[at];
     if stops && arrow.pierce_share <= 0.0 {
-        let lost = 5.0 * share * mult * arrow.damage_mult * if timed { 0.5 } else { 1.0 };
+        let lost = arrow.guard_damage * share * arrow.damage_mult * if timed { 0.5 } else { 1.0 };
         if !timed {
             target.stamina = (target.stamina - tuning.guard_block_stamina * share).max(0.0);
             target.since_stamina_use = 0;
@@ -519,7 +536,6 @@ fn land(
     } else {
         1.0
     };
-    // Bow damage is the design's 25, scaled with the tuning as melee damage is.
     // A guard raised in the arc that does not stop arrows is worse than none:
     // it is set against a blade, and the arrow finds the body behind it.
     let guarding_open = target.stance == Stance::Guarding
@@ -529,11 +545,10 @@ fn land(
             arrow.start,
             combat::guard_arc(target, tuning),
         );
-    let amount = tuning.quick.health_damage
+    let amount = arrow.damage
         * arrow.damage_mult
         * if stops { arrow.pierce_share } else { 1.0 }
         * share
-        * mult
         * broken
         * if guarding_open {
             tuning.arrow_vs_guard_mult

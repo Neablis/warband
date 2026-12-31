@@ -9,9 +9,9 @@ use crate::bodies;
 use crate::combat::{self, Event};
 use crate::command::Command;
 use crate::fighter::{Fighter, FighterId, Side, Stance};
-use crate::power::stat_mult;
 use crate::scenario::{Objective, Scenario};
 use crate::skills;
+use crate::stats::{self, class_base};
 use crate::troops::{Order, TroopKind, troop};
 use crate::tuning::Tuning;
 
@@ -39,6 +39,9 @@ pub struct World {
     /// Newest first: each entry is every fighter, in order, after one step.
     history: VecDeque<Vec<Seen>>,
     pub tuning: Tuning,
+    /// The tuning the fighters' derived sheets were computed under. A
+    /// slider moved mid-fight recomputes them, as live tuning always did.
+    stats_tuning: Tuning,
     pub fighters: Vec<Fighter>,
     /// Arrows in the air, in the order they were loosed.
     pub projectiles: Vec<crate::arrows::Projectile>,
@@ -72,7 +75,16 @@ impl World {
         let fighters = (0u32..)
             .zip(&scenario.spawns)
             .map(|(id, spawn)| {
-                let mult = stat_mult(spawn.level);
+                let abilities = spawn.abilities.unwrap_or_else(|| class_base(spawn.troop));
+                let stats = stats::derive(
+                    spawn.troop,
+                    spawn.level,
+                    spawn.ai_skill,
+                    &spawn.skills,
+                    abilities,
+                    &spawn.modifiers,
+                    &tuning,
+                );
                 Fighter {
                     id: FighterId(id),
                     side: spawn.side,
@@ -96,9 +108,9 @@ impl World {
                     }),
                     shot_left: 0,
                     arrows_replenished: 0,
-                    health: troop(spawn.troop).health * (tuning.max_health / 100.0) * mult,
-                    guard: troop(spawn.troop).guard * (tuning.max_guard / 100.0) * mult,
-                    stamina: tuning.max_stamina,
+                    health: stats.max_health,
+                    guard: stats.max_guard,
+                    stamina: stats.max_stamina,
                     stance: Stance::Ready,
                     since_guard_hit: u16::MAX,
                     since_stamina_use: u16::MAX,
@@ -116,7 +128,11 @@ impl World {
                     slowed_left: 0,
                     target: None,
                     skills: spawn.skills.clone(),
-                    nerve: 100.0,
+                    abilities,
+                    modifiers: spawn.modifiers.clone(),
+                    stats,
+                    swing_primary: None,
+                    nerve: stats.nerve,
                     routed: false,
                     engaged: false,
                     opportunity_left: 0,
@@ -135,6 +151,7 @@ impl World {
         }
         let mut world = World {
             history: VecDeque::with_capacity(HISTORY),
+            stats_tuning: tuning.clone(),
             tuning,
             fighters,
             projectiles: Vec::new(),
@@ -229,6 +246,7 @@ impl World {
     }
 
     pub fn step(&mut self, commands: &[Command], events: &mut Vec<Event>) {
+        self.refresh_stats();
         self.commands_snapshot.clear();
         self.commands_snapshot.extend_from_slice(commands);
         // Orders ride on commands, so a player and the AI give them the same way.
@@ -266,6 +284,30 @@ impl World {
         self.moving.knocked = knocked;
     }
 
+    /// Recomputes every derived sheet if the tuning in force has moved
+    /// since they were derived. Current health, guard and stamina are
+    /// kept, capped at the new maxima: a slider neither heals nor wounds.
+    pub fn refresh_stats(&mut self) {
+        if self.tuning == self.stats_tuning {
+            return;
+        }
+        self.stats_tuning = self.tuning.clone();
+        for f in &mut self.fighters {
+            f.stats = stats::derive(
+                f.troop,
+                f.level,
+                f.ai_skill,
+                &f.skills,
+                f.abilities,
+                &f.modifiers,
+                &self.tuning,
+            );
+            f.health = f.health.min(f.stats.max_health);
+            f.guard = f.guard.min(f.stats.max_guard);
+            f.stamina = f.stamina.min(f.stats.max_stamina);
+        }
+    }
+
     /// The side still standing once the other has no one. `None` while both
     /// stand, and when neither does.
     pub fn winner(&self) -> Option<Side> {
@@ -298,6 +340,7 @@ impl World {
             // What the past looked like follows from the states hashed before.
             history: _,
             tuning: _,
+            stats_tuning: _,
             fighters,
             projectiles,
             field_arrows,
@@ -389,6 +432,10 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         slowed_left,
         target,
         skills,
+        abilities,
+        modifiers,
+        stats: _,
+        swing_primary,
         nerve,
         routed,
         engaged,
@@ -410,6 +457,23 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     }
     if !skills.is_empty() {
         skills.hash(hasher);
+    }
+    // Only off the class base, so a default fight hashes as it did before
+    // stats existed. The derived sheet follows from these and the tuning.
+    if *abilities != class_base(*troop) || !modifiers.is_empty() {
+        abilities.hash(hasher);
+        for m in modifiers {
+            m.field.hash(hasher);
+            m.add.to_bits().hash(hasher);
+            m.mult.to_bits().hash(hasher);
+        }
+    }
+    // Splash bookkeeping matters only where splash is not the old
+    // full-damage-to-everyone-in-the-arc.
+    if swing_primary.is_some()
+        && (fighter.stats.heavy_splash_share < 1.0 || fighter.stats.quick_splash_share < 1.0)
+    {
+        swing_primary.hash(hasher);
     }
     if *routed || *engaged || *nerve < 99.9 {
         (nerve.to_bits(), routed, engaged, opportunity_left).hash(hasher);

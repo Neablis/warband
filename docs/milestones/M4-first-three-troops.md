@@ -502,3 +502,18 @@ First tuning pass: swept arrow_slow_speed 1.0/0.8/0.6; band score
 (class stats and roles), not a tuning.ron knob, so no number was changed
 blind. Next tuning step needs class stats as sweepable data and targets
 Mitchell accepts (counter band, level ratio) before search.
+
+## Character stats and examine panel (Mitchell, 2026-12-30)
+
+D&D proxies STR/DEX/CON/INT/WIS/CHA boxed over a real derived sheet
+(`crates/sim/src/stats.rs`, spec `docs/specs/2026-12-30-character-stats.md`).
+Class-base abilities derive exactly the old numbers — golden hashes
+unchanged — and abilities, gear-shaped modifiers (add, then multiply,
+total multiplier capped 0.5-2.0, per-field caps), scenario-group
+`abilities:`/`modifiers:`, and new sweepable tuning fields move them.
+Splash answered and built: heavy used to hit 3 targets at full damage
+with no falloff; now share/radius/max-targets per attack, defaults equal
+to the old behaviour. Multishot: count/spread, default 1, each arrow
+paid from the quiver. Paused examine panel (P pause, C toggle, on by
+default) shows the possessed fighter's proxies with bars, grouped
+derived stats translated into play, gear deltas and current pools.

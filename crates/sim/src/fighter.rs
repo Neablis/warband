@@ -4,6 +4,7 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::skills::Skill;
+use crate::stats::{Abilities, DerivedStats, StatModifier};
 use crate::troops::TroopKind;
 
 /// A fighter's index into `World::fighters`.
@@ -141,6 +142,15 @@ pub struct Fighter {
     /// `target_stickiness` at 0.
     pub target: Option<FighterId>,
     pub skills: Vec<Skill>,
+    /// The proxy sheet, and the modifiers gear or a scenario gave them.
+    pub abilities: Abilities,
+    pub modifiers: Vec<StatModifier>,
+    /// The real numbers this fighter fights with, derived at spawn from
+    /// class, level, skills, abilities and modifiers (see `stats`).
+    pub stats: DerivedStats,
+    /// The first target the current swing landed on: splash is measured
+    /// from them. `None` until a swing connects.
+    pub swing_primary: Option<FighterId>,
     /// 0..100 in line fights; 100 and inert elsewhere.
     pub nerve: f32,
     pub routed: bool,

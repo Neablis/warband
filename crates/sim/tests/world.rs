@@ -25,6 +25,8 @@ fn spawn(side: Side, level: u8, pos: Vec2) -> Spawn {
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }
 }
 

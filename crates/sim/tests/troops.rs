@@ -22,6 +22,8 @@ fn spawn(side: Side, kind: TroopKind, x: f32, y: f32) -> Spawn {
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
     }
 }
 

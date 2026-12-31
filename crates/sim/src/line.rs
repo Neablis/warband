@@ -94,11 +94,11 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
             if friends >= 6.0 {
                 f.nerve += 0.12;
             }
-            f.nerve = f.nerve.clamp(0.0, 100.0);
-            if !f.routed && f.nerve <= 18.0 {
+            f.nerve = f.nerve.clamp(0.0, f.stats.nerve);
+            if !f.routed && f.nerve <= 18.0 * f.stats.nerve / 100.0 {
                 f.routed = true;
                 events.push(Event::Routed { who: f.id });
-            } else if f.routed && f.nerve >= 55.0 && !f.engaged {
+            } else if f.routed && f.nerve >= 55.0 * f.stats.nerve / 100.0 && !f.engaged {
                 f.routed = false;
                 events.push(Event::Rallied { who: f.id });
             }

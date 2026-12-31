@@ -66,6 +66,8 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
             fire_anyway: false,
             arrows: None,
             skills: Vec::new(),
+            abilities: None,
+            modifiers: Vec::new(),
         })
         .collect();
     let scenario = Scenario {

@@ -400,7 +400,7 @@ pub fn decide(
         return Command::default();
     }
     let skill = own.ai_skill.clamp(0.0, 1.0);
-    let delay = reaction_steps(skill);
+    let delay = own.stats.reaction_steps;
     let Some(mut enemy) = choose_target(world, own, delay, places, mind.engaging) else {
         mind.target = None;
         return Command::default();
@@ -539,7 +539,7 @@ pub fn decide(
         release_place(own, mind, places);
         return command;
     }
-    let around = around(world, own, &enemy, reaction_steps(skill), mind.turn);
+    let around = around(world, own, &enemy, own.stats.reaction_steps, mind.turn);
     if let Some(command) = shield_act(world, own, &enemy, mind) {
         mind.intent = Intent::Block;
         release_place(own, mind, places);
@@ -560,7 +560,7 @@ pub fn decide(
         release_place(own, mind, places);
         return command;
     }
-    note_block(world.tick, own, reaction_steps(skill), mind);
+    note_block(world.tick, own, own.stats.reaction_steps, mind);
     mind.guard_seen = if enemy.stance == Stance::Guarding {
         mind.guard_seen.saturating_add(1).min(2 * GUARD_IS_HABIT)
     } else {
@@ -729,6 +729,8 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
 
 /// Whether the enemy's guard would cover a blow from `from`.
 fn guards(world: &World, enemy: &Enemy, from: Vec2) -> bool {
+    // The AI's estimate of a guard arc, as it has always approximated it;
+    // the blow itself resolves against the derived arc in combat.
     combat::within_arc(enemy.pos, enemy.facing, from, world.tuning.guard_arc_deg)
 }
 
@@ -781,14 +783,6 @@ fn weigh_habits(skill: f32, seen: Stance, mind: &mut Mind) {
     }
     mind.saw_attack = attacking;
     mind.saw_recovery = matches!(seen, Stance::Recovery { .. });
-}
-
-/// 24 steps at no skill down to 15, a quarter of a second, at full skill.
-pub(crate) fn reaction_steps(skill: f32) -> u16 {
-    let wanted = 24.0 - 9.0 * skill;
-    (15..24)
-        .find(|&steps| f32::from(steps) + 0.5 > wanted)
-        .unwrap_or(24)
 }
 
 /// The enemy `own` goes for: every choice of one goes through here. With no
@@ -926,7 +920,7 @@ fn think(
     skill: f32,
     mind: &mut Mind,
 ) -> Intent {
-    let stamina = own.stamina / world.tuning.max_stamina;
+    let stamina = own.stamina / own.stats.max_stamina;
     if stamina < EXHAUSTED {
         mind.resting = true;
     } else if stamina >= RESTED {
@@ -950,7 +944,7 @@ fn think(
     } else if feared(own, enemy) {
         Intent::Strike
     } else if mind.blocked_at.is_some_and(|at| {
-        let reaction = u32::from(reaction_steps(skill));
+        let reaction = u32::from(own.stats.reaction_steps);
         (reaction..reaction + u32::from(COUNTER_WINDOW)).contains(&world.tick.saturating_sub(at))
     }) && !matches!(own.stance, Stance::Staggered { .. })
     {
@@ -1329,8 +1323,7 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
     // range, or a heavy tell; down between volleys so pace is full and
     // the guard mends. A worn guard is rested unless an arrow is about
     // to land on it.
-    let guard_frac =
-        own.guard / (troop(own.troop).guard * (world.tuning.max_guard / 100.0)).max(1.0);
+    let guard_frac = own.guard / own.stats.max_guard.max(1.0);
     let bows_drawing = world.fighters.iter().any(|f| {
         f.side != own.side
             && matches!(f.stance, Stance::Drawing { left, .. } if left <= 12)
@@ -1568,14 +1561,14 @@ fn archer_shoot(
             && in_lane(own.pos, pos, f.pos)
     });
     let profile = crate::skills::profile(&own.skills, own.level);
-    let scatter = crate::arrows::arc_scatter(&bow, distance, profile.arc_scatter_mult, 0.012);
+    let scatter = crate::arrows::arc_scatter(&bow, distance, own.stats.arc_scatter_mult, 0.012);
     let friend_at_risk = world.fighters.iter().any(|f| {
         f.side == own.side
             && f.id != own.id
             && f.stance != Stance::Down
             && f.pos.distance(pos) <= 2.0 * scatter
     });
-    let flat_ok = distance <= bow.flat_range && (!lane_blocked || anyway);
+    let flat_ok = distance <= own.stats.arrow_range && (!lane_blocked || anyway);
     let arc_ok = distance >= bow.arc_min_range && (!friend_at_risk || anyway);
     // Flat when the lane is clear (faster, surer); arcing over friends
     // or past flat range. A blocked flat lane with a safe arc arcs.
@@ -1593,8 +1586,8 @@ fn archer_shoot(
         // Rolled once per shot: worse at range, against movement, and
         // without skill. Held through the draw, so re-aiming tracks
         // the target, not the error.
-        let spread = (0.004 + 0.02 * (1.0 - skill) + vel.length() * 0.002)
-            * crate::skills::profile(&own.skills, own.level).spread_mult;
+        let spread =
+            (0.004 + 0.02 * (1.0 - skill) + vel.length() * 0.002) * own.stats.flat_spread_mult;
         mind.aim_error = mind.dice.range(-spread, spread);
     }
     // Deadeye waits for full draw and a held beat; Skirmisher looses
@@ -1602,12 +1595,12 @@ fn archer_shoot(
     // shot also waits for its ring to sweep out to the target: loosing
     // earlier lands near, however good the aim.
     let path_want = match profile.path {
-        crate::skills::ArcherPath::Deadeye => profile.draw_steps + 4,
-        crate::skills::ArcherPath::Skirmisher => profile.draw_steps * 3 / 5,
-        _ => profile.draw_steps,
+        crate::skills::ArcherPath::Deadeye => own.stats.draw_steps + 4,
+        crate::skills::ArcherPath::Skirmisher => own.stats.draw_steps * 3 / 5,
+        _ => own.stats.draw_steps,
     };
     let sweep_want = if arcing {
-        crate::arrows::arc_sweep_steps_to(&bow, profile.arc_sweep_steps, distance)
+        crate::arrows::arc_sweep_steps_to(&bow, own.stats.arc_sweep_steps, distance)
     } else {
         0
     };
@@ -1660,7 +1653,7 @@ fn archer_shoot(
     let want = if arcing {
         path_want.max(crate::arrows::arc_sweep_steps_to(
             &bow,
-            profile.arc_sweep_steps,
+            own.stats.arc_sweep_steps,
             own.pos.distance(aim_at),
         ))
     } else {
@@ -1774,7 +1767,7 @@ fn archer_act(
     if own.arrows_left == 0 || enemy.distance <= 3.5 {
         return None;
     }
-    let delay = reaction_steps(skill);
+    let delay = own.stats.reaction_steps;
     let face = enemy.pos - own.pos;
     let toward = face.normalize_or_zero();
     if enemy.distance < 5.0 {
@@ -1817,7 +1810,7 @@ fn archer_act(
             );
         }
     }
-    mind.archer_until = world.tick + 6;
+    mind.archer_until = world.tick + u32::from(own.stats.targeting_steps);
     // Score every enemy in range; keep the best few to check lanes for.
     struct Cand {
         id: FighterId,

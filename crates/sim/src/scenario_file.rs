@@ -17,6 +17,7 @@ use crate::fighter::Side;
 use crate::maths;
 use crate::scenario::{ORDINARY_SKILL, Objective, Scenario, SideData, Spawn};
 use crate::skills::{self, Skill};
+use crate::stats::{Abilities, StatModifier};
 use crate::troops::{Order, TroopKind};
 use crate::tuning::Tuning;
 
@@ -135,6 +136,13 @@ pub struct Group {
     /// Not yet: must be empty.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// Proxy scores in place of the class base, for the whole group.
+    /// Left out, the class base stands and the fight is as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub abilities: Option<Abilities>,
+    /// Gear-shaped modifiers to each member's derived sheet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modifiers: Vec<StatModifier>,
 }
 
 /// Ranks run back from the enemy: towards -x for Blue and +x for Red. Files run
@@ -520,6 +528,8 @@ impl ScenarioFile {
                         .iter()
                         .filter_map(|n| Skill::from_name(n))
                         .collect(),
+                    abilities: group.abilities,
+                    modifiers: group.modifiers.clone(),
                 });
             }
         }
@@ -548,6 +558,12 @@ fn check(group: &Group) -> Result<(), String> {
         .map(|n| Skill::from_name(n).ok_or_else(|| format!("unknown skill {n}")))
         .collect();
     let parsed = parsed?;
+    if let Some(abilities) = &group.abilities {
+        abilities.validate()?;
+    }
+    for modifier in &group.modifiers {
+        modifier.validate()?;
+    }
     for level in &group.levels {
         skills::validate(&parsed, *level)?;
     }

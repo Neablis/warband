@@ -7,7 +7,6 @@ use crate::bodies::Grid;
 use crate::command::{self, Command};
 use crate::fighter::{AttackKind, Fighter, FighterId, Press, Remembered, Stance};
 use crate::maths;
-use crate::power::stat_mult;
 use crate::troops::troop;
 use crate::tuning::{AttackTuning, Tuning};
 use crate::world::STEPS_PER_SECOND;
@@ -133,7 +132,7 @@ pub(crate) fn advance_stances(
             }
             Stance::Active { kind, left } => {
                 f.stance = match left.saturating_sub(1) {
-                    0 => recovery(attack(tuning, kind).recovery.saturating_add(f.recoil)),
+                    0 => recovery(recovery_steps(f, tuning, kind).saturating_add(f.recoil)),
                     left => Stance::Active { kind, left },
                 };
             }
@@ -172,7 +171,7 @@ fn wind_up(
 ) {
     // Holding on at the end of a quick's wind-up makes it a heavy, so a quick is never delayed.
     if kind == AttackKind::Quick
-        && elapsed == tuning.quick.windup
+        && elapsed == f.stats.quick_windup
         && held
         && troop(f.troop).heavy.is_some()
     {
@@ -184,7 +183,7 @@ fn wind_up(
         }
     }
     let numbers = attack(tuning, kind);
-    if elapsed < numbers.windup {
+    if elapsed < windup_steps(f, tuning, kind) {
         f.stance = Stance::WindUp { kind, elapsed };
     } else {
         f.stance = Stance::Active {
@@ -193,6 +192,7 @@ fn wind_up(
         };
         f.struck.clear();
         f.slipped.clear();
+        f.swing_primary = None;
         f.recoil = 0;
         events.push(Event::Swung { who: f.id, kind });
     }
@@ -476,7 +476,14 @@ fn collect_blows(
             continue;
         };
         let numbers = attack(tuning, kind);
-        let mut room = usize::from(numbers.max_targets).saturating_sub(attacker.struck.len());
+        let (splash_share, splash_radius, splash_max) = splash(attacker, tuning, kind);
+        let mut room = usize::from(splash_max).saturating_sub(attacker.struck.len());
+        // Where splash is measured from: the primary already struck, if
+        // the swing connected on an earlier step.
+        let mut primary_at = attacker
+            .swing_primary
+            .and_then(|id| fighters.get(usize::try_from(id.0).ok()?))
+            .map(|f| f.pos);
         grid.within(attacker.pos, numbers.reach + tuning.body_radius, near);
         targets.clear();
         targets.extend(near.iter().filter_map(|&(id, _)| {
@@ -491,6 +498,7 @@ fn collect_blows(
         targets.sort_by(|a, b| a.0.total_cmp(&b.0));
         struck.clear();
         slipped.clear();
+        let mut new_primary = None;
         for &(_, on) in targets.iter() {
             if room == 0 {
                 break;
@@ -506,7 +514,19 @@ fn collect_blows(
                 });
                 continue;
             }
+            // Beyond the primary, only those near the primary splash.
+            // One too far is passed over, not spent: a later step of the
+            // swing may still reach them as the primary's neighbour.
+            let share = match primary_at {
+                None => 1.0,
+                Some(at) if target.pos.distance(at) <= splash_radius => splash_share,
+                Some(_) => continue,
+            };
             room -= 1;
+            if primary_at.is_none() {
+                primary_at = Some(target.pos);
+                new_primary = Some(target.id);
+            }
             struck.push(target.id);
             blows.push(Blow {
                 by,
@@ -514,13 +534,16 @@ fn collect_blows(
                 kind,
                 force: match kind {
                     AttackKind::Quick | AttackKind::Heavy => {
-                        force(attacker, target, kind, numbers, tuning)
+                        force(attacker, target, kind, share, tuning)
                     }
                     AttackKind::Shove | AttackKind::Arrow => Force::Shove,
                 },
             });
         }
         if let Some(attacker) = fighters.get_mut(by) {
+            if new_primary.is_some() {
+                attacker.swing_primary = new_primary;
+            }
             attacker.struck.append(struck);
             attacker.slipped.append(slipped);
         }
@@ -532,35 +555,30 @@ fn force(
     attacker: &Fighter,
     target: &Fighter,
     kind: AttackKind,
-    numbers: &AttackTuning,
+    share: f32,
     tuning: &Tuning,
 ) -> Force {
-    let mult = stat_mult(attacker.level);
     let in_front = within_arc(
         target.pos,
         target.facing,
         attacker.pos,
         guard_arc(target, tuning),
     );
-    // A type's damage is its design row scaled by how far the tuning in force
-    // sits from the warrior's design row, so M3's numbers stay the baseline.
-    let mine = troop(attacker.troop);
+    // The derived sheet already carries class, level, tuning, abilities
+    // and gear; `share` is 1 for the primary and the splash share beyond.
     let (health, guard) = match kind {
         AttackKind::Quick => (
-            mine.quick_health * numbers.health_damage / 25.0,
-            mine.quick_guard * numbers.guard_damage / 25.0,
+            attacker.stats.quick_health_damage,
+            attacker.stats.quick_guard_damage,
         ),
-        AttackKind::Heavy => {
-            let (h, g) = mine.heavy.unwrap_or((mine.quick_health, mine.quick_guard));
-            (
-                h * numbers.health_damage / 50.0,
-                g * numbers.guard_damage / 60.0,
-            )
-        }
-        AttackKind::Shove | AttackKind::Arrow => (numbers.health_damage, numbers.guard_damage),
+        AttackKind::Heavy => (
+            attacker.stats.heavy_health_damage,
+            attacker.stats.heavy_guard_damage,
+        ),
+        AttackKind::Shove | AttackKind::Arrow => (0.0, 0.0),
     };
     if target.stance == Stance::Guarding && in_front {
-        return Force::Guard(guard * mult);
+        return Force::Guard(guard * share);
     }
     let caught = match target.stance {
         Stance::WindUp { kind, .. } => Caught::WindingUp(kind),
@@ -586,7 +604,7 @@ fn force(
         | Stance::Down => 1.0,
     };
     Force::Health {
-        amount: health * mult * broken,
+        amount: health * share * broken,
         caught,
     }
 }
@@ -798,7 +816,7 @@ pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning, events: &mut
         }
         if stamina_rate > 0.0 && f.since_stamina_use >= tuning.stamina_regen_delay {
             let gain = tuning.stamina_regen * stamina_rate * seconds;
-            f.stamina = (f.stamina + gain).min(tuning.max_stamina);
+            f.stamina = (f.stamina + gain).min(f.stats.max_stamina);
         }
         f.since_guard_hit = f.since_guard_hit.saturating_add(1);
         f.since_stamina_use = f.since_stamina_use.saturating_add(1);
@@ -814,8 +832,44 @@ fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
 }
 
 /// The arc this fighter's guard covers: their type's, scaled with the tuning's.
-pub(crate) fn guard_arc(f: &Fighter, tuning: &Tuning) -> f32 {
-    troop(f.troop).guard_arc_deg * tuning.guard_arc_deg / 120.0
+pub(crate) fn guard_arc(f: &Fighter, _tuning: &Tuning) -> f32 {
+    f.stats.guard_arc_deg
+}
+
+/// Windup and recovery steps of one attack for this fighter: derived for
+/// quick and heavy, the tuning's for a shove.
+fn windup_steps(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> u16 {
+    match kind {
+        AttackKind::Quick => f.stats.quick_windup,
+        AttackKind::Heavy => f.stats.heavy_windup,
+        AttackKind::Shove | AttackKind::Arrow => tuning.shove.windup,
+    }
+}
+
+fn recovery_steps(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> u16 {
+    match kind {
+        AttackKind::Quick => f.stats.quick_recovery,
+        AttackKind::Heavy => f.stats.heavy_recovery,
+        AttackKind::Shove | AttackKind::Arrow => tuning.shove.recovery,
+    }
+}
+
+/// Splash share, radius and target cap of one attack for this fighter.
+fn splash(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> (f32, f32, u16) {
+    match kind {
+        AttackKind::Quick => (
+            f.stats.quick_splash_share,
+            f.stats.quick_splash_radius,
+            f.stats.quick_splash_max_targets,
+        ),
+        AttackKind::Heavy => (
+            f.stats.heavy_splash_share,
+            f.stats.heavy_splash_radius,
+            f.stats.heavy_splash_max_targets,
+        ),
+        // A shove pins one, as it always has.
+        AttackKind::Shove | AttackKind::Arrow => (1.0, 99.0, tuning.shove.max_targets),
+    }
 }
 
 fn start_draw(f: &mut Fighter, command: Command) {
@@ -825,9 +879,8 @@ fn start_draw(f: &mut Fighter, command: Command) {
     if f.arrows_left == 0 || f.shot_left > 0 {
         return;
     }
-    let profile = crate::skills::profile(&f.skills, f.level);
     f.stance = Stance::Drawing {
-        left: profile.draw_steps,
+        left: f.stats.draw_steps,
         arcing: command.arcing,
         aim: command.aim,
         drawn: 0,
@@ -843,12 +896,12 @@ fn recovery(left: u16) -> Stance {
     }
 }
 
-pub(crate) fn max_health(f: &Fighter, tuning: &Tuning) -> f32 {
-    troop(f.troop).health * (tuning.max_health / 100.0) * stat_mult(f.level)
+pub(crate) fn max_health(f: &Fighter, _tuning: &Tuning) -> f32 {
+    f.stats.max_health
 }
 
-fn max_guard(f: &Fighter, tuning: &Tuning) -> f32 {
-    troop(f.troop).guard * (tuning.max_guard / 100.0) * stat_mult(f.level)
+fn max_guard(f: &Fighter, _tuning: &Tuning) -> f32 {
+    f.stats.max_guard
 }
 
 /// Steps of what `f` cannot take back. A stagger never ends before these would have.
@@ -864,7 +917,7 @@ fn committed_steps(f: &Fighter, tuning: &Tuning) -> u16 {
         | Stance::Broken { .. }
         | Stance::Down => 0,
         Stance::Active { kind, left } => left
-            .saturating_add(attack(tuning, kind).recovery)
+            .saturating_add(recovery_steps(f, tuning, kind))
             .saturating_add(f.recoil),
         Stance::Recovery { left } | Stance::Staggered { left } => left,
     }

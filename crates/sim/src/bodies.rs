@@ -7,7 +7,6 @@ use glam::Vec2;
 use crate::command::{self, Command};
 use crate::fighter::{Fighter, FighterId, Stance};
 use crate::maths;
-use crate::troops::troop;
 use crate::tuning::Tuning;
 use crate::world::STEPS_PER_SECOND;
 
@@ -115,8 +114,8 @@ pub(crate) fn move_fighters(
 ) {
     knocked.clear();
     let seconds = 1.0 / f32::from(STEPS_PER_SECOND);
-    let max_turn = tuning.turn_rate.to_radians() * seconds;
     for f in fighters {
+        let max_turn = f.stats.turn_rate_deg.to_radians() * seconds;
         let command = command::of(commands, f.id);
         let pinned = f.pinned_left > 0;
         match f.stance {
@@ -138,8 +137,8 @@ pub(crate) fn move_fighters(
         } else {
             Vec2::ZERO
         };
-        // A type's speed scales with the tuning's, as its damage does.
-        let mut walk = troop(f.troop).walk_speed * tuning.walk_speed / 3.0;
+        // The derived sheet carries class, tuning, abilities and gear.
+        let mut walk = f.stats.walk_speed;
         if f.slowed_left > 0 {
             walk *= tuning.arrow_slow_speed;
             f.slowed_left -= 1;

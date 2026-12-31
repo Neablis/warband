@@ -6,6 +6,8 @@
 //   node scripts/win-matrix.mjs --update "reason"   rewrite the baseline (deliberate)
 //   node scripts/win-matrix.mjs --sweep arrow_slow_speed=1.0,0.6,0.5
 //        run the CI subset under each tuning value, band-scored, no baseline write
+//        a nested key names its block: --sweep heavy.splash_share=1.0,0.5,0.25
+//        (also multishot_count, multishot_spread, quick.splash_radius, ...)
 //
 // Baseline: content/win-matrix.json. A cell flags when it moves more than
 // 10 points from baseline or leaves its band; flags are warnings with a
@@ -117,7 +119,13 @@ if (sweepAt >= 0) {
   const base = readFileSync('content/tuning.ron', 'utf8');
   for (const value of values.split(',')) {
     const path = join(dir, `tuning-${key}-${value}.ron`);
-    const text = base.replace(new RegExp(`(${key}:\\s*)[0-9.]+`), `$1${value}`);
+    // A dotted key sweeps inside its block, so heavy.splash_share does
+    // not land on quick's; a plain key is unique in the file.
+    const [block, field] = key.includes('.') ? key.split('.') : [null, key];
+    const pattern = block
+      ? new RegExp(`(${block}:\\s*\\([^)]*?${field}:\\s*)[0-9.]+`)
+      : new RegExp(`(${field}:\\s*)[0-9.]+`);
+    const text = base.replace(pattern, `$1${value}`);
     if (text === base && !base.includes(`${key}: ${value}`)) {
       console.error(`sweep: ${key} not found as a number in content/tuning.ron`);
       process.exit(2);

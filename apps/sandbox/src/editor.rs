@@ -145,6 +145,8 @@ impl Draft {
             except: Vec::new(),
             gear: Vec::new(),
             skills: Vec::new(),
+            abilities: None,
+            modifiers: Vec::new(),
         };
         self.place(group);
     }
