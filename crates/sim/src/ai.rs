@@ -1024,7 +1024,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
         return command;
     }
     let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
-    let breath = crate::breath::on(&world.tuning); // breath.rs; off = as always
+    let breath = crate::breath::needs(&world.tuning, own);
     match mind.intent {
         Intent::Approach => command.mv = toward + round,
         Intent::Circle => {
@@ -1319,10 +1319,8 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
     } else {
         own.pos
     };
-    // Guard discipline: up against arrows in flight, a drawing bow in
-    // range, or a heavy tell; down between volleys so pace is full and
-    // the guard mends. A worn guard is rested unless an arrow is about
-    // to land on it.
+    // Guard discipline: up against arrows in flight or a drawing bow;
+    // down between volleys. A worn guard rests unless an arrow lands.
     let guard_frac = own.guard / own.stats.max_guard.max(1.0);
     let bows_drawing = world.fighters.iter().any(|f| {
         f.side != own.side
@@ -1346,9 +1344,7 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
     if nearest_shield > 2.6 && shields > 1 {
         mv += (line - own.pos).normalize_or_zero() * 0.5; // plug toward the line
     }
-    // Protect the assigned archer: stand on the line between her and the
-    // assigned threat, face that threat, and if it is past the line or on
-    // her, go and pin it rather than holding a post beside the fight.
+    // Protect the assigned archer: stand between her and the threat.
     let mut interpose = Vec2::ZERO;
     let mut protect_face: Option<Vec2> = None;
     let mut protect_urgent = false;
@@ -1382,8 +1378,7 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
         }
     }
     if interpose == Vec2::ZERO && protect_face.is_none() {
-        // Against bows: stand in the lane of archers drawing on a nearby
-        // friendly archer, as before protect assignments existed.
+        // Against bows: stand in the lane of archers drawing on her.
         for a in world.fighters.iter().filter(|f| {
             f.side == own.side && f.troop == TroopKind::Archer && f.stance != Stance::Down
         }) {

@@ -1944,7 +1944,8 @@ fn a_tired_fighter_turns_its_back_to_leave() {
 fn hanging_back_is_slow_enough_to_breathe() {
     let mut slow = 0;
     for seed in 0..40 {
-        let w = breath_world(2.45, 9);
+        let mut w = breath_world(2.45, 9);
+        w.fighters[0].stamina = 40.0; // breath to win back
         let mut mind = Mind::new(seed, AI);
         let command = ai::decide(&w, AI, &mut mind, &mut [0; 2], &ai::Accounts::default());
         if mind.intent == Intent::HangBack && command.mv.length() <= 0.55 {

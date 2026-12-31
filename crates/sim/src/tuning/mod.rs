@@ -299,12 +299,13 @@ impl Default for Tuning {
             classes: default_classes(),
             nerve: default_nerve(),
             engagement: default_engagement(),
-            // The ground rules arrive switched off; the shipped tuning
-            // turns them on in the commit that moves the golden hashes.
-            blocked_quick_stamina: 0.0,
-            blocked_heavy_stamina: 0.0,
-            backward_speed_share: 1.0,
-            recovery_max_speed_share: recovery_off(),
+            // The M5 ground rules, on: a blocked quick costs 5 breath,
+            // a blocked heavy 12; backwards is half speed; above 70% of
+            // own walk speed neither pool recovers.
+            blocked_quick_stamina: 5.0,
+            blocked_heavy_stamina: 12.0,
+            backward_speed_share: 0.5,
+            recovery_max_speed_share: 0.7,
         }
     }
 }

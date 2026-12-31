@@ -1360,7 +1360,7 @@ fn measure_protect() {
 }
 
 #[test]
-fn holding_and_spamming_guard_drain_stamina_until_it_drops() {
+fn holding_guard_is_free_and_spamming_it_drains_stamina() {
     let mut w = world(vec![
         spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
         spawn(Side::Red, TroopKind::Warrior, 20.0, 0.0),
@@ -1379,8 +1379,11 @@ fn holding_and_spamming_guard_drain_stamina_until_it_drops() {
             &mut events,
         );
     }
+    // M5 reconciliation: holding a guard costs pace, not breath; the
+    // M4 hold drain is retired so a shield under fire is charged once
+    // per blocked blow, not for standing behind its shield.
     assert!(
-        w.fighters[0].stamina < 40.0,
+        w.fighters[0].stamina > 90.0,
         "holding guard 20s left stamina {}",
         w.fighters[0].stamina
     );
@@ -1446,7 +1449,7 @@ fn a_timed_intercept_costs_less_than_holding_through_the_volley() {
         held.fighters[1].guard
     );
     assert!(
-        timed.fighters[1].stamina > held.fighters[1].stamina + 5.0,
+        timed.fighters[1].stamina > held.fighters[1].stamina,
         "timed stamina {} vs held {}",
         timed.fighters[1].stamina,
         held.fighters[1].stamina

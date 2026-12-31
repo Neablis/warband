@@ -801,7 +801,9 @@ fn two_blows_in_one_step_break_a_guard_without_recoil() {
                 by: B,
                 kind: AttackKind::Quick,
                 guard_lost: 25.0,
-                stamina_lost: 0.0
+                // One of the two blocked quicks' breath cost; the
+                // breaking blow reports as GuardBroke, not Blocked.
+                stamina_lost: 5.0
             }
         ]
     );

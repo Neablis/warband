@@ -102,7 +102,8 @@ fn a_wound_alone_restarts_the_quiet_clock() {
 fn a_long_fight_with_blows_is_not_cut_short() {
     let scenario = by_name("champion-v-twenty").expect("built in");
     let result = fight::run(&scenario, &Tuning::default(), 1, fight::MAX_STEPS, None);
-    assert_eq!((result.draw, result.steps), (None, 1626));
+    // 1507 steps with the M5 ground rules on (1626 before them).
+    assert_eq!((result.draw, result.steps), (None, 1507));
 }
 
 /// Cancels the run as the fifth seed is set up.

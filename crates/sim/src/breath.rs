@@ -16,6 +16,13 @@ pub(crate) fn on(tuning: &Tuning) -> bool {
     tuning.recovery_max_speed_share < 1.0
 }
 
+/// Whether this fighter should move at breathing pace: rules on, and
+/// a pool low enough that there is breath to win back. Fresh, it keeps
+/// its old pace and pressure.
+pub(crate) fn needs(tuning: &Tuning, f: &Fighter) -> bool {
+    on(tuning) && (f.stamina < 0.6 * f.stats.max_stamina || f.guard < 0.6 * f.stats.max_guard)
+}
+
 /// A tired fighter backing off. With the ground rules on, moving fast
 /// gives no breath back and backing away facing the enemy is half
 /// speed, so: while no blow can reach it, turn its back and leave at
@@ -93,9 +100,14 @@ pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning, events: &mut
     for f in fighters {
         if f.stance == Stance::Guarding {
             f.guard_age = f.guard_age.saturating_add(1);
+            // The shield's M4 hold drain is retired by the ground
+            // rules: holding a guard already costs pace, a blocked
+            // blow costs breath, and moving fast gives none back.
+            // Charging all three exhausted shields under fire without
+            // a blow landing. Switched off, the drain stands as it was.
             let drain = tuning.guard_hold_drain
                 * seconds
-                * if troop(f.troop).guard_stops_arrows {
+                * if troop(f.troop).guard_stops_arrows && !on(tuning) {
                     1.0
                 } else {
                     0.0

@@ -140,21 +140,27 @@ fn moving_beats_standing_still() {
 fn champion_beats_a_few() {
     let few = many(&scenario::champion_against("champion-v-five", 5));
     println!("v 5: {few:?}");
-    // Measured 399 of 400. It was 300 when any number could go at it at once and it gave
-    // no thought to anyone but the nearest.
+    // Measured 396 of 400 with the M5 ground rules on (399 before them).
     assert!(percent(few.wins[0], FIGHTS) >= 90.0, "v 5: {few:?}");
 }
 
 #[test]
-fn champion_is_an_even_match_for_twelve() {
+fn champion_is_worth_about_eight_recruits() {
+    // Mitchell accepted about eight when the ground rules were chosen:
+    // a champion's stamina does not grow with level, so recruits' blows
+    // cost it breath however strong it is. Measured with the rules on:
+    // v 8 won 289 of 400, v 9 won 211, v 10 won 148, v 12 won 45, so
+    // break-even sits just past nine; the M5 tuning pass may move it.
+    // The promise pinned here is the worth, not an even split at eight.
+    let eight = many(&scenario::champion_against("champion-v-eight", 8));
+    println!("v 8: {eight:?}");
+    assert!(
+        (60.0..=85.0).contains(&percent(eight.wins[0], FIGHTS)),
+        "v 8: {eight:?}"
+    );
     let twelve = many(&scenario::champion_against("champion-v-twelve", 12));
     println!("v 12: {twelve:?}");
-    // Measured 210 of 400 (52.5%); over ten blocks of 400 seeds, 194 to 220. Against
-    // 11 it was 257, against 13 166, against 8 358 and against 16 33.
-    assert!(
-        (40.0..=60.0).contains(&percent(twelve.wins[0], FIGHTS)),
-        "v 12: {twelve:?}"
-    );
+    assert!(percent(twelve.wins[0], FIGHTS) <= 25.0, "v 12: {twelve:?}");
 }
 
 /// How a fighter in `no_single_habit_wins` fights.
@@ -183,8 +189,13 @@ fn scripted(habit: Habit, w: &World, me: &Fighter, them: FighterId, heavy: &mut 
     let heavy_range = t.heavy.reach + t.body_radius - 0.1;
     let free = matches!(me.stance, Stance::Ready | Stance::Guarding);
     let broken = matches!(seen.stance, Stance::Broken { .. });
-    // Those who guard never let go, so attacking is never a feint.
-    let guard = matches!(habit, Habit::Waits | Habit::BreaksGuard);
+    // Waits never lets go. BreaksGuard guards only against a blow it can
+    // see coming: holding a guard forever now costs breath on every
+    // blocked quick and gives no guard back, which is the ground rules
+    // working, not heavies failing to beat a guard.
+    let guard = matches!(habit, Habit::Waits)
+        || (matches!(habit, Habit::BreaksGuard)
+            && matches!(seen.stance, Stance::WindUp { .. } | Stance::Active { .. }));
     // The attack to start now, if any.
     let start = match habit {
         Habit::Quicks => Some(AttackKind::Quick),
@@ -342,9 +353,9 @@ fn heavies_never_throw_a_quick() {
 #[test]
 fn no_single_habit_wins() {
     use Habit::{Ai, BreaksGuard, Heavies, Quicks, Waits};
-    // Measured wins to losses: 400 to 0 for each of the three between scripts, whose
-    // fights use no dice and so hardly differ; then, against the AI, Quicks 286 to
-    // 112, Heavies 314 to 84 and Waits 382 to 18.
+    // Measured wins to losses with the ground rules on: Quicks and Waits
+    // 400 to 0, BreaksGuard (see scripted) against Waits, then against
+    // the AI Quicks 265 to 133, Heavies 313 to 87 and Waits 335 to 65.
     let mut report = String::new();
     let mut failed = false;
     for (better, worse) in [

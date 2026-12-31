@@ -164,7 +164,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
         ));
         fight.push((
             "Shift",
-            "guard: time the raise; holding drains stamina; a blocked blow costs breath",
+            "guard: time the raise; holding costs pace; a blocked blow costs breath",
         ));
         fight.push(("Space", "dodge"));
         fight.push(("F", "shove: pins the feet, does no harm"));
@@ -173,7 +173,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
         fight.push(("Right click", "heavy attack: breaks guards"));
         fight.push((
             "Shift",
-            "guard: time the raise to intercept; holding drains stamina; a blocked blow costs breath",
+            "guard: time the raise to intercept; holding costs pace; a blocked blow costs breath",
         ));
         fight.push(("Space", "dodge"));
         fight.push(("F", "shove: pins the feet, does no harm"));
@@ -236,7 +236,7 @@ fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> 
         );
         row(
             b.lt,
-            "guard: time the raise; holding drains stamina; a blocked blow costs breath",
+            "guard: time the raise; holding costs pace; a blocked blow costs breath",
         );
         row(b.bottom, "dodge");
         row(b.left, "shove: pins the feet, does no harm");
@@ -245,7 +245,7 @@ fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> 
         row(b.rb, "heavy attack: breaks guards");
         row(
             b.lt,
-            "guard: time the raise to intercept; holding drains stamina; a blocked blow costs breath",
+            "guard: time the raise to intercept; holding costs pace; a blocked blow costs breath",
         );
         row(b.bottom, "dodge");
         row(b.left, "shove: pins the feet, does no harm");
