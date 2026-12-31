@@ -204,6 +204,12 @@ const IDLE: Command = Command {
     aim: Vec2::ZERO,
     order: None,
     fire_anyway: None,
+    squad_order: None,
+    squad_policy: None,
+    split_squad: None,
+    merge_squads: None,
+    verb: None,
+    adopt_target: None,
 };
 
 #[test]
