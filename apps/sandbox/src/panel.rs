@@ -44,6 +44,23 @@ pub(crate) fn draw(
     frames_told: &str,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
+    left_window(context, view, draft, tab, &mut actions);
+    right_window(context, view, frames_told, &mut actions);
+    outcome(context, view);
+    notice(context, view);
+    orders(context, view);
+    examine_window(context, view);
+    actions
+}
+
+/// The left window: controls, the editor, or running many.
+fn left_window(
+    context: &egui::Context,
+    view: &PanelView<'_>,
+    draft: &mut Draft,
+    tab: &mut Tab,
+    actions: &mut Vec<Action>,
+) {
     egui::Window::new("left")
         .title_bar(false)
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
@@ -86,6 +103,15 @@ pub(crate) fn draw(
                 }
             }
         });
+}
+
+/// The right window: frame times, messages, and the tools.
+fn right_window(
+    context: &egui::Context,
+    view: &PanelView<'_>,
+    frames_told: &str,
+    actions: &mut Vec<Action>,
+) {
     egui::Window::new("Sandbox")
         .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
         .resizable(false)
@@ -100,8 +126,12 @@ pub(crate) fn draw(
             let most = ui.ctx().content_rect().height() - 60.0 - ui.min_rect().height();
             egui::ScrollArea::vertical()
                 .max_height(most.max(100.0))
-                .show(ui, |ui| tools(ui, view, &mut actions));
+                .show(ui, |ui| tools(ui, view, actions));
         });
+}
+
+/// Who won, over the middle of the fight.
+fn outcome(context: &egui::Context, view: &PanelView<'_>) {
     let sim = view.sim;
     let winner = sim.world.winner().filter(|_| view.fallen.is_none());
     let won = winner.map(|side| {
@@ -145,6 +175,10 @@ pub(crate) fn draw(
                 });
             });
     }
+}
+
+/// Why the fight is waiting, when it is.
+fn notice(context: &egui::Context, view: &PanelView<'_>) {
     let waiting = view.waiting;
     let notice = if waiting.waiting() && view.session.message.as_deref() == Some(PAD_LOST) {
         Some(PAD_LOST)
@@ -172,6 +206,11 @@ pub(crate) fn draw(
                 });
             });
     }
+}
+
+/// The picked order type and the quiver, at the bottom.
+fn orders(context: &egui::Context, view: &PanelView<'_>) {
+    let sim = view.sim;
     // The picked type for orders, always on screen. Shot kind is chosen
     // per shot by the bumper or click, so there is no mode to show.
     {
@@ -226,8 +265,6 @@ pub(crate) fn draw(
                 });
             });
     }
-    examine_window(context, view);
-    actions
 }
 
 /// The paused character examine panel: who you are holding, proxies with

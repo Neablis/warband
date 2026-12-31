@@ -25,6 +25,69 @@ pub(super) fn account(lines: &[Line]) -> Result<String, String> {
     else {
         return Err("does not begin with a fight".to_owned());
     };
+    let collected = collect(lines, &replayed, tuning);
+    let (mut told, quicks, heavies, fell) = tell(&collected, &replayed);
+    let (steps, changes, end) = (&collected.steps, &collected.changes, collected.end);
+    told.sort_by_key(|(step, _)| *step);
+
+    let mut out = String::new();
+    let replay_says = if replayed.same {
+        "replays exactly"
+    } else {
+        "DOES NOT replay on this build (was it built from other code?)"
+    };
+    let last = steps.last().map_or(0, |s| s.step + 1);
+    let quick = steps.first().map_or(tuning.quick.windup, |s| s.windup);
+    // Writing into a `String` cannot fail.
+    writeln!(
+        out,
+        "{scenario}, seed {seed}: {last} steps ({}), {replay_says}, state {:016x}\n\
+         The secondary button (right click, right bumper) asks for a heavy: the input holds the \
+         attack through the quick wind-up tell ({quick} steps) for it, and there must be \
+         stamina for it. The primary button is always a quick, however long it is held.\n\
+         Steps are the fight's own, 60 to a second at full speed. The ms are real time.\n\
+         Attacks: {quicks} quick, {heavies} heavy.\n",
+        seconds(last),
+        replayed.world.state_hash(),
+    )
+    .map_err(|why| why.to_string())?;
+    if changes.iter().any(|c| c.device == Device::Pad) {
+        writeln!(
+            out,
+            "On the controller, the left bumper is the primary verb (quick, flat shot) and the right \
+             bumper the secondary (heavy, arcing shot); the left trigger guards. A primary press \
+             after the secondary does not take its heavy back.\n"
+        )
+        .map_err(|why| why.to_string())?;
+    }
+    for (step, said) in told {
+        writeln!(out, "{:>8}  step {step:<6} {said}", seconds(step))
+            .map_err(|why| why.to_string())?;
+    }
+    let world = &replayed.world;
+    let yours = steps
+        .last()
+        .and_then(|s| s.possessed)
+        .and_then(|you| world.fighters.iter().find(|f| f.id == you));
+    let ended = ended(end, yours, world.winner(), fell);
+    writeln!(out, "\nEnded: {ended}").map_err(|why| why.to_string())?;
+    Ok(out)
+}
+
+/// What a log's lines come to, gathered for telling.
+struct Collected<'a> {
+    steps: Vec<Step<'a>>,
+    changes: Vec<Change>,
+    end: Option<Why>,
+    tuned: Vec<(u32, u16)>,
+    lost: Vec<u32>,
+}
+
+fn collect<'a>(
+    lines: &'a [Line],
+    replayed: &super::replay::Replayed,
+    tuning: &sim::tuning::Tuning,
+) -> Collected<'a> {
     let mut windup = tuning.quick.windup;
     let mut memory = tuning.press_memory_steps;
     let (mut steps, mut changes, mut end) = (Vec::new(), Vec::new(), None);
@@ -71,19 +134,41 @@ pub(super) fn account(lines: &[Line]) -> Result<String, String> {
         }
     }
 
+    Collected {
+        steps,
+        changes,
+        end,
+        tuned,
+        lost,
+    }
+}
+
+/// Every entry the account tells, with the attack counts and the side of
+/// the latest body of yours that fell.
+fn tell(
+    collected: &Collected<'_>,
+    replayed: &super::replay::Replayed,
+) -> (Vec<(u32, String)>, u32, u32, Option<Side>) {
+    let (steps, changes, tuned, lost) = (
+        &collected.steps,
+        &collected.changes,
+        &collected.tuned,
+        &collected.lost,
+    );
     // Each entry is a step and what to say about it, sorted into order at the end.
     let mut told: Vec<(u32, String)> = tuned
-        .into_iter()
+        .iter()
+        .copied()
         .map(|(step, windup)| {
             let said = format!("the tuning was changed (quick wind-up: {windup} steps)");
             (step, said)
         })
         .collect();
-    for step in lost {
+    for step in lost.iter().copied() {
         let said = "the controller disconnected: the fight was held until the next press";
         told.push((step, said.to_owned()));
     }
-    told.extend(folded(&steps, &changes));
+    told.extend(folded(steps, changes));
     let mut answered = vec![false; steps.len()];
     let (mut quicks, mut heavies) = (0, 0);
     // The side of the latest body of yours that fell.
@@ -113,13 +198,13 @@ pub(super) fn account(lines: &[Line]) -> Result<String, String> {
                 // A trigger's pull kept alongside a later press is the one
                 // the attack is for.
                 let latest = press;
-                let press = press.map(|p| owner(&steps, &changes, p));
+                let press = press.map(|p| owner(steps, changes, p));
                 if let (Some(owner), Some(latest)) = (press, latest) {
                     for i in owner + 1..=latest {
                         let merged = steps.get(i).filter(|s| s.command.attack_pressed);
                         if let (Some(merged), Some(seen)) = (merged, answered.get_mut(i)) {
                             *seen = true;
-                            let held = held(&steps, &changes, i);
+                            let held = held(steps, changes, i);
                             let said = format!(
                                 "press: {held} -> no attack of its own: the heavy button's \
                                  attack was already waiting to start"
@@ -128,7 +213,7 @@ pub(super) fn account(lines: &[Line]) -> Result<String, String> {
                         }
                     }
                 }
-                let (kind, said, later) = attack(&steps, &changes, you, at, press);
+                let (kind, said, later) = attack(steps, changes, you, at, press);
                 for used in [press, later].into_iter().flatten() {
                     if let Some(seen) = answered.get_mut(used) {
                         *seen = true;
@@ -158,61 +243,18 @@ pub(super) fn account(lines: &[Line]) -> Result<String, String> {
         {
             continue;
         }
-        let why = nothing_because(&steps, at);
-        let asked = match source(&steps, &changes, at) {
+        let why = nothing_because(steps, at);
+        let asked = match source(steps, changes, at) {
             Some((_, Device::Pad)) => "press",
             Some((_, Device::Desk)) | None => "click",
         };
-        let held = held(&steps, &changes, at);
+        let held = held(steps, changes, at);
         told.push((
             step.step,
             format!("{asked}: {held} -> started nothing, {why}"),
         ));
     }
-    told.sort_by_key(|(step, _)| *step);
-
-    let mut out = String::new();
-    let replay_says = if replayed.same {
-        "replays exactly"
-    } else {
-        "DOES NOT replay on this build (was it built from other code?)"
-    };
-    let last = steps.last().map_or(0, |s| s.step + 1);
-    let quick = steps.first().map_or(tuning.quick.windup, |s| s.windup);
-    // Writing into a `String` cannot fail.
-    writeln!(
-        out,
-        "{scenario}, seed {seed}: {last} steps ({}), {replay_says}, state {:016x}\n\
-         The secondary button (right click, right bumper) asks for a heavy: the input holds the \
-         attack through the quick wind-up tell ({quick} steps) for it, and there must be \
-         stamina for it. The primary button is always a quick, however long it is held.\n\
-         Steps are the fight's own, 60 to a second at full speed. The ms are real time.\n\
-         Attacks: {quicks} quick, {heavies} heavy.\n",
-        seconds(last),
-        replayed.world.state_hash(),
-    )
-    .map_err(|why| why.to_string())?;
-    if changes.iter().any(|c| c.device == Device::Pad) {
-        writeln!(
-            out,
-            "On the controller, the left bumper is the primary verb (quick, flat shot) and the right \
-             bumper the secondary (heavy, arcing shot); the left trigger guards. A primary press \
-             after the secondary does not take its heavy back.\n"
-        )
-        .map_err(|why| why.to_string())?;
-    }
-    for (step, said) in told {
-        writeln!(out, "{:>8}  step {step:<6} {said}", seconds(step))
-            .map_err(|why| why.to_string())?;
-    }
-    let world = &replayed.world;
-    let yours = steps
-        .last()
-        .and_then(|s| s.possessed)
-        .and_then(|you| world.fighters.iter().find(|f| f.id == you));
-    let ended = ended(end, yours, world.winner(), fell);
-    writeln!(out, "\nEnded: {ended}").map_err(|why| why.to_string())?;
-    Ok(out)
+    (told, quicks, heavies, fell)
 }
 
 /// How the fight ended for the person. `yours` is the body they ended in, and
