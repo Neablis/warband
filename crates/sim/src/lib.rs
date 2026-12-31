@@ -12,6 +12,7 @@ pub mod bodies;
 pub(crate) mod breath;
 pub mod combat;
 pub mod command;
+pub mod company;
 pub mod dice;
 pub mod driver;
 pub mod fight;
