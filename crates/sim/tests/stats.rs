@@ -6,7 +6,7 @@ use sim::command::{Command, orders};
 use sim::fighter::{FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
 use sim::stats::{Abilities, StatField, StatModifier, class_base, derive, sheet_lines};
-use sim::troops::{TroopKind, troop};
+use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
 
@@ -45,7 +45,7 @@ fn class_base_abilities_are_neutral_and_reproduce_current_numbers() {
     for kind in TroopKind::ALL {
         let base = class_base(kind);
         let d = derive(kind, 1, 0.2, &[], base, &[], &tuning);
-        let row = troop(kind);
+        let row = tuning.class(kind);
         assert_eq!(d.max_health, row.health, "{kind:?} health");
         assert_eq!(d.max_guard, row.guard, "{kind:?} guard");
         assert_eq!(d.max_stamina, tuning.max_stamina, "{kind:?} stamina");
@@ -78,7 +78,7 @@ fn class_base_abilities_are_neutral_and_reproduce_current_numbers() {
         &[],
         &tuning,
     );
-    let bow = troop(TroopKind::Archer).bow.expect("bow");
+    let bow = tuning.bow(TroopKind::Archer).expect("bow");
     assert_eq!(archer.draw_steps, bow.draw_steps);
     assert_eq!(archer.refire_steps, bow.recover_steps);
     assert_eq!(archer.arrow_speed, bow.flat_speed);

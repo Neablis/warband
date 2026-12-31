@@ -34,7 +34,7 @@ pub(crate) enum Action {
     WakeAsAlly(bool),
     Overlays,
     Examine,
-    Tune(Tuning),
+    Tune(Box<Tuning>),
     Save,
     Reload,
     Reset,
@@ -146,7 +146,7 @@ impl Stage<'_> {
             Action::Overlays => self.overlays.0 = !self.overlays.0,
             Action::Examine => self.examine.0 = !self.examine.0,
             Action::Tune(tuning) => {
-                session.set_tuning(tuning);
+                session.set_tuning(*tuning);
                 self.retune();
             }
             Action::Save => session.save_tuning(Path::new(TUNING)),

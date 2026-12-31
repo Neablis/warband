@@ -12,7 +12,7 @@ use crate::fighter::{Fighter, FighterId, Side, Stance};
 use crate::scenario::{Objective, Scenario};
 use crate::skills;
 use crate::stats::{self, class_base};
-use crate::troops::{Order, TroopKind, troop};
+use crate::troops::{Order, TroopKind};
 use crate::tuning::Tuning;
 
 pub const STEPS_PER_SECOND: u16 = 60;
@@ -101,7 +101,7 @@ impl World {
                     home: spawn.pos,
                     arrows_left: spawn.arrows.unwrap_or_else(|| {
                         if spawn.skills.is_empty() {
-                            troop(spawn.troop).bow.map_or(0, |b| b.arrows)
+                            tuning.bow(spawn.troop).map_or(0, |b| b.arrows)
                         } else {
                             skills::profile(&spawn.skills, spawn.level).arrows
                         }

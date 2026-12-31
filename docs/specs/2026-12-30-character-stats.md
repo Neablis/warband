@@ -106,8 +106,14 @@ idea is a new `StatField` (invariant 5).
   Scores validate 1..30, modifier adds ±1000, mults 0..4.
 - **Per fighter in code**: `Spawn.abilities` / `Spawn.modifiers`.
 - **Not yet**: gear as named items (the scenario `gear:` list still
-  refuses, as before), class rows as a data file, command radius as a
-  rule. The modifier primitive is what those will spend.
+  refuses, as before), command radius as a rule. The modifier primitive
+  is what those will spend.
+- **Since M5 part 1**: class rows are data, under `classes` in
+  `content/tuning.ron`, sweepable like every tuning number
+  (`classes.shield.guard`, `classes.archer.bow.damage`); `troops.rs`
+  keeps identity only. Nerve and engagement numbers are data the same
+  way (`nerve.*`, `engagement.*`). Defaults were the old rows exactly;
+  golden hashes did not move.
 
 ## Examine panel
 

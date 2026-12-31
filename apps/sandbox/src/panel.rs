@@ -235,7 +235,7 @@ fn orders(context: &egui::Context, view: &PanelView<'_>) {
                         .driver
                         .possessed
                         .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
-                        .filter(|f| sim::troops::troop(f.troop).bow.is_some())
+                        .filter(|f| sim::troops::troop(f.troop).has_bow)
                     {
                         let max = sim::skills::profile(&me.skills, me.level).arrows;
                         let colour = if me.arrows_left == 0 {
@@ -498,7 +498,11 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
                 for field in fields {
                     let mut value = (field.get)(&tuning);
                     let slider = egui::Slider::new(&mut value, field.min..=field.max);
-                    let name = field.name.rsplit('.').next().unwrap_or(field.name);
+                    let name = field
+                        .name
+                        .strip_prefix(prefix)
+                        .and_then(|rest| rest.strip_prefix('.'))
+                        .unwrap_or(field.name);
                     if ui.add(slider.text(name)).changed() {
                         (field.set)(&mut tuning, value);
                         changed = true;
@@ -510,18 +514,28 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
             });
     }
     if changed {
-        actions.push(Action::Tune(tuning));
+        actions.push(Action::Tune(Box::new(tuning)));
     }
 }
 
-/// Every tuning number, under the part of its name before the dot.
+/// Every tuning number, under the part of its name before the dot; class
+/// numbers group per class (`classes.shield`), or one group would hold
+/// three sliders called health.
 fn groups() -> Vec<(&'static str, Vec<&'static Field>)> {
     let mut groups: Vec<(&str, Vec<&Field>)> = Vec::new();
     for field in Tuning::fields() {
-        let prefix = field
-            .name
-            .split_once('.')
-            .map_or("general", |(head, _)| head);
+        let prefix = if field.name.starts_with("classes.") {
+            let mut parts = field.name.splitn(3, '.');
+            match (parts.next(), parts.next()) {
+                (Some(head), Some(class)) => &field.name[..head.len() + 1 + class.len()],
+                _ => "classes",
+            }
+        } else {
+            field
+                .name
+                .split_once('.')
+                .map_or("general", |(head, _)| head)
+        };
         match groups.iter_mut().find(|(name, _)| *name == prefix) {
             Some((_, fields)) => fields.push(field),
             None => groups.push((prefix, vec![field])),

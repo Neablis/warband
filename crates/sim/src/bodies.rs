@@ -161,12 +161,13 @@ pub(crate) fn move_fighters(
             | Stance::Down => Vec2::ZERO,
         };
         let mut velocity = velocity;
-        if f.engaged && !f.routed && mv.dot(f.facing) < -0.25 {
+        let engagement = tuning.engagement;
+        if f.engaged && !f.routed && mv.dot(f.facing) < engagement.give_ground_dot {
             // Giving ground in contact is slow and invites a hit.
-            velocity *= 0.42;
-            if f.opportunity_left == 0 && mv.length() > 0.4 {
-                f.health = (f.health - 4.0).max(0.0);
-                f.opportunity_left = 45;
+            velocity *= engagement.give_ground_speed;
+            if f.opportunity_left == 0 && mv.length() > engagement.opportunity_min_move {
+                f.health = (f.health - engagement.opportunity_damage).max(0.0);
+                f.opportunity_left = engagement.opportunity_cooldown;
                 if f.health <= 0.0 {
                     f.stance = Stance::Down;
                 }

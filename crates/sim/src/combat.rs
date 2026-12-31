@@ -173,7 +173,7 @@ fn wind_up(
     if kind == AttackKind::Quick
         && elapsed == f.stats.quick_windup
         && held
-        && troop(f.troop).heavy.is_some()
+        && troop(f.troop).has_heavy
     {
         let difference = (tuning.heavy.stamina - tuning.quick.stamina).max(0.0);
         if f.stamina >= difference {
@@ -256,9 +256,7 @@ pub(crate) fn apply_commands(
         if matches!(f.stance, Stance::Ready | Stance::Guarding) {
             let remembered = f.remembered.take().map(|r| r.press);
             match pressed.or(remembered) {
-                _ if command.shoot_pressed && troop(f.troop).bow.is_some() => {
-                    start_draw(f, command)
-                }
+                _ if command.shoot_pressed && troop(f.troop).has_bow => start_draw(f, command),
                 Some(Press::Attack) => start_attack(f, AttackKind::Quick, tuning, events),
                 Some(Press::Dodge) => start_dodge(f, command.mv, tuning, events),
                 Some(Press::Shove) => start_attack(f, AttackKind::Shove, tuning, events),
@@ -873,9 +871,9 @@ fn splash(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> (f32, f32, u16) {
 }
 
 fn start_draw(f: &mut Fighter, command: Command) {
-    let Some(_bow) = troop(f.troop).bow else {
+    if !troop(f.troop).has_bow {
         return;
-    };
+    }
     if f.arrows_left == 0 || f.shot_left > 0 {
         return;
     }

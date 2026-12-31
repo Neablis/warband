@@ -177,12 +177,12 @@ pub(crate) fn draw(
                 9.0,
             ),
             Bar::Quiver => (
-                if f.arrows_left == 0 && sim::troops::troop(f.troop).bow.is_some() {
+                if f.arrows_left == 0 && sim::troops::troop(f.troop).has_bow {
                     Color::srgb_u8(255, 64, 64)
                 } else {
                     Color::srgb_u8(210, 170, 110)
                 },
-                if sim::troops::troop(f.troop).bow.is_some() {
+                if sim::troops::troop(f.troop).has_bow {
                     filled(f32::from(f.arrows_left), 20.0).max(1.0)
                 } else {
                     0.0

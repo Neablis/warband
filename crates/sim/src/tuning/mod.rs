@@ -5,6 +5,14 @@
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
 
+mod classes;
+mod fields;
+
+pub use classes::{BowTuning, ClassTuning, ClassesTuning, EngagementTuning, NerveTuning};
+use classes::{default_classes, default_engagement, default_nerve};
+pub use fields::Field;
+use fields::{FIELDS, to_count};
+
 /// One kind of attack.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,6 +135,15 @@ pub struct Tuning {
     /// Radians between neighbouring arrows of a multishot.
     #[serde(default = "default_multishot_spread")]
     pub multishot_spread: f32,
+    /// The three classes' numbers (M5 part 1). Defaults are the rows
+    /// `troops.rs` carried, so moving them changed no fight.
+    #[serde(default = "default_classes")]
+    pub classes: ClassesTuning,
+    /// Nerve and engagement numbers for line fights (M5 part 1).
+    #[serde(default = "default_nerve")]
+    pub nerve: NerveTuning,
+    #[serde(default = "default_engagement")]
+    pub engagement: EngagementTuning,
 }
 
 fn full_share() -> f32 {
@@ -143,6 +160,24 @@ fn one_arrow() -> u16 {
 
 fn default_multishot_spread() -> f32 {
     0.06
+}
+
+impl Tuning {
+    /// One class's numbers.
+    pub fn class(&self, kind: crate::troops::TroopKind) -> &ClassTuning {
+        match kind {
+            crate::troops::TroopKind::Shield => &self.classes.shield,
+            crate::troops::TroopKind::Warrior => &self.classes.warrior,
+            crate::troops::TroopKind::Archer => &self.classes.archer,
+        }
+    }
+
+    /// The bow a type carries, if it carries one.
+    pub fn bow(&self, kind: crate::troops::TroopKind) -> Option<BowTuning> {
+        crate::troops::troop(kind)
+            .has_bow
+            .then(|| self.class(kind).bow)
+    }
 }
 
 impl Default for Tuning {
@@ -238,139 +273,12 @@ impl Default for Tuning {
             arrow_replenish_total: 6,
             multishot_count: 1,
             multishot_spread: 0.06,
+            classes: default_classes(),
+            nerve: default_nerve(),
+            engagement: default_engagement(),
         }
     }
 }
-
-/// One number in `Tuning`: its name, its allowed range, and how to read and write it.
-pub struct Field {
-    /// As in the file, such as `quick.windup`.
-    pub name: &'static str,
-    pub min: f32,
-    pub max: f32,
-    pub get: fn(&Tuning) -> f32,
-    /// Rounds to the nearest whole number where the value is a count.
-    pub set: fn(&mut Tuning, f32),
-}
-
-/// A measure, stored as it is.
-macro_rules! real {
-    ($min:expr, $max:expr, $head:ident $(. $tail:ident)*) => {
-        Field {
-            name: concat!(stringify!($head) $(, ".", stringify!($tail))*),
-            min: $min,
-            max: $max,
-            get: |t| t.$head $(.$tail)*,
-            set: |t, v| t.$head $(.$tail)* = v,
-        }
-    };
-}
-
-/// A count of steps or targets.
-macro_rules! whole {
-    ($min:expr, $max:expr, $head:ident $(. $tail:ident)*) => {
-        Field {
-            name: concat!(stringify!($head) $(, ".", stringify!($tail))*),
-            min: $min,
-            max: $max,
-            get: |t| f32::from(t.$head $(.$tail)*),
-            set: |t, v| t.$head $(.$tail)* = to_count(v),
-        }
-    };
-}
-
-fn to_count(v: f32) -> u16 {
-    // No `From` exists for this. A float-to-integer `as` stops at the ends of
-    // the integer's range and turns NaN into 0, so nothing wraps.
-    v.round() as u16
-}
-
-// The ranges are what the sliders offer and what a file may hold.
-static FIELDS: &[Field] = &[
-    real!(1.0, 1000.0, max_health),
-    real!(1.0, 1000.0, max_guard),
-    real!(1.0, 1000.0, max_stamina),
-    real!(0.1, 10.0, walk_speed),
-    real!(0.0, 10.0, guard_speed),
-    real!(0.1, 1.0, body_radius),
-    real!(0.0, 20.0, dodge_speed),
-    whole!(1.0, 60.0, dodge_steps),
-    whole!(0.0, 60.0, dodge_safe_steps),
-    real!(0.0, 100.0, dodge_stamina),
-    whole!(0.0, 120.0, stagger_steps),
-    real!(90.0, 3600.0, turn_rate),
-    real!(0.0, 10.0, target_stickiness),
-    real!(0.0, 360.0, guard_arc_deg),
-    real!(0.0, 200.0, guard_regen),
-    whole!(0.0, 600.0, guard_regen_delay),
-    real!(0.0, 200.0, stamina_regen),
-    whole!(0.0, 600.0, stamina_regen_delay),
-    whole!(0.0, 300.0, broken_steps),
-    real!(1.0, 5.0, broken_damage_mult),
-    real!(0.0, 1.0, guard_after_break),
-    real!(0.0, 1.0, stagger_threshold),
-    whole!(0.0, 60.0, press_memory_steps),
-    whole!(0.0, 120.0, pin_steps),
-    real!(0.0, 5.0, knockback_distance),
-    whole!(1.0, 60.0, knockback_steps),
-    whole!(0.0, 600.0, pin_immune_steps),
-    whole!(1.0, 120.0, quick.windup),
-    whole!(1.0, 60.0, quick.active),
-    whole!(0.0, 120.0, quick.recovery),
-    real!(0.1, 5.0, quick.reach),
-    real!(1.0, 360.0, quick.arc_deg),
-    real!(0.0, 500.0, quick.guard_damage),
-    real!(0.0, 500.0, quick.health_damage),
-    real!(0.0, 100.0, quick.stamina),
-    whole!(1.0, 20.0, quick.max_targets),
-    real!(0.0, 1.0, quick.splash_share),
-    real!(0.0, 99.0, quick.splash_radius),
-    whole!(0.0, 120.0, quick.block_recoil),
-    whole!(0.0, 120.0, quick.block_stagger),
-    whole!(1.0, 120.0, heavy.windup),
-    whole!(1.0, 60.0, heavy.active),
-    whole!(0.0, 120.0, heavy.recovery),
-    real!(0.1, 5.0, heavy.reach),
-    real!(1.0, 360.0, heavy.arc_deg),
-    real!(0.0, 500.0, heavy.guard_damage),
-    real!(0.0, 500.0, heavy.health_damage),
-    real!(0.0, 100.0, heavy.stamina),
-    whole!(1.0, 20.0, heavy.max_targets),
-    real!(0.0, 1.0, heavy.splash_share),
-    real!(0.0, 99.0, heavy.splash_radius),
-    whole!(0.0, 120.0, heavy.block_recoil),
-    whole!(0.0, 120.0, heavy.block_stagger),
-    whole!(1.0, 120.0, shove.windup),
-    whole!(1.0, 60.0, shove.active),
-    whole!(0.0, 120.0, shove.recovery),
-    real!(0.1, 5.0, shove.reach),
-    real!(1.0, 360.0, shove.arc_deg),
-    real!(0.0, 500.0, shove.guard_damage),
-    real!(0.0, 500.0, shove.health_damage),
-    real!(0.0, 100.0, shove.stamina),
-    whole!(1.0, 20.0, shove.max_targets),
-    real!(0.0, 1.0, shove.splash_share),
-    real!(0.0, 99.0, shove.splash_radius),
-    whole!(0.0, 120.0, shove.block_recoil),
-    whole!(0.0, 120.0, shove.block_stagger),
-    real!(0.0, 1.0, friendly_damage),
-    real!(0.0, 2.0, arrow_knockback),
-    real!(0.1, 1.0, arrow_slow_speed),
-    whole!(0.0, 300.0, arrow_slow_steps),
-    real!(0.5, 3.0, arrow_vs_guard_mult),
-    real!(0.0, 100.0, guard_raise_stamina),
-    real!(0.0, 100.0, guard_hold_drain),
-    real!(0.0, 100.0, guard_block_stamina),
-    whole!(0.0, 120.0, guard_perfect_steps),
-    whole!(0.0, 300.0, guard_recovery_steps),
-    whole!(0.0, 300.0, guard_exhausted_steps),
-    real!(0.1, 1.0, guard_arrow_arc_share),
-    whole!(0.0, 60.0, arrow_replenish_floor),
-    whole!(0.0, 3600.0, arrow_replenish_steps),
-    whole!(0.0, 120.0, arrow_replenish_total),
-    whole!(1.0, 5.0, multishot_count),
-    real!(0.0, 1.0, multishot_spread),
-];
 
 impl Tuning {
     /// Reads and validates a tuning file's text. The error says what is wrong.
@@ -468,7 +376,7 @@ mod tests {
     #[test]
     fn shipped_file_matches_defaults() {
         assert_eq!(
-            Tuning::from_ron(include_str!("../../../content/tuning.ron")).unwrap(),
+            Tuning::from_ron(include_str!("../../../../content/tuning.ron")).unwrap(),
             Tuning::default()
         );
     }

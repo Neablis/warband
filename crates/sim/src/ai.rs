@@ -1465,16 +1465,12 @@ fn ordered(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> Opti
     let face = enemy.pos - own.pos;
     let toward = face.normalize_or_zero();
     let far = enemy.distance > danger_range(world) + 0.5;
+    let bow = world.tuning.bow(own.troop);
     match world.order(own.side, own.troop) {
         // Hold is hold ground, not hold fire: an archer with a target in
         // bow range falls through to the archer brain, which stands and
         // shoots (and still falls back if someone gets on top of them).
-        Some(Order::Hold)
-            if far
-                && troop(own.troop)
-                    .bow
-                    .is_none_or(|bow| enemy.distance > bow.arc_max_range) =>
-        {
+        Some(Order::Hold) if far && bow.is_none_or(|bow| enemy.distance > bow.arc_max_range) => {
             Some(Command {
                 face,
                 mv: if own.pos.distance(own.home) > 1.0 {
@@ -1492,9 +1488,7 @@ fn ordered(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> Opti
         Some(Order::Advance) | Some(Order::Commit)
             if far
                 && !feared(own, enemy)
-                && troop(own.troop)
-                    .bow
-                    .is_none_or(|bow| enemy.distance > bow.flat_range) =>
+                && bow.is_none_or(|bow| enemy.distance > bow.flat_range) =>
         {
             Some(Command {
                 face,
@@ -1549,7 +1543,7 @@ fn archer_shoot(
     vel: Vec2,
     distance: f32,
 ) -> Option<Command> {
-    let bow = troop(own.troop).bow?;
+    let bow = world.tuning.bow(own.troop)?;
     let anyway = world.fire_anyway(own.side, own.troop);
     let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
     let ready = free && own.shot_left == 0;
@@ -1683,7 +1677,7 @@ fn archer_shoot(
 /// cornered, or ordered into a fight already joined. Never a suicide
 /// charge by default. `None` hands to melee.
 fn empty_quiver_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
-    if troop(own.troop).bow.is_none() || own.arrows_left > 0 {
+    if !troop(own.troop).has_bow || own.arrows_left > 0 {
         return None;
     }
     let face = enemy.pos - own.pos;
@@ -1763,7 +1757,7 @@ fn archer_act(
     skill: f32,
     accounts: &Accounts,
 ) -> Option<Command> {
-    let bow = troop(own.troop).bow?;
+    let bow = world.tuning.bow(own.troop)?;
     if own.arrows_left == 0 || enemy.distance <= 3.5 {
         return None;
     }

@@ -6,8 +6,10 @@
 //   node scripts/win-matrix.mjs --update "reason"   rewrite the baseline (deliberate)
 //   node scripts/win-matrix.mjs --sweep arrow_slow_speed=1.0,0.6,0.5
 //        run the CI subset under each tuning value, band-scored, no baseline write
-//        a nested key names its block: --sweep heavy.splash_share=1.0,0.5,0.25
-//        (also multishot_count, multishot_spread, quick.splash_radius, ...)
+//        a nested key names its blocks: --sweep heavy.splash_share=1.0,0.5,0.25
+//        class and nerve numbers sweep the same way (M5 part 1):
+//        --sweep classes.shield.guard=150,200,250
+//        --sweep classes.archer.bow.damage=25,20,16 --sweep nerve.rout_at=18,24
 //
 // Baseline: content/win-matrix.json. A cell flags when it moves more than
 // 10 points from baseline or leaves its band; flags are warnings with a
@@ -114,19 +116,40 @@ function bandScore(results) {
 
 const list = cells();
 
+// Replace the number at a dotted path in tuning RON text: each segment but
+// the last names a nested block, the last the field inside it. Block
+// bounds come from counting parentheses, so classes.shield.guard does not
+// land on the warrior's guard below it.
+function setDotted(text, key, value) {
+  const parts = key.split('.');
+  let from = 0;
+  let to = text.length;
+  for (const part of parts.slice(0, -1)) {
+    const at = text.indexOf(`${part}: (`, from);
+    if (at < 0 || at >= to) return null;
+    let depth = 0;
+    let i = text.indexOf('(', at);
+    for (; i < text.length; i++) {
+      if (text[i] === '(') depth++;
+      else if (text[i] === ')' && --depth === 0) break;
+    }
+    from = at;
+    to = i;
+  }
+  const field = parts[parts.length - 1];
+  const pattern = new RegExp(`(${field}:\\s*)-?[0-9.]+`);
+  const slice = text.slice(from, to);
+  if (!pattern.test(slice)) return null;
+  return text.slice(0, from) + slice.replace(pattern, `$1${value}`) + text.slice(to);
+}
+
 if (sweepAt >= 0) {
   const [key, values] = args[sweepAt + 1].split('=');
   const base = readFileSync('content/tuning.ron', 'utf8');
   for (const value of values.split(',')) {
     const path = join(dir, `tuning-${key}-${value}.ron`);
-    // A dotted key sweeps inside its block, so heavy.splash_share does
-    // not land on quick's; a plain key is unique in the file.
-    const [block, field] = key.includes('.') ? key.split('.') : [null, key];
-    const pattern = block
-      ? new RegExp(`(${block}:\\s*\\([^)]*?${field}:\\s*)[0-9.]+`)
-      : new RegExp(`(${field}:\\s*)[0-9.]+`);
-    const text = base.replace(pattern, `$1${value}`);
-    if (text === base && !base.includes(`${key}: ${value}`)) {
+    const text = setDotted(base, key, value);
+    if (text === null) {
       console.error(`sweep: ${key} not found as a number in content/tuning.ron`);
       process.exit(2);
     }
