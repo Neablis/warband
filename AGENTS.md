@@ -42,9 +42,10 @@ docs/             design, decisions, milestones, plans, playtests, known issues
   and link for the next, then stops.
 - **Milestones run in the order of `TODO.md`'s rows.** One at a time: a new one does not start while
   the last still has open PRs.
-- **Building is delegated.** The main session orchestrates and never writes code
-  (`build-a-milestone`). `phase-implementer` builds one part, `part-reviewer` reviews each
-  part, and again after a serious finding. If you do work directly instead, say so and why.
+- **Building is delegated.** The main session coordinates and never writes code
+  (`build-a-milestone`). Every milestone plan carries a subagent decomposition map on part 0, so
+  parts build in parallel from fixed contracts (`docs/plans/README.md`). If you do work directly
+  instead, say so and why.
 - **A milestone is one stack of draft PRs.** The top one lands them all, after one full CI run and
   Mitchell's playtest (`docs/guidelines/stacked-prs.md`).
 - **Discuss before building.** Challenge ideas that look weak. Show anything visual as a picture.

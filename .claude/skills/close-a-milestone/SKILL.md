@@ -23,7 +23,8 @@ Steps 4 to 6 run in a fresh session, started once CI is green on the top part.
    (`docs/guidelines/writing-a-retro.md`), with its `## Spend` block from
    `node scripts/session-metrics.mjs --milestone <transcript>`; `node scripts/milestone.mjs close <M>`,
    then again with `--confirm`; STATUS's *Where the work is right now* and *Next action*; delete the
-   plan after moving anything lasting to an ADR, the milestone file or a known issue.
+   plan after moving anything lasting to an ADR, the milestone file or a known issue, and drop its
+   entry from `scripts/check-plan-decomposition.mjs` if it was grandfathered there.
 6. **Merges are Mitchell's:** the top part with "Create a merge commit", which lands every part, then
    part 0. Then close each lower draft with one line naming the merge commit, and
    `rm "$(git rev-parse --absolute-git-dir)/warband-orchestrator"`.

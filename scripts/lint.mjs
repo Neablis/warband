@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 
 const CHECKS = [
   ["check-records.mjs"],
+  ["check-plan-decomposition.mjs"],
   ["check-sim-wall.mjs"],
   ["check-layer-walls.mjs"],
   ["check-workspace-lints.mjs"],

@@ -1,6 +1,6 @@
 ---
 name: plan-a-milestone
-description: Plan a warband milestone before any code. Find it, settle its open decisions with Mitchell (showing how anything on screen looks and controls), open the prose-only part 0, split the work into one stack of parts, and list the tasks. Loaded by build-a-milestone; ends with a hand-off, not with code.
+description: Plan a warband milestone before any code. Find it, settle its open decisions with Mitchell (showing how anything on screen looks and controls), open the prose-only part 0 with a subagent decomposition map that splits the work into parallel parts with exclusive files and fixed contracts, and list the tasks. Loaded by build-a-milestone; ends with a hand-off, not with code.
 ---
 
 # Plan a milestone
@@ -17,14 +17,27 @@ description: Plan a warband milestone before any code. Find it, settle its open 
 3. **Open part 0** as a draft PR on the session's own branch, after merging `main` into it. Prose
    only: the answered decisions in the milestone file, any ADR, and the plan in `docs/plans/`
    (`docs/plans/README.md` has the shape). Its branch must not look like a part's. It merges last.
-4. **Split the parts into one stack.** One theme each, small enough to review in one sitting. Branch
-   `claude/m<N>-part<K>-<slug>`, K from 1. Part 1 branches from `main`; part K+1 from part K's head,
-   its PR on part K's branch. Put rules (`sim`) below what draws them (`view`, `sandbox`), so the
+4. **Decompose before splitting into a stack.** Write the plan's `## Subagent decomposition map`
+   first (template and column rules: `docs/plans/README.md`; reasons:
+   `docs/guidelines/building-a-milestone.md`). Fix the shared types, data schemas, commands and
+   events as named contracts. If they need code before parallel work, part 1 is that interface part
+   (the 0.5 role) and the parallel parts branch from it; otherwise say which existing contracts
+   every part builds against. Put rules (`sim`) below what draws them (`view`, `sandbox`), so the
    rules are tested before anyone looks at them.
-5. **For each part, name** its files with entry points and test files, the tests that must go red
-   first, and what can be seen or played when it is done. If that is over about 15 files, split it.
-6. **Create the tasks:** one per part, one for the stack's CI, one for the playtest, one for the
-   close.
+5. **One row per part, one owner per row.** Name its exclusively owned files with entry points and
+   test files, what it depends on and what it may run parallel with (the DAG, and the critical path
+   below the table), its worktree slot and branch `claude/m<N>-part<K>-<slug>`, the tests that go
+   red first with their scoped, hash or matrix evidence, what can be seen or played when it is
+   done, and its context in files. Over about 15 files, or needing a file another row owns, split
+   or resplit it. Shared files (`lib.rs`, `content/tuning.ron`, the milestone file, STATUS) go
+   under the table as coordinator-sequenced, owned by no row.
+6. **Name the other roles and the integration order** under the table: coordinator (interfaces,
+   integration, CI, tuning, merge order, never implementation), one fresh reviewer per part, and
+   the measurement subagent running in parallel. Integration order is every part once, in stack
+   order. Then run `node scripts/check-plan-decomposition.mjs` and fix what it names.
+7. **Create the tasks:** one per part, one each for review, measurement, the stack's CI, the
+   playtest, and the close. Mark which tasks the DAG lets run at the same time.
 
-Done when part 0 is open and the plan names every part. Then hand off with `/next-prompt`: a fresh
-session builds.
+Done when part 0 is open, the decomposition check passes, and every part could be handed to a fresh
+subagent with only its row, its contracts and its part section. Then hand off with `/next-prompt`: a
+fresh session builds.

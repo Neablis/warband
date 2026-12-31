@@ -144,3 +144,47 @@ test("a --plan for another milestone is refused", () => {
   assert.equal(res.stdout, "");
   assert.match(res.stderr, /not a plan for M4/);
 });
+
+const MAP_PLAN = `# Plan: M6, the company
+
+## Subagent decomposition map
+
+| Part | Owner | Files owned | Interface contracts | Depends on | Worktree / branch | Acceptance | Context |
+|---|---|---|---|---|---|---|---|
+| 1 | one fresh phase-implementer | \`crates/sim/src/orders.rs\` | \`Order\` enum, fixed here | none | wt-a / \`claude/m6-part1-interfaces\` | red-first contract tests; scoped sim tests; hashes unchanged | ~6 files |
+| 2 | one fresh phase-implementer | \`crates/sim/src/ai.rs\` | uses \`Order\` from part 1 | 1; parallel with 3 | wt-a / \`claude/m6-part2-habits\` | red-first habit tests; scoped sim tests; matrix row | ~10 files |
+| 3 | one fresh phase-implementer | \`crates/view/src/orders.rs\` | uses \`Order\` from part 1 | 1; parallel with 2 | wt-b / \`claude/m6-part3-orders-view\` | red-first input tests; scoped view tests; picture | ~8 files |
+
+- **Interface-first:** part 1.
+- **Critical path:** 1 then 2.
+- **Integration order:** 1, 2, 3.
+- **Shared files (coordinator-sequenced):** \`crates/sim/src/lib.rs\`.
+- **Coordinator:** interfaces and merge order only.
+- **Reviewer:** one fresh part-reviewer per part.
+- **Measurement:** in parallel from part 1.
+
+### Part 1: interfaces
+
+- \`crates/sim/src/orders.rs\`: the contract.
+- Red first: the contract tests.
+
+### Part 2: habits
+
+- Red first: the habit tests.
+
+### Part 3: orders seen
+
+- Red first: the input tests.
+`;
+
+test("a decomposition map row sets the brief's base, branch and scope", () => {
+  const { root } = repo({ plan: MAP_PLAN });
+  const res = brief(root, "M6", "3");
+  assert.equal(res.status, 0, res.stderr);
+  // Part 3 depends on the interface part, not on part 2 below it in the stack.
+  assert.match(res.stdout, /^Base: claude\/m6-part1-interfaces$/m);
+  assert.match(res.stdout, /^Branch: claude\/m6-part3-orders-view$/m);
+  assert.match(res.stdout, /^Files: crates\/view\/src\/orders\.rs$/m);
+  assert.match(res.stdout, /^Decomposition: .*uses `Order` from part 1.*wt-b.*~8 files/m);
+  assert.equal(hook(root, res.stdout).status, 0);
+});
