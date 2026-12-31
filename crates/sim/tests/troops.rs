@@ -1749,3 +1749,28 @@ fn measure_mixed40_proxy() {
         assert_eq!(landed, given, "an order given mid-fight did not land");
     }
 }
+
+/// M6 part 2: splitting the warriors out of a mixed squad is a command,
+/// given the same way by a player or the AI.
+#[test]
+fn splitting_warriors_out_of_a_squad_rides_on_a_command() {
+    use sim::command::orders;
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Shield, -10.0, -1.0),
+        spawn(Side::Blue, TroopKind::Warrior, -10.0, 1.0),
+        spawn(Side::Red, TroopKind::Warrior, 10.0, 0.0),
+    ]);
+    let shields = w.squad_of(FighterId(0)).expect("shield squad");
+    let warriors = w.squad_of(FighterId(1)).expect("warrior squad");
+    assert!(w.merge_squads(shields, warriors));
+    assert_eq!(w.squad(shields).expect("squad").members.len(), 2);
+    let command = Command {
+        split_squad: Some((shields, TroopKind::Warrior)),
+        ..Command::default()
+    };
+    w.step(&orders([(FighterId(0), command)]), &mut Vec::new());
+    let split = w.squad_of(FighterId(1)).expect("split squad");
+    assert_ne!(split, shields);
+    assert_eq!(w.squad(split).expect("squad").members, vec![FighterId(1)]);
+    assert_eq!(w.squad(shields).expect("squad").members, vec![FighterId(0)]);
+}

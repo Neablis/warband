@@ -40,8 +40,12 @@ impl TroopKind {
     }
 }
 
-/// The smallest orders set: each goes to every soldier of one type on one side.
-/// `None` set means the type's default behavior.
+/// The old per-type orders, kept only as a translation shim while the
+/// consumers outside part 2's files (the macro AI in part 5, the command
+/// UI in part 6, scenario data) still speak it. The command language is
+/// `company::SquadOrder`; `world` translates this into it at spawn and
+/// back for those readers, and no new code should issue these. It goes
+/// when parts 5 and 6 land, not kept as a second language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Order {
     Hold,

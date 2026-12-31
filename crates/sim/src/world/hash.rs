@@ -1,0 +1,173 @@
+//! State hashing, split from `world.rs` for the code-size cap.
+
+use super::*;
+
+pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
+    // Naming every field means a new one does not compile until it is hashed.
+    let Fighter {
+        id,
+        side,
+        troop,
+        home: _,
+        arrows_left,
+        arrows_replenished,
+        shot_left,
+        level,
+        ai_skill,
+        // Like the tuning, what a fighter is given, and nothing changes it.
+        stands: _,
+        pos,
+        prev_pos,
+        facing,
+        health,
+        guard,
+        stamina,
+        stance,
+        since_guard_hit,
+        since_stamina_use,
+        guard_was_held,
+        guard_age,
+        guard_cooldown_left,
+        remembered,
+        struck,
+        slipped,
+        recoil,
+        pinned_left,
+        knock,
+        knock_left,
+        pin_immune_left,
+        slowed_left,
+        target,
+        skills,
+        abilities,
+        modifiers,
+        stats: _,
+        swing_primary,
+        nerve,
+        routed,
+        engaged,
+        opportunity_left,
+        // Follows from the last command and stance, as the commands
+        // snapshot does; its effect (no recovery) is in the pools.
+        move_speed: _,
+        // Set and cleared within one step; always false between steps.
+        breath_broke: _,
+    } = fighter;
+    // Only when there is one, so that a fight without stickiness hashes as it did.
+    if let Some(target) = target {
+        target.hash(hasher);
+    }
+    (id, side, level, remembered).hash(hasher);
+    if *troop != TroopKind::Warrior || *arrows_left > 0 || *shot_left > 0 {
+        (troop, arrows_left, shot_left, arrows_replenished).hash(hasher);
+    }
+    (struck, slipped, recoil).hash(hasher);
+    (pinned_left, pin_immune_left, knock_left).hash(hasher);
+    // Only while slowed, so fights without the arrow slow hash as they did.
+    if *slowed_left > 0 {
+        slowed_left.hash(hasher);
+    }
+    if !skills.is_empty() {
+        skills.hash(hasher);
+    }
+    // Only off the class base, so a default fight hashes as it did before
+    // stats existed. The derived sheet follows from these and the tuning.
+    if *abilities != class_base(*troop) || !modifiers.is_empty() {
+        abilities.hash(hasher);
+        for m in modifiers {
+            m.field.hash(hasher);
+            m.add.to_bits().hash(hasher);
+            m.mult.to_bits().hash(hasher);
+        }
+    }
+    // Splash bookkeeping matters only where splash is not the old
+    // full-damage-to-everyone-in-the-arc.
+    if swing_primary.is_some()
+        && (fighter.stats.heavy_splash_share < 1.0 || fighter.stats.quick_splash_share < 1.0)
+    {
+        swing_primary.hash(hasher);
+    }
+    if *routed || *engaged || *nerve < 99.9 {
+        (nerve.to_bits(), routed, engaged, opportunity_left).hash(hasher);
+    }
+    hash_vector(*knock, hasher);
+    (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
+    if *troop == TroopKind::Shield && (*guard_age > 0 || *guard_cooldown_left > 0) {
+        (guard_age, guard_cooldown_left).hash(hasher);
+    }
+    for number in [ai_skill, health, guard, stamina] {
+        number.to_bits().hash(hasher);
+    }
+    for vector in [pos, prev_pos, facing] {
+        hash_vector(*vector, hasher);
+    }
+    std::mem::discriminant(stance).hash(hasher);
+    match *stance {
+        Stance::Ready | Stance::Guarding | Stance::Down => {}
+        Stance::WindUp { kind, elapsed } => (kind, elapsed).hash(hasher),
+        Stance::Active { kind, left } => (kind, left).hash(hasher),
+        Stance::Recovery { left } | Stance::Staggered { left } | Stance::Broken { left } => {
+            left.hash(hasher);
+        }
+        Stance::Dodging { dir, left } => {
+            hash_vector(dir, hasher);
+            left.hash(hasher);
+        }
+        Stance::Drawing {
+            left,
+            arcing,
+            aim,
+            drawn,
+            held,
+        } => {
+            (left, arcing, drawn, held).hash(hasher);
+            hash_vector(aim, hasher);
+        }
+    }
+}
+
+/// A legacy per-type order in the squad language. `Reserve` holds rank
+/// until committed; its legacy reading is kept beside the squad.
+pub(super) fn squad_order_of(order: Order) -> SquadOrder {
+    match order {
+        Order::Hold | Order::Reserve => SquadOrder::HoldRank,
+        Order::Advance => SquadOrder::Advance,
+        Order::FallBack => SquadOrder::FallBack,
+        Order::Commit => SquadOrder::Charge,
+    }
+}
+
+/// An executing squad order in the legacy per-type reading.
+pub(super) fn legacy_order_of(order: SquadOrder) -> Order {
+    match order {
+        SquadOrder::MoveTo(_) | SquadOrder::HoldRank => Order::Hold,
+        SquadOrder::Advance => Order::Advance,
+        SquadOrder::FallBack => Order::FallBack,
+        SquadOrder::Charge => Order::Commit,
+        // Toggles ride beside the movement order and never replace it,
+        // so they are never the executing order; hold is the safe read.
+        SquadOrder::FireAtWill | SquadOrder::HoldFire | SquadOrder::ShieldWall(_) => Order::Hold,
+    }
+}
+
+pub(super) fn hash_squad_order(order: SquadOrder, hasher: &mut DefaultHasher) {
+    std::mem::discriminant(&order).hash(hasher);
+    match order {
+        SquadOrder::MoveTo(anchor) => {
+            hash_vector(anchor.pos, hasher);
+            hash_vector(anchor.facing, hasher);
+            anchor.width.to_bits().hash(hasher);
+        }
+        SquadOrder::ShieldWall(locked) => locked.hash(hasher),
+        SquadOrder::HoldRank
+        | SquadOrder::Advance
+        | SquadOrder::FallBack
+        | SquadOrder::Charge
+        | SquadOrder::FireAtWill
+        | SquadOrder::HoldFire => {}
+    }
+}
+
+pub(super) fn hash_vector(vector: Vec2, hasher: &mut DefaultHasher) {
+    (vector.x.to_bits(), vector.y.to_bits()).hash(hasher);
+}
