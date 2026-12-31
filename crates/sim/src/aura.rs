@@ -539,6 +539,10 @@ impl AuraEngine {
             shocks_started,
         }
     }
+    /// Fighters in source-loss shock and when each spike ends, for hashing.
+    pub fn shocks(&self) -> &[(FighterId, u32)] {
+        &self.shocks
+    }
     pub fn latency_ticks_for(&self, fighter: FighterId, field: &AuraField, tick: u32) -> u32 {
         let spiked = self
             .shocks

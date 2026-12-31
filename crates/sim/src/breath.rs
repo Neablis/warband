@@ -98,9 +98,19 @@ pub(crate) fn hang_back(
 }
 
 /// Returns guard and stamina to those who have gone long enough without using them.
-pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Event>) {
+pub(crate) fn regenerate(
+    fighters: &mut [Fighter],
+    tuning: &Tuning,
+    fields: &[crate::company::AuraField],
+    events: &mut Vec<Event>,
+) {
     let seconds = 1.0 / f32::from(STEPS_PER_SECOND);
-    for f in fighters {
+    for (at, f) in fighters.iter_mut().enumerate() {
+        // Aura recovery channel (M6 part 5): capped +5% on both pools,
+        // never damage or health. No field reads as unaided.
+        let recovery = fields
+            .get(at)
+            .map_or(1.0, |field| crate::stats::aura::recovery_rate(1.0, field));
         if f.stance == Stance::Guarding {
             f.guard_age = f.guard_age.saturating_add(1);
             // The shield's M4 hold drain is retired by the ground
@@ -161,11 +171,11 @@ pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning, events: &mut
             }
         };
         if guard_rate > 0.0 && f.since_guard_hit >= tuning.guard_regen_delay {
-            let gain = tuning.guard_regen * guard_rate * seconds;
+            let gain = tuning.guard_regen * guard_rate * recovery * seconds;
             f.guard = (f.guard + gain).min(max_guard(f, tuning));
         }
         if stamina_rate > 0.0 && f.since_stamina_use >= tuning.stamina_regen_delay {
-            let gain = tuning.stamina_regen * stamina_rate * seconds;
+            let gain = tuning.stamina_regen * stamina_rate * recovery * seconds;
             f.stamina = (f.stamina + gain).min(f.stats.max_stamina);
         }
         f.since_guard_hit = f.since_guard_hit.saturating_add(1);
@@ -175,8 +185,8 @@ pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning, events: &mut
 
 /// The player verbs' numbers, as data (M6 part 3): stamina, cooldown
 /// in steps, and geometry per verb. Prototype starting values, not
-/// tuned to a band; the coordinator sequences them into
-/// `content/tuning.ron`, and until then these defaults are the row.
+/// tuned to a band; the rows live in `content/tuning.ron` under
+/// `verbs` (part 5 sequenced them), defaults matching the file.
 /// Damage and walk are not repeated: a verb reads the derived sheet.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -356,6 +366,26 @@ impl VerbState {
             Verb::BracePulse => self.brace_cooldown_left = steps,
             Verb::LaneShove { .. } => self.lane_cooldown_left = steps,
             Verb::PersonalShot { .. } => self.personal_cooldown_left = steps,
+        }
+    }
+
+    /// Hashes every field that changes what can happen next.
+    pub(crate) fn hash_state(&self, hasher: &mut std::collections::hash_map::DefaultHasher) {
+        use std::hash::Hash;
+        (
+            self.dash_cooldown_left,
+            self.brace_cooldown_left,
+            self.lane_cooldown_left,
+            self.personal_cooldown_left,
+            self.brace_left,
+        )
+            .hash(hasher);
+        if let Some(dash) = self.dash {
+            (dash.dir.x.to_bits(), dash.dir.y.to_bits()).hash(hasher);
+            (dash.step_distance.to_bits(), dash.left).hash(hasher);
+        }
+        if let Some(personal) = self.personal {
+            (personal.target, personal.arcing).hash(hasher);
         }
     }
 

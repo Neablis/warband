@@ -7,11 +7,10 @@
 //! Hold-ground makes where you stand a way to win.
 
 use crate::combat::Event;
-use crate::company::{AuraField, AuraSourceId};
+use crate::company::AuraField;
 use crate::fighter::{Side, Stance};
 use crate::scenario::Objective;
-use crate::stats::aura::{self, AuraTuning, ResolvedAura};
-use crate::stats::aura_source_for;
+use crate::stats::aura;
 use crate::world::World;
 
 pub fn update(world: &mut World, events: &mut Vec<Event>) {
@@ -22,37 +21,11 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
     // literals here used to carry.
     let nerve = world.tuning.nerve;
     let snapshot = engagement(world);
-    // Aura fields (M6 part 4): sources derived from standing troops,
-    // one per troop, spent here on nerve recovery. Rows are the
-    // defaults until the coordinator moves them into `Tuning`.
-    let aura_tuning = AuraTuning::default();
-    let sources: Vec<ResolvedAura> = world
-        .fighters
-        .iter()
-        .filter(|f| f.stance != Stance::Down)
-        .filter_map(|f| {
-            aura_source_for(
-                AuraSourceId(f.id.0),
-                f.id,
-                f.abilities,
-                f.level,
-                &f.skills,
-                &aura_tuning,
-            )
-            .map(|source| ResolvedAura {
-                source,
-                pos: f.pos,
-                side: f.side,
-            })
-        })
-        .collect();
+    // Aura fields are the world's (M6 parts 4-5): sources, stacking
+    // and the source-loss dip/spike live there; nerve recovery here
+    // reads the nerve channel. Ablation off reads neutral.
     // Nerve shocks from this step's events, applied by proximity.
     let mut shocks: Vec<(glam::Vec2, Side, f32)> = Vec::new();
-    // Source-loss dips: a fallen aura source costs its side one capped
-    // dip across its reach, on top of the ordinary fall shock. The
-    // latency spike half lives in `aura::AuraEngine` (parts 2/5 own
-    // the tick loop state it needs).
-    let mut dips: Vec<(glam::Vec2, Side, f32, f32, f32)> = Vec::new();
     for e in events.iter() {
         if let Event::Fell { who, .. } = e
             && let Some(f) = world.fighters.iter().find(|f| f.id == *who)
@@ -62,22 +35,6 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
                 f.side,
                 nerve.shock_base + nerve.shock_per_level * f32::from(f.level),
             ));
-            if let Some(source) = aura_source_for(
-                AuraSourceId(f.id.0),
-                f.id,
-                f.abilities,
-                f.level,
-                &f.skills,
-                &aura_tuning,
-            ) {
-                dips.push((
-                    f.pos,
-                    f.side,
-                    aura_tuning.shock_dip(),
-                    source.radius,
-                    source.falloff,
-                ));
-            }
         }
     }
     // Local odds and flank pressure, sampled from positions every sixth
@@ -89,12 +46,8 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
     {
         // Still check rout/objective below with current nerve.
     } else {
-        let fields: Vec<AuraField> = world
-            .fighters
-            .iter()
-            .map(|f| aura::field_for(f.id, f.pos, f.side, &sources, &aura_tuning))
-            .collect();
-        nerve_sample(world, &snapshot, &shocks, &dips, &fields, events);
+        let fields: Vec<AuraField> = world.aura_fields().to_vec();
+        nerve_sample(world, &snapshot, &shocks, &fields, events);
     }
     // Rout victory: a side whose standing fighters are mostly routed has lost.
     for side in [Side::Blue, Side::Red] {
@@ -147,7 +100,6 @@ fn nerve_sample(
     world: &mut World,
     snapshot: &[(Side, glam::Vec2, bool, u8)],
     shocks: &[(glam::Vec2, Side, f32)],
-    dips: &[(glam::Vec2, Side, f32, f32, f32)],
     fields: &[AuraField],
     events: &mut Vec<Event>,
 ) {
@@ -184,11 +136,6 @@ fn nerve_sample(
                 f.nerve -= amount * (1.0 - pos.distance(f.pos) / nerve.shock_falloff);
             }
         }
-        for (pos, side, dip, radius, falloff) in dips {
-            if *side == f.side {
-                f.nerve -= dip * aura::strength_at(pos.distance(f.pos), *radius, *falloff);
-            }
-        }
         let (friends, enemies, behind) = counts[i];
         if enemies > friends + nerve.outnumbered_by {
             f.nerve -= nerve.outnumbered_rate * (enemies - friends - nerve.outnumbered_by);
@@ -202,7 +149,8 @@ fn nerve_sample(
         // Recovery away from contact, faster behind friends; the aura
         // nerve channel multiplies every recovery rate (up to +50% at
         // one full source), never the pool itself.
-        let field = &fields[i];
+        let unaided = AuraField::unaided(f.id);
+        let field = fields.get(i).unwrap_or(&unaided);
         if !f.engaged && enemies <= friends + 1.0 {
             let base = if f.routed {
                 nerve.routed_recovery_rate

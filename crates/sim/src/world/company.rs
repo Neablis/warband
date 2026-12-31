@@ -55,23 +55,35 @@ impl World {
         &self.adoptions
     }
 
-    /// What the command overlay shows. Aura radii arrive with part 4.
+    /// What the command overlay shows: squads, adoptions, aura radii
+    /// and the troops a source reaches, all read-only.
     pub fn company_snapshot(&self) -> CompanySnapshot {
+        let troops: Vec<_> = self
+            .fighters
+            .iter()
+            .map(|f| (f.id, f.pos, f.side))
+            .collect();
+        let (auras, affected) = if self.ablations.aura {
+            aura::overlay(&self.aura_sources, &troops, &self.tuning.aura)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         CompanySnapshot {
             squads: self.squads.clone(),
             adoptions: self.adoptions.clone(),
-            auras: Vec::new(),
-            affected: Vec::new(),
+            auras,
+            affected,
         }
     }
 
     /// Ticks an order to this squad takes to land: three times the
-    /// slowest standing member's reaction, from their derived stat
-    /// sheets, so skill, level and abilities move it and part 4's aura
-    /// latency channel scales it. A rookie squad (24-step reaction)
-    /// lands in 72 ticks, the re-pressure test's starting row.
+    /// slowest standing member's reaction, scaled by the slowest
+    /// member's aura latency channel, plus any source-loss spike a
+    /// member is in. A rookie squad (24-step reaction) lands in 72
+    /// ticks unaided and about 24 at one full source, the re-pressure
+    /// test's starting rows. Rookies alone still execute, late.
     fn order_latency(&self, at: usize) -> u32 {
-        let slowest = self.squads[at]
+        let members: Vec<&Fighter> = self.squads[at]
             .members
             .iter()
             .filter_map(|id| {
@@ -79,10 +91,37 @@ impl World {
                     .get(usize::try_from(id.0).unwrap_or(usize::MAX))
             })
             .filter(|f| f.stance != Stance::Down)
+            .collect();
+        let slowest = members
+            .iter()
             .map(|f| u32::from(f.stats.reaction_steps))
             .max()
             .unwrap_or(1);
-        slowest.saturating_mul(3).max(1)
+        let base = slowest.saturating_mul(3).max(1);
+        if !self.ablations.aura {
+            return base;
+        }
+        // The slowest member sets the pace, at their field's latency
+        // channel; a member in source-loss shock adds the spike.
+        let mut latency = 1u32;
+        for f in &members {
+            let field = self.aura_field(f.id);
+            let channel = if field.channels.latency.is_finite() {
+                field.channels.latency.clamp(0.05, 2.0)
+            } else {
+                1.0
+            };
+            let own = aura::latency_ticks(&field, &self.tuning.aura);
+            let spike = self
+                .aura_engine
+                .latency_ticks_for(f.id, &field, self.tick)
+                .saturating_sub(own);
+            let mine = ((base as f32 * channel).round() as u32)
+                .max(1)
+                .saturating_add(spike);
+            latency = latency.max(mine);
+        }
+        latency
     }
 
     /// Issues an order to a squad. It is adopted wholesale: the squad

@@ -1954,3 +1954,148 @@ fn hanging_back_is_slow_enough_to_breathe() {
     }
     assert!(slow >= 30, "hung back slowly in {slow}/40");
 }
+
+// --- M6 part 5: individual execution, macro AI stripped. ---
+
+fn company_world(spawns: Vec<Spawn>, tuning: Tuning, seed: u64) -> World {
+    let scenario = Scenario {
+        name: "company".to_owned(),
+        spawns,
+        player: None,
+        stalemate_draw: true,
+        line_fight: true,
+        objective: Default::default(),
+    };
+    World::new(&scenario, tuning, seed)
+}
+
+fn company_spawn(side: Side, troop: sim::troops::TroopKind, level: u8, pos: Vec2) -> Spawn {
+    Spawn {
+        side,
+        level,
+        ai_skill: 0.2,
+        pos,
+        stands: false,
+        troop,
+        order: None,
+        fire_anyway: false,
+        arrows: None,
+        skills: Vec::new(),
+        abilities: None,
+        modifiers: Vec::new(),
+    }
+}
+
+#[test]
+fn with_no_order_a_squad_holds_its_anchor_and_invents_no_purpose() {
+    // Blue has no order (HoldRank from spawn); red is 20 m away. Over
+    // 600 ticks blue must not advance or chase: purpose is the
+    // commander's, execution is the soldier's.
+    let mut w = company_world(
+        vec![
+            company_spawn(Side::Blue, Default::default(), 1, vec2(0.0, 0.0)),
+            company_spawn(Side::Blue, Default::default(), 1, vec2(0.0, 1.2)),
+            company_spawn(Side::Red, Default::default(), 1, vec2(20.0, 0.0)),
+        ],
+        Tuning::default(),
+        7,
+    );
+    w.fighters[2].stands = true;
+    let homes: Vec<Vec2> = w.fighters[..2].iter().map(|f| f.home).collect();
+    let mut driver = Driver::new(&w, 7);
+    for _ in 0..600 {
+        driver.step(&mut w, Command::default(), &mut Vec::new());
+    }
+    for (f, home) in w.fighters[..2].iter().zip(&homes) {
+        assert!(
+            f.pos.distance(*home) < 0.6,
+            "fighter {} left its anchor: {:?} from {:?}",
+            f.id.0,
+            f.pos,
+            home
+        );
+    }
+}
+
+#[test]
+fn a_verb_on_a_command_resolves_in_the_world_step() {
+    // Dash-strike through the same Command a player sends: exact
+    // stamina row, movement, and a cooldown the world remembers.
+    let tuning = Tuning::default();
+    let mut w = company_world(
+        vec![
+            company_spawn(Side::Blue, Default::default(), 1, Vec2::ZERO),
+            company_spawn(Side::Red, Default::default(), 1, vec2(30.0, 0.0)),
+        ],
+        tuning.clone(),
+        3,
+    );
+    let dash = Command {
+        verb: Some(sim::company::Verb::DashStrike { dir: Vec2::X }),
+        ..Command::default()
+    };
+    let mut events = Vec::new();
+    w.step(&orders([(AI, dash)]), &mut events);
+    assert_eq!(
+        w.fighters[0].stamina,
+        w.fighters[0].stats.max_stamina - tuning.verbs.dash_stamina,
+        "the dash row is paid exactly, in the step"
+    );
+    for _ in 0..30 {
+        w.step(&orders([]), &mut events);
+    }
+    assert!(
+        w.fighters[0].pos.x > 2.0,
+        "the dash carried them: {:?}",
+        w.fighters[0].pos
+    );
+    assert!(
+        w.verb_cooldown(AI, sim::company::Verb::DashStrike { dir: Vec2::X }) > 0,
+        "the cooldown is world state"
+    );
+}
+
+#[test]
+fn aura_latency_lands_an_order_sooner_and_ablation_restores_it() {
+    // Rookies alone: 3x reaction. The same rookies beside a level 9
+    // source: the latency channel cuts the commitment tick.
+    let build = |with_source: bool| {
+        let mut spawns = vec![
+            company_spawn(Side::Blue, Default::default(), 1, Vec2::ZERO),
+            company_spawn(Side::Blue, Default::default(), 1, vec2(0.0, 1.2)),
+            company_spawn(Side::Red, Default::default(), 1, vec2(30.0, 0.0)),
+        ];
+        if with_source {
+            spawns[1].level = 9;
+        }
+        company_world(spawns, Tuning::default(), 5)
+    };
+    let commit = |w: &mut World| {
+        let squad = w.squad_of(AI).expect("a squad");
+        assert!(w.issue_squad_order(squad, sim::company::SquadOrder::Advance));
+        w.squad(squad).expect("squad").commitment_until
+    };
+    let rookie = commit(&mut build(false));
+    let aided = commit(&mut build(true));
+    assert!(
+        aided < rookie,
+        "aura latency {aided} should beat rookie {rookie}"
+    );
+    let mut ablated = build(true);
+    ablated.ablations.aura = false;
+    ablated.step(&orders([]), &mut Vec::new());
+    assert_eq!(
+        commit(&mut ablated),
+        rookie + 1,
+        "aura ablation off is the rookie latency again (one tick later)"
+    );
+}
+
+#[test]
+fn tuning_rows_carry_the_verb_and_aura_numbers() {
+    let tuning = Tuning::from_ron(include_str!("../../../content/tuning.ron"))
+        .expect("shipped tuning loads");
+    assert_eq!(tuning, Tuning::default());
+    assert!(tuning.verbs.dash_stamina > 0.0);
+    assert_eq!(tuning.aura.rookie_latency_ticks, 72);
+}

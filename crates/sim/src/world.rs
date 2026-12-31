@@ -20,14 +20,16 @@ use glam::Vec2;
 use crate::bodies;
 use crate::combat::{self, Event};
 use crate::command::Command;
+use crate::breath::{VerbBook, VerbState, apply_verb};
 use crate::company::{
-    Ablations, AdoptionEvent, AdoptionKind, Anchor, CompanySnapshot, Squad, SquadId, SquadOrder,
-    TargetPolicy, Verb,
+    Ablations, AdoptionEvent, AdoptionKind, Anchor, AuraField, AuraSourceId, CompanySnapshot,
+    Squad, SquadId, SquadOrder, TargetPolicy, Verb,
 };
 use crate::fighter::{Fighter, FighterId, Side, Stance};
 use crate::scenario::{Objective, Scenario};
 use crate::skills;
-use crate::stats::{self, class_base};
+use crate::stats::aura::{self, AuraEngine, ResolvedAura};
+use crate::stats::{self, aura_source_for, class_base};
 use crate::troops::{Order, TroopKind, troop};
 use crate::tuning::Tuning;
 
@@ -100,6 +102,16 @@ pub struct World {
     adoptions: Vec<AdoptionEvent>,
     /// Measurement arms (M6 part 7); all on is the game.
     pub ablations: Ablations,
+    /// Verb cooldowns and actions under way, one per fighter (part 5
+    /// wiring: a verb on a command resolves in the step, player or AI).
+    verb_states: Vec<VerbState>,
+    /// Aura sources live now, resolved to places (part 4 field, part 5
+    /// consumption: latency, correction, discipline, nerve, recovery).
+    aura_sources: Vec<ResolvedAura>,
+    /// Per-fighter aura fields from the last refresh, at fighter ids.
+    aura_fields: Vec<AuraField>,
+    /// Source-loss shock bookkeeping.
+    aura_engine: AuraEngine,
     /// Whether squad state has moved since spawn, so the hash covers it
     /// only then and untouched fights hash as they did.
     company_touched: bool,
@@ -192,6 +204,8 @@ impl World {
             })
             .collect();
         let (squads, squad_extra) = grouping::group_squads(&fighters, &scenario.spawns);
+        let verb_states = vec![VerbState::default(); fighters.len()];
+        let aura_engine = AuraEngine::new(tuning.aura.clone());
         let mut world = World {
             history: VecDeque::with_capacity(HISTORY),
             stats_tuning: tuning.clone(),
@@ -204,6 +218,10 @@ impl World {
             squad_extra,
             adoptions: Vec::new(),
             ablations: Ablations::default(),
+            verb_states,
+            aura_sources: Vec::new(),
+            aura_fields: Vec::new(),
+            aura_engine,
             company_touched: false,
             shots: 0,
             line_fight: scenario.line_fight,
@@ -217,8 +235,83 @@ impl World {
             moving: bodies::Buffers::default(),
             striking: combat::Buffers::default(),
         };
+        world.refresh_aura();
         world.remember(&[]);
         world
+    }
+
+    /// Recomputes aura sources and fields from who stands where now.
+    /// A source that ended since the last refresh costs the troops who
+    /// stood in it one capped nerve dip and a latency spike (the
+    /// engine's shock), never a chain. With the aura ablation off the
+    /// field is neutral and no shock is owed.
+    pub(crate) fn refresh_aura(&mut self) {
+        if !self.ablations.aura {
+            self.aura_sources.clear();
+            self.aura_fields = self
+                .fighters
+                .iter()
+                .map(|f| AuraField::unaided(f.id))
+                .collect();
+            self.aura_engine = AuraEngine::new(self.tuning.aura.clone());
+            return;
+        }
+        self.aura_sources = self
+            .fighters
+            .iter()
+            .filter(|f| f.stance != Stance::Down)
+            .filter_map(|f| {
+                aura_source_for(
+                    AuraSourceId(f.id.0),
+                    f.id,
+                    f.abilities,
+                    f.level,
+                    &f.skills,
+                    &self.tuning.aura,
+                )
+                .map(|source| ResolvedAura {
+                    source,
+                    pos: f.pos,
+                    side: f.side,
+                })
+            })
+            .collect();
+        let troops: Vec<_> = self
+            .fighters
+            .iter()
+            .map(|f| (f.id, f.pos, f.side))
+            .collect();
+        let update = self.aura_engine.update(self.tick, &self.aura_sources, &troops);
+        self.aura_fields = update.fields;
+        for (who, dip) in update.shocks_started {
+            if let Some(f) = self
+                .fighters
+                .get_mut(usize::try_from(who.0).unwrap_or(usize::MAX))
+                && f.stance != Stance::Down
+            {
+                f.nerve = (f.nerve - dip).max(0.0);
+            }
+        }
+    }
+
+    /// One fighter's aura field from the last refresh.
+    pub fn aura_field(&self, who: FighterId) -> AuraField {
+        self.aura_fields
+            .get(usize::try_from(who.0).unwrap_or(usize::MAX))
+            .cloned()
+            .unwrap_or_else(|| AuraField::unaided(who))
+    }
+
+    /// Every fighter's aura field, at fighter ids.
+    pub fn aura_fields(&self) -> &[AuraField] {
+        &self.aura_fields
+    }
+
+    /// Steps before `who` may fire `verb` again; 0 is ready.
+    pub fn verb_cooldown(&self, who: FighterId, verb: Verb) -> u16 {
+        self.verb_states
+            .get(usize::try_from(who.0).unwrap_or(usize::MAX))
+            .map_or(0, |state| state.cooldown_left(verb))
     }
 
     /// Takes `who` out before the first step, as though never there, but keeps its
@@ -352,6 +445,11 @@ impl World {
                 command.shoot_pressed = false;
                 command.shoot_held = false;
             }
+            if matches!(command.verb, Some(Verb::BracePulse)) {
+                // The pulse is a timed guard; the same step must not
+                // lower it again for want of a guard press beside it.
+                command.guard = true;
+            }
             if self.squad_extra[at].shield_wall
                 && troop(f.troop).guard_stops_arrows
                 && !command.attack_pressed
@@ -362,6 +460,31 @@ impl World {
         }
         for f in &mut self.fighters {
             f.prev_pos = f.pos;
+        }
+        // Verbs under way first, then new verbs on commands, then the
+        // ordinary step: a cooldown of N steps is ready N steps later,
+        // and a player and the AI resolve through the same door.
+        bodies::advance_verbs(
+            &mut self.fighters,
+            &mut self.verb_states,
+            &self.tuning,
+            &self.tuning.verbs,
+            events,
+        );
+        for (index, command) in effective.iter().enumerate() {
+            if let Some(verb) = command.verb
+                && let Some(who) = self.fighters.get(index).map(|f| f.id)
+            {
+                let _ = apply_verb(
+                    &mut self.fighters,
+                    &mut self.verb_states,
+                    who,
+                    verb,
+                    &self.tuning,
+                    &self.tuning.verbs,
+                    events,
+                );
+            }
         }
         combat::advance_stances(&mut self.fighters, &effective, &self.tuning, events);
         combat::apply_commands(&mut self.fighters, &effective, &self.tuning, events);
@@ -374,13 +497,47 @@ impl World {
         );
         // Before the blows, so that a new pin holds for its full count of steps.
         combat::advance_pins(&mut self.fighters, &self.tuning);
-        combat::resolve_hits(&mut self.fighters, &self.tuning, events, &mut self.striking);
+        let book = VerbBook {
+            states: &self.verb_states,
+            rows: &self.tuning.verbs,
+        };
+        combat::resolve_verbs(
+            &mut self.fighters,
+            book,
+            &self.tuning,
+            events,
+            &mut self.striking,
+        );
         // Arrows read the snapshot for the shot being loosed.
         self.commands_snapshot = effective;
-        crate::arrows::loose_and_fly(self, events);
+        let verb_states = std::mem::take(&mut self.verb_states);
+        let verb_rows = self.tuning.verbs;
+        let book = VerbBook {
+            states: &verb_states,
+            rows: &verb_rows,
+        };
+        crate::arrows::loose_and_fly_verbs(self, book, events);
+        self.verb_states = verb_states;
         crate::line::update(self, events);
-        combat::regenerate(&mut self.fighters, &self.tuning, events);
+        crate::breath::regenerate(
+            &mut self.fighters,
+            &self.tuning,
+            &self.aura_fields,
+            events,
+        );
         self.follow_anchors();
+        // Claims by or on the fallen are spent; the accounting must
+        // not keep bows off a target nobody is claiming any more.
+        for extra in &mut self.squad_extra {
+            extra.claims.retain(|(claimer, target)| {
+                [claimer, target].iter().all(|id| {
+                    self.fighters
+                        .get(usize::try_from(id.0).unwrap_or(usize::MAX))
+                        .is_some_and(|f| f.stance != Stance::Down)
+                })
+            });
+        }
+        self.refresh_aura();
         self.tick = self.tick.saturating_add(1);
         // Lent out, as `remember` needs the whole world, and put back.
         let knocked = std::mem::take(&mut self.moving.knocked);
@@ -453,6 +610,10 @@ impl World {
             squad_extra,
             adoptions,
             ablations,
+            verb_states,
+            aura_sources: _,
+            aura_fields: _,
+            aura_engine,
             company_touched,
             shots,
             tick,
@@ -543,6 +704,17 @@ impl World {
             if *ablations != Ablations::default() {
                 ablations.hash(&mut hasher);
             }
+        }
+        // Verb bookkeeping and source-loss shocks change what can
+        // happen next, so they hash when there is any. Aura fields and
+        // sources follow from the fighters and tuning hashed above.
+        if verb_states.iter().any(|state| *state != VerbState::default()) {
+            for state in verb_states {
+                state.hash_state(&mut hasher);
+            }
+        }
+        if !aura_engine.shocks().is_empty() {
+            aura_engine.shocks().hash(&mut hasher);
         }
         if *line_fight {
             (hold_ticks, objective_winner, rout_winner).hash(&mut hasher);

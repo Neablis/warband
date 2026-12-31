@@ -343,21 +343,8 @@ pub(crate) fn timed_intercept(f: &Fighter, tuning: &Tuning) -> bool {
     f.stance == Stance::Guarding && f.guard_age <= tuning.guard_perfect_steps
 }
 
-/// Lands every swing's blows, worked out first and applied together.
-pub(crate) fn resolve_hits(
-    fighters: &mut [Fighter],
-    tuning: &Tuning,
-    events: &mut Vec<Event>,
-    buffers: &mut Buffers,
-) {
-    let book = VerbBook {
-        states: &[],
-        rows: &VerbTuning::default(),
-    };
-    resolve_verbs(fighters, book, tuning, events, buffers);
-}
-
-/// As `resolve_hits`, reading brace windows from the verb book:
+/// Lands every swing's blows, worked out first and applied together,
+/// reading brace windows from the verb book:
 /// inside one a guard takes the brace share and no breath is spent.
 pub(crate) fn resolve_verbs(
     fighters: &mut [Fighter],
@@ -801,7 +788,6 @@ fn largest<T>(blows: impl Iterator<Item = (T, f32)>) -> Option<T> {
         .map(|(blow, _)| blow)
 }
 
-pub(crate) use crate::breath::regenerate;
 fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
     match kind {
         AttackKind::Quick => &tuning.quick,

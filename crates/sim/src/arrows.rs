@@ -2,7 +2,7 @@
 //! straight and the first body stops them; arcing shots fly over everyone and
 //! hit only where they land, scatter included.
 
-use crate::breath::{VerbBook, VerbTuning};
+use crate::breath::VerbBook;
 use crate::combat::{self, Caught, Event};
 use crate::dice::Dice;
 use crate::fighter::{AttackKind, FighterId, Side, Stance};
@@ -151,17 +151,9 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
     }
 }
 
-/// Looses finished draws and flies every arrow one step, after melee.
-pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
-    let book = VerbBook {
-        states: &[],
-        rows: &VerbTuning::default(),
-    };
-    loose_and_fly_verbs(world, book, events);
-}
-
-/// As `loose_and_fly`, reading brace windows from the verb book: a
-/// braced shield stops a volley at the brace share, in the window.
+/// Looses finished draws and flies every arrow one step, after melee,
+/// reading brace windows from the verb book: a braced shield stops a
+/// volley at the brace share, in the window.
 pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events: &mut Vec<Event>) {
     let carried = world.tuning.classes.archer.bow.arrows;
     for i in 0..world.fighters.len() {
@@ -639,7 +631,15 @@ mod tests {
         );
         assert!(preview.scatter > 0.0);
         let mut events = Vec::new();
-        loose_and_fly(&mut world, &mut events);
+        let rows = world.tuning.verbs;
+        loose_and_fly_verbs(
+            &mut world,
+            VerbBook {
+                states: &[],
+                rows: &rows,
+            },
+            &mut events,
+        );
         let arrow = world.projectiles.last().expect("arrow loosed");
         assert!(
             arrow.landing.distance(preview.landing) <= preview.scatter + 0.01,
@@ -750,7 +750,7 @@ mod tests {
             }
             let mut events = Vec::new();
             for _ in 0..10 {
-                let rows = VerbTuning::default();
+                let rows = crate::breath::VerbTuning::default();
                 let book = VerbBook {
                     states: &states,
                     rows: &rows,

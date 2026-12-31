@@ -163,6 +163,59 @@ pub struct Tuning {
     /// A share no walk reaches is off.
     #[serde(default = "recovery_off")]
     pub recovery_max_speed_share: f32,
+    /// Player-verb rows (M6 part 3), sequenced into the file by part 5.
+    #[serde(default)]
+    pub verbs: crate::combat::VerbTuning,
+    /// Aura recipe rows (M6 part 4): sources are data, never private code.
+    #[serde(default)]
+    pub aura: crate::stats::aura::AuraTuning,
+    /// Individual-execution rows (M6 part 5): how a soldier carries out
+    /// an order, never what purpose they choose.
+    #[serde(default)]
+    pub execution: ExecutionTuning,
+}
+
+/// How execution quality reads without an aura (M6 part 5). The aura
+/// channels multiply these; none of them chooses a purpose.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionTuning {
+    /// Share of target choices that break policy for the nearest enemy,
+    /// before the discipline channel divides it.
+    pub off_policy_share: f32,
+    /// Dressed-slot correction pace unaided, as a share of walk speed.
+    /// The correction channel multiplies it, capped at full pace.
+    pub correction_rate: f32,
+    /// Metres from its dressed slot a holding soldier will step out to
+    /// meet an enemy. Past it, the enemy is not theirs to chase.
+    pub leash_metres: f32,
+}
+
+impl Default for ExecutionTuning {
+    fn default() -> Self {
+        Self {
+            off_policy_share: 0.25,
+            correction_rate: 0.5,
+            leash_metres: 5.0,
+        }
+    }
+}
+
+impl ExecutionTuning {
+    fn validate(&self) -> Result<(), String> {
+        for (name, value, min, max) in [
+            ("execution.off_policy_share", self.off_policy_share, 0.0, 1.0),
+            ("execution.correction_rate", self.correction_rate, 0.0, 1.0),
+            ("execution.leash_metres", self.leash_metres, 0.0, 50.0),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(format!(
+                    "tuning: {name} is {value}, but must be from {min} to {max}"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn recovery_off() -> f32 {
@@ -306,6 +359,9 @@ impl Default for Tuning {
             blocked_heavy_stamina: 12.0,
             backward_speed_share: 0.5,
             recovery_max_speed_share: 0.7,
+            verbs: crate::combat::VerbTuning::default(),
+            aura: crate::stats::aura::AuraTuning::default(),
+            execution: ExecutionTuning::default(),
         }
     }
 }
@@ -358,8 +414,14 @@ impl Tuning {
                 self.heavy.stamina, self.quick.stamina
             ));
         }
+        self.verbs.validate()?;
+        self.aura.validate()?;
+        self.execution.validate()?;
         for (name, cost) in [
             ("quick.stamina", self.quick.stamina),
+            ("verbs.dash_stamina", self.verbs.dash_stamina),
+            ("verbs.brace_stamina", self.verbs.brace_stamina),
+            ("verbs.lane_stamina", self.verbs.lane_stamina),
             ("heavy.stamina", self.heavy.stamina),
             ("shove.stamina", self.shove.stamina),
             ("dodge_stamina", self.dodge_stamina),
@@ -513,9 +575,16 @@ mod tests {
     #[test]
     fn every_number_in_the_file_has_its_own_field() {
         let before = Tuning::default().to_ron();
+        // Aura recipes carry end-condition lists and a banner flag
+        // beside their numbers; those lines are not numbers and have
+        // no field. Every numeric line does.
         let numbers = before
             .lines()
-            .filter(|line| line.contains(':') && !line.trim_end().ends_with('('))
+            .filter(|line| {
+                line.split_once(':').is_some_and(|(_, value)| {
+                    value.trim().trim_end_matches(',').parse::<f32>().is_ok()
+                })
+            })
             .count();
         assert_eq!(Tuning::fields().len(), numbers);
 
