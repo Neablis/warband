@@ -34,7 +34,8 @@ touches, and `docs/guidelines/testing.md` for any test.
 - **Invariants.** Bevy or a clock in `sim`; a combat rule in `view`, `sandbox` or `batch`; a path
   only the player or only the AI can take; an `if` on a relic's or class's name.
 - **Same seed, same fight.** Iterating a hash map, reading state that this step already changed,
-  floating-point sums whose order can vary, randomness drawn in a varying order.
+  floating-point sums whose order can vary, randomness drawn in a varying order. A golden hash that
+  changed without the rule change that justifies it, or was re-recorded to make a test pass.
 - **Player's hands.** Input lost between steps, a held button stuck after focus is lost, an attack
   with no visible warning, a result the player could not have seen coming.
 - **Speed.** For code that runs per soldier per step: allocation, a search over every other
@@ -44,7 +45,8 @@ touches, and `docs/guidelines/testing.md` for any test.
 - **Tests that assert nothing.** A test that would pass with the code under it broken. Say which
   edit would leave it green. A balance test with a range so wide that nothing could fail it.
 - **Conventions.** Comments that narrate instead of explaining why; a second way to do something
-  that already has one.
+  that already has one. A shared file (`lib.rs`, `tuning.ron`, STATUS) or another part's owned file
+  edited in parallel, against the plan's decomposition map.
 
 You may run tests and clippy for the changed packages, each named with `-p`, in a worktree that is
 already built. A hook refuses whole-workspace runs: those are CI's.

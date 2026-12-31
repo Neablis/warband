@@ -5,13 +5,17 @@ description: The hot loop for one milestone part in warband, run by a phase-impl
 
 # Build a part
 
-One part, one branch in the stack, one **draft** PR. The branch is `claude/m<N>-part<K>-<slug>`; the
-hooks know a part by that name. The brief names the base.
+One part, one owner, one branch in the stack, one **draft** PR. The branch is
+`claude/m<N>-part<K>-<slug>`; the hooks know a part by that name. The brief names the base, which is
+what the decomposition map says this part depends on, not always the part below it.
 
 1. **Red first** (`write-a-test`). Write the test, run it, see it fail for the reason it names.
-2. **Implement** inside the part's file scope. A doc or comment that your change makes untrue is in
-   scope even when the brief does not list it, except STATUS, the milestone file and the plan: those
-   are part 0's, so report them.
+2. **Implement** inside the files your row owns, against the contracts it names. A doc or comment
+   that your change makes untrue is in scope even when the brief does not list it. Shared files
+   (`lib.rs`, `content/tuning.ron`, STATUS, the milestone file, the plan) are coordinator-sequenced:
+   never edit one in parallel, report the change it needs. A contract that turns out wrong is
+   reported the same way, not edited toward a neighbouring part. Move-only commits and behavior
+   commits are separate.
 3. **Scoped checks**, and nothing more:
    - `cargo test -p <each package you changed>`, with `--profile ci`, the profile the commit hook
      builds too. Balance tests run many fights: run `sim`'s with `--profile sim-test`, as CI does.

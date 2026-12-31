@@ -10,7 +10,10 @@ description: Review policy for one milestone part in warband. One full review pe
    changed a rule no finding named. Give it the path of the last review's file and nothing else
    about it. A push that merges, or fixes minor findings, gets no review of its own. The PR's `Red first`
    lists the edits to `sim` that no test caught (`scripts/mutants.mjs`): the reviewer reads that list
-   first. A part that changes anything drawn gives the reviewer its picture (`make shot`, see `cloud.md`).
+   first. The pass is adversarial on determinism and layers: iteration order, dice draws, the sim
+   wall, view holding no rules, and any golden hash change justified by the rule that changed, not
+   merely re-recorded. Editing a shared file, or a file another part owns, is a finding. A part that
+   changes anything drawn gives the reviewer its picture (`make shot`, see `cloud.md`).
 2. **The riskiest part gets one extra pass**, on Opus, with no earlier review's file. In this repo
    that is usually the part that changes how a step is ordered or how a hit is decided.
 3. **Work every finding.** Fix it, or answer why not. A finding is a claim to check against the
