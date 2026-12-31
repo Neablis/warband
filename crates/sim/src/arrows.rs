@@ -2,6 +2,7 @@
 //! straight and the first body stops them; arcing shots fly over everyone and
 //! hit only where they land, scatter included.
 
+use crate::breath::{VerbBook, VerbTuning};
 use crate::combat::{self, Caught, Event};
 use crate::dice::Dice;
 use crate::fighter::{AttackKind, FighterId, Side, Stance};
@@ -23,14 +24,10 @@ pub struct Projectile {
     /// Where an arcing shot lands, scatter included.
     pub landing: Vec2,
     pub start: Vec2,
-    /// Steps of flight left.
     pub left: u16,
-    /// Steps of flight in all, for the height of an arc.
     pub flight: u16,
-    /// The shooter's level, for damage.
     pub level: u8,
     pub damage_mult: f32,
-    /// The shooter's derived arrow damage, taken at the loose.
     pub damage: f32,
     pub guard_damage: f32,
     pub pierce_share: f32,
@@ -38,18 +35,14 @@ pub struct Projectile {
 }
 
 /// Where a draw in progress will send its arrow, before scatter: the same
-/// sums the loose makes, so a leading indicator drawn from this cannot drift
-/// from the arrow. `landing` is the centre scatter is rolled around for an
-/// arcing shot, and the far end of the lane for a flat one.
+/// sums the loose makes, so an indicator drawn from this cannot drift.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShotPreview {
     pub arcing: bool,
     pub start: Vec2,
     pub landing: Vec2,
-    /// Metres of scatter around `landing`; zero for a flat shot.
     pub scatter: f32,
     pub flight_steps: u16,
-    /// How much of the draw is built, 0 to 1.
     pub fraction: f32,
 }
 
@@ -65,9 +58,7 @@ fn spread_of(world: &World, i: usize, fraction: f32) -> f32 {
 }
 
 /// The scatter circle's radius at `distance`: near arcs land tight, far
-/// arcs land somewhere in a big circle. `scatter_mult` is the accuracy
-/// upgrade hook (Deadeye tight, Skirmisher loose); `spread` is the moment's
-/// shake from pressure, exhaustion and a short draw.
+/// arcs land in a big circle. `spread` is the moment's shake.
 pub fn arc_scatter(bow: &crate::troops::Bow, distance: f32, scatter_mult: f32, spread: f32) -> f32 {
     (bow.scatter_at_30
         * crate::maths::powf(distance / 30.0, 2.0)
@@ -76,20 +67,16 @@ pub fn arc_scatter(bow: &crate::troops::Bow, distance: f32, scatter_mult: f32, s
         .max(0.3 * scatter_mult)
 }
 
-/// Steps of holding before the arc ring reaches `distance`, for the AI to
-/// loose when its sweep arrives at the target instead of overshooting.
+/// Steps of holding before the arc ring reaches `distance`.
 pub fn arc_sweep_steps_to(bow: &crate::troops::Bow, sweep_steps: u16, distance: f32) -> u16 {
     let span = bow.arc_max_range - bow.arc_min_range;
     let share = ((distance - bow.arc_min_range) / span).clamp(0.0, 1.0);
-    // Inverse of the ease-in sweep below: near ranges arrive quickly in
-    // hold time, far ranges take most of the hold.
+    // Inverse of the ease-in sweep below.
     (share.sqrt() * f32::from(sweep_steps)).ceil() as u16
 }
 
-/// The centre an arcing shot is scattered around, and how wide. Holding
-/// sweeps the ring from minimum range toward the aim: the aim's length
-/// (stick lean or cursor distance) caps where the sweep stops, its
-/// direction is where the ring travels. Release looses at the ring.
+/// The centre an arcing shot is scattered around, and how wide.
+/// Holding sweeps the ring toward the aim; release looses at it.
 #[allow(clippy::too_many_arguments)]
 fn arc_centre(
     pos: Vec2,
@@ -108,9 +95,7 @@ fn arc_centre(
     };
     let to = wanted - pos;
     let cap = to.length().clamp(bow.arc_min_range, bow.arc_max_range);
-    // Ease-in: the ring leaves the archer slowly, then speeds up toward
-    // maximum range, so near shots are easy to place and far shots are a
-    // commitment. Quadratic in hold share.
+    // Ease-in: near shots are easy to place, far ones a commitment.
     let hold = (f32::from(drawn) / f32::from(sweep_steps.max(1))).clamp(0.0, 1.0);
     let swept = bow.arc_min_range + (bow.arc_max_range - bow.arc_min_range) * hold * hold;
     let distance = cap.min(swept);
@@ -142,8 +127,7 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
             spread,
             f.stats.arc_scatter_mult,
             f.stats.arc_sweep_steps,
-            // The loose counts this step's draw first, so the ring shown
-            // is the ring a release now would loose at.
+            // The loose counts this step's draw first.
             drawn.saturating_add(1),
         );
         Some(ShotPreview {
@@ -167,9 +151,18 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
     }
 }
 
-/// Looses finished draws and flies every arrow one step. Runs after melee, so a
-/// staggering blow can still stop a draw.
+/// Looses finished draws and flies every arrow one step, after melee.
 pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
+    let book = VerbBook {
+        states: &[],
+        rows: &VerbTuning::default(),
+    };
+    loose_and_fly_verbs(world, book, events);
+}
+
+/// As `loose_and_fly`, reading brace windows from the verb book: a
+/// braced shield stops a volley at the brace share, in the window.
+pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events: &mut Vec<Event>) {
     let carried = world.tuning.classes.archer.bow.arrows;
     for i in 0..world.fighters.len() {
         let f = &world.fighters[i];
@@ -188,7 +181,7 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
             world.fighters[i].arrows_left += taken;
         }
     }
-    // Walk-over field arrows: spent shots are ammunition again.
+    // Spent shots on the ground are ammunition again.
     for i in 0..world.fighters.len() {
         let f = &world.fighters[i];
         if !troop(f.troop).has_bow || f.stance == Stance::Down {
@@ -211,8 +204,7 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
         });
         world.fighters[i].arrows_left += taken;
     }
-    // Slow replenish out of combat, up to a floor: shooting stays fun,
-    // a turret in the fight still runs dry and must move or scavenge.
+    // Slow replenish out of combat, up to a floor.
     if world.tuning.arrow_replenish_steps > 0 {
         for i in 0..world.fighters.len() {
             let f = &world.fighters[i];
@@ -254,7 +246,7 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
         } else {
             held
         };
-        // Hold stamina: waiting at full draw costs, cheap for Deadeye.
+        // Waiting at full draw costs stamina.
         if drawn > full {
             let f = &mut world.fighters[i];
             f.stamina = (f.stamina - profile.hold_drain_per_step).max(0.0);
@@ -275,14 +267,14 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
             continue;
         }
         let fraction = (f32::from(drawn.min(full)) / f32::from(full)).clamp(0.0, 1.0);
-        let patience_bonus = if held > 0 && profile.pierce_share > 0.0 {
+        let patience = if held > 0 && profile.pierce_share > 0.0 {
             1.0 + (f32::from(held.min(120)) / 120.0) * 0.35
         } else {
             1.0
         };
         let damage_mult = profile.full_damage_mult
             * (profile.partial_floor + (1.0 - profile.partial_floor) * fraction)
-            * patience_bonus;
+            * patience;
         world.fighters[i].stance = Stance::Ready;
         let f = &world.fighters[i];
         let Some(bow) = tuning.bow(f.troop) else {
@@ -293,21 +285,18 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
         }
         let (id, side, pos, facing, level) = (f.id, f.side, f.pos, f.facing, f.level);
         let stats = f.stats;
-        // A multishot looses its arrows together and pays for each; a
-        // quiver short of the count looses what it has.
+        // A multishot pays an arrow each; a short quiver looses what it has.
         let count = stats.multishot_count.min(f.arrows_left).max(1);
         world.fighters[i].arrows_left -= count;
         world.fighters[i].shot_left = stats.refire_steps;
         world.shots += 1;
         events.push(Event::Shot { who: id, arcing });
-        // Spread: calm, still, skilled and focused hands shoot straighter;
-        // pressure, movement and an exhausted hold shake the aim.
+        // Pressure, movement and an exhausted hold shake the aim.
         let spread = spread_of(world, i, fraction);
         let mut dice =
             Dice::new(world.seed ^ world.shots.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA11CE);
         for n in 0..count {
-            // Fanned evenly about the aim; a single arrow is centred, and
-            // rolls its dice in the order it always has.
+            // Fanned evenly about the aim; one arrow is centred.
             let fan = (f32::from(n) - f32::from(count - 1) / 2.0) * stats.multishot_spread;
             let error = dice.range(-spread, spread);
             if arcing {
@@ -373,12 +362,11 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
                 });
             }
         }
-        // Further arrows count as shots for the field-arrow rhythm; the
-        // first kept the seed it always had.
+        // Further arrows count as shots for the field-arrow rhythm.
         world.shots += u64::from(count - 1);
     }
     let mut flying = std::mem::take(&mut world.projectiles);
-    flying.retain_mut(|arrow| fly(world, &tuning, arrow, events));
+    flying.retain_mut(|arrow| fly(world, &tuning, book, arrow, events));
     world.projectiles = flying;
 }
 
@@ -386,6 +374,7 @@ pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
 fn fly(
     world: &mut World,
     tuning: &Tuning,
+    book: VerbBook<'_>,
     arrow: &mut Projectile,
     events: &mut Vec<Event>,
 ) -> bool {
@@ -410,7 +399,7 @@ fn fly(
             })
             .map(|f| f.id);
         if let Some(who) = hit {
-            land(world, tuning, arrow, who, events);
+            land(world, tuning, book, arrow, who, events);
         } else {
             drop_field_arrow(world, arrow.landing);
         }
@@ -427,7 +416,7 @@ fn fly(
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, id)| id);
     if let Some(who) = hit {
-        land(world, tuning, arrow, who, events);
+        land(world, tuning, book, arrow, who, events);
         return false;
     }
     if arrow.left == 0 {
@@ -437,8 +426,7 @@ fn fly(
 }
 
 fn drop_field_arrow(world: &mut World, at: Vec2) {
-    // Most spent arrows break or bury themselves: a third are reusable,
-    // so scavenging extends a quiver without recycling it forever.
+    // Most spent arrows break: a third are reusable.
     if !world.shots.is_multiple_of(3) {
         return;
     }
@@ -459,11 +447,11 @@ fn segment_hit(from: Vec2, to: Vec2, at: Vec2, radius: f32) -> Option<f32> {
     ((from + step * t).distance(at) <= radius).then_some(t)
 }
 
-/// An arrow reaches `who`: a guard that stops arrows takes it on the guard,
-/// anyone else takes it in health. A friend takes the reduced share.
+/// An arrow reaches `who`: on the guard if it stops arrows, else health.
 fn land(
     world: &mut World,
     tuning: &Tuning,
+    book: VerbBook<'_>,
     arrow: &Projectile,
     who: FighterId,
     events: &mut Vec<Event>,
@@ -480,12 +468,18 @@ fn land(
     } else {
         1.0
     };
-    // Intercept, not presence: the shield must face the incoming shot
-    // inside the tighter arrow arc, at impact.
+    // Intercept, not presence: face the shot inside the tighter arrow
+    // arc at impact. A brace widens that to the whole guard arc.
     let incoming = if arrow.arcing {
         arrow.start
     } else {
         target.pos - arrow.vel
+    };
+    let braced = book.braced(&world.fighters, at);
+    let arc_share = if braced {
+        1.0
+    } else {
+        tuning.guard_arrow_arc_share
     };
     let stops = target.stance == Stance::Guarding
         && troop(target.troop).guard_stops_arrows
@@ -493,9 +487,10 @@ fn land(
             target.pos,
             target.facing,
             incoming,
-            combat::guard_arc(target, tuning) * tuning.guard_arrow_arc_share,
+            combat::guard_arc(target, tuning) * arc_share,
         );
     let timed = stops && combat::timed_intercept(target, tuning);
+    let braced = stops && braced;
     if friendly {
         world.friendly_hits.push((arrow.by, who));
     }
@@ -505,11 +500,16 @@ fn land(
     {
         shooter.stamina = (shooter.stamina + arrow.stamina_refund).min(shooter.stats.max_stamina);
     }
-    // Arrows that hit break; only misses are scavengable.
+    // Only misses are scavengable.
     let target = &mut world.fighters[at];
     if stops && arrow.pierce_share <= 0.0 {
-        let lost = arrow.guard_damage * share * arrow.damage_mult * if timed { 0.5 } else { 1.0 };
-        if !timed {
+        let guard_share = match (braced, timed) {
+            (true, _) => book.rows.brace_guard_share,
+            (false, true) => 0.5,
+            (false, false) => 1.0,
+        };
+        let lost = arrow.guard_damage * share * arrow.damage_mult * guard_share;
+        if !timed && !braced {
             target.stamina = (target.stamina - tuning.guard_block_stamina * share).max(0.0);
             target.since_stamina_use = 0;
         }
@@ -526,7 +526,9 @@ fn land(
                 by: arrow.by,
                 kind: AttackKind::Arrow,
                 guard_lost: lost,
-                stamina_lost: tuning.guard_block_stamina * share * if timed { 0.0 } else { 1.0 },
+                stamina_lost: tuning.guard_block_stamina
+                    * share
+                    * if timed || braced { 0.0 } else { 1.0 },
             });
         }
         return;
@@ -536,8 +538,7 @@ fn land(
     } else {
         1.0
     };
-    // A guard raised in the arc that does not stop arrows is worse than none:
-    // it is set against a blade, and the arrow finds the body behind it.
+    // A guard that does not stop arrows is worse than none here.
     let guarding_open = target.stance == Stance::Guarding
         && combat::within_arc(
             target.pos,
@@ -567,8 +568,7 @@ fn land(
     };
     target.health = (target.health - amount).max(0.0);
     if target.health > 0.0 {
-        // Knock and slow ride the hit, scaled by the friendly share. A guard
-        // that stops arrows took neither above: that is the shield's edge.
+        // Knock and slow ride the hit, scaled by the friendly share.
         if tuning.arrow_knockback > 0.0 {
             let away = (target.pos - arrow.start)
                 .try_normalize()
@@ -709,5 +709,66 @@ mod tests {
         assert!(mid.scatter > near.scatter * 2.0, "mid {}", mid.scatter);
         assert!(far.scatter > 2.4, "far circle {}", far.scatter);
         assert!(far.scatter > mid.scatter * 1.4, "far {}", far.scatter);
+    }
+
+    #[test]
+    fn a_brace_stops_a_volley_from_the_edge_of_the_guard_arc() {
+        // The shot comes from 55 degrees off the shield's facing: outside
+        // the tight arrow arc, inside the whole guard arc a brace covers.
+        for braced in [true, false] {
+            let scenario = by_name("duel").expect("scenario");
+            let mut world = World::new(&scenario, Tuning::default(), 7);
+            world.fighters[0].troop = crate::troops::TroopKind::Archer;
+            world.fighters[1].troop = crate::troops::TroopKind::Shield;
+            world.fighters[1].pos = Vec2::new(10.0, 0.0);
+            world.fighters[1].facing = Vec2::NEG_X;
+            world.fighters[1].stance = Stance::Guarding;
+            world.fighters[1].guard = 150.0;
+            world.fighters[1].guard_age = 100;
+            let from = world.fighters[1].pos + Vec2::new(-0.57, 0.82) * 2.0;
+            world.projectiles.push(Projectile {
+                by: world.fighters[0].id,
+                side: crate::fighter::Side::Blue,
+                pos: from,
+                height: 1.2,
+                vel: (world.fighters[1].pos - from).normalize() * 30.0,
+                arcing: false,
+                landing: from,
+                start: from,
+                left: 10,
+                flight: 10,
+                level: 1,
+                damage_mult: 1.0,
+                damage: 25.0,
+                guard_damage: 5.0,
+                pierce_share: 0.0,
+                stamina_refund: 0.0,
+            });
+            let mut states = vec![crate::breath::VerbState::default(); 2];
+            if braced {
+                states[1].brace_left = 5;
+            }
+            let mut events = Vec::new();
+            for _ in 0..10 {
+                let rows = VerbTuning::default();
+                let book = VerbBook {
+                    states: &states,
+                    rows: &rows,
+                };
+                loose_and_fly_verbs(&mut world, book, &mut events);
+            }
+            let shield = &world.fighters[1];
+            if braced {
+                assert_eq!(shield.health, 100.0);
+                assert_eq!(shield.guard, 150.0 - 2.5, "brace share of the guard damage");
+                assert_eq!(shield.stamina, 100.0, "no breath inside the window");
+            } else {
+                assert!(
+                    shield.health < 100.0,
+                    "outside the window it lands: {}",
+                    shield.health
+                );
+            }
+        }
     }
 }
