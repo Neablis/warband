@@ -43,6 +43,8 @@ fn traced(distance: f32) -> Trace {
             facing: Vec2::X,
             stance: Stance::Ready,
             nearest_enemy: distance,
+            ally_spread: 0.0,
+            to_ally_centroid: 0.0,
         })
         .collect();
     trace
@@ -722,4 +724,33 @@ fn a_share_of_a_few_events_has_a_range_as_wide_as_so_few_allow() {
     // With many, the fights redrawn are the range.
     let [unseen, ..] = ranges(30);
     assert_eq!(unseen, (1.0, 1.0));
+}
+
+/// M6 agency proxies: a still player is a turret, verb changes count, ally
+/// damage concentrated on one enemy is full focus.
+#[test]
+fn agency_proxies_measure_turret_verbs_and_focus() {
+    let mut trace = traced(10.0);
+    trace.fighters.push(entrant(FighterId(2), Side::Blue));
+    trace.fighters.push(entrant(FighterId(3), Side::Red));
+    for (i, command) in trace.commands.iter_mut().enumerate() {
+        command.guard = i % 2 == 0;
+    }
+    trace.events = vec![
+        hurt(60, FOE, FighterId(2), 30.0, Caught::Open),
+        hurt(120, FOE, FighterId(2), 10.0, Caught::Open),
+    ];
+    let facts = scored(&trace, None);
+    assert!(facts.still > 90, "still {}", facts.still);
+    assert!(
+        facts.verb_switches > 500,
+        "switches {}",
+        facts.verb_switches
+    );
+    assert_eq!(facts.ally_damage, 40.0);
+    assert_eq!(facts.ally_damage_top, 40.0);
+    let raw = alone(facts).raw;
+    assert!(value(raw.turret_share).is_some_and(|v| v > 0.9));
+    assert_eq!(value(raw.focus_share), Some(1.0));
+    assert!(value(raw.verb_switches_a_minute).is_some_and(|v| v > 100.0));
 }

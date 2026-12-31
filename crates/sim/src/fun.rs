@@ -32,6 +32,14 @@ use crate::trace::{Damage, SAMPLE_EVERY, Timed, Trace};
 use crate::tuning::Tuning;
 use crate::world::STEPS_PER_SECOND;
 
+#[path = "fun_agency.rs"]
+mod agency;
+#[path = "fun_raw.rs"]
+mod raw;
+
+use agency::{agency, involves, reeling};
+pub use raw::{Measure, Raw};
+
 const SECOND: u32 = STEPS_PER_SECOND as u32;
 /// An event this long ago still counts as something happening to the player.
 const RECENT: u32 = 2 * SECOND;
@@ -110,32 +118,13 @@ pub struct Facts {
     pub warned: u32,
     pub warned_steps: u32,
     pub too_tired: u32,
-}
-
-fn reeling(caught: Caught) -> bool {
-    matches!(
-        caught,
-        Caught::Recovering | Caught::Staggered | Caught::GuardBroken
-    )
-}
-
-fn involves(event: Event, who: FighterId) -> bool {
-    match event {
-        Event::Hurt { who: a, by: b, .. }
-        | Event::Fell { who: a, by: b, .. }
-        | Event::Blocked { who: a, by: b, .. }
-        | Event::GuardBroke { who: a, by: b }
-        | Event::Dodged { who: a, by: b }
-        | Event::Pinned { who: a, by: b }
-        | Event::ShoveResisted { who: a, by: b } => a == who || b == who,
-        Event::WindUpStarted { who: a, .. }
-        | Event::Swung { who: a, .. }
-        | Event::Staggered { who: a }
-        | Event::TooTired { who: a }
-        | Event::Feinted { who: a }
-        | Event::Shot { who: a, .. } => a == who,
-        Event::Routed { who: a } | Event::Rallied { who: a } => a == who,
-    }
+    /// M6 agency proxies: turret samples, verb switches, ally spread, focus.
+    pub still: u32,
+    pub verb_switches: u32,
+    pub spread_sum: f32,
+    pub spread_samples: u32,
+    pub ally_damage: f32,
+    pub ally_damage_top: f32,
 }
 
 /// What one traced fight gives the measures, for a player on `side`.
@@ -155,6 +144,7 @@ pub fn facts(trace: &Trace, result: &FightResult, side: Side, tuning: &Tuning) -
     };
     facts.present = true;
     waiting(trace, player, tuning, &mut facts);
+    agency(trace, player, side, &damage, &mut facts);
     openings(trace, player, side, tuning, &mut facts);
     fairness(trace, &damage, player, side, tuning, &mut facts);
     facts
@@ -543,53 +533,6 @@ fn fairness(
     }
 }
 
-/// A raw measure, and the 95% range of it over fights like these.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Measure {
-    pub value: f64,
-    pub low: f64,
-    pub high: f64,
-}
-
-/// The measures over all the fights. A share or rate of nothing is `None`: no body
-/// in the slot, or nothing of the kind happened.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Raw {
-    pub dead_share: Option<Measure>,
-    pub decisions_a_minute: Option<Measure>,
-    /// The share of the actions started that were `Raw::top_action`.
-    pub top_action_share: Option<Measure>,
-    pub mop_up_share: Option<Measure>,
-    pub seconds_to_contact: Option<Measure>,
-    pub win_rate: Option<Measure>,
-    pub passive_win_rate: Option<Measure>,
-    /// The win rate less the passive player's on the same seeds: what the player's
-    /// choices change. A draw is half a win.
-    pub win_over_passive: Option<Measure>,
-    pub margin_over_passive: Option<Measure>,
-    pub draw_share: Option<Measure>,
-    pub median_moments: Option<Measure>,
-    pub openings_a_minute: Option<Measure>,
-    pub openings_used_share: Option<Measure>,
-    pub opening_kill_share: Option<Measure>,
-    pub unseen_death_share: Option<Measure>,
-    pub unseen_damage_share: Option<Measure>,
-    pub warning_steps: Option<Measure>,
-    pub too_tired_a_fight: Option<Measure>,
-    pub own_damage_a_fight: Option<Measure>,
-    /// The most used of `ACTIONS`, the first of them on a tie.
-    pub top_action: Option<&'static str>,
-    pub longest_lull_seconds: f64,
-    pub openings: u32,
-    pub openings_used: u32,
-    pub openings_created: u32,
-    pub caddied: u32,
-    pub deaths: u32,
-    pub unseen_deaths: u32,
-    pub burst_deaths: u32,
-}
-
-/// One player kind in one scenario.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Profile {
     pub player: Player,
@@ -634,6 +577,13 @@ struct Pool {
     warned: f64,
     warned_steps: f64,
     too_tired: f64,
+    still: f64,
+    verb_switches: f64,
+    spread_sum: f64,
+    spread_samples: f64,
+    ally_damage: f64,
+    ally_damage_top: f64,
+    moments_total: f64,
 }
 
 impl Pool {
@@ -672,6 +622,13 @@ impl Pool {
         self.warned += n(f.warned);
         self.warned_steps += n(f.warned_steps);
         self.too_tired += n(f.too_tired);
+        self.still += n(f.still);
+        self.verb_switches += n(f.verb_switches);
+        self.spread_sum += f64::from(f.spread_sum);
+        self.spread_samples += n(f.spread_samples);
+        self.ally_damage += f64::from(f.ally_damage);
+        self.ally_damage_top += f64::from(f.ally_damage_top);
+        self.moments_total += n(f.moments);
     }
 
     fn median_moments(&mut self) -> Option<f64> {
@@ -696,8 +653,8 @@ impl Pool {
 
     /// For each of `values` that is a share of events counted one by one, those
     /// counted and all of them.
-    fn counted(&self) -> [Option<(f64, f64)>; 19] {
-        let mut counted = [None; 19];
+    fn counted(&self) -> [Option<(f64, f64)>; 24] {
+        let mut counted = [None; 24];
         let started = self.actions.iter().sum();
         counted[2] = self.top_action().map(|(_, count)| (count, started));
         counted[12] = Some((self.used, self.openings));
@@ -707,7 +664,7 @@ impl Pool {
     }
 
     /// The ranged measures, in the order of the fields of `Raw`.
-    fn values(&mut self) -> [Option<f64>; 19] {
+    fn values(&mut self) -> [Option<f64>; 24] {
         let seconds = f64::from(SECOND);
         let started: f64 = self.actions.iter().sum();
         let median_moments = self.median_moments();
@@ -736,6 +693,17 @@ impl Pool {
             ratio(self.warned_steps, self.warned),
             per_fight(self.too_tired),
             per_fight(self.own_damage),
+            ratio(
+                self.moments_total * 60.0 * seconds / f64::from(SAMPLE_EVERY),
+                self.live,
+            ),
+            ratio(self.still, self.live),
+            ratio(
+                self.verb_switches * 60.0 * seconds / f64::from(SAMPLE_EVERY),
+                self.live,
+            ),
+            ratio(self.spread_sum, self.spread_samples),
+            ratio(self.ally_damage_top, self.ally_damage),
         ]
     }
 }
@@ -752,7 +720,7 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
     let counted = all.counted();
     // The same draws every time, so the same fights give the same ranges.
     let mut dice = Dice::new(1);
-    let mut drawn: [Vec<f64>; 19] = Default::default();
+    let mut drawn: [Vec<f64>; 24] = Default::default();
     let n = pairs.len();
     for _ in 0..RESAMPLES {
         let mut pool = Pool::default();
@@ -786,6 +754,11 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
         warning_steps,
         too_tired_a_fight,
         own_damage_a_fight,
+        consequential_a_minute,
+        turret_share,
+        verb_switches_a_minute,
+        ally_spread_metres,
+        focus_share,
     ] = std::array::from_fn(|i| {
         let value = (*values.get(i)?)?;
         let list = drawn.get_mut(i)?;
@@ -824,6 +797,11 @@ pub fn profile(player: Player, fights: &[Facts], passive: &[Facts]) -> Profile {
         warning_steps,
         too_tired_a_fight,
         own_damage_a_fight,
+        consequential_a_minute,
+        turret_share,
+        verb_switches_a_minute,
+        ally_spread_metres,
+        focus_share,
         top_action: all.top_action().map(|(name, _)| name),
         longest_lull_seconds: all.lull / f64::from(SECOND),
         openings: count(all.openings),

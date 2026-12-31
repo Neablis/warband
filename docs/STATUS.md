@@ -16,8 +16,11 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
    the measurements and CI still open. M5 starting does not close M4.
 2. M5, Ground rules, closed up 2026-12-30 on Mitchell's word: verdict and open boxes in
    `docs/milestones/M5-ground-rules.md`. Tuning stopped by his call; part 4 not run.
-3. Next discussion: M6, The company, reshaped verbs-first (warrior mobility, shield active
-   mechanic), then squad AI layers. Shield AI tweaking stays paused until then.
+3. M6, The company: revised plan approved by Mitchell 2026-12-30. Milestone
+   `docs/milestones/M6-the-company.md`, decomposition map in
+   `docs/plans/2026-12-30-m6-the-company.md`, part 0 on PR #57 (`sunny/m6-pressure-test`,
+   merges last). Next action: dispatch part 1 interfaces, then waves per the map
+   (2 with 3, 6 with 4, 5, 7). Merging stays Mitchell's; M4/M5 boxes stay open.
 4. Guard and movement: the design is merged (PR #39) and is part of M5. Mitchell's earlier design input is in
    `docs/plans/2026-12-30-decisions-while-away.md`.
 

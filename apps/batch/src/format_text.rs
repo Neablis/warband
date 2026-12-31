@@ -26,7 +26,7 @@ pub(crate) enum Unit {
 }
 
 /// Each ranged measure under the name it has in both formats.
-pub(crate) fn measures(r: &Raw) -> [(&'static str, Unit, Option<Measure>); 19] {
+pub(crate) fn measures(r: &Raw) -> [(&'static str, Unit, Option<Measure>); 24] {
     use Unit::{Number, Share};
     [
         ("dead_share", Share, r.dead_share),
@@ -48,6 +48,19 @@ pub(crate) fn measures(r: &Raw) -> [(&'static str, Unit, Option<Measure>); 19] {
         ("warning_steps", Number(0), r.warning_steps),
         ("too_tired_a_fight", Number(1), r.too_tired_a_fight),
         ("own_damage_a_fight", Number(1), r.own_damage_a_fight),
+        (
+            "consequential_a_minute",
+            Number(1),
+            r.consequential_a_minute,
+        ),
+        ("turret_share", Share, r.turret_share),
+        (
+            "verb_switches_a_minute",
+            Number(1),
+            r.verb_switches_a_minute,
+        ),
+        ("ally_spread_metres", Number(1), r.ally_spread_metres),
+        ("focus_share", Share, r.focus_share),
     ]
 }
 

@@ -66,6 +66,11 @@ pub struct Sample {
     pub stance: Stance,
     /// Centre to centre, infinite with no enemy up.
     pub nearest_enemy: f32,
+    /// Mean distance of living allies (player included) from their centroid, metres.
+    /// NaN with no ally up. Squad-coherence proxy before squads exist (M6).
+    pub ally_spread: f32,
+    /// Player's distance from the living allies' centroid, metres. NaN as above.
+    pub to_ally_centroid: f32,
 }
 
 /// An enemy within the player's reach became unable to answer.
@@ -195,12 +200,28 @@ impl Trace {
             .filter(|f| f.side != own.side && f.stance != Stance::Down)
             .map(|f| f.pos.distance(own.pos))
             .fold(f32::INFINITY, f32::min);
+        let allies: Vec<Vec2> = world
+            .fighters
+            .iter()
+            .filter(|f| f.side == own.side && f.stance != Stance::Down)
+            .map(|f| f.pos)
+            .collect();
+        let (ally_spread, to_ally_centroid) = if allies.is_empty() {
+            (f32::NAN, f32::NAN)
+        } else {
+            let centroid = allies.iter().copied().sum::<Vec2>() / allies.len() as f32;
+            let spread =
+                allies.iter().map(|p| p.distance(centroid)).sum::<f32>() / allies.len() as f32;
+            (spread, own.pos.distance(centroid))
+        };
         self.samples.push(Sample {
             tick: world.tick,
             pos: own.pos,
             facing: own.facing,
             stance: own.stance,
             nearest_enemy,
+            ally_spread,
+            to_ally_centroid,
         });
     }
 

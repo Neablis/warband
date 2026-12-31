@@ -23,7 +23,7 @@ export const GRANDFATHERED = {
   "crates/sim/src/ai.rs": 1966,
   "crates/sim/src/arrows.rs": 612,
   "crates/sim/src/combat.rs": 928,
-  "crates/sim/src/fun.rs": 881,
+  "crates/sim/src/fun.rs": 859,
   "crates/sim/src/scenario_file.rs": 634,
   "crates/view/src/figure.rs": 635,
 };
