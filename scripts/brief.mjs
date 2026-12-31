@@ -4,10 +4,15 @@
 //   node scripts/brief.mjs <M> <part> [--plan <path>|<ref>:<path>] [--base <branch>] [--fix <findings file>]
 //
 // It reads the plan's "### Part <K>:" section and prints every field
-// implementer-brief-check asks for; the hook stays the check. Without --plan it
-// takes the plan for M<N> from docs/plans/ in the working tree. --fix briefs a
-// follow-up on the part's existing branch. --base names the branch a part sits
-// on, for part 1 of a milestone stacked on one that is not merged.
+// implementer-brief-check asks for; the hook stays the check. When the plan
+// carries a subagent decomposition map, the part's row sets its branch, its
+// owned files and its base: the last dependency in integration order, so a
+// part parallel with the one below it branches from what it depends on, not
+// from its neighbour. Without a map (grandfathered plans) the base is the
+// part below. Without --plan it takes the plan for M<N> from docs/plans/ in
+// the working tree. --fix briefs a follow-up on the part's existing branch.
+// --base overrides the branch a part sits on, for part 1 of a milestone
+// stacked on one that is not merged.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -94,22 +99,53 @@ function existingBranch(k) {
   return names[0] ?? null;
 }
 
-/** The branch an earlier part will have, from its heading, when it has none yet. */
+/** The decomposition map's row for part `k`, as cells, else null. */
+function mapRow(k) {
+  const at = lines.findIndex((l) => l.trim() === "## Subagent decomposition map");
+  if (at === -1) return null;
+  for (let i = at + 1; i < lines.length && !/^#{1,3} /.test(lines[i]); i += 1) {
+    if (!lines[i].trim().startsWith("|")) continue;
+    const row = lines[i].trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+    if (Number(/^(\d+)\b/.exec(row[0])?.[1]) === k && row.length === 8) return row;
+  }
+  return null;
+}
+
+const row = mapRow(part);
+
+/** The branch part `k` will have: the map's, else from its heading. */
 function plannedBranch(k) {
+  const named = mapRow(k)?.[5].match(new RegExp(`claude/m${milestone}-part${k}-[a-z0-9-]+`))?.[0];
+  if (named) return named;
   const line = lines.find((l) => new RegExp(`^### Part ${k}:`).test(l));
   if (!line) fail(`${plan.where} has no "### Part ${k}:" section to stack on`);
   return `claude/m${milestone}-part${k}-${slug(line)}`;
 }
 
+/** The base the map implies: the last dependency in integration order, or main. */
+function mapBase() {
+  if (!row) return null;
+  const head = row[4].split(";")[0].trim();
+  const deps = /^none\b/i.test(head) ? [] : [...head.matchAll(/\d+/g)].map((m) => Number(m[0]));
+  if (deps.length === 0) return "main";
+  const orderLine = lines.find((l) => l.includes("**Integration order:**")) ?? "";
+  const order = [...(orderLine.split("**Integration order:**")[1]?.matchAll(/\d+/g) ?? [])].map((m) =>
+    Number(m[0]),
+  );
+  const last = deps.sort((a, b) => order.indexOf(a) - order.indexOf(b)).at(-1);
+  return existingBranch(last) ?? plannedBranch(last);
+}
+
 const existing = existingBranch(part);
-const branch = existing ?? `claude/m${milestone}-part${part}-${slug(heading)}`;
-const base = flags.base ?? (part > 1 ? (existingBranch(part - 1) ?? plannedBranch(part - 1)) : "main");
+const branch = existing ?? plannedBranch(part);
+const base =
+  flags.base ?? mapBase() ?? (part > 1 ? (existingBranch(part - 1) ?? plannedBranch(part - 1)) : "main");
 
 // Backticked words that are paths: a directory, or a file by its extension.
 const PATH = /^\.?[\w@-][\w.@-]*(?:\/[\w.@-]+)*(?:\/|\.(?:rs|mjs|md|ron|sh|yml|toml|json))$/;
 const files = [
   ...new Set(
-    [heading, ...body]
+    [row?.[2] ?? "", heading, ...body]
       .join("\n")
       .match(/`[^`\n]+`/g)
       ?.map((s) => s.slice(1, -1).split(" ")[0])
@@ -132,6 +168,12 @@ function bullet(label) {
 }
 
 const out = [`Plan: ${plan.where}, "${heading}". Read it first.`, `Base: ${base}`, `Branch: ${branch}`];
+if (row)
+  out.push(
+    `Decomposition: owner ${row[1]}; contracts ${row[3]}; depends on ${row[4]}; ` +
+      `worktree ${row[5]}; acceptance ${row[6]}; context ${row[7]}. ` +
+      "Files owned are exclusive; shared files are coordinator-sequenced, so report one instead of editing it.",
+  );
 
 if (flags.fix) {
   if (!existing) fail(`part ${part} has no branch to fix (claude/m${milestone}-part${part}-*)`);
