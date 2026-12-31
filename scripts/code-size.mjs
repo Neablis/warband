@@ -68,6 +68,12 @@ export function measure(root, grandfathered = GRANDFATHERED) {
     .sort((a, b) => b.lines - a.lines || a.rel.localeCompare(b.rel));
 }
 
+/** Grandfathered paths with no measured file: the entry outlived its file. */
+export function staleGrandfathered(rows, grandfathered = GRANDFATHERED) {
+  const seen = new Set(rows.map((r) => r.rel));
+  return Object.keys(grandfathered).filter((rel) => !seen.has(rel));
+}
+
 /** The failures and warnings for measured rows. Warnings never fail. */
 export function judge(rows) {
   const failures = [];
@@ -91,6 +97,8 @@ export function judge(rows) {
 function main() {
   const rows = measure(process.cwd());
   const { failures, warnings } = judge(rows);
+  for (const rel of staleGrandfathered(rows))
+    failures.push(`${rel}: grandfathered in scripts/code-size.mjs but no such file; remove the entry`);
   for (const line of warnings) console.log(`  !! ${line}`);
   for (const line of failures) console.error(`code size: ${line}`);
   if (failures.length > 0) process.exit(1);

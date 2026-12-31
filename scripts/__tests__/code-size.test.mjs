@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { CAP, judge, measure, productionLines } from "../code-size.mjs";
+import { CAP, judge, measure, productionLines, staleGrandfathered } from "../code-size.mjs";
 
 function repo(files) {
   const root = mkdtempSync(join(tmpdir(), "wb-size-"));
@@ -52,4 +52,8 @@ test("a grandfathered file may neither grow nor shrink without the entry moving"
   assert.equal(at.warnings.length, 1);
   assert.match(judge([{ rel: "a.rs", lines: 901, grandfathered: 900 }]).failures[0], /over its grandfathered/);
   assert.match(judge([{ rel: "a.rs", lines: 899, grandfathered: 900 }]).failures[0], /lower or remove/);
+});
+
+test("a grandfathered entry whose file is gone is stale", () => {
+  assert.deepEqual(staleGrandfathered([{ rel: "a.rs" }], { "a.rs": 900, "b.rs": 800 }), ["b.rs"]);
 });
