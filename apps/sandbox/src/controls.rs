@@ -201,6 +201,21 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
             ],
         ),
         group(
+            "Command seat · Q swaps seats, orders stand while you are away",
+            vec![
+                ("Q", "command seat, or back into the last soldier"),
+                ("Click a squad", "select it; drag places its anchor"),
+                ("Right-drag", "face the squad and set its width"),
+                ("1 / 2 / 3", "select the shield, warrior or archer squad"),
+                ("Z / X / C / B", "hold rank, advance, fall back, charge"),
+                ("G", "fire at will, or hold fire"),
+                ("H", "shield wall on or off"),
+                ("7 / 8 / 9", "presets: mixed, shield-archer, archers hold"),
+                ("Enter", "possess the selected squad's next soldier"),
+                ("Alt+click", "possess the soldier clicked, either side"),
+            ],
+        ),
+        group(
             "Sandbox",
             vec![
                 ("Mouse wheel", "zoom"),
@@ -347,6 +362,21 @@ mod tests {
             all.contains("holding fire when a friend is at risk"),
             "no fire state:\n{all}"
         );
+    }
+
+    #[test]
+    fn the_command_seat_is_written_down() {
+        let all = text(&groups(&shown(Device::Desk, None)));
+        for said in [
+            "Command seat",
+            "drag places its anchor",
+            "face the squad and set its width",
+            "presets: mixed, shield-archer, archers hold",
+            "possess the soldier clicked",
+            "orders stand while you are away",
+        ] {
+            assert!(all.contains(said), "missing {said:?}:\n{all}");
+        }
     }
 
     #[test]

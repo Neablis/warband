@@ -1,0 +1,17 @@
+// M6 part 6 command prototype: one mixed company (6 shields front, 6
+// warriors at the ends, 6 archers behind, as the Mixed preset places them)
+// against one charging warrior squad, starting near contact. You start as
+// a shield; Q is the command seat, 7/8/9 are the presets, drag a squad's
+// anchor to place it, right-drag to face and widen it, Alt+click or Enter
+// to possess a soldier, Q again to come back with orders standing.
+(
+    version: 1,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 6, class: Shield, order: Some(Hold), at: (-3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors-north", side: Blue, count: 3, class: Warrior, order: Some(Hold), at: (-3.8, 5.4), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors-south", side: Blue, count: 3, class: Warrior, order: Some(Hold), at: (-3.8, -5.4), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 18, class: Warrior, order: Some(Advance), at: (10.0, 0.0), shape: Line(ranks: 3, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-shields", slot: 0)),
+)

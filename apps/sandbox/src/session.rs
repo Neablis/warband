@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use sim::company::AdoptionEvent;
 use sim::driver::Driver;
 use sim::fighter::{Fighter, FighterId, Stance};
 use sim::scenario::Scenario;
@@ -13,6 +14,16 @@ use sim::world::World;
 pub const SPEEDS: [f32; 4] = [0.1, 0.25, 0.5, 1.0];
 /// Steps the view stays on a fallen body before the person wakes in another.
 const WAKE_STEPS: u16 = 60;
+
+/// Which seat the person is in (M6 part 6): commanding the company, or
+/// possessing one soldier. Seat changes never touch squad orders: what
+/// was ordered stands while a soldier is possessed and when they come
+/// back, and what the AI adopted meanwhile is reported on return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    Command,
+    Possessed(FighterId),
+}
 
 pub struct Session {
     /// The fight as it was last started.
@@ -39,6 +50,10 @@ pub struct Session {
     held_for: u8,
     /// The fight was held and has not stepped since.
     held: bool,
+    /// The seat the person is in.
+    seat: Seat,
+    /// Adoptions already seen when the current possession began.
+    adoptions_at_possess: usize,
 }
 
 impl Session {
@@ -57,6 +72,8 @@ impl Session {
             asked: false,
             held_for: 0,
             held: false,
+            seat: Seat::Command,
+            adoptions_at_possess: 0,
         }
     }
 
@@ -86,6 +103,8 @@ impl Session {
         let world = World::new(&self.scenario, self.tuning.clone(), self.seed);
         let mut driver = Driver::new(&world, self.seed);
         driver.possessed = self.player();
+        self.seat = driver.possessed.map_or(Seat::Command, Seat::Possessed);
+        self.adoptions_at_possess = 0;
         (world, driver)
     }
 
@@ -105,6 +124,9 @@ impl Session {
                 .any(|f| f.id == id && f.stance != Stance::Down);
             self.waking = (!standing).then_some((id, WAKE_STEPS));
             driver.possessed = standing.then_some(id);
+            if !standing {
+                self.seat = Seat::Command;
+            }
             return false;
         }
         let Some((body, left)) = self.waking else {
@@ -117,6 +139,10 @@ impl Session {
         self.waking = None;
         if self.wake_as_ally {
             driver.possessed = nearest_ally(world, body);
+        }
+        if let Some(who) = driver.possessed {
+            self.seat = Seat::Possessed(who);
+            self.adoptions_at_possess = world.adoption_events().len();
         }
         driver.possessed.is_some()
     }
@@ -137,12 +163,48 @@ impl Session {
             .take(count)
             .find(|f| f.stance != Stance::Down)
             .map(|f| f.id);
+        if let Some(who) = driver.possessed {
+            self.possess(world, driver, who);
+        }
     }
 
     /// Takes control from everyone, a person waiting to wake included.
     pub fn watch(&mut self, driver: &mut Driver) {
         self.waking = None;
         driver.possessed = None;
+        self.seat = Seat::Command;
+    }
+
+    /// The seat the person is in. Read by the controls tab wiring in a
+    /// later part; kept with the seat state it reports.
+    #[allow(dead_code)]
+    pub fn seat(&self) -> Seat {
+        self.seat
+    }
+
+    /// Possesses one named soldier, of either side. Squad orders and
+    /// commitment ticks are left exactly as they stand.
+    pub fn possess(&mut self, world: &World, driver: &mut Driver, who: FighterId) {
+        self.waking = None;
+        driver.possessed = Some(who);
+        self.seat = Seat::Possessed(who);
+        self.adoptions_at_possess = world.adoption_events().len();
+    }
+
+    /// Back to the command seat. Returns what was adopted while the
+    /// soldier was possessed, oldest first; orders stand unchanged.
+    /// The Q key lives in the view for the prototype; this is the
+    /// session-side seat change the stage will call.
+    #[allow(dead_code)]
+    pub fn return_to_command(&mut self, world: &World, driver: &mut Driver) -> Vec<AdoptionEvent> {
+        self.waking = None;
+        driver.possessed = None;
+        self.seat = Seat::Command;
+        world
+            .adoption_events()
+            .get(self.adoptions_at_possess..)
+            .unwrap_or_default()
+            .to_vec()
     }
 
     /// Puts `tuning` in place if it is possible, and says why not otherwise.

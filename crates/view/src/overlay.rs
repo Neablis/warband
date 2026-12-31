@@ -5,6 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use sim::ai::Intent;
+use sim::company::SquadId;
 use sim::fighter::{AttackKind, Fighter, FighterId, Stance};
 
 use crate::SimState;
@@ -16,6 +17,16 @@ const INTENT_HEIGHT: f32 = 24.0;
 /// Whether the overlays are drawn.
 #[derive(Resource, Default)]
 pub struct Overlays(pub bool);
+
+mod company;
+mod placement;
+
+pub(crate) use company::company;
+pub use company::{CommandTuning, CommandUi, MarkKind, OverlayMark, Seat, company_marks};
+pub use placement::{
+    Drag, DragMode, OrderKey, Preset, PresetRow, order_label, preset_anchors, preset_rows,
+    preset_slots, slot_positions, toggled_order,
+};
 
 /// The words over one fighter's head.
 #[derive(Component)]
@@ -78,9 +89,11 @@ fn arc(gizmos: &mut Gizmos, centre: Vec2, facing: Vec2, degrees: f32, radius: f3
 pub(crate) fn arcs(
     on: Res<Overlays>,
     sim: Res<SimState>,
+    ui: Option<Res<CommandUi>>,
     (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
     mut gizmos: Gizmos,
 ) {
+    company(&sim, ui.as_deref(), &mut gizmos);
     if !on.0 {
         return;
     }
@@ -191,6 +204,24 @@ pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
     }
 }
 
+/// The squad labels' system parameters, bundled as one.
+type SquadLabels<'w, 's> = (
+    Query<
+        'w,
+        's,
+        (
+            &'static SquadText,
+            &'static mut Text2d,
+            &'static mut Transform,
+            &'static mut Visibility,
+        ),
+        Without<IntentText>,
+    >,
+    Option<Res<'w, CommandUi>>,
+    Local<'s, usize>,
+    Local<'s, usize>,
+);
+
 pub(crate) fn intents(
     mut commands: Commands,
     on: Res<Overlays>,
@@ -198,7 +229,7 @@ pub(crate) fn intents(
     (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
     camera: Single<&Projection, With<Camera2d>>,
     mut texts: Query<(&IntentText, &mut Text2d, &mut Transform, &mut Visibility)>,
-    mut written: Local<usize>,
+    (mut squad_texts, ui, mut written, mut written_squads): SquadLabels,
 ) {
     for f in sim.world.fighters.iter().skip(*written) {
         commands.spawn((
@@ -245,7 +276,68 @@ pub(crate) fn intents(
         transform.translation = at.extend(600.0);
         transform.scale = Vec3::splat(scale);
     }
+    // Strategem-order labels over each squad's anchor, always shown:
+    // whose order stands is the command seat's whole picture.
+    let snapshot = sim.world.company_snapshot();
+    for squad in snapshot.squads.iter().skip(*written_squads) {
+        commands.spawn((
+            SquadText(squad.id),
+            Text2d::default(),
+            TextFont::from_font_size(14.0),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+    }
+    *written_squads = (*written_squads).max(snapshot.squads.len());
+    let tuning = ui
+        .as_ref()
+        .map_or_else(CommandTuning::default, |ui| ui.tuning);
+    let marks = company_marks(
+        &snapshot,
+        &sim.world.fighters,
+        sim.world.tick,
+        ui.as_ref().and_then(|ui| ui.selected),
+        ui.as_ref().and_then(|ui| ui.drag.as_ref()),
+        &tuning,
+    );
+    let labels: Vec<(Vec2, String)> = marks
+        .into_iter()
+        .filter_map(|m| match m {
+            OverlayMark::Label { at, text } => Some((at, text)),
+            _ => None,
+        })
+        .collect();
+    for (SquadText(who), mut text, mut transform, mut visibility) in &mut squad_texts {
+        let Some(squad) = snapshot.squads.iter().find(|s| s.id == *who) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        // The squad's own label is the one nearest its anchor; the drag
+        // label rides above it.
+        let Some((at, said)) = labels
+            .iter()
+            .filter(|(_, said)| said.starts_with(&format!("S{} ", who.0)))
+            .min_by(|a, b| {
+                a.0.distance_squared(squad.anchor.pos)
+                    .total_cmp(&b.0.distance_squared(squad.anchor.pos))
+            })
+        else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        *visibility = Visibility::Inherited;
+        if text.0 != *said {
+            said.clone_into(&mut text.0);
+        }
+        let at = snapped(to_pixels(*at), *zoom);
+        transform.translation = at.extend(601.0);
+        transform.scale = Vec3::splat(scale);
+    }
 }
+
+/// The words over one squad's anchor.
+#[derive(Component)]
+pub(crate) struct SquadText(SquadId);
 
 #[cfg(test)]
 mod tests {

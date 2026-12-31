@@ -1,0 +1,14 @@
+// M6 part 6 command prototype: archer-heavy holding (the ArchersHold
+// preset: 4 shields front, 12 archers in two ranks behind) against one
+// charging warrior squad, starting near contact. Hold fire or loose is
+// the decision: G toggles it for the selected squad from the command
+// seat (Q). Alt+click or Enter possesses an archer; Q returns.
+(
+    version: 1,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 4, class: Shield, order: Some(Hold), at: (-3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 12, class: Archer, order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 14, class: Warrior, order: Some(Advance), at: (9.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-archers", slot: 0)),
+)

@@ -461,6 +461,9 @@ impl InputLatch {
             aim: self.aim / crate::figure::PIXELS_PER_METRE,
             order: self.pending_order.take(),
             fire_anyway: self.pending_fire.take(),
+            // Squad orders are issued by the command seat (M6 part 6),
+            // not latched here.
+            ..Command::default()
         }
     }
 
