@@ -1,7 +1,11 @@
 //! Every combat rule, with no engine (ADR-002).
 
+// Grandfathered whole: ai splits in the AI milestone, where its seams are redrawn.
+#[allow(clippy::too_many_lines)]
 pub mod ai;
 pub mod alarm;
+// Grandfathered until a milestone touches it; flight/landing split is that work.
+#[allow(clippy::too_many_lines)]
 pub mod arrows;
 pub mod battle;
 pub mod bodies;
@@ -20,6 +24,8 @@ pub mod power;
 pub mod scenario;
 pub mod scenario_file;
 pub mod skills;
+// Grandfathered until touched; examine splits when it next changes.
+#[allow(clippy::too_many_lines)]
 pub mod stats;
 pub mod trace;
 pub mod troops;

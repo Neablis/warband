@@ -8,7 +8,7 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 **M3, the instrument, is closed** (2026-12-31). Its gate, evidence and retro are in
 `docs/milestones/M3-the-instrument.md`. M2's record is in `docs/milestones/M2-the-crowd.md`.
 
-The current milestone is now M4, the first three troops: `docs/milestones/M4-first-three-troops.md`, merged 2026-12-30 (PR #42) with measured numbers accepted and tuning deferred.
+The current milestone is now M4, the first three troops: `docs/milestones/M4-first-three-troops.md`, merged 2026-12-30 (PR #42) with measured numbers accepted and tuning deferred. The architecture-grounding extension (guardrails, splits, clippy threshold; plan `docs/plans/2026-12-30-architecture-grounding.md`) landed on top, giving solid grounding before M5.
 
 ## Next action
 

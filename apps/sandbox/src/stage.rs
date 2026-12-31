@@ -1,0 +1,277 @@
+//! What an `Action` can change, and the one place an ask becomes a change.
+//! Panels return actions; `Stage::act` does them.
+
+use std::path::{Path, PathBuf};
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use sim::scenario_file::ScenarioFile;
+use sim::tuning::Tuning;
+use view::Blend;
+use view::SimState;
+use view::feel::{FeelSettings, Flashes, Impact};
+use view::input::InputLatch;
+use view::overlay::Overlays;
+
+use crate::editor::{self, Draft, Watch};
+use crate::log::Why;
+use crate::many::Many;
+use crate::{ExamineShown, FallLine, Game, Logs, Scenarios, TUNING, Waiting, offered};
+
+/// Everything the keys and the panel can ask for.
+pub(crate) enum Action {
+    Restart,
+    NewSeed,
+    Seed(u64),
+    Scenario(ScenarioFile),
+    Pause,
+    Step,
+    Slower,
+    Faster,
+    Speed(f32),
+    NextFighter,
+    Watch,
+    WakeAsAlly(bool),
+    Overlays,
+    Examine,
+    Tune(Tuning),
+    Save,
+    Reload,
+    Reset,
+    Feel(FeelSettings),
+    /// Fight what is in the editor, saved or not.
+    PlayDraft,
+    SaveDraft(String),
+    DiscardDraft,
+    /// Fight this many seeds of the editor's draft, with the sliders.
+    Run(u32),
+    CancelRun,
+    /// Start the last run's fight of `seed`, playing in it or only watching.
+    Load {
+        seed: u64,
+        watch: bool,
+    },
+}
+
+/// What an `Action` can change.
+#[derive(SystemParam)]
+pub(crate) struct Stage<'w> {
+    pub(crate) game: ResMut<'w, Game>,
+    pub(crate) sim: ResMut<'w, SimState>,
+    pub(crate) fallen: ResMut<'w, FallLine>,
+    pub(crate) flashes: ResMut<'w, Flashes>,
+    pub(crate) impact: ResMut<'w, Impact>,
+    pub(crate) feel: ResMut<'w, FeelSettings>,
+    pub(crate) waiting: ResMut<'w, Waiting>,
+    pub(crate) latch: ResMut<'w, InputLatch>,
+    pub(crate) overlays: ResMut<'w, Overlays>,
+    pub(crate) examine: ResMut<'w, ExamineShown>,
+    pub(crate) blend: ResMut<'w, Blend>,
+    pub(crate) logs: ResMut<'w, Logs>,
+    pub(crate) scenarios: ResMut<'w, Scenarios>,
+    pub(crate) draft: ResMut<'w, Draft>,
+    pub(crate) watch: ResMut<'w, Watch>,
+    pub(crate) many: ResMut<'w, Many>,
+}
+
+impl Stage<'_> {
+    pub(crate) fn act(&mut self, action: Action) {
+        let session = &mut self.game.0;
+        match action {
+            Action::Restart => self.start_again(),
+            Action::NewSeed => {
+                session.seed = session.seed.wrapping_add(1);
+                self.start_again();
+            }
+            Action::Seed(seed) => {
+                session.seed = seed;
+                self.start_again();
+            }
+            Action::Scenario(file) => {
+                if self.draft.dirty() {
+                    self.draft.error = Some(self.unsaved());
+                    return;
+                }
+                // The offered copy is as old as the list: the file is looked at
+                // now, and that copy is played only if it will not load.
+                let path = self.scenarios.path(&file.name);
+                self.watch.take_up(path.clone());
+                let file = self.watch.poll().and_then(Result::ok).unwrap_or(file);
+                *self.draft = Draft::of(file.clone(), path);
+                self.game.0.choose(file);
+                self.start_again();
+            }
+            Action::PlayDraft => {
+                let file = self.draft.pruned();
+                match file.validate() {
+                    Ok(()) => {
+                        self.draft.error = None;
+                        session.choose(file);
+                        self.start_again();
+                    }
+                    Err(why) => self.draft.error = Some(why),
+                }
+            }
+            Action::SaveDraft(name) => match self.draft.save(&self.scenarios.folder, &name) {
+                Ok(path) => self.saved(path),
+                Err(why) => self.draft.error = Some(why),
+            },
+            Action::DiscardDraft => {
+                self.draft.discard();
+                session.choose(self.draft.file.clone());
+                self.start_again();
+            }
+            Action::Pause => {
+                session.toggle_pause();
+                // A click made while paused was not a blow for later.
+                if !session.paused {
+                    self.latch.swallow();
+                }
+                self.reblend();
+            }
+            Action::Step => session.step_once(),
+            Action::Slower => session.slower(),
+            Action::Faster => session.faster(),
+            Action::Speed(speed) => session.speed = speed,
+            Action::NextFighter => {
+                let sim = &mut *self.sim;
+                session.possess_next(&sim.world, &mut sim.driver);
+                self.changed_hands();
+            }
+            Action::Watch => {
+                session.watch(&mut self.sim.driver);
+                self.changed_hands();
+            }
+            Action::WakeAsAlly(on) => session.wake_as_ally = on,
+            Action::Overlays => self.overlays.0 = !self.overlays.0,
+            Action::Examine => self.examine.0 = !self.examine.0,
+            Action::Tune(tuning) => {
+                session.set_tuning(tuning);
+                self.retune();
+            }
+            Action::Save => session.save_tuning(Path::new(TUNING)),
+            Action::Reload => {
+                session.reload_file(Path::new(TUNING));
+                self.retune();
+            }
+            Action::Reset => {
+                session.set_tuning(Tuning::default());
+                self.retune();
+            }
+            Action::Feel(feel) => *self.feel = feel,
+            Action::Run(count) => {
+                let file = self.draft.pruned();
+                self.many.start(file, session.tuning.clone(), count);
+            }
+            Action::CancelRun => self.many.cancel(),
+            Action::Load { seed, watch } => self.load(seed, watch),
+        }
+    }
+
+    /// The seeds of a run give its fights only with what it was run of, so a
+    /// changed draft or slider refuses.
+    fn load(&mut self, seed: u64, watch: bool) {
+        if !self.many.is_of(&self.draft.pruned(), &self.game.0.tuning) {
+            return;
+        }
+        self.game.0.choose(self.draft.pruned());
+        self.game.0.seed = seed;
+        self.start_again();
+        if watch {
+            self.game.0.watch(&mut self.sim.driver);
+        }
+    }
+
+    /// Why no other scenario can be picked just now.
+    pub(crate) fn unsaved(&self) -> String {
+        let mut why = format!(
+            "`{}` has unsaved edits: Save them or Discard changes to pick another.",
+            self.draft.file.name
+        );
+        if self.draft.replaces_a_change() {
+            why = format!("{why} {}", editor::CHANGED_UNDER);
+        }
+        why
+    }
+
+    /// The draft has been written to `path`: what was saved is what is played.
+    fn saved(&mut self, path: PathBuf) {
+        self.draft.error = None;
+        self.scenarios.offered = offered(&self.scenarios.folder);
+        self.watch.follow(path);
+        let file = self.draft.file.clone();
+        if file.player.is_none() {
+            self.draft.error = Some(format!(
+                "Saved. With nobody to control, `{0}` is not in the Scenario list: \
+                 \"be here\" on a group lists it.",
+                file.name
+            ));
+        }
+        if !self.game.0.plays(&file) {
+            self.game.0.choose(file);
+            self.start_again();
+        }
+    }
+
+    /// The file in play has changed on disk. The fight starts again from it,
+    /// unless it says the same as what is being played or was last read.
+    pub(crate) fn take_in(&mut self, file: ScenarioFile) {
+        if self.draft.is_on_disk(&file) {
+            return;
+        }
+        self.scenarios.offered = offered(&self.scenarios.folder);
+        if self.draft.dirty() {
+            self.draft.disk_changed(file.clone());
+        } else {
+            self.draft.reload(file.clone());
+        }
+        if self.game.0.plays(&file) {
+            return;
+        }
+        self.game.0.choose(file);
+        self.start_again();
+    }
+
+    fn start_again(&mut self) {
+        self.logs.0.end(&self.sim.world, Why::Restarted);
+        self.game.0.rewind();
+        let (world, driver) = self.game.0.restart();
+        let session = &self.game.0;
+        self.logs
+            .0
+            .begin(&session.scenario, session.seed, &world.tuning);
+        *self.sim = SimState {
+            world,
+            driver,
+            events: Vec::new(),
+        };
+        *self.flashes = Flashes::default();
+        *self.impact = Impact::default();
+        self.waiting.0.restart();
+        self.changed_hands();
+        self.reblend();
+    }
+
+    /// What was held, or said about the last fighter, is not the next one's.
+    fn changed_hands(&mut self) {
+        self.fallen.0 = None;
+        self.latch.swallow();
+    }
+
+    /// The fight under way takes the numbers at once, all but maximum health:
+    /// health is given at the start, so a new maximum would only redraw every
+    /// bar as if its owner had been hurt or healed.
+    fn retune(&mut self) {
+        let tuning = &mut self.sim.world.tuning;
+        let max_health = tuning.max_health;
+        *tuning = Tuning {
+            max_health,
+            ..self.game.0.tuning.clone()
+        };
+    }
+
+    fn reblend(&mut self) {
+        let (since, per_tick) = self.game.0.blend();
+        *self.blend = Blend { since, per_tick };
+    }
+}

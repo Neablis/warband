@@ -4,7 +4,14 @@
 
 import { spawnSync } from "node:child_process";
 
-const CHECKS = [["check-records.mjs"], ["check-sim-wall.mjs"], ["check-workspace-lints.mjs"], ["surface-size.mjs", "--check"]];
+const CHECKS = [
+  ["check-records.mjs"],
+  ["check-sim-wall.mjs"],
+  ["check-layer-walls.mjs"],
+  ["check-workspace-lints.mjs"],
+  ["code-size.mjs"],
+  ["surface-size.mjs", "--check"],
+];
 
 let failed = false;
 for (const [script, ...args] of CHECKS) {
