@@ -1,9 +1,11 @@
-//! Attacks, guard, dodge and stamina.
+//! Attacks, guard, dodge, stamina, and the verbs priced in `breath`.
 
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::bodies::Grid;
+pub use crate::bodies::advance_verbs;
+pub use crate::breath::{VerbBook, VerbRefusal, VerbState, VerbTuning, apply_verb};
 use crate::command::{self, Command};
 use crate::fighter::{AttackKind, Fighter, FighterId, Press, Remembered, Stance};
 use crate::maths;
@@ -13,9 +15,7 @@ use crate::tuning::{AttackTuning, Tuning};
 /// What a target was doing when a blow landed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Caught {
-    /// Free to act, and hit from the front.
     Open,
-    /// Free to act, and hit from outside the arc a guard covers.
     FromBehind,
     WindingUp(AttackKind),
     Swinging,
@@ -60,7 +60,6 @@ pub enum Event {
         by: FighterId,
         kind: AttackKind,
         guard_lost: f32,
-        /// Stamina stopping the blow cost the blocker: the breath tell.
         stamina_lost: f32,
     },
     GuardBroke {
@@ -78,12 +77,10 @@ pub enum Event {
         who: FighterId,
         by: FighterId,
     },
-    /// A shove connected with one who cannot be pinned again yet.
     ShoveResisted {
         who: FighterId,
         by: FighterId,
     },
-    /// An arrow left the bow.
     Shot {
         who: FighterId,
         arcing: bool,
@@ -98,12 +95,10 @@ pub enum Event {
 
 /// A blow on its way, worked out before any blow of the step has had an effect.
 struct Blow {
-    /// Indices into the fighters.
     by: usize,
     on: usize,
     kind: AttackKind,
     force: Force,
-    /// 1 for the primary target, the splash share beyond it.
     share: f32,
 }
 
@@ -172,7 +167,7 @@ fn wind_up(
     tuning: &Tuning,
     events: &mut Vec<Event>,
 ) {
-    // Holding on at the end of a quick's wind-up makes it a heavy, so a quick is never delayed.
+    // Holding on at a quick's wind-up end makes it a heavy.
     if kind == AttackKind::Quick
         && elapsed == f.stats.quick_windup
         && held
@@ -216,9 +211,7 @@ pub(crate) fn apply_commands(
             f.remembered = None;
             continue;
         }
-        // A draw is re-aimed while it lasts: tracking a moving target is
-        // the archer's job, player and AI alike. The shot kind is chosen
-        // when the draw starts and does not change under it.
+        // A draw is re-aimed while it lasts; its kind does not change.
         if let Stance::Drawing {
             left,
             arcing,
@@ -245,8 +238,7 @@ pub(crate) fn apply_commands(
             f.remembered = None;
             events.push(Event::Feinted { who: f.id });
         }
-        // Both on one step: the dodge, which is the safer mistake. The pinned cannot
-        // dodge, and a press for one is lost.
+        // Both on one step: the dodge. The pinned cannot dodge.
         let pressed = if command.dodge_pressed && f.pinned_left == 0 {
             Some(Press::Dodge)
         } else if command.attack_pressed {
@@ -320,9 +312,7 @@ fn pay(f: &mut Fighter, stamina: f32) {
     f.since_stamina_use = 0;
 }
 
-/// Raising the guard is a commitment: it costs stamina, double inside the
-/// recovery window after lowering, so spam is dearer than timing. False
-/// when too tired to raise at all.
+/// Raising the guard costs stamina, double after a recent lowering.
 fn raise_guard(f: &mut Fighter, tuning: &Tuning, events: &mut Vec<Event>) -> bool {
     // The heavy shield is the commitment; a warrior's guard is lighter.
     let weight = if troop(f.troop).guard_stops_arrows {
@@ -353,34 +343,52 @@ pub(crate) fn timed_intercept(f: &Fighter, tuning: &Tuning) -> bool {
     f.stance == Stance::Guarding && f.guard_age <= tuning.guard_perfect_steps
 }
 
-/// Lands every swing's blows. All are worked out first and applied together, so
-/// that the order of the list favours no one.
+/// Lands every swing's blows, worked out first and applied together.
 pub(crate) fn resolve_hits(
     fighters: &mut [Fighter],
     tuning: &Tuning,
     events: &mut Vec<Event>,
     buffers: &mut Buffers,
 ) {
+    let book = VerbBook {
+        states: &[],
+        rows: &VerbTuning::default(),
+    };
+    resolve_verbs(fighters, book, tuning, events, buffers);
+}
+
+/// As `resolve_hits`, reading brace windows from the verb book:
+/// inside one a guard takes the brace share and no breath is spent.
+pub(crate) fn resolve_verbs(
+    fighters: &mut [Fighter],
+    book: VerbBook<'_>,
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+    buffers: &mut Buffers,
+) {
     collect_blows(fighters, tuning, events, buffers);
     let blows = &mut buffers.blows;
-    // Stable, so each target's blows stay in the order of their attackers' ids.
     blows.sort_by_key(|blow| blow.on);
-    // Every recoil is in before anyone is staggered, since a stagger counts it.
     for on_one in blows.chunk_by(|a, b| a.on == b.on) {
-        apply_to_guard(fighters, on_one, tuning, events);
+        apply_to_guard(fighters, book, on_one, tuning, events);
     }
     for on_one in blows.chunk_by(|a, b| a.on == b.on) {
-        apply_to_body(fighters, on_one, tuning, events);
+        apply_to_body(fighters, book, on_one, tuning, events);
     }
     // Last, so that no one is pinned who the step's blows have felled.
     for on_one in blows.chunk_by(|a, b| a.on == b.on) {
-        apply_pins(fighters, on_one, tuning, events);
+        apply_pins(fighters, book, on_one, tuning, events);
     }
 }
 
-/// Pins and knocks back one target for the first shove to reach them, and reports the
-/// rest as resisted.
-fn apply_pins(fighters: &mut [Fighter], blows: &[Blow], tuning: &Tuning, events: &mut Vec<Event>) {
+/// Pins and knocks back one target for the first shove to reach them.
+fn apply_pins(
+    fighters: &mut [Fighter],
+    book: VerbBook<'_>,
+    blows: &[Blow],
+    tuning: &Tuning,
+    events: &mut Vec<Event>,
+) {
     if tuning.pin_steps == 0 {
         return;
     }
@@ -391,6 +399,7 @@ fn apply_pins(fighters: &mut [Fighter], blows: &[Blow], tuning: &Tuning, events:
         let Some((by, from, ahead)) = fighters.get(blow.by).map(|f| (f.id, f.pos, f.facing)) else {
             continue;
         };
+        let braced = book.braced(fighters, blow.on);
         let Some(target) = fighters.get_mut(blow.on) else {
             continue;
         };
@@ -398,17 +407,17 @@ fn apply_pins(fighters: &mut [Fighter], blows: &[Blow], tuning: &Tuning, events:
         if target.stance == Stance::Down {
             continue;
         }
-        if target.pinned_left > 0 || target.pin_immune_left > 0 {
+        if braced || target.pinned_left > 0 || target.pin_immune_left > 0 {
             events.push(Event::ShoveResisted { who, by });
             continue;
         }
         target.pinned_left = tuning.pin_steps;
-        // Straight away from the shover. From the very same spot, the way it faces.
+        // Straight away from the shover.
         let away = (target.pos - from).try_normalize().unwrap_or(ahead);
         let steps = tuning.knock_steps();
         target.knock = away * (tuning.knockback_distance / f32::from(steps));
         target.knock_left = steps;
-        // A dodge under way stops, and one waiting its turn is forgotten.
+        // A dodge under way stops.
         if matches!(target.stance, Stance::Dodging { .. }) {
             target.stance = Stance::Ready;
         }
@@ -431,14 +440,12 @@ pub(crate) fn advance_pins(fighters: &mut [Fighter], tuning: &Tuning) {
     }
 }
 
-/// Lists that finding and landing blows fill afresh each step, kept so that they
-/// are allocated once a fight rather than once a step.
+/// Lists blows fill afresh each step, allocated once a fight.
 #[derive(Default)]
 pub(crate) struct Buffers {
     grid: Grid,
     near: Vec<(FighterId, Vec2)>,
     blows: Vec<Blow>,
-    /// Those one swing may reach: how far off, and their index.
     targets: Vec<(f32, usize)>,
     struck: Vec<FighterId>,
     slipped: Vec<FighterId>,
@@ -479,8 +486,7 @@ fn collect_blows(
         let numbers = attack(tuning, kind);
         let (splash_share, splash_radius, splash_max) = splash(attacker, tuning, kind);
         let mut room = usize::from(splash_max).saturating_sub(attacker.struck.len());
-        // Where splash is measured from: the primary already struck, if
-        // the swing connected on an earlier step.
+        // Splash is measured from the primary already struck.
         let mut primary_at = attacker
             .swing_primary
             .and_then(|id| fighters.get(usize::try_from(id.0).ok()?))
@@ -515,9 +521,7 @@ fn collect_blows(
                 });
                 continue;
             }
-            // Beyond the primary, only those near the primary splash.
-            // One too far is passed over, not spent: a later step of the
-            // swing may still reach them as the primary's neighbour.
+            // Beyond the primary, only those near it splash.
             let share = match primary_at {
                 None => 1.0,
                 Some(at) if target.pos.distance(at) <= splash_radius => splash_share,
@@ -566,8 +570,7 @@ fn force(
         attacker.pos,
         guard_arc(target, tuning),
     );
-    // The derived sheet already carries class, level, tuning, abilities
-    // and gear; `share` is 1 for the primary and the splash share beyond.
+    // The derived sheet carries class, level, tuning, abilities, gear.
     let (health, guard) = match kind {
         AttackKind::Quick => (
             attacker.stats.quick_health_damage,
@@ -614,6 +617,7 @@ fn force(
 /// Drains one target's guard, and gives recoil to those whose blows it held.
 fn apply_to_guard(
     fighters: &mut [Fighter],
+    book: VerbBook<'_>,
     blows: &[Blow],
     tuning: &Tuning,
     events: &mut Vec<Event>,
@@ -624,7 +628,13 @@ fn apply_to_guard(
             Force::Health { .. } | Force::Shove => None,
         })
     };
-    let total: f32 = guarded().map(|(_, lost)| lost).sum();
+    let braced = blows.first().is_some_and(|b| book.braced(fighters, b.on));
+    let guard_share = if braced {
+        book.rows.brace_guard_share
+    } else {
+        1.0
+    };
+    let total: f32 = guarded().map(|(_, lost)| lost).sum::<f32>() * guard_share;
     let Some(breaker) = largest(guarded()) else {
         return;
     };
@@ -632,17 +642,9 @@ fn apply_to_guard(
         return;
     };
     let who = target.id;
-    // Stopping a blow costs breath, by the kind of blow and not by who
-    // threw it; a splash target pays the splash share. One charge per
-    // blow: this replaces the shield's M4 melee block stamina, which
-    // would otherwise double-charge the shield for the same blow. What
-    // stays M4's is the shield's raise cost, hold drain, and the arrow
-    // block cost (an arrow is neither a quick nor a heavy). A shield's
-    // timed melee intercept pays half, the skill the arrow rule rewards.
+    // Stopping a blow costs breath by kind, one charge per blow; a
+    // shield's timed intercept pays half, M4's cost stands if off.
     let timed = troop(target.troop).guard_stops_arrows && timed_intercept(target, tuning);
-    // Switched off, the shield's M4 melee cost stands exactly as it was,
-    // so the old fights hash as they did; switched on, the universal
-    // cost replaces it and there is still one charge per blow.
     let universal = tuning.blocked_quick_stamina > 0.0 || tuning.blocked_heavy_stamina > 0.0;
     let shield = troop(target.troop).guard_stops_arrows;
     let cost_of = |blow: &Blow| {
@@ -664,10 +666,9 @@ fn apply_to_guard(
             0.0
         }
     };
-    let cost: f32 = guarded().map(|(blow, _)| cost_of(blow)).sum();
-    // With too little breath left, the guard breaks however many guard
-    // points remain. The blows of one step are charged together, as
-    // guard damage is.
+    let cost: f32 =
+        guarded().map(|(blow, _)| cost_of(blow)).sum::<f32>() * if braced { 0.0 } else { 1.0 };
+    // Too little breath left breaks the guard, points or no points.
     let paid = cost.min(target.stamina);
     let breath_broke = universal && cost > target.stamina;
     if cost > 0.0 {
@@ -690,7 +691,7 @@ fn apply_to_guard(
                 who,
                 by,
                 kind: blow.kind,
-                guard_lost,
+                guard_lost: guard_lost * guard_share,
                 // This blow's share of what was actually paid.
                 stamina_lost: if cost > 0.0 {
                     cost_of(blow) * paid / cost
@@ -709,6 +710,7 @@ fn apply_to_guard(
 /// Takes one target's health, and decides what stance the step's blows leave them in.
 fn apply_to_body(
     fighters: &mut [Fighter],
+    book: VerbBook<'_>,
     blows: &[Blow],
     tuning: &Tuning,
     events: &mut Vec<Event>,
@@ -734,7 +736,8 @@ fn apply_to_body(
             Force::Guard(lost) => {
                 broke |= target.guard <= 0.0 || target.breath_broke;
                 let stagger = attack(tuning, blow.kind).block_stagger;
-                if stagger > 0 && lost >= heavy_block {
+                let braced = book.braced(fighters, on);
+                if !braced && stagger > 0 && lost >= heavy_block {
                     knocked = knocked.max(stagger.max(committed));
                 }
             }
@@ -807,13 +810,11 @@ fn attack(tuning: &Tuning, kind: AttackKind) -> &AttackTuning {
     }
 }
 
-/// The arc this fighter's guard covers: their type's, scaled with the tuning's.
 pub(crate) fn guard_arc(f: &Fighter, _tuning: &Tuning) -> f32 {
     f.stats.guard_arc_deg
 }
 
-/// Windup and recovery steps of one attack for this fighter: derived for
-/// quick and heavy, the tuning's for a shove.
+/// Windup steps of one attack: derived, or the tuning's for a shove.
 fn windup_steps(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> u16 {
     match kind {
         AttackKind::Quick => f.stats.quick_windup,
@@ -830,7 +831,7 @@ fn recovery_steps(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> u16 {
     }
 }
 
-/// Splash share, radius and target cap of one attack for this fighter.
+/// Splash share, radius and cap of one attack.
 fn splash(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> (f32, f32, u16) {
     match kind {
         AttackKind::Quick => (
@@ -880,11 +881,10 @@ pub(crate) fn max_guard(f: &Fighter, _tuning: &Tuning) -> f32 {
     f.stats.max_guard
 }
 
-/// Steps of what `f` cannot take back. A stagger never ends before these would have.
+/// Steps of what `f` cannot take back.
 fn committed_steps(f: &Fighter, tuning: &Tuning) -> u16 {
     match f.stance {
-        // A wind-up is not committed, since guard can cancel it: a hit loses the attack.
-        // A broken fighter stays broken whatever hits them.
+        // A wind-up is not committed: guard can cancel it.
         Stance::Ready
         | Stance::Guarding
         | Stance::WindUp { .. }
@@ -899,7 +899,7 @@ fn committed_steps(f: &Fighter, tuning: &Tuning) -> u16 {
     }
 }
 
-/// Whether `point` lies within the arc of `arc_deg` degrees centred on `f`'s facing.
+/// Whether `point` lies within the arc centred on `f`'s facing.
 pub(crate) fn within_arc(pos: Vec2, facing: Vec2, point: Vec2, arc_deg: f32) -> bool {
     // Someone on the very same spot is in front.
     let Some(toward) = (point - pos).try_normalize() else {
@@ -909,7 +909,6 @@ pub(crate) fn within_arc(pos: Vec2, facing: Vec2, point: Vec2, arc_deg: f32) -> 
     angle <= arc_deg.to_radians() * 0.5 + 1e-4
 }
 
-/// Whether `f` is in the part of a dodge that avoids blows.
 pub(crate) fn dodged(f: &Fighter, tuning: &Tuning) -> bool {
     match f.stance {
         Stance::Dodging { left, .. } => {
@@ -924,5 +923,59 @@ pub(crate) fn dodged(f: &Fighter, tuning: &Tuning) -> bool {
         | Stance::Drawing { .. }
         | Stance::Broken { .. }
         | Stance::Down => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario::by_name;
+    use crate::troops::TroopKind;
+    use crate::world::World;
+
+    /// A warrior's quick swing lands on a guarding shield, braced or not.
+    fn swing_at_shield(braced: bool) -> (f32, f32) {
+        let scenario = by_name("duel").expect("scenario");
+        let mut world = World::new(&scenario, Tuning::default(), 7);
+        world.fighters[0].pos = Vec2::ZERO;
+        world.fighters[0].facing = Vec2::X;
+        world.fighters[0].stance = Stance::Active {
+            kind: AttackKind::Quick,
+            left: 3,
+        };
+        world.fighters[1].troop = TroopKind::Shield;
+        world.fighters[1].pos = Vec2::new(1.2, 0.0);
+        world.fighters[1].facing = Vec2::NEG_X;
+        world.fighters[1].stance = Stance::Guarding;
+        world.fighters[1].guard = 150.0;
+        world.fighters[1].guard_age = 100;
+        let mut states = vec![VerbState::default(); 2];
+        if braced {
+            states[1].brace_left = 5;
+        }
+        let tuning = Tuning::default();
+        let mut events = Vec::new();
+        let mut buffers = Buffers::default();
+        let rows = VerbTuning::default();
+        let book = VerbBook {
+            states: &states,
+            rows: &rows,
+        };
+        resolve_verbs(
+            &mut world.fighters,
+            book,
+            &tuning,
+            &mut events,
+            &mut buffers,
+        );
+        (world.fighters[1].guard, world.fighters[1].stamina)
+    }
+
+    #[test]
+    fn a_brace_inside_its_window_halves_a_swing_and_costs_no_breath() {
+        assert_eq!(swing_at_shield(true), (150.0 - 12.5, 100.0));
+        // Outside the window the same swing is the swing it always was:
+        // full guard damage, and stopping it costs breath.
+        assert_eq!(swing_at_shield(false), (150.0 - 25.0, 95.0));
     }
 }
