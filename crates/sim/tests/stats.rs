@@ -380,3 +380,105 @@ fn a_scenario_group_may_carry_abilities_and_modifiers() {
     let error = ScenarioFile::from_ron(&bad).unwrap_err();
     assert!(error.contains("abilities.dex"), "{error}");
 }
+
+#[test]
+fn aura_sources_derive_through_stats_and_feed_examine_and_overlay() {
+    use sim::company::{AuraSourceId, AuraSourceKind};
+    use sim::stats::aura::{self, AuraTuning, ResolvedAura};
+    use sim::stats::aura_source_for;
+    let tuning = AuraTuning::default();
+    let base = class_base(TroopKind::Warrior);
+    // Ordinary rookie: no source. Veteran, charismatic rookie, banner:
+    // same field schema, different rows.
+    assert!(aura_source_for(AuraSourceId(1), FighterId(1), base, 1, &[], &tuning).is_none());
+    let veteran = aura_source_for(AuraSourceId(1), FighterId(1), base, 9, &[], &tuning)
+        .expect("level recipe");
+    assert_eq!(veteran.kind, AuraSourceKind::Level);
+    let charismatic = aura_source_for(
+        AuraSourceId(2),
+        FighterId(2),
+        Abilities { cha: 20, ..base },
+        5,
+        &[],
+        &tuning,
+    )
+    .expect("charisma recipe");
+    assert_eq!(charismatic.kind, AuraSourceKind::Charisma);
+    assert_eq!(charismatic.channels, veteran.channels);
+    let sources = vec![ResolvedAura {
+        source: veteran,
+        pos: vec2(0.0, 0.0),
+        side: Side::Blue,
+    }];
+    let troops = [(FighterId(9), vec2(2.0, 0.0), Side::Blue)];
+    let (auras, affected) = aura::overlay(&sources, &troops, &tuning);
+    assert_eq!(auras.len(), 1);
+    assert_eq!(affected.len(), 1);
+    let examine = aura::examine(&affected[0], &sources, vec2(2.0, 0.0), &tuning);
+    assert_eq!(examine.latency_ticks, 24);
+    assert_eq!(examine.rookie_latency_ticks, 72);
+    assert_eq!(examine.sources[0].kind, AuraSourceKind::Level);
+}
+
+fn line_world(leader_level: u8) -> World {
+    let mut leader = spawn(Side::Blue, TroopKind::Warrior, vec2(0.0, 0.0));
+    leader.level = leader_level;
+    let rookie = spawn(Side::Blue, TroopKind::Warrior, vec2(2.0, 0.0));
+    let enemy = spawn(Side::Red, TroopKind::Warrior, vec2(60.0, 0.0));
+    let scenario = Scenario {
+        name: "aura-line".into(),
+        spawns: vec![leader, rookie, enemy],
+        player: None,
+        stalemate_draw: true,
+        line_fight: true,
+        objective: Default::default(),
+    };
+    World::new(&scenario, Tuning::default(), 7)
+}
+
+#[test]
+fn nerve_recovery_runs_faster_inside_a_veterans_aura() {
+    // Rookie nerve recovery per sample, leader level 1 vs level 9.
+    let gain = |leader_level: u8| {
+        let mut w = line_world(leader_level);
+        w.fighters[1].nerve = 50.0;
+        let mut events = Vec::new();
+        sim::line::update(&mut w, &mut events);
+        w.fighters[1].nerve - 50.0
+    };
+    let unaided = gain(1);
+    let aided = gain(9);
+    assert!(unaided > 0.0, "rookies recover unaided: {unaided}");
+    assert!(
+        (aided - unaided * 1.5).abs() < 1e-5,
+        "nerve channel +50%: unaided {unaided}, aided {aided}"
+    );
+}
+
+#[test]
+fn a_fallen_aura_source_dips_its_sides_nerve_once_more() {
+    use sim::combat::{Caught, Event};
+    use sim::fighter::AttackKind;
+    let nerve_after_fall = |leader_level: u8| {
+        let mut w = line_world(leader_level);
+        w.fighters[0].stance = Stance::Down;
+        w.fighters[1].nerve = 80.0;
+        let mut events = vec![Event::Fell {
+            who: FighterId(0),
+            by: FighterId(2),
+            kind: AttackKind::Quick,
+            caught: Caught::Open,
+        }];
+        sim::line::update(&mut w, &mut events);
+        w.fighters[1].nerve
+    };
+    // The veteran's loss adds the capped dip (8 at full strength,
+    // rookie 2 m away) on top of the ordinary fall shock, which
+    // itself scales with the fallen level: (9-1) * (1 - 2/14).
+    let plain = nerve_after_fall(1);
+    let veteran = nerve_after_fall(9);
+    assert!(
+        (plain - veteran - (8.0 + 8.0 * (1.0 - 2.0 / 14.0))).abs() < 0.01,
+        "dip on top of shock: plain {plain}, veteran {veteran}"
+    );
+}
