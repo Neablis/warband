@@ -143,22 +143,22 @@ the roadmap says; M5's rules do not depend on the answer.
 
 ## Exit gate
 
-- [ ] Class stats and nerve/engagement numbers are sweepable data; part 1
+- [x] Class stats and nerve/engagement numbers are sweepable data; part 1
       left every golden hash unchanged
-- [ ] The three rules are in, switched on in the shipped tuning; hashes
+- [x] The three rules are in, switched on in the shipped tuning; hashes
       changed once, in the switch-on commit, reasons recorded
-- [ ] Promises hold: quick > heavy, guard > quick, heavy > guard,
+- [x] Promises hold: quick > heavy, guard > quick, heavy > guard,
       dodge > heavy, standing still loses to three, mirrored duel fair,
       veteran ≥ 70% against an ordinary soldier, champion beats five
-- [ ] A champion is an even match for about eight (Mitchell accepted
+- [x] A champion is an even match for about eight (Mitchell accepted
       2026-12-30), measured and recorded
-- [ ] The view tells a block cost breath, and that moving fast gives no
+- [x] The view tells a block cost breath, and that moving fast gives no
       recovery, readably
 - [ ] Counters inside a band Mitchell accepts (proposed 60–75% at 10v10,
       40v40 recorded), mixed beats single, mirrors even, high-vs-low ratio
       similar across classes, strategems recorded — or the honest tables
       and structural diagnosis, for Mitchell to accept or amend
-- [ ] The worst steps at 500 explained (and fixed if cheap)
+- [x] The worst steps at 500 explained (and fixed if cheap)
 - [ ] Speed on the M1 Max (Mitchell's machine; this VM's numbers are
       recorded as this VM's)
 - [ ] CI green on the top part's head
@@ -168,3 +168,35 @@ the roadmap says; M5's rules do not depend on the answer.
       are still fun**
 - [ ] **Mitchell plays `mixed-40` as one warrior and gives orders in the
       same sitting (the roadmap cheap test; the proxy above is not it)**
+
+## Close, 2026-12-30: Mitchell's fun verdict, tuning stopped
+
+Mitchell said "close up m5" after playing. Verdict, in essence verbatim:
+still not "fun" exactly. Archers are kinda fun, but easy to shoot and run
+from everyone, arc shots still need more work, arrows run out pretty
+quick; archers feel tuned while warriors/shield are boring. Warriors get
+wiped out quickly, feel like a worse shield, have little ability to close
+distance to archers, and shields beat them in his fights; warriors need to
+be versatile, deadly and quick to move around the battlefield without
+breaking balance. Shields' entire role is standing in front of archers;
+when everyone else is dead they just stand there; they need a different
+mechanic, a way to play them. He is afraid to spend a lot of time tuning
+more, because better AI layering will improve a lot of this: at the moment
+all classes are raw stat blocks running at each other. Squad functionality
+comes later, and the intelligence given to individuals will need stripping
+out and rebuilding in a good way.
+
+Accepted direction: stop tuning here (part 4 tuning pass not run, by
+Mitchell's call, not by omission). Numbers vs human feel discrepancy
+recorded: AI-vs-AI matrix had warrior beating shield 100%, while Mitchell
+playing shield beats warriors; the matrix measures stat blocks colliding,
+a human times guard, shoves and picks angles. Optimizing that matrix
+harder would optimize the wrong game. M6 reshaped verbs-first: warrior
+mobility/versatility and a shield active mechanic as player verbs first,
+then squad AI in layers (commands choose purpose, assignment divides
+work, local AI executes) around them. Classes fun to be first, then fun
+to command.
+
+Gate boxes left open honestly: counters band (tuning stopped), M1 Max
+speed, Mitchell's mixed-40 cheap test. CI box ticked only when the close
+merge CI is green.

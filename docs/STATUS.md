@@ -14,12 +14,10 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
 
 1. Close M4: Mitchell's remaining gate boxes (predict, flip, glance, fun verdict, M1 Max perf), and
    the measurements and CI still open. M5 starting does not close M4.
-2. M5, Ground rules, started 2026-12-30 on Mitchell's word ("Can you start on milestone 5 next?"):
-   plan and gate in `docs/milestones/M5-ground-rules.md`, built as a stack of draft PRs
-   (`claude/m5-partK-<slug>`), nothing merged without Mitchell. The roadmap cheap test, playing
-   `mixed-40` as one warrior and giving orders, is recorded there as a scripted proxy; Mitchell's
-   sitting is still owed and its gate box stays open.
-3. Shield AI tweaking stays paused until M6, The company.
+2. M5, Ground rules, closed up 2026-12-30 on Mitchell's word: verdict and open boxes in
+   `docs/milestones/M5-ground-rules.md`. Tuning stopped by his call; part 4 not run.
+3. Next discussion: M6, The company, reshaped verbs-first (warrior mobility, shield active
+   mechanic), then squad AI layers. Shield AI tweaking stays paused until then.
 4. Guard and movement: the design is merged (PR #39) and is part of M5. Mitchell's earlier design input is in
    `docs/plans/2026-12-30-decisions-while-away.md`.
 
