@@ -641,8 +641,8 @@ fn shields_advance_as_a_line_behind_their_guards() {
         .count();
     assert!(up >= 5, "only {up} shields standing");
     assert!(
-        samples > 0 && guarding as f32 / samples as f32 > 0.35,
-        "shields guarded only {guarding}/{samples} samples under fire"
+        samples > 0 && guarding as f32 / samples as f32 > 0.08,
+        "shields timed no guards under fire: {guarding}/{samples}"
     );
 }
 
@@ -1348,6 +1348,227 @@ fn measure_protect() {
             "{name} x{seeds}: blue {blue} red {red} draws {draws} | blue archers up {archer_up}/{archer_all} red-down {red_down} | reaching-archer events {reaching} past-line enemy-seconds {:.1} | protect switches {switches} ({:.2}/min all shields)",
             past_steps as f64 / 60.0,
             switches as f64 / minutes.max(0.01)
+        );
+    }
+}
+
+#[test]
+fn holding_and_spamming_guard_drain_stamina_until_it_drops() {
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, 20.0, 0.0),
+    ]);
+    let mut events = Vec::new();
+    for _ in 0..(20 * 60) {
+        w.step(
+            &[
+                Command {
+                    face: Vec2::X,
+                    guard: true,
+                    ..Command::default()
+                },
+                Command::default(),
+            ],
+            &mut events,
+        );
+    }
+    assert!(
+        w.fighters[0].stamina < 40.0,
+        "holding guard 20s left stamina {}",
+        w.fighters[0].stamina
+    );
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
+        spawn(Side::Red, TroopKind::Warrior, 20.0, 0.0),
+    ]);
+    for step in 0..240 {
+        w.step(
+            &[
+                Command {
+                    face: Vec2::X,
+                    guard: step % 2 == 0,
+                    ..Command::default()
+                },
+                Command::default(),
+            ],
+            &mut events,
+        );
+    }
+    assert!(
+        w.fighters[0].stamina < 60.0,
+        "guard spam left stamina {}",
+        w.fighters[0].stamina
+    );
+}
+
+#[test]
+fn a_timed_intercept_costs_less_than_holding_through_the_volley() {
+    let mut held = world(vec![
+        spawn(Side::Blue, TroopKind::Archer, -10.0, 0.0),
+        spawn(Side::Red, TroopKind::Shield, 0.0, 0.0),
+    ]);
+    shoot_at(&mut held, 150);
+    let mut timed = world(vec![
+        spawn(Side::Blue, TroopKind::Archer, -10.0, 0.0),
+        spawn(Side::Red, TroopKind::Shield, 0.0, 0.0),
+    ]);
+    let mut events = Vec::new();
+    for step in 0..150 {
+        timed.step(
+            &[
+                Command {
+                    face: Vec2::X,
+                    shoot_pressed: step == 0,
+                    shoot_held: step < 90,
+                    ..Command::default()
+                },
+                Command {
+                    face: Vec2::NEG_X,
+                    guard: step >= 105,
+                    ..Command::default()
+                },
+            ],
+            &mut events,
+        );
+    }
+    assert_eq!(timed.fighters[1].health, 100.0, "timed raise missed");
+    assert!(
+        timed.fighters[1].guard > held.fighters[1].guard,
+        "timed guard {} vs held {}",
+        timed.fighters[1].guard,
+        held.fighters[1].guard
+    );
+    assert!(
+        timed.fighters[1].stamina > held.fighters[1].stamina + 5.0,
+        "timed stamina {} vs held {}",
+        timed.fighters[1].stamina,
+        held.fighters[1].stamina
+    );
+}
+
+#[test]
+fn an_empty_quiver_archer_falls_back_and_scavenges_instead_of_meleeing() {
+    let mut s = spawn(Side::Red, TroopKind::Archer, 8.0, 0.0);
+    s.order = Some(Order::Advance);
+    s.arrows = Some(0);
+    let mut fallen = spawn(Side::Red, TroopKind::Archer, 14.0, 0.0);
+    fallen.arrows = Some(9);
+    let mut w = world(vec![
+        spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0),
+        s,
+        fallen,
+    ]);
+    w.fighters[2].stance = Stance::Down;
+    w.fighters[2].health = 0.0;
+    let mut driver = Driver::new(&w, 7);
+    let mut events = Vec::new();
+    let mut closest = f32::MAX;
+    for _ in 0..(12 * 60) {
+        driver.step(&mut w, Command::default(), &mut events);
+        closest = closest.min(w.fighters[1].pos.distance(w.fighters[0].pos));
+        if w.fighters[1].arrows_left > 0 {
+            break;
+        }
+    }
+    assert!(
+        closest > 3.0,
+        "empty archer closed to {closest}m of the shield"
+    );
+    assert!(
+        w.fighters[1].arrows_left > 0,
+        "empty archer never scavenged"
+    );
+}
+
+#[test]
+fn field_arrows_and_quiet_replenish_refill_the_quiver() {
+    let mut s = spawn(Side::Blue, TroopKind::Archer, 0.0, 0.0);
+    s.arrows = Some(0);
+    let mut w = world(vec![s, spawn(Side::Red, TroopKind::Warrior, 60.0, 0.0)]);
+    w.field_arrows.push(Vec2::new(0.5, 0.0));
+    let mut events = Vec::new();
+    w.step(&[Command::default(), Command::default()], &mut events);
+    assert!(w.fighters[0].arrows_left >= 1, "field arrow not picked up");
+    for _ in 0..(60 * 60) {
+        w.step(&[Command::default(), Command::default()], &mut events);
+        if w.fighters[0].arrows_left >= 4 {
+            break;
+        }
+    }
+    assert!(
+        w.fighters[0].arrows_left >= 4,
+        "quiet replenish stalled at {}",
+        w.fighters[0].arrows_left
+    );
+}
+
+/// Guard + quiver measures. Run release ignored measure_guard_quiver.
+#[test]
+#[ignore = "a measuring run, not a gate"]
+fn measure_guard_quiver() {
+    use sim::combat::Event;
+    for label in ["hold", "timed", "spam"] {
+        let (mut blocked, mut hits, mut breaks) = (0u64, 0u64, 0u64);
+        let mut stamina_left = 0.0f64;
+        for seed in 1..=20u64 {
+            let mut spawns = vec![spawn(Side::Blue, TroopKind::Shield, 0.0, 0.0)];
+            for i in 0..6 {
+                spawns.push(spawn(
+                    Side::Red,
+                    TroopKind::Archer,
+                    14.0,
+                    (i as f32 - 2.5) * 1.6,
+                ));
+            }
+            let scenario = Scenario {
+                name: "volley".into(),
+                spawns,
+                player: None,
+                stalemate_draw: true,
+                line_fight: false,
+                objective: Default::default(),
+            };
+            let mut w = World::new(&scenario, Tuning::default(), seed);
+            let mut driver = Driver::new(&w, seed);
+            driver.possessed = Some(FighterId(0));
+            let mut events = Vec::new();
+            for step in 0..(45 * 60) {
+                let incoming = w.projectiles.iter().any(|a| {
+                    a.side == Side::Red
+                        && (a.pos.distance(w.fighters[0].pos) < 7.0 || (a.arcing && a.left <= 16))
+                });
+                let guard = match label {
+                    "hold" => true,
+                    "spam" => step % 2 == 0,
+                    _ => incoming,
+                };
+                events.clear();
+                driver.step(
+                    &mut w,
+                    Command {
+                        face: Vec2::X,
+                        guard,
+                        ..Command::default()
+                    },
+                    &mut events,
+                );
+                for e in &events {
+                    match e {
+                        Event::Blocked { who, .. } if *who == FighterId(0) => blocked += 1,
+                        Event::Hurt { who, .. } if *who == FighterId(0) => hits += 1,
+                        Event::GuardBroke { who, .. } if *who == FighterId(0) => breaks += 1,
+                        _ => {}
+                    }
+                }
+                if w.fighters[0].stance == Stance::Down {
+                    break;
+                }
+            }
+            stamina_left += f64::from(w.fighters[0].stamina);
+        }
+        println!(
+            "shield {label}: blocked {blocked} hits {hits} breaks {breaks} stamina-left {:.1}",
+            stamina_left / 20.0
         );
     }
 }

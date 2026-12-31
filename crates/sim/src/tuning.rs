@@ -85,6 +85,33 @@ pub struct Tuning {
     /// exposed to arrows, where a shield's guard stops them outright.
     /// 1 is no difference. Mitchell-proposed experiment, 2026-12-30.
     pub arrow_vs_guard_mult: f32,
+    /// Stamina to raise the guard. Re-raising inside the recovery window
+    /// costs double, so raise/lower spam is not free. 0 is off.
+    pub guard_raise_stamina: f32,
+    /// Stamina a second while the guard is held. Holding through a volley
+    /// is a commitment; a timed intercept is cheaper. 0 is off.
+    pub guard_hold_drain: f32,
+    /// Stamina a blocked arrow costs the blocker. A timed intercept
+    /// (raised within `guard_perfect_steps`) costs none of it.
+    pub guard_block_stamina: f32,
+    /// Steps after raising in which a block is a timed intercept: half
+    /// guard damage, no block stamina.
+    pub guard_perfect_steps: u16,
+    /// Steps after lowering before a re-raise is full price again.
+    pub guard_recovery_steps: u16,
+    /// Steps staggered when stamina runs out under a held guard.
+    pub guard_exhausted_steps: u16,
+    /// Share of the guard arc that actually intercepts arrows: facing the
+    /// shot matters more than the wide melee arc suggests. 1 is the arc.
+    pub guard_arrow_arc_share: f32,
+    /// Arrows an out-of-combat archer slowly replenishes up to. Conserving
+    /// arrows is anti-fun (Mitchell, 2026-12-30): the floor keeps shooting
+    /// possible, scavenging field arrows refills fast.
+    pub arrow_replenish_floor: u16,
+    /// Steps per replenished arrow while out of combat. 0 is off.
+    pub arrow_replenish_steps: u16,
+    /// Total quiet-replenished arrows per fighter per fight.
+    pub arrow_replenish_total: u16,
 }
 
 impl Default for Tuning {
@@ -162,6 +189,16 @@ impl Default for Tuning {
             arrow_slow_speed: 0.6,
             arrow_slow_steps: 60,
             arrow_vs_guard_mult: 1.0,
+            guard_raise_stamina: 2.0,
+            guard_hold_drain: 4.0,
+            guard_block_stamina: 3.0,
+            guard_perfect_steps: 20,
+            guard_recovery_steps: 18,
+            guard_exhausted_steps: 36,
+            guard_arrow_arc_share: 0.65,
+            arrow_replenish_floor: 4,
+            arrow_replenish_steps: 360,
+            arrow_replenish_total: 6,
         }
     }
 }
@@ -276,6 +313,16 @@ static FIELDS: &[Field] = &[
     real!(0.1, 1.0, arrow_slow_speed),
     whole!(0.0, 300.0, arrow_slow_steps),
     real!(0.5, 3.0, arrow_vs_guard_mult),
+    real!(0.0, 100.0, guard_raise_stamina),
+    real!(0.0, 100.0, guard_hold_drain),
+    real!(0.0, 100.0, guard_block_stamina),
+    whole!(0.0, 120.0, guard_perfect_steps),
+    whole!(0.0, 300.0, guard_recovery_steps),
+    whole!(0.0, 300.0, guard_exhausted_steps),
+    real!(0.1, 1.0, guard_arrow_arc_share),
+    whole!(0.0, 60.0, arrow_replenish_floor),
+    whole!(0.0, 3600.0, arrow_replenish_steps),
+    whole!(0.0, 120.0, arrow_replenish_total),
 ];
 
 impl Tuning {

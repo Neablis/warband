@@ -737,6 +737,15 @@ pub(crate) fn camera(
 /// Arrows in the air: a dark shadow on the ground and the shaft above it,
 /// higher the higher the arrow flies, so height can be read at a glance.
 pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
+    // Spent arrows on the ground: pale ticks a bow fighter can scavenge.
+    for at in &sim.world.field_arrows {
+        let at = to_pixels(*at);
+        gizmos.line_2d(
+            at + Vec2::new(-3.0, 0.0),
+            at + Vec2::new(3.0, 1.0),
+            Color::srgba(0.92, 0.85, 0.65, 0.8),
+        );
+    }
     for arrow in &sim.world.projectiles {
         let ground = to_pixels(arrow.pos);
         if arrow.arcing {

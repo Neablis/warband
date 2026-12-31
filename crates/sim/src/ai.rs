@@ -545,6 +545,11 @@ pub fn decide(
         release_place(own, mind, places);
         return command;
     }
+    if let Some(command) = empty_quiver_act(world, own, &enemy) {
+        mind.intent = Intent::BackOff;
+        release_place(own, mind, places);
+        return command;
+    }
     if let Some(command) = ordered(world, own, &enemy, &around) {
         mind.intent = Intent::Approach;
         release_place(own, mind, places);
@@ -1269,16 +1274,29 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
         return None;
     }
     enemy_centroid /= enemies as f32;
+    // Timed intercepts, not a wall held all day: guard rises when an
+    // arrow is about to arrive, so stamina is spent on the volley.
     let mut arrows_near = false;
     let mut arrow_imminent = false;
     for a in world.projectiles.iter().filter(|a| a.side != own.side) {
         threat += (a.start - own.pos).normalize_or_zero() * 2.0;
-        let landing = if a.arcing { a.landing } else { a.pos };
-        if landing.distance(own.pos) <= 12.0 {
-            arrows_near = true;
-        }
-        if landing.distance(own.pos) <= 7.0 {
-            arrow_imminent = true;
+        if a.arcing {
+            if a.left <= 24 && a.landing.distance(own.pos) <= 4.0 {
+                arrows_near = true;
+            }
+            if a.left <= 14 && a.landing.distance(own.pos) <= 3.0 {
+                arrow_imminent = true;
+            }
+        } else {
+            let speed = a.vel.length().max(1.0);
+            let eta = (own.pos - a.pos).dot(a.vel.normalize_or_zero()) / speed;
+            let miss = (own.pos - a.pos).perp_dot(a.vel.normalize_or_zero()).abs();
+            if eta > 0.0 && eta <= 0.45 && miss <= 2.5 {
+                arrows_near = true;
+            }
+            if eta > 0.0 && eta <= 0.25 && miss <= 1.5 {
+                arrow_imminent = true;
+            }
         }
     }
     let face = if threat == Vec2::ZERO {
@@ -1315,13 +1333,13 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
         own.guard / (troop(own.troop).guard * (world.tuning.max_guard / 100.0)).max(1.0);
     let bows_drawing = world.fighters.iter().any(|f| {
         f.side != own.side
-            && matches!(f.stance, Stance::Drawing { .. })
+            && matches!(f.stance, Stance::Drawing { left, .. } if left <= 12)
             && own.pos.distance(f.pos) <= 25.0
     });
     let guard = if guard_frac < 0.3 {
         arrow_imminent
     } else {
-        arrows_near || (bows_drawing && enemy.distance <= 12.0)
+        arrows_near || bows_drawing
     };
     // Alignment: stay abreast of the line along the front axis, keep
     // spacing, and shift toward a gap beside the nearest shield.
@@ -1423,7 +1441,7 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
         Some(Order::FallBack) => Some(Command {
             face,
             mv: -front + mv + interpose,
-            guard: true,
+            guard,
             ..Command::default()
         }),
         Some(Order::Hold) | Some(Order::Reserve) | None => {
@@ -1659,6 +1677,78 @@ fn archer_shoot(
         shoot_held: drawing && drawn < want,
         arcing,
         aim: aim_at - own.pos,
+        ..Command::default()
+    })
+}
+
+/// An archer out of arrows. Diagnosis of Mitchell's "they give up and
+/// melee": `archer_act` returned `None` at zero arrows, so an Advance
+/// order walked them into the shield wall and the duel brain took over.
+/// Conserving arrows is anti-fun, so an empty quiver is a decision:
+/// scavenge field arrows or a fallen quiver, else fall back and keep
+/// range while the quiet replenish refills to its floor. Melee only when
+/// cornered, or ordered into a fight already joined. Never a suicide
+/// charge by default. `None` hands to melee.
+fn empty_quiver_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
+    if troop(own.troop).bow.is_none() || own.arrows_left > 0 {
+        return None;
+    }
+    let face = enemy.pos - own.pos;
+    let toward = face.normalize_or_zero();
+    if enemy.distance <= 2.2 {
+        return None;
+    }
+    let joined = world.fighters.iter().any(|f| {
+        f.side == own.side
+            && f.id != own.id
+            && f.troop != TroopKind::Archer
+            && f.stance != Stance::Down
+            && f.pos.distance(enemy.pos) <= 3.0
+    });
+    if world.order(own.side, own.troop) == Some(Order::Advance) && joined {
+        return None;
+    }
+    if let Some(at) = world
+        .field_arrows
+        .iter()
+        .filter(|at| at.distance(enemy.pos) > 8.0)
+        .min_by(|a, b| own.pos.distance(**a).total_cmp(&own.pos.distance(**b)))
+        && own.pos.distance(*at) <= 25.0
+    {
+        return Some(Command {
+            face,
+            mv: (*at - own.pos).normalize_or_zero() + spacing(world, own),
+            guard: world.projectiles.iter().any(|a| a.side != own.side),
+            ..Command::default()
+        });
+    }
+    let quiver = world
+        .fighters
+        .iter()
+        .filter(|f| f.stance == Stance::Down && f.arrows_left > 0)
+        .min_by(|a, b| own.pos.distance(a.pos).total_cmp(&own.pos.distance(b.pos)));
+    if let Some(q) = quiver
+        && own.pos.distance(q.pos) <= 25.0
+        && q.pos.distance(enemy.pos) > 3.5
+    {
+        return Some(Command {
+            face,
+            mv: (q.pos - own.pos).normalize_or_zero() + spacing(world, own),
+            guard: world.projectiles.iter().any(|a| a.side != own.side),
+            ..Command::default()
+        });
+    }
+    let mv = if enemy.distance < 10.0 {
+        -toward
+    } else if enemy.distance > 14.0 {
+        toward * 0.5
+    } else {
+        Vec2::ZERO
+    } + spacing(world, own);
+    Some(Command {
+        face,
+        mv,
+        guard: world.projectiles.iter().any(|a| a.side != own.side),
         ..Command::default()
     })
 }

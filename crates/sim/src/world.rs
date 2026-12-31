@@ -42,6 +42,8 @@ pub struct World {
     pub fighters: Vec<Fighter>,
     /// Arrows in the air, in the order they were loosed.
     pub projectiles: Vec<crate::arrows::Projectile>,
+    /// Spent arrows on the ground, walk-over pickups for bow fighters.
+    pub field_arrows: Vec<Vec2>,
     /// Every friendly projectile hit, shooter then victim, for the report.
     pub friendly_hits: Vec<(FighterId, FighterId)>,
     /// Orders by side, then troop type. `None` is the type's default behavior.
@@ -93,6 +95,7 @@ impl World {
                         }
                     }),
                     shot_left: 0,
+                    arrows_replenished: 0,
                     health: troop(spawn.troop).health * (tuning.max_health / 100.0) * mult,
                     guard: troop(spawn.troop).guard * (tuning.max_guard / 100.0) * mult,
                     stamina: tuning.max_stamina,
@@ -100,6 +103,8 @@ impl World {
                     since_guard_hit: u16::MAX,
                     since_stamina_use: u16::MAX,
                     guard_was_held: false,
+                    guard_age: 0,
+                    guard_cooldown_left: 0,
                     remembered: None,
                     struck: Vec::new(),
                     slipped: Vec::new(),
@@ -133,6 +138,7 @@ impl World {
             tuning,
             fighters,
             projectiles: Vec::new(),
+            field_arrows: Vec::new(),
             friendly_hits: Vec::new(),
             orders,
             fire_anyway,
@@ -252,7 +258,7 @@ impl World {
         combat::resolve_hits(&mut self.fighters, &self.tuning, events, &mut self.striking);
         crate::arrows::loose_and_fly(self, events);
         crate::line::update(self, events);
-        combat::regenerate(&mut self.fighters, &self.tuning);
+        combat::regenerate(&mut self.fighters, &self.tuning, events);
         self.tick = self.tick.saturating_add(1);
         // Lent out, as `remember` needs the whole world, and put back.
         let knocked = std::mem::take(&mut self.moving.knocked);
@@ -294,6 +300,7 @@ impl World {
             tuning: _,
             fighters,
             projectiles,
+            field_arrows,
             friendly_hits,
             orders,
             fire_anyway,
@@ -316,6 +323,11 @@ impl World {
         }
         // Only when there is something to hash, so a fight with no arrows, orders
         // or friendly hits hashes as it did before M4.
+        if !field_arrows.is_empty() {
+            for at in field_arrows {
+                hash_vector(*at, &mut hasher);
+            }
+        }
         if !projectiles.is_empty() || !friendly_hits.is_empty() || *shots > 0 {
             shots.hash(&mut hasher);
             friendly_hits.hash(&mut hasher);
@@ -348,6 +360,7 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         troop,
         home: _,
         arrows_left,
+        arrows_replenished,
         shot_left,
         level,
         ai_skill,
@@ -363,6 +376,8 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         since_guard_hit,
         since_stamina_use,
         guard_was_held,
+        guard_age,
+        guard_cooldown_left,
         remembered,
         struck,
         slipped,
@@ -385,7 +400,7 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     }
     (id, side, level, remembered).hash(hasher);
     if *troop != TroopKind::Warrior || *arrows_left > 0 || *shot_left > 0 {
-        (troop, arrows_left, shot_left).hash(hasher);
+        (troop, arrows_left, shot_left, arrows_replenished).hash(hasher);
     }
     (struck, slipped, recoil).hash(hasher);
     (pinned_left, pin_immune_left, knock_left).hash(hasher);
@@ -401,6 +416,9 @@ fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     }
     hash_vector(*knock, hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
+    if *troop == TroopKind::Shield && (*guard_age > 0 || *guard_cooldown_left > 0) {
+        (guard_age, guard_cooldown_left).hash(hasher);
+    }
     for number in [ai_skill, health, guard, stamina] {
         number.to_bits().hash(hasher);
     }

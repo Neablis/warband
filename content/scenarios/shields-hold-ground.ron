@@ -1,7 +1,7 @@
 // Shield-role measure: three shields hold ground for one archer against six
 // archers who carry only six arrows each, so they must spend them well or
 // close. Success is role value against the naive baseline (shields standing,
-// archer exposed), measured in measure_shield_role. You are a shield.
+// archer exposed), measured in measure_shield_role. You are a shield. Attackers who spend their six arrows scavenge field arrows or fall back to replenish; closing is a decision, not a suicide charge.
 (
     version: 1,
     groups: [

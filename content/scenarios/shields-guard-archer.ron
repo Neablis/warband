@@ -1,6 +1,6 @@
 // Strategem test: three shields defending one archer against ten archers.
 // Mitchell's criterion: shields should successfully defend one archer
-// against many archers to win an overwhelming fight. You are a shield.
+// against many archers to win an overwhelming fight. You are a shield. Empty attackers scavenge/replenish rather than meleeing the wall.
 (
     version: 1,
     groups: [

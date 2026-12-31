@@ -68,7 +68,10 @@ fn spread_of(world: &World, i: usize, fraction: f32) -> f32 {
 /// upgrade hook (Deadeye tight, Skirmisher loose); `spread` is the moment's
 /// shake from pressure, exhaustion and a short draw.
 pub fn arc_scatter(bow: &crate::troops::Bow, distance: f32, scatter_mult: f32, spread: f32) -> f32 {
-    (bow.scatter_at_30 * crate::maths::powf(distance / 30.0, 1.6) * scatter_mult * (0.85 + spread * 8.0))
+    (bow.scatter_at_30
+        * crate::maths::powf(distance / 30.0, 1.6)
+        * scatter_mult
+        * (0.85 + spread * 8.0))
         .max(0.3 * scatter_mult)
 }
 
@@ -162,6 +165,69 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
 /// Looses finished draws and flies every arrow one step. Runs after melee, so a
 /// staggering blow can still stop a draw.
 pub(crate) fn loose_and_fly(world: &mut World, events: &mut Vec<Event>) {
+    // Scavenging: a bow fighter beside a fallen quiver takes its arrows.
+    for i in 0..world.fighters.len() {
+        let f = &world.fighters[i];
+        if troop(f.troop).bow.is_none() || f.stance == Stance::Down || f.arrows_left > 4 {
+            continue;
+        }
+        let (pos, id) = (f.pos, f.id);
+        if let Some(q) = world.fighters.iter_mut().find(|q| {
+            q.id != id
+                && q.stance == Stance::Down
+                && q.arrows_left > 0
+                && q.pos.distance(pos) <= 1.2
+        }) {
+            let taken = q.arrows_left;
+            q.arrows_left = 0;
+            world.fighters[i].arrows_left += taken;
+        }
+    }
+    // Walk-over field arrows: spent shots are ammunition again.
+    for i in 0..world.fighters.len() {
+        let f = &world.fighters[i];
+        if troop(f.troop).bow.is_none() || f.stance == Stance::Down {
+            continue;
+        }
+        let cap = crate::skills::profile(&f.skills, f.level).arrows.max(20);
+        if f.arrows_left >= cap || f.arrows_left >= 4 {
+            continue;
+        }
+        let pos = f.pos;
+        let room = cap - f.arrows_left;
+        let mut taken = 0u16;
+        world.field_arrows.retain(|at| {
+            if taken < room && at.distance(pos) <= 0.9 {
+                taken += 1;
+                false
+            } else {
+                true
+            }
+        });
+        world.fighters[i].arrows_left += taken;
+    }
+    // Slow replenish out of combat, up to a floor: shooting stays fun,
+    // a turret in the fight still runs dry and must move or scavenge.
+    if world.tuning.arrow_replenish_steps > 0 {
+        for i in 0..world.fighters.len() {
+            let f = &world.fighters[i];
+            if troop(f.troop).bow.is_none()
+                || f.stance == Stance::Down
+                || f.arrows_left >= world.tuning.arrow_replenish_floor
+                || f.arrows_replenished >= world.tuning.arrow_replenish_total
+            {
+                continue;
+            }
+            let in_combat = world.fighters.iter().any(|e| {
+                e.side != f.side && e.stance != Stance::Down && e.pos.distance(f.pos) < 18.0
+            }) || world.projectiles.iter().any(|a| a.side != f.side);
+            let phase = u32::from(world.tuning.arrow_replenish_steps);
+            if !in_combat && (world.tick + f.id.0 * 37).is_multiple_of(phase) {
+                world.fighters[i].arrows_left += 1;
+                world.fighters[i].arrows_replenished += 1;
+            }
+        }
+    }
     let tuning = world.tuning.clone();
     for i in 0..world.fighters.len() {
         let (_left, arcing, aim, drawn, held) = match world.fighters[i].stance {
@@ -323,6 +389,8 @@ fn fly(
             .map(|f| f.id);
         if let Some(who) = hit {
             land(world, tuning, arrow, who, events);
+        } else {
+            drop_field_arrow(world, arrow.landing);
         }
         return false;
     }
@@ -340,7 +408,22 @@ fn fly(
         land(world, tuning, arrow, who, events);
         return false;
     }
+    if arrow.left == 0 {
+        drop_field_arrow(world, arrow.pos);
+    }
     arrow.left > 0
+}
+
+fn drop_field_arrow(world: &mut World, at: Vec2) {
+    // Most spent arrows break or bury themselves: a third are reusable,
+    // so scavenging extends a quiver without recycling it forever.
+    if !world.shots.is_multiple_of(3) {
+        return;
+    }
+    if world.field_arrows.len() >= 600 {
+        world.field_arrows.remove(0);
+    }
+    world.field_arrows.push(at);
 }
 
 /// How far along `from..to` a body at `at` is first touched, if it is.
@@ -376,14 +459,23 @@ fn land(
         1.0
     };
     let mult = stat_mult(arrow.level);
+    // Intercept, not presence: the shield must face the incoming shot
+    // inside the tighter arrow arc, at impact.
+    let incoming = if arrow.arcing {
+        arrow.start
+    } else {
+        target.pos - arrow.vel
+    };
     let stops = target.stance == Stance::Guarding
         && troop(target.troop).guard_stops_arrows
         && combat::within_arc(
             target.pos,
             target.facing,
-            arrow.start,
-            combat::guard_arc(target, tuning),
+            incoming,
+            combat::guard_arc(target, tuning) * tuning.guard_arrow_arc_share,
         );
+    let timed = stops && combat::timed_intercept(target, tuning);
+    let target_pos = target.pos;
     if friendly {
         world.friendly_hits.push((arrow.by, who));
     }
@@ -393,9 +485,14 @@ fn land(
     {
         shooter.stamina = (shooter.stamina + arrow.stamina_refund).min(tuning.max_stamina);
     }
+    let _ = target_pos; // arrows that hit break; only misses are scavengable
     let target = &mut world.fighters[at];
     if stops && arrow.pierce_share <= 0.0 {
-        let lost = 5.0 * share * mult * arrow.damage_mult;
+        let lost = 5.0 * share * mult * arrow.damage_mult * if timed { 0.5 } else { 1.0 };
+        if !timed {
+            target.stamina = (target.stamina - tuning.guard_block_stamina * share).max(0.0);
+            target.since_stamina_use = 0;
+        }
         target.guard = (target.guard - lost).max(0.0);
         target.since_guard_hit = 0;
         if target.guard <= 0.0 {

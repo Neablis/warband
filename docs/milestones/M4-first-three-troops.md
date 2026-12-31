@@ -355,6 +355,66 @@ pre-change head):
   shields in mixed-40, 201/min in mixed-100 (both sides; roughly
   1-3/min/shield), bounded by the 180-step commitment.
 
+## Mechanical blocking, empty quivers, arrow replenish (2026-12-30)
+
+Mitchell playtest: enemy archers in the shield defence "give up and try
+to melee"; playing shield, spamming guard stops all arrows; blocking
+should be mechanical, forcing intercept; spamming should drain stamina.
+Correction same day: "conserving arrows is anti fun, we will need some
+means of replenishing... the suicide charge on empty is bad gameplay."
+
+Diagnosis: `archer_act` returned `None` at zero arrows, so an Advance
+order walked empty archers into the shield wall and the duel brain
+meleed. Reproduced in a test: empty archer closed to 0.7 m of a shield.
+
+Built:
+- Shield guard is a commitment (warrior/archer guard unchanged, so duel
+  and balance hashes hold): raise costs 2 stamina, double re-raising
+  inside an 18-step recovery window; holding drains 4 stamina/s;
+  a blocked arrow costs 3 stamina and 5 guard; running dry under the
+  shield drops it and staggers 36 steps.
+- Intercept, not presence: an arrow is stopped only if the shield faces
+  the incoming shot inside 0.65x its guard arc at impact. A timed raise
+  (within 20 steps) is an intercept: half guard damage, no block
+  stamina. Holding early pays both. Possessed guard arc is always drawn,
+  bright in the timed window, dim while merely holding.
+- Shield AI guard discipline is timed: rises on arrow time-to-impact or
+  a bow about to loose, down between volleys.
+- Arrow replenish v1, chosen over supply points/commander resupply
+  (later): spent arrows land as walk-over field pickups (pale ticks),
+  fallen quivers can be scavenged, and out of combat (no enemy within
+  18 m, no arrows flying) the quiver refills 1 per 6 s up to a floor of
+  4. In combat a turret still runs dry and must move. Quiver bar under
+  fighters, red at empty.
+- Empty-quiver AI never suicide-charges by default: scavenge field
+  arrows or a fallen quiver on safe ground, else fall back to 10-14 m
+  and replenish. Melee only when cornered or ordered into a joined
+  fight. Scenario attackers on limited arrows now read as spending,
+  scavenging, or closing as a decision, not a bug.
+
+Alternatives recorded: supply bundle/point scenarios and commander
+resupply order are later candidates; infinite arrows rejected (kiting
+needs a bound), hard 20-arrow economy rejected by Mitchell as anti-fun.
+
+Measured (release, this VM):
+- Shield vs six volleying archers, 20 seeds, 45 s: hold-forever blocked
+  595, took 80 hits, stamina 1.8 (exhausted and died); spam raise/lower
+  blocked 0, 80 hits, stamina 0.1; timed raises blocked 1995, 20 hits,
+  stamina 96.9 left. Spam and hold both fail, timing works.
+- Shield-role scenarios x100: hold-ground role AI draws 100 (archer up
+  99/100, trade 85/13) vs naive draws 99 (99/100, 58/87); flank split
+  role 1/5/94 archer 92/100 trade 124/71 vs naive 0/20/80 archer 80/100
+  trade 53/312. Attackers no longer suicide or wipe the defence; limited
+  -arrow attackers now draw rather than close, so hold-ground wants an
+  objective win condition to resolve. Old overwhelming unchanged in
+  shape: role archer 9/100 vs naive 0/100.
+- Arrow uptime: hold-ground shots 66/fight from 56 carried, scavenging
+  and capped replenish extend without recycling forever (only a third
+  of misses are reusable, hit arrows break, quiet replenish capped at
+  6 per fighter per fight). First cut without those caps looped to
+  98 shots/fight and wiped the defence; recorded, then capped.
+- Duel/golden hashes unchanged: guard stamina is the heavy shield's
+  commitment, warrior guard numbers untouched.
 ## Arc shot sweep and scatter circle (Mitchell, 2026-12-30)
 
 Mitchell: the arc shot "jumps from mid range to max range too quick" and

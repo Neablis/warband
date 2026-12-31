@@ -149,18 +149,24 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
             if watching {
                 fight.push(("Tab", "take control of the next fighter"));
             } else if archer {
-                fight.push(("Left click", "flat shot: fast, first body stops it"));
+                fight.push((
+                    "Left click",
+                    "flat shot: fast, first body stops it; spent arrows can be scavenged",
+                ));
                 fight.push((
                     "Right click",
                     "arcing shot: hold and the gold ring sweeps farther, aim caps it, release",
                 ));
-                fight.push(("Shift", "guard"));
+                fight.push(("Shift", "guard: time the raise; holding drains stamina"));
                 fight.push(("Space", "dodge"));
                 fight.push(("F", "shove: pins the feet, does no harm"));
             } else {
                 fight.push(("Left click", "quick attack"));
                 fight.push(("Right click", "heavy attack: breaks guards"));
-                fight.push(("Shift", "guard; during your wind-up, feint"));
+                fight.push((
+                    "Shift",
+                    "guard: time the raise to intercept; holding drains stamina",
+                ));
                 fight.push(("Space", "dodge"));
                 fight.push(("F", "shove: pins the feet, does no harm"));
             }
@@ -202,18 +208,24 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
             if watching {
                 row(b.menu, "fight again");
             } else if archer {
-                row(b.lb, "flat shot: fast, first body stops it");
+                row(
+                    b.lb,
+                    "flat shot: fast, first body stops it; spent arrows can be scavenged",
+                );
                 row(
                     b.rb,
                     "arcing shot: hold and the gold ring sweeps farther, aim caps it, release",
                 );
-                row(b.lt, "guard");
+                row(b.lt, "guard: time the raise; holding drains stamina");
                 row(b.bottom, "dodge");
                 row(b.left, "shove: pins the feet, does no harm");
             } else {
                 row(b.lb, "quick attack");
                 row(b.rb, "heavy attack: breaks guards");
-                row(b.lt, "guard; during your wind-up, feint");
+                row(
+                    b.lt,
+                    "guard: time the raise to intercept; holding drains stamina",
+                );
                 row(b.bottom, "dodge");
                 row(b.left, "shove: pins the feet, does no harm");
             }

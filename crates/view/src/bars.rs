@@ -26,6 +26,7 @@ enum Bar {
     Guard,
     Stamina,
     Nerve,
+    Quiver,
 }
 
 #[derive(Component)]
@@ -88,7 +89,14 @@ pub(crate) fn mark(sim: Res<SimState>, mut hits: ResMut<Hits>) {
 }
 
 pub(crate) fn spawn(commands: &mut Commands, who: FighterId) {
-    for bar in [Bar::Back, Bar::Health, Bar::Guard, Bar::Stamina, Bar::Nerve] {
+    for bar in [
+        Bar::Back,
+        Bar::Health,
+        Bar::Guard,
+        Bar::Stamina,
+        Bar::Nerve,
+        Bar::Quiver,
+    ] {
         commands.spawn((
             BarSprite { who, bar },
             Sprite::default(),
@@ -168,6 +176,20 @@ pub(crate) fn draw(
                 1.0,
                 9.0,
             ),
+            Bar::Quiver => (
+                if f.arrows_left == 0 && sim::troops::troop(f.troop).bow.is_some() {
+                    Color::srgb_u8(255, 64, 64)
+                } else {
+                    Color::srgb_u8(210, 170, 110)
+                },
+                if sim::troops::troop(f.troop).bow.is_some() {
+                    filled(f32::from(f.arrows_left), 20.0).max(1.0)
+                } else {
+                    0.0
+                },
+                1.0,
+                11.0,
+            ),
             Bar::Stamina => {
                 let tired = flashes.shows(Flash::Stamina(f.id));
                 let (colour, width) = if tired {
@@ -185,7 +207,7 @@ pub(crate) fn draw(
         *sprite = Sprite::from_color(colour, Vec2::new(width, height));
         let left = match bar.bar {
             Bar::Back => -(LENGTH + 2.0) / 2.0,
-            Bar::Health | Bar::Guard | Bar::Stamina | Bar::Nerve => -LENGTH / 2.0,
+            Bar::Health | Bar::Guard | Bar::Stamina | Bar::Nerve | Bar::Quiver => -LENGTH / 2.0,
         };
         let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
         let depth = depth.copied().unwrap_or_default();
@@ -254,8 +276,8 @@ mod tests {
             .map(|(_, v)| *v != Visibility::Hidden)
             .collect();
         match seen.as_slice() {
-            [true, true, true, true, true] => Ok(true),
-            [false, false, false, false, false] => Ok(false),
+            [true, true, true, true, true, true] => Ok(true),
+            [false, false, false, false, false, false] => Ok(false),
             _ => Err(format!("part of a set of bars: {seen:?}")),
         }
     }

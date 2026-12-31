@@ -126,6 +126,23 @@ pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
     let Some(who) = sim.driver.possessed else {
         return;
     };
+    // Possessed guard arc, always: intercepting is facing plus timing.
+    // Bright inside the timed window, dim while merely holding.
+    if let Some(f) = sim.world.fighters.iter().find(|f| f.id == who)
+        && f.stance == Stance::Guarding
+    {
+        let centre = to_pixels(f.pos) + Vec2::new(0.0, AIM_HEIGHT);
+        let timed = f.guard_age <= sim.world.tuning.guard_perfect_steps;
+        let colour = if timed {
+            Color::srgba(1.0, 0.95, 0.4, 0.95)
+        } else {
+            Color::srgba(1.0, 0.9, 0.2, 0.4)
+        };
+        let arc_deg = sim::troops::troop(f.troop).guard_arc_deg * sim.world.tuning.guard_arc_deg
+            / 120.0
+            * sim.world.tuning.guard_arrow_arc_share;
+        arc(&mut gizmos, centre, f.facing, arc_deg, 14.0, colour);
+    }
     let Some(shot) = sim::arrows::preview_shot(&sim.world, who) else {
         return;
     };

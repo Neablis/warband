@@ -233,7 +233,10 @@ pub(crate) fn apply_commands(
                 held,
             };
         }
-        if new_guard && matches!(f.stance, Stance::WindUp { .. } | Stance::Drawing { .. }) {
+        if new_guard
+            && matches!(f.stance, Stance::WindUp { .. } | Stance::Drawing { .. })
+            && raise_guard(f, tuning, events)
+        {
             f.stance = Stance::Guarding;
             // The guard is newer than anything pressed during the wind-up.
             f.remembered = None;
@@ -263,8 +266,15 @@ pub(crate) fn apply_commands(
             }
             if matches!(f.stance, Stance::Ready | Stance::Guarding) {
                 f.stance = if command.guard {
-                    Stance::Guarding
+                    if f.stance == Stance::Guarding || raise_guard(f, tuning, events) {
+                        Stance::Guarding
+                    } else {
+                        Stance::Ready
+                    }
                 } else {
+                    if f.stance == Stance::Guarding {
+                        lower_guard(f, tuning);
+                    }
                     Stance::Ready
                 };
             }
@@ -307,6 +317,39 @@ fn start_dodge(f: &mut Fighter, mv: Vec2, tuning: &Tuning, events: &mut Vec<Even
 fn pay(f: &mut Fighter, stamina: f32) {
     f.stamina -= stamina;
     f.since_stamina_use = 0;
+}
+
+/// Raising the guard is a commitment: it costs stamina, double inside the
+/// recovery window after lowering, so spam is dearer than timing. False
+/// when too tired to raise at all.
+fn raise_guard(f: &mut Fighter, tuning: &Tuning, events: &mut Vec<Event>) -> bool {
+    // The heavy shield is the commitment; a warrior's guard is lighter.
+    let weight = if troop(f.troop).guard_stops_arrows {
+        1.0
+    } else {
+        0.0
+    };
+    let cost =
+        tuning.guard_raise_stamina * weight * if f.guard_cooldown_left > 0 { 2.0 } else { 1.0 };
+    if f.stamina < cost {
+        events.push(Event::TooTired { who: f.id });
+        return false;
+    }
+    if cost > 0.0 {
+        pay(f, cost);
+    }
+    f.guard_age = 0;
+    true
+}
+
+fn lower_guard(f: &mut Fighter, tuning: &Tuning) {
+    f.guard_age = 0;
+    f.guard_cooldown_left = tuning.guard_recovery_steps;
+}
+
+/// A block inside the perfect window is a timed intercept.
+pub(crate) fn timed_intercept(f: &Fighter, tuning: &Tuning) -> bool {
+    f.stance == Stance::Guarding && f.guard_age <= tuning.guard_perfect_steps
 }
 
 /// Lands every swing's blows. All are worked out first and applied together, so
@@ -572,6 +615,21 @@ fn apply_to_guard(
     let broke = total >= target.guard;
     target.guard = (target.guard - total).max(0.0);
     target.since_guard_hit = 0;
+    if !timed_intercept(target, tuning) && troop(target.troop).guard_stops_arrows {
+        let cost = tuning.guard_block_stamina
+            * guarded()
+                .filter(|(b, _)| b.kind == AttackKind::Heavy)
+                .count() as f32
+            + tuning.guard_block_stamina
+                * 0.5
+                * guarded()
+                    .filter(|(b, _)| b.kind == AttackKind::Quick)
+                    .count() as f32;
+        target.stamina = (target.stamina - cost).max(0.0);
+        if cost > 0.0 {
+            target.since_stamina_use = 0;
+        }
+    }
     for (blow, guard_lost) in guarded() {
         let Some(attacker) = fighters.get_mut(blow.by) else {
             continue;
@@ -686,11 +744,44 @@ fn largest<T>(blows: impl Iterator<Item = (T, f32)>) -> Option<T> {
 }
 
 /// Returns guard and stamina to those who have gone long enough without using them.
-pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning) {
+pub(crate) fn regenerate(fighters: &mut [Fighter], tuning: &Tuning, events: &mut Vec<Event>) {
     let seconds = 1.0 / f32::from(STEPS_PER_SECOND);
     for f in fighters {
+        if f.stance == Stance::Guarding {
+            f.guard_age = f.guard_age.saturating_add(1);
+            let drain = tuning.guard_hold_drain
+                * seconds
+                * if troop(f.troop).guard_stops_arrows {
+                    1.0
+                } else {
+                    0.0
+                };
+            if drain > 0.0 {
+                f.stamina -= drain;
+                f.since_stamina_use = 0;
+                if f.stamina <= 0.0 {
+                    f.stamina = 0.0;
+                    f.stance = Stance::Staggered {
+                        left: tuning.guard_exhausted_steps,
+                    };
+                    lower_guard(f, tuning);
+                    events.push(Event::TooTired { who: f.id });
+                    events.push(Event::Staggered { who: f.id });
+                }
+            }
+        } else {
+            f.guard_age = 0;
+            f.guard_cooldown_left = f.guard_cooldown_left.saturating_sub(1);
+        }
         let (guard_rate, stamina_rate) = match f.stance {
-            Stance::Guarding => (0.0, 0.5),
+            Stance::Guarding => (
+                0.0,
+                if troop(f.troop).guard_stops_arrows {
+                    0.0
+                } else {
+                    0.5
+                },
+            ),
             Stance::Broken { .. } => (0.0, 1.0),
             Stance::Down => (0.0, 0.0),
             Stance::Ready

@@ -90,6 +90,9 @@ pub struct Fighter {
     pub home: Vec2,
     /// Arrows still carried. 0 for a type with no bow.
     pub arrows_left: u16,
+    /// Arrows quietly replenished this fight, capped by tuning so the
+    /// floor cannot cycle forever.
+    pub arrows_replenished: u16,
     /// Steps before the next draw may start.
     pub shot_left: u16,
     pub level: u8,
@@ -112,6 +115,11 @@ pub struct Fighter {
     pub since_stamina_use: u16,
     /// Last step's `Command::guard`, so a new press can be told from a hold.
     pub guard_was_held: bool,
+    /// Steps the guard has been up. A block inside the perfect window is
+    /// a timed intercept. 0 while the guard is down.
+    pub guard_age: u16,
+    /// Steps of guard recovery left: re-raising inside it costs double.
+    pub guard_cooldown_left: u16,
     /// A press made just too early.
     pub remembered: Option<Remembered>,
     /// Those the current swing has landed on, guard included.
