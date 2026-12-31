@@ -1,0 +1,253 @@
+{
+  "seeds": 100,
+  "updated": "2026-12-31",
+  "reason": "initial baseline after arc ease/scatter, quiver HUD, ground arrows; triangle routs recorded honestly",
+  "cells": {
+    "Shield v Shield 1v1": {
+      "rate": 0.14,
+      "blue": 14,
+      "red": 21,
+      "draws": 65
+    },
+    "Shield v Warrior 1v1": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "Shield v Archer 1v1": {
+      "rate": 0,
+      "blue": 0,
+      "red": 0,
+      "draws": 100
+    },
+    "Warrior v Shield 1v1": {
+      "rate": 1,
+      "blue": 100,
+      "red": 0,
+      "draws": 0
+    },
+    "Warrior v Warrior 1v1": {
+      "rate": 0.53,
+      "blue": 53,
+      "red": 47,
+      "draws": 0
+    },
+    "Warrior v Archer 1v1": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "Archer v Shield 1v1": {
+      "rate": 0,
+      "blue": 0,
+      "red": 0,
+      "draws": 100
+    },
+    "Archer v Warrior 1v1": {
+      "rate": 1,
+      "blue": 100,
+      "red": 0,
+      "draws": 0
+    },
+    "Archer v Archer 1v1": {
+      "rate": 0.38,
+      "blue": 38,
+      "red": 33,
+      "draws": 29
+    },
+    "Shield v Shield 10v10": {
+      "rate": 0.31,
+      "blue": 31,
+      "red": 30,
+      "draws": 39
+    },
+    "Shield v Warrior 10v10": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "Shield v Archer 10v10": {
+      "rate": 0,
+      "blue": 0,
+      "red": 88,
+      "draws": 12
+    },
+    "Warrior v Shield 10v10": {
+      "rate": 1,
+      "blue": 100,
+      "red": 0,
+      "draws": 0
+    },
+    "Warrior v Warrior 10v10": {
+      "rate": 0.51,
+      "blue": 51,
+      "red": 49,
+      "draws": 0
+    },
+    "Warrior v Archer 10v10": {
+      "rate": 0,
+      "blue": 0,
+      "red": 99,
+      "draws": 1
+    },
+    "Archer v Shield 10v10": {
+      "rate": 0.61,
+      "blue": 61,
+      "red": 0,
+      "draws": 39
+    },
+    "Archer v Warrior 10v10": {
+      "rate": 0.98,
+      "blue": 98,
+      "red": 0,
+      "draws": 2
+    },
+    "Archer v Archer 10v10": {
+      "rate": 0.29,
+      "blue": 29,
+      "red": 69,
+      "draws": 2
+    },
+    "L5 Shield v 4x L1 Shield": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L5 Shield v 8x L1 Shield": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L7 Shield v 4x L1 Shield": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L7 Shield v 8x L1 Shield": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L9 Shield v 4x L1 Shield": {
+      "rate": 0.05,
+      "blue": 5,
+      "red": 89,
+      "draws": 6
+    },
+    "L9 Shield v 8x L1 Shield": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L5 Warrior v 4x L1 Warrior": {
+      "rate": 0.07,
+      "blue": 7,
+      "red": 92,
+      "draws": 1
+    },
+    "L5 Warrior v 8x L1 Warrior": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L7 Warrior v 4x L1 Warrior": {
+      "rate": 0.31,
+      "blue": 31,
+      "red": 68,
+      "draws": 1
+    },
+    "L7 Warrior v 8x L1 Warrior": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L9 Warrior v 4x L1 Warrior": {
+      "rate": 1,
+      "blue": 100,
+      "red": 0,
+      "draws": 0
+    },
+    "L9 Warrior v 8x L1 Warrior": {
+      "rate": 0.81,
+      "blue": 81,
+      "red": 17,
+      "draws": 2
+    },
+    "L5 Archer v 4x L1 Archer": {
+      "rate": 0.02,
+      "blue": 2,
+      "red": 98,
+      "draws": 0
+    },
+    "L5 Archer v 8x L1 Archer": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L7 Archer v 4x L1 Archer": {
+      "rate": 0.08,
+      "blue": 8,
+      "red": 92,
+      "draws": 0
+    },
+    "L7 Archer v 8x L1 Archer": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "L9 Archer v 4x L1 Archer": {
+      "rate": 0.43,
+      "blue": 43,
+      "red": 57,
+      "draws": 0
+    },
+    "L9 Archer v 8x L1 Archer": {
+      "rate": 0,
+      "blue": 0,
+      "red": 100,
+      "draws": 0
+    },
+    "scenario archers-v-charge": {
+      "rate": 0.28,
+      "blue": 28,
+      "red": 65,
+      "draws": 7
+    },
+    "scenario shields-hold-ground": {
+      "rate": 0,
+      "blue": 0,
+      "red": 0,
+      "draws": 100
+    },
+    "scenario shields-flank-split": {
+      "rate": 0,
+      "blue": 0,
+      "red": 5,
+      "draws": 95
+    },
+    "scenario mixed-army": {
+      "rate": 0.16,
+      "blue": 16,
+      "red": 18,
+      "draws": 66
+    }
+  },
+  "history": [
+    {
+      "date": null,
+      "reason": "initial"
+    }
+  ]
+}

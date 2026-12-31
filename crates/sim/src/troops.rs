@@ -101,7 +101,7 @@ const BOW: Bow = Bow {
     arc_max_range: 40.0,
     arc_flight_steps: 72,
     arc_sweep_steps: 150,
-    scatter_at_30: 1.2,
+    scatter_at_30: 1.6,
     arrows: 20,
 };
 

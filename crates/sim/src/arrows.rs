@@ -69,7 +69,7 @@ fn spread_of(world: &World, i: usize, fraction: f32) -> f32 {
 /// shake from pressure, exhaustion and a short draw.
 pub fn arc_scatter(bow: &crate::troops::Bow, distance: f32, scatter_mult: f32, spread: f32) -> f32 {
     (bow.scatter_at_30
-        * crate::maths::powf(distance / 30.0, 1.6)
+        * crate::maths::powf(distance / 30.0, 2.0)
         * scatter_mult
         * (0.85 + spread * 8.0))
         .max(0.3 * scatter_mult)
@@ -80,7 +80,9 @@ pub fn arc_scatter(bow: &crate::troops::Bow, distance: f32, scatter_mult: f32, s
 pub fn arc_sweep_steps_to(bow: &crate::troops::Bow, sweep_steps: u16, distance: f32) -> u16 {
     let span = bow.arc_max_range - bow.arc_min_range;
     let share = ((distance - bow.arc_min_range) / span).clamp(0.0, 1.0);
-    (share * f32::from(sweep_steps)).ceil() as u16
+    // Inverse of the ease-in sweep below: near ranges arrive quickly in
+    // hold time, far ranges take most of the hold.
+    (share.sqrt() * f32::from(sweep_steps)).ceil() as u16
 }
 
 /// The centre an arcing shot is scattered around, and how wide. Holding
@@ -105,9 +107,11 @@ fn arc_centre(
     };
     let to = wanted - pos;
     let cap = to.length().clamp(bow.arc_min_range, bow.arc_max_range);
-    let swept = bow.arc_min_range
-        + (bow.arc_max_range - bow.arc_min_range)
-            * (f32::from(drawn) / f32::from(sweep_steps.max(1))).clamp(0.0, 1.0);
+    // Ease-in: the ring leaves the archer slowly, then speeds up toward
+    // maximum range, so near shots are easy to place and far shots are a
+    // commitment. Quadratic in hold share.
+    let hold = (f32::from(drawn) / f32::from(sweep_steps.max(1))).clamp(0.0, 1.0);
+    let swept = bow.arc_min_range + (bow.arc_max_range - bow.arc_min_range) * hold * hold;
     let distance = cap.min(swept);
     let dir = to.try_normalize().unwrap_or(facing);
     let scatter = arc_scatter(bow, distance, scatter_mult, spread);
@@ -665,11 +669,16 @@ mod tests {
         for pair in ranges.windows(2) {
             assert!(pair[1] > pair[0], "range must keep growing: {ranges:?}");
             assert!(
-                pair[1] - pair[0] <= 3.0,
+                pair[1] - pair[0] <= 6.0,
                 "range jumped {} in 15 steps: {ranges:?}",
                 pair[1] - pair[0]
             );
         }
+        assert!(
+            ranges[1] - ranges[0] < (ranges[10] - ranges[9]) * 0.5,
+            "sweep must start slow and speed up: {ranges:?}"
+        );
+        assert!(ranges[5] < 24.0, "half hold is not half range: {ranges:?}");
         // The aim caps the sweep: aiming at 25 m never overshoots it,
         // however long the button is held.
         let capped = arc_preview(300, 25.0);
@@ -683,7 +692,7 @@ mod tests {
         let far = arc_preview(300, 40.0);
         assert!(near.scatter < 0.5, "near circle {}", near.scatter);
         assert!(mid.scatter > near.scatter * 2.0, "mid {}", mid.scatter);
-        assert!(far.scatter > 1.5, "far circle {}", far.scatter);
+        assert!(far.scatter > 2.4, "far circle {}", far.scatter);
         assert!(far.scatter > mid.scatter * 1.4, "far {}", far.scatter);
     }
 }

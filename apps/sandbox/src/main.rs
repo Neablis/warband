@@ -1068,6 +1068,39 @@ fn panel(
                         egui::RichText::new(format!("Orders: {picked}"))
                             .color(egui::Color32::WHITE),
                     );
+                    // Quiver count for the archer in hand: a number, not
+                    // just a bar, with low and empty called out in colour.
+                    if let Some(me) = sim
+                        .driver
+                        .possessed
+                        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
+                        .filter(|f| sim::troops::troop(f.troop).bow.is_some())
+                    {
+                        let max = sim::skills::profile(&me.skills, me.level).arrows;
+                        let colour = if me.arrows_left == 0 {
+                            egui::Color32::from_rgb(255, 80, 64)
+                        } else if me.arrows_left <= 4 {
+                            egui::Color32::from_rgb(255, 176, 64)
+                        } else {
+                            egui::Color32::from_rgb(255, 224, 150)
+                        };
+                        let note = if me.arrows_left == 0 {
+                            "  EMPTY: scavenge or fall back"
+                        } else if me.arrows_left <= 4 {
+                            "  low"
+                        } else {
+                            ""
+                        };
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Arrows: {} / {max}{note}",
+                                me.arrows_left
+                            ))
+                            .size(18.0)
+                            .strong()
+                            .color(colour),
+                        );
+                    }
                 });
             });
     }

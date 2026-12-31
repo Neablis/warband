@@ -155,7 +155,7 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
                 ));
                 fight.push((
                     "Right click",
-                    "arcing shot: hold and the gold ring sweeps farther, aim caps it, release",
+                    "arcing shot: hold, ring starts near and speeds up, circle grows, release",
                 ));
                 fight.push(("Shift", "guard: time the raise; holding drains stamina"));
                 fight.push(("Space", "dodge"));
@@ -214,7 +214,7 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
                 );
                 row(
                     b.rb,
-                    "arcing shot: hold and the gold ring sweeps farther, aim caps it, release",
+                    "arcing shot: hold, ring starts near and speeds up, circle grows, release",
                 );
                 row(b.lt, "guard: time the raise; holding drains stamina");
                 row(b.bottom, "dodge");

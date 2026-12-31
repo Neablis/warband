@@ -737,13 +737,28 @@ pub(crate) fn camera(
 /// Arrows in the air: a dark shadow on the ground and the shaft above it,
 /// higher the higher the arrow flies, so height can be read at a glance.
 pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
-    // Spent arrows on the ground: pale ticks a bow fighter can scavenge.
+    // Spent arrows on the ground are pickups, so they must read at a
+    // glance: a dark outline, a bright shaft with fletching, and a gentle
+    // pulsing glint ring. All field arrows are reusable by construction
+    // (broken ones never land here), so one bright treatment is honest.
+    let pulse = 0.5 + 0.5 * ((sim.world.tick % 60) as f32 / 60.0 * std::f32::consts::TAU).sin();
     for at in &sim.world.field_arrows {
         let at = to_pixels(*at);
+        let tail = at + Vec2::new(-6.0, -2.0);
+        let head = at + Vec2::new(6.0, 2.0);
+        gizmos.line_2d(tail, head, Color::srgba(0.08, 0.06, 0.04, 0.9));
         gizmos.line_2d(
-            at + Vec2::new(-3.0, 0.0),
-            at + Vec2::new(3.0, 1.0),
-            Color::srgba(0.92, 0.85, 0.65, 0.8),
+            tail + Vec2::new(0.0, 1.0),
+            head + Vec2::new(0.0, 1.0),
+            Color::srgb_u8(255, 214, 90),
+        );
+        // Fletching: two bright ticks at the tail.
+        gizmos.line_2d(tail, tail + Vec2::new(-2.0, 3.0), Color::srgb_u8(255, 120, 80));
+        gizmos.line_2d(tail, tail + Vec2::new(-3.0, -1.0), Color::srgb_u8(255, 120, 80));
+        gizmos.circle_2d(
+            at,
+            5.0 + pulse * 2.5,
+            Color::srgba(1.0, 0.85, 0.35, 0.25 + pulse * 0.35),
         );
     }
     for arrow in &sim.world.projectiles {

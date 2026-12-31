@@ -450,3 +450,55 @@ Measured before/after (release, this VM, same harnesses):
   (far arcs now spend on shield guards and scatter wider, as asked);
   mixed-100 x20 blue 11 -> 13, hits 32.4% -> 25.0%; archer-v-warrior
   x40 blue 38 -> 39, hits 52.7% -> 52.2%.
+
+## Playtest pass: ground arrows, quiver, arc easing (Mitchell, 2026-12-30)
+
+Archer play praised (flat sniper vs arcing skill shot). Fixes: ground arrows
+are bright outlined shafts with fletching and a pulsing glint ring (all field
+arrows are reusable by construction); possessed archer HUD shows
+"Arrows: n / max" with low/empty colour and empty advice. Arc sweep is now
+ease-in (quadratic in hold share): ring starts near, moves slowly, speeds up
+to max; aim cap preserved, AI inverse updated. Scatter circle bigger:
+`scatter_at_30` 1.2 -> 1.6, exponent 1.6 -> 2.0 (about 0.3 m at 12 m,
+1.1 m at 25 m, 2.8 m at 40 m plain archer; Deadeye hook preserved).
+
+Mitchell decision: pause shield AI tweaking. Strategy for commands /
+assignment / local AI / veterans written to
+`docs/specs/2026-12-30-ai-iteration-strategy.md`, candidate entry added,
+proposed unnumbered milestone "The company". No shield AI behavior changed
+in this pass.
+
+## Tuning tools and win-rate matrix (Mitchell, 2026-12-30)
+
+Tools today, honestly: tuning.ron + batch (JSON, Wilson intervals, compare
+two tunings, battle/fun reports), scenarios as data, fun baselines/alarms,
+ignored measuring tests. Missing for agent tuning without Mitchell: a
+tracked matchup matrix with bands and regression flags, parameter sweep
+with an objective, points-equivalence reporting, and class stats are
+hardcoded in troops.rs (not sweepable data). Built the minimum:
+`scripts/win-matrix.mjs` (class x class 1v1/10v10 CI subset, 40v40 with
+--full, L5/L7/L9 vs N x L1, strategem scenarios; band score; diff vs
+`content/win-matrix.json` baseline flagging >10pt moves or band exits;
+--sweep key=v1,v2 over tuning.ron; baseline updates require a reason).
+Rest recorded as plan: class stats to data, multi-parameter search,
+points solver.
+
+Matrix today (100 seeds, CI subset; full 400-seed run is the tuning mode):
+counters are routs or inverted, not 60-75%. Warrior v Shield 100% at
+1v1 and 10v10; Archer v Warrior 100%/98%; Shield v Archer 0%/0% (archers
+kite and replenish, shields never close or kill; archer wins 10v10 61%
+with 39% draws). Mirrors: warrior even, shield and archer draw-heavy.
+Band score 3.52.
+
+High vs low, same class: L9 warrior beats 8x L1 (81%), break-even above
+8; L9 archer loses to 4x L1 (43%), L9 shield loses to 4x L1 (5%).
+L7 warrior 31% vs 4, archer 8%, shield 0%. Ratios are NOT similar across
+classes: warrior scaling converts to kills, shield has durability without
+kill speed, archer is bounded by draw time, ammo/replenish and being
+rushed. Points say L9 = 16; measured break-even is ~9 warrior, <4 others.
+
+First tuning pass: swept arrow_slow_speed 1.0/0.8/0.6; band score
+3.39/3.46/3.52, shield-v-archer still 0%. The imbalance is structural
+(class stats and roles), not a tuning.ron knob, so no number was changed
+blind. Next tuning step needs class stats as sweepable data and targets
+Mitchell accepts (counter band, level ratio) before search.
