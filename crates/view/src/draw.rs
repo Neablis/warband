@@ -753,8 +753,16 @@ pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
             Color::srgb_u8(255, 214, 90),
         );
         // Fletching: two bright ticks at the tail.
-        gizmos.line_2d(tail, tail + Vec2::new(-2.0, 3.0), Color::srgb_u8(255, 120, 80));
-        gizmos.line_2d(tail, tail + Vec2::new(-3.0, -1.0), Color::srgb_u8(255, 120, 80));
+        gizmos.line_2d(
+            tail,
+            tail + Vec2::new(-2.0, 3.0),
+            Color::srgb_u8(255, 120, 80),
+        );
+        gizmos.line_2d(
+            tail,
+            tail + Vec2::new(-3.0, -1.0),
+            Color::srgb_u8(255, 120, 80),
+        );
         gizmos.circle_2d(
             at,
             5.0 + pulse * 2.5,
