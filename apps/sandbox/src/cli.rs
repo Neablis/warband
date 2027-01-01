@@ -40,6 +40,8 @@ pub(crate) fn arguments(args: impl IntoIterator<Item = String>) -> Result<Args, 
     let mut read = Args::default();
     let mut picture = None;
     let mut step = None;
+    let mut every = None;
+    let mut count = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -49,6 +51,20 @@ pub(crate) fn arguments(args: impl IntoIterator<Item = String>) -> Result<Args, 
                 let given = value()?;
                 let number = given.parse();
                 step = Some(number.map_err(|_| format!("--at-step {given}: not a step"))?);
+            }
+            "--shot-every" | "--shot-count" => {
+                let given = value()?;
+                let number: u32 = given
+                    .parse()
+                    .map_err(|_| format!("{arg} {given}: not a number"))?;
+                if number == 0 {
+                    return Err(format!("{arg} {given}: at least one"));
+                }
+                if arg == "--shot-every" {
+                    every = Some(number);
+                } else {
+                    count = Some(number);
+                }
             }
             "--panel" => {
                 let given = value()?;
@@ -68,12 +84,16 @@ pub(crate) fn arguments(args: impl IntoIterator<Item = String>) -> Result<Args, 
             _ => read.scenario = Some(arg),
         }
     }
-    if picture.is_none() && step.is_some() {
-        return Err("--at-step goes with --shot".to_owned());
+    if picture.is_none() && (step.is_some() || every.is_some() || count.is_some()) {
+        return Err("--at-step, --shot-every and --shot-count go with --shot".to_owned());
     }
     read.shot = picture.map(|path| Shot {
         path,
         step: step.unwrap_or(0),
+        every: every.unwrap_or(12),
+        count: count.unwrap_or(1),
+        taken: 0,
+        waiting: false,
     });
     Ok(read)
 }
