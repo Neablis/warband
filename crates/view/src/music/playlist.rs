@@ -169,7 +169,7 @@ impl Playlist {
     }
 }
 
-fn at_least_nothing(given: f32) -> bool {
+pub(crate) fn at_least_nothing(given: f32) -> bool {
     given.is_finite() && given >= 0.0
 }
 
@@ -187,6 +187,15 @@ pub(super) fn decodes(bytes: &[u8]) -> Result<(), String> {
     Err("there is no sound in it".to_owned())
 }
 
+/// The Ogg Vorbis file at `path`, once it is known that Bevy can play it.
+pub(crate) fn read_ogg(path: &Path) -> Result<AudioSource, String> {
+    let shown = path.display();
+    let read = std::fs::read(path).map_err(|e| format!("{shown}: {e}"))?;
+    let bytes: Arc<[u8]> = read.into();
+    decodes(&bytes).map_err(|e| format!("{shown}: {e}"))?;
+    Ok(AudioSource { bytes })
+}
+
 impl Track {
     pub(super) fn load(folder: &Path, entry: TrackEntry) -> Result<Track, String> {
         let path = folder.join(&entry.file);
@@ -197,13 +206,7 @@ impl Track {
         if !at_least_nothing(entry.fade_in) {
             return Err(format!("{shown}: fade_in is not a number of seconds"));
         }
-        let bytes: Arc<[u8]> = std::fs::read(&path)
-            .map_err(|e| format!("{shown}: {e}"))?
-            .into();
-        decodes(&bytes).map_err(|e| format!("{shown}: {e}"))?;
-        Ok(Track {
-            entry,
-            source: AudioSource { bytes },
-        })
+        let source = read_ogg(&path)?;
+        Ok(Track { entry, source })
     }
 }

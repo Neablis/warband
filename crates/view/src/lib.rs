@@ -8,10 +8,13 @@ use sim::combat::Event;
 use sim::driver::Driver;
 use sim::world::{STEPS_PER_SECOND, World as Fight};
 
+pub mod ambience;
+pub mod audio;
 pub mod bars;
 pub mod draw;
 pub mod feel;
 pub mod figure;
+pub mod ground;
 pub mod input;
 pub mod music;
 pub mod overlay;
@@ -101,6 +104,8 @@ impl Plugin for ViewPlugin {
             .init_resource::<feel::Impact>()
             .init_resource::<feel::Shake>()
             .init_resource::<sound::Wanted>()
+            .init_resource::<sound::Roar>()
+            .init_resource::<audio::Ears>()
             .init_resource::<bars::Hits>()
             .init_resource::<draw::Art>()
             .init_resource::<draw::Zoom>()
@@ -128,7 +133,14 @@ impl Plugin for ViewPlugin {
                         .run_if(stepped),
                 ),
             )
-            .add_plugins(music::MusicPlugin)
+            .add_plugins((music::MusicPlugin, ambience::AmbiencePlugin))
+            .add_systems(
+                Update,
+                (audio::listen_from, sound::hush)
+                    .chain()
+                    .after(draw::camera),
+            )
+            .add_systems(PostUpdate, audio::turn_up)
             .add_systems(
                 Update,
                 (

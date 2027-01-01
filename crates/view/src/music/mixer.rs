@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use super::Setting;
 use super::playlist::{Levels, Playlist};
 use super::scene::{Director, Heat, Moment};
+use crate::audio::{Loudness, towards};
 use crate::feel::FeelSettings;
 
 /// A track that is playing, fading away, or paused until it is called back.
@@ -50,11 +51,6 @@ pub(super) fn called_for(levels: Levels, moment: Option<Moment>, held: bool, hea
     } else {
         levels.lull + (levels.melee - levels.lull) * heat.fierceness()
     }
-}
-
-/// `now`, moved towards `to` by no more than `most`.
-fn towards(now: f32, to: f32, most: f32) -> f32 {
-    now + (to - now).clamp(-most, most)
 }
 
 /// `level` after `passed` seconds of a fade that takes `whole`. One turned round
@@ -121,7 +117,11 @@ pub(super) fn cue(
     };
     let source = AudioPlayer(sources.add(track.source.clone()));
     let settings = settings.with_volume(Volume::SILENT);
-    mixer.lead = Some(commands.spawn((voice, source, settings)).id());
+    mixer.lead = Some(
+        commands
+            .spawn((Name::new("music"), voice, source, settings, Loudness(0.0)))
+            .id(),
+    );
 }
 
 /// Fades the track meant to be heard in and the rest out, and pauses or ends
@@ -132,13 +132,13 @@ pub(super) fn mix(
     (director, heat): (Res<Director>, Res<Heat>),
     time: Res<Time<Real>>,
     mut mixer: ResMut<Mixer>,
-    mut voices: Query<(Entity, &mut Voice, Option<&mut AudioSink>)>,
+    mut voices: Query<(Entity, &mut Voice, &mut Loudness, Option<&AudioSink>)>,
 ) {
     let passed = time.delta_secs();
     let wanted = called_for(playlist.levels, director.moment, setting.held, &heat);
     mixer.loudness = towards(mixer.loudness, wanted, passed / SLIDE);
     let fighting = director.moment.is_some_and(Moment::fighting);
-    for (entity, mut voice, sink) in &mut voices {
+    for (entity, mut voice, mut loudness, sink) in &mut voices {
         let Some(track) = playlist.tracks.get(voice.track) else {
             continue;
         };
@@ -157,14 +157,13 @@ pub(super) fn mix(
             commands.entity(entity).despawn();
             continue;
         }
-        // There is none until the track starts, nor ever with nothing to play on.
-        let Some(mut sink) = sink else {
-            continue;
-        };
         // Two tracks crossing so add up to an even loudness, with no dip between.
         let share = (voice.level * FRAC_PI_2).sin();
-        let volume = share * track.entry.volume * mixer.loudness * feel.music;
-        sink.set_volume(Volume::Linear(volume.min(1.0)));
+        loudness.0 = share * track.entry.volume * mixer.loudness * feel.music;
+        // There is none until the track starts, nor ever with nothing to play on.
+        let Some(sink) = sink else {
+            continue;
+        };
         if silent && !up {
             sink.pause();
         } else {

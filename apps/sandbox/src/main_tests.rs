@@ -1619,6 +1619,24 @@ fn the_music_is_told_where_the_fight_is_and_when_it_is_held() -> Result<(), Stri
 }
 
 #[test]
+fn the_music_takes_its_place_from_the_ground() -> Result<(), String> {
+    let mut app = sandbox()?;
+    app.update();
+    let told = |app: &App| {
+        app.world()
+            .resource::<view::music::Setting>()
+            .places
+            .clone()
+    };
+    assert!(told(&app).is_empty(), "a flat duel has a place");
+    let woods = sim::terrain::Terrain::new(2.0, 10, 10, sim::terrain::TerrainKind::Forest);
+    app.world_mut().resource_mut::<SimState>().world.terrain = Some(woods);
+    app.update();
+    assert_eq!(told(&app), ["forest", "grassland"]);
+    Ok(())
+}
+
+#[test]
 fn a_seat_swapped_while_paused_leaves_the_fallen_body_behind() -> Result<(), String> {
     let mut app = sandbox()?;
     app.world_mut().resource_mut::<Game>().0.paused = true;

@@ -534,7 +534,8 @@ Costs that do not exist yet. Each is cheap to avoid now and dear to remove later
 - **F4. Light, shadow and weather.** Full-screen effects cost the graphics card, which nothing here
   measured. Use a few big lights, not one for each torch, at half resolution.
 - **F5. Sound.** At most four of each sound play at once, which is a good limit. Choose the nearest four,
-  and use one "battle roar" loop for the rest. Player notices: better.
+  and use one "battle roar" loop for the rest. Player notices: better. **Built 2027-01-01**
+  (`content/ambience/README.md`).
 - **F6. The world outside the battle.** Distant battles settle as numbers from batch results (M13). Never
   simulate a fight nobody can see.
 

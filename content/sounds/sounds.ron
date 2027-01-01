@@ -1,0 +1,18 @@
+// The recordings of each blow, which take turns, and how loud each is. README.md explains it.
+(
+    sounds: [
+        (sound: Clang, files: ["shield-1.ogg", "shield-2.ogg", "shield-3.ogg", "shield-4.ogg"], volume: 0.7),
+        (sound: Parry, files: ["blade-1.ogg", "blade-2.ogg", "blade-3.ogg", "blade-4.ogg", "blade-5.ogg"], volume: 0.55),
+        (sound: Thud, files: ["body-1.ogg", "body-2.ogg", "body-3.ogg", "body-4.ogg"], volume: 0.75,
+            under: Some((files: ["wet-1.ogg", "wet-2.ogg", "wet-3.ogg"], volume: 0.15, one_in: 12))),
+        (sound: Crack, files: ["guard-breaks-1.ogg", "guard-breaks-2.ogg"], volume: 0.9),
+        (sound: Fall, files: ["falls-1.ogg", "falls-2.ogg", "falls-3.ogg", "falls-4.ogg", "falls-5.ogg"], volume: 0.6),
+        (sound: Whoosh, files: ["swish-1.ogg", "swish-2.ogg", "swish-3.ogg", "swish-4.ogg"], volume: 0.3),
+        (sound: Loose, files: ["bow-1.ogg", "bow-2.ogg", "bow-3.ogg"], volume: 0.4),
+        (sound: Pierce, files: ["arrow-body-1.ogg", "arrow-body-2.ogg", "arrow-body-3.ogg"], volume: 0.6),
+        (sound: Stick, files: ["arrow-shield-1.ogg", "arrow-shield-2.ogg", "arrow-shield-3.ogg"], volume: 0.55),
+        // Made from numbers, having no files: you read a wind-up by that creak.
+        (sound: Creak, volume: 0.8),
+        (sound: Thump, volume: 0.6),
+    ],
+)

@@ -6,9 +6,10 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use sim::combat::Event;
 use sim::fighter::{AttackKind, FighterId};
+use sim::troops::TroopKind;
 
 use crate::SimState;
-use crate::sound::{Sound, Wanted};
+use crate::sound::{Heard, Sound, Wanted};
 
 /// Metres within which a heavy being drawn back is heard.
 const EARSHOT: f32 = 6.0;
@@ -59,15 +60,21 @@ pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction {
             let creak = (kind == AttackKind::Heavy).then_some(Sound::Creak);
             (None, (0, 0.0), creak)
         }
-        Event::Hurt { who, by, .. } => (
+        Event::Hurt { who, by, kind, .. } => (
             Some(Flash::Hurt(who)),
             felt(mine(who, by), 3, 0.15),
-            Some(Sound::Thud),
+            Some(match kind {
+                AttackKind::Arrow => Sound::Pierce,
+                AttackKind::Quick | AttackKind::Heavy | AttackKind::Shove => Sound::Thud,
+            }),
         ),
-        Event::Blocked { who, by, .. } => (
+        Event::Blocked { who, by, kind, .. } => (
             Some(Flash::Shield(who)),
             felt(mine(who, by), 2, 0.05),
-            Some(Sound::Clang),
+            Some(match kind {
+                AttackKind::Arrow => Sound::Stick,
+                AttackKind::Quick | AttackKind::Heavy | AttackKind::Shove => Sound::Clang,
+            }),
         ),
         Event::GuardBroke { who, by } => (
             Some(Flash::Broke(who)),
@@ -86,9 +93,8 @@ pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction {
         Event::ShoveResisted { who, .. } => (Some(Flash::Puff(who)), (0, 0.0), None),
         // No sound: a beaten army gets away by the dozen.
         Event::Escaped { who } => (Some(Flash::Away(who)), (0, 0.0), None),
-        Event::Shot { .. } | Event::Routed { .. } | Event::Rallied { .. } => {
-            (None, (0, 0.0), Some(Sound::Whoosh))
-        }
+        Event::Shot { .. } => (None, (0, 0.0), Some(Sound::Loose)),
+        Event::Routed { .. } | Event::Rallied { .. } => (None, (0, 0.0), Some(Sound::Whoosh)),
         Event::Swung { .. } | Event::Staggered { .. } | Event::Feinted { .. } => {
             (None, (0, 0.0), None)
         }
@@ -98,6 +104,28 @@ pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction {
         pause_frames,
         shake,
         sound,
+    }
+}
+
+/// Who an event happened to or was done by, and who did it to them.
+fn parties(event: &Event) -> (FighterId, Option<FighterId>) {
+    match *event {
+        Event::Hurt { who, by, .. }
+        | Event::Fell { who, by, .. }
+        | Event::Blocked { who, by, .. }
+        | Event::GuardBroke { who, by }
+        | Event::Dodged { who, by }
+        | Event::Pinned { who, by }
+        | Event::ShoveResisted { who, by } => (who, Some(by)),
+        Event::WindUpStarted { who, .. }
+        | Event::Swung { who, .. }
+        | Event::Staggered { who }
+        | Event::TooTired { who }
+        | Event::Feinted { who }
+        | Event::Shot { who, .. }
+        | Event::Routed { who, .. }
+        | Event::Escaped { who }
+        | Event::Rallied { who } => (who, None),
     }
 }
 
@@ -152,6 +180,8 @@ pub struct FeelSettings {
     pub volume: f32,
     /// The soundtrack, from 0, silent, to 1.
     pub music: f32,
+    /// The river, the trees and the wind, from 0, silent, to 1.
+    pub ambience: f32,
 }
 
 impl Default for FeelSettings {
@@ -162,6 +192,7 @@ impl Default for FeelSettings {
             volume: 0.6,
             // Under the blows, which the person has to hear.
             music: 0.35,
+            ambience: 0.5,
         }
     }
 }
@@ -229,7 +260,8 @@ pub(crate) fn react(
         *left > 0
     });
     let player = impact.player;
-    let place = |id: FighterId| crate::draw::fighter(&sim.world, id).map(|f| f.pos);
+    let one = |id: FighterId| crate::draw::fighter(&sim.world, id);
+    let place = |id: FighterId| one(id).map(|f| f.pos);
     for event in &sim.events {
         let shown = reaction(event, player);
         if let Some(flash) = shown.flash {
@@ -256,7 +288,18 @@ pub(crate) fn react(
             _ => false,
         };
         if let Some(sound) = shown.sound.filter(|_| !far) {
-            wanted.0.push(sound);
+            let (who, by) = parties(event);
+            // Only some carry a shield. The rest stop a blade with their own.
+            let shielded = one(who).is_none_or(|f| f.troop == TroopKind::Shield);
+            let sound = match sound {
+                Sound::Clang if !shielded => Sound::Parry,
+                _ => sound,
+            };
+            wanted.0.push(Heard {
+                sound,
+                at: place(who),
+                mine: player.is_some() && (player == Some(who) || player == by),
+            });
         }
     }
 }
@@ -482,5 +525,61 @@ mod tests {
         assert_eq!(shown.sound, Some(Sound::Clang));
         assert_eq!(shown.pause_frames, 2);
         assert_eq!(shown.shake, 0.05);
+    }
+
+    #[test]
+    fn a_blow_sounds_of_what_met_it() -> Result<(), &'static str> {
+        let (who, by) = (FighterId(1), FighterId(0));
+        let blocked = |kind| Event::Blocked {
+            who,
+            by,
+            kind,
+            guard_lost: 10.0,
+            stamina_lost: 0.0,
+        };
+        let pierced = Event::Hurt {
+            who,
+            by,
+            kind: AttackKind::Arrow,
+            amount: 10.0,
+            caught: Caught::Open,
+        };
+        let shot = Event::Shot { who, arcing: false };
+        let (blade, arrow) = (AttackKind::Quick, AttackKind::Arrow);
+        for (troop, event, sound) in [
+            (TroopKind::Shield, blocked(blade), Sound::Clang),
+            (TroopKind::Warrior, blocked(blade), Sound::Parry),
+            (TroopKind::Warrior, blocked(arrow), Sound::Stick),
+            (TroopKind::Warrior, pierced, Sound::Pierce),
+            (TroopKind::Archer, shot, Sound::Loose),
+        ] {
+            let mut app = shown()?;
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            sim.world.fighters.get_mut(1).ok_or("no enemy")?.troop = troop;
+            tick(&mut app, vec![event]);
+            assert_eq!(heard(&mut app), [sound], "{troop:?}: {event:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_fight_out_of_earshot_is_heard_only_as_a_roar() -> Result<(), &'static str> {
+        let (who, by) = (FighterId(1), FighterId(0));
+        let away = Event::Dodged { who, by };
+        for (player, sounds) in [(None, 0), (Some(by), 1)] {
+            let mut app = shown()?;
+            app.world_mut().resource_mut::<Impact>().player = player;
+            let mut ears = app.world_mut().resource_mut::<crate::audio::Ears>();
+            ears.reach = 10.0;
+            ears.at = Vec2::new(1000.0, 0.0);
+            let far = ears.at - Vec2::new(15.0, 0.0);
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            sim.world.fighters.get_mut(1).ok_or("no enemy")?.pos = far;
+            tick(&mut app, vec![away]);
+            assert_eq!(heard(&mut app).len(), sounds, "for {player:?}");
+            let roar = app.world().resource::<crate::sound::Roar>().0;
+            assert_eq!(roar > 0.0, sounds == 0, "a roar of {roar} for {player:?}");
+        }
+        Ok(())
     }
 }

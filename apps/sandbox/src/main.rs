@@ -59,6 +59,10 @@ pub(crate) const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../cont
 pub(crate) const SCENARIOS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
 /// Where the soundtrack is, however the program is started.
 pub(crate) const MUSIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/music");
+/// Where the sounds of the ground are, however the program is started.
+pub(crate) const AMBIENCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/ambience");
+/// Where the sounds of the blows are, however the program is started.
+pub(crate) const SOUNDS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/sounds");
 /// Where the fight logs go, however the program is started.
 pub(crate) const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 pub(crate) const SEED: u64 = 1;

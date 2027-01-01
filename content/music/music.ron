@@ -7,7 +7,7 @@
         calm: 1.0,  // before and after the fight
         held: 0.4,  // stopped while you think
         lull: 0.8,  // fighting, with nothing landing
-        melee: 1.8, // blows raining down
+        melee: 1.1, // blows raining down, which are loud enough themselves
     ),
     tracks: [
         // Anywhere.
@@ -18,7 +18,25 @@
         (file: "victory.ogg", when: [Victory], fade_in: 0.1, loops: false),
         (file: "defeat.ogg", when: [Defeat], fade_in: 0.1, loops: false),
 
-        // The jungle's only track, so it plays all through a fight there.
+        // The ground's own. A place with no approach of its own opens with its battle.
+        (file: "grassland-approach.ogg", when: [Approach], places: ["grassland"]),
+        (file: "grassland-battle.ogg", when: [Battle], places: ["grassland"]),
+        (file: "forest-approach.ogg", when: [Approach], places: ["forest"]),
+        (file: "forest-battle.ogg", when: [Battle], places: ["forest"]),
+        (file: "town-approach.ogg", when: [Approach], places: ["town"]),
+        (file: "town-battle.ogg", when: [Battle], places: ["town"]),
+        (file: "river-battle.ogg", when: [Battle], places: ["river"]),
+        (file: "mountain-battle.ogg", when: [Battle], places: ["mountain"]),
+        (file: "cavern-battle.ogg", when: [Battle], places: ["cavern"]),
+        (file: "walls-battle.ogg", when: [Battle], places: ["walls"]),
+        // All but lost sounds the same wherever it is.
+        (
+            file: "lament.ogg",
+            when: [LastStand],
+            places: ["grassland", "forest", "town", "river", "mountain", "cavern", "walls"],
+        ),
+
+        // No battlefield is a jungle yet: pick it under "Music for" in the sandbox.
         (file: "jungle-battle.ogg", when: [Battle], places: ["jungle"], volume: 0.9),
     ],
 )

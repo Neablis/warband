@@ -14,7 +14,7 @@ track that suits best. Adding music needs no code.
 ```
 
 That one line gives a whole forest fight its own music. Start the game again to hear it. In the
-sandbox, **Music for** under the music slider plays any place's music in any fight.
+sandbox, **Music for** under the sound sliders plays any place's music in any fight.
 
 ## Describe it
 
@@ -56,6 +56,10 @@ Loudness follows the fight on its own, without changing track: `levels` in `musi
 
 ## Say where a fight is
 
-The program sets `places` in `view::music::Setting`, most telling first, such as
-`["bridge", "forest"]`. In the sandbox that is `set_the_scene` in `apps/sandbox/src/soundtrack.rs`. A
-name no track uses is passed over, so new ground never needs music to work.
+The ground names itself. `view::ground::places` counts the tiles of the battlefield and gives the
+names it has enough of, most telling first: `cavern`, `town`, `mountain`, `river`, `walls`, `forest`,
+and last always `grassland`. A river through a wood is `["river", "forest", "grassland"]`. A new name is
+one line in the table at the top of `crates/view/src/ground.rs`. A name no track uses is passed over, so
+new ground never needs music to work. A flat fight has no name, and gets the tracks for anywhere.
+
+The sounds under and over the music are in `content/ambience/` and `content/sounds/`.

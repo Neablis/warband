@@ -8,7 +8,9 @@ use bevy::prelude::*;
 use bevy_egui::{EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass};
 use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
+use view::ambience::Ambience;
 use view::music::Playlist;
+use view::sound::Bank;
 use view::{SimState, ViewPlugin};
 
 use crate::editor::{Draft, Watch};
@@ -17,8 +19,8 @@ use crate::many::Many;
 use crate::session::{Gate, Session};
 use crate::shot::{self, Shot};
 use crate::{
-    DebugMode, FallLine, Game, LOGS, Logs, MUSIC, SCENARIOS, SEED, SHOT_RUN, Scenarios, TABS,
-    TUNING, Tab, Waiting, log, no_tab_focus, panel_system,
+    AMBIENCE, DebugMode, FallLine, Game, LOGS, Logs, MUSIC, SCENARIOS, SEED, SHOT_RUN, SOUNDS,
+    Scenarios, TABS, TUNING, Tab, Waiting, log, no_tab_focus, panel_system,
 };
 
 /// What the program was started with.
@@ -107,15 +109,11 @@ pub(crate) fn run() -> AppExit {
     let folder = args.shot.is_none().then(|| PathBuf::from(LOGS));
     let mut logs = LogBook::new(folder);
     logs.begin(&session.scenario, session.seed, &world.tuning);
-    // Nobody hears a picture. A fight goes on without music that will not load.
-    let playlist = if args.shot.is_none() {
-        Playlist::load(Path::new(MUSIC)).unwrap_or_else(|why| {
-            eprintln!("no music: {why}");
-            Playlist::default()
-        })
-    } else {
-        Playlist::default()
-    };
+    // Nobody hears a picture.
+    let heard = args.shot.is_none();
+    let playlist = heard.then(|| or_silence("music", Playlist::load(Path::new(MUSIC))));
+    let ambience = heard.then(|| or_silence("ambience", Ambience::load(Path::new(AMBIENCE))));
+    let bank = heard.then(|| or_silence("recorded blows", Bank::load(Path::new(SOUNDS))));
     let mut app = App::new();
     if let Some(shot) = args.shot {
         // As though a window in front had been pressed.
@@ -150,7 +148,9 @@ pub(crate) fn run() -> AppExit {
     .insert_resource(args.tab)
     .insert_resource(DebugMode(args.debug))
     .insert_resource(many)
-    .insert_resource(playlist)
+    .insert_resource(playlist.unwrap_or_default())
+    .insert_resource(ambience.unwrap_or_default())
+    .insert_resource(bank.unwrap_or_default())
     .init_resource::<FallLine>()
     .add_plugins(crate::fight)
     .add_systems(
@@ -161,6 +161,14 @@ pub(crate) fn run() -> AppExit {
     )
     .add_systems(EguiPrimaryContextPass, panel_system)
     .run()
+}
+
+/// A fight goes on without sounds that will not load.
+fn or_silence<T: Default>(what: &str, loaded: Result<T, String>) -> T {
+    loaded.unwrap_or_else(|why| {
+        eprintln!("no {what}: {why}");
+        T::default()
+    })
 }
 
 pub(crate) fn load(scenario: Option<String>) -> Result<Session, String> {
