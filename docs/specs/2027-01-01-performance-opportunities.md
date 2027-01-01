@@ -1,10 +1,36 @@
 # Performance opportunities
 
-A list to draw on whenever battles get slow. **Nothing here is approved to build, and nothing here has
-been built.** Mitchell asked on 2027-01-01 for every possible gain, with nothing off limits. Each entry
+A list to draw on whenever battles get slow. The first round is built (next section) and its entries are
+gone from the list. **Nothing still listed is approved to build.**
+
+Mitchell asked on 2027-01-01 for every possible gain, with nothing off limits. Each entry
 says what is slow, how to fix it, what the player would notice, and how much it should win.
 
 Read at `7e7cc8f`. Changes to the AI or the drawing since then may have moved the line numbers.
+
+## Built on 2027-01-01, on top of `c1ca52c`
+
+A1 to A4, A6, A7, D1 and E1, the squad lookup from A5, and the sorting half of B2. All of them still
+applied after that day's merges. One more was found on the way: on ground with terrain, a squad keeps its
+destination while the enemy only shuffles, but its shared route was made for the new place, not the kept
+one. After any churned ground, every blocked soldier then worked out the whole map alone, every step.
+
+Milliseconds a step, seed 1, alone on a 4-core cloud VM, first 60 seconds. Not comparable with the M1 Max:
+
+| Fight | Before, mean / 99th | After, mean / 99th |
+|---|---|---|
+| `mixed-500` | 12.7 to 14.4 / 41 to 57 | 3.0 to 3.2 / 8.0 (one noisy run of three: 13.9) |
+| `crowd-500` | 5.7 / 8.2 | 2.7 to 3.5 / 3.6 to 5.7 |
+| `terrain-mixed-500` | over 55 / not finished | 4.2 / 10.7 |
+
+125 fights, every scenario in `content/scenarios` with most on three seeds, end in the same state as before.
+The one that does not is `terrain-mixed-500`, because of the route fix: 208 standing at the end instead
+of 198. Nerve came out exactly the same, where the trial below had moved it a little.
+
+What is left of a step is still mostly bows asking "can I shoot this one?", so B1 is the next big gain.
+It changes fights. The M1 Max timing is still to be done.
+
+**The rest of this file is the list as it was written before that.** "Today" below means `7e7cc8f`.
 
 ## The short version
 
@@ -75,19 +101,13 @@ step 400, so their worst moments are still to come. Read those rows as a compari
 
 | Id | What | Win at 500 | Player notices | Work |
 |---|---|---|---|---|
-| A1 | Bows: cheap checks first | **mean -44%, 99th -54%** (measured) | none | small |
-| A2 | Nearest enemy by position | about -5% (measured) | none | small |
-| A3 | Look around only when used | -13% (measured) | none | small |
-| A4 | Pick targets lazily | 0 to -15% (measured) | none | small |
-| A5 | Small lists, slots and squads once a step | -20%, 99th -28% (measured) | none | medium |
-| A6 | Lunge and engagement checks | -12%, 99th -15% (measured) | none | small |
-| A7 | Find neighbours once, push four times | -11%, 99th -8% (measured) | none | small |
+| A5 | Small lists and slots once a step | -20%, 99th -28% (measured) | none | medium |
 | A8 | Shared threat facts for archers and shields | 0.1 to 0.4 ms (estimate) | none | medium |
 | A9 | Aura, orders and tuning copies | 0.1 to 0.2 ms (estimate) | none | small |
 | A10 | Lists that only grow | small, grows with fight length (estimate) | none | small |
 | A11 | Stop scanning the fallen | up to 30% late in a fight (estimate) | none | medium |
 | B1 | Bows re-check targets ten times a second | **mean -30%, 99th -41%** (measured) | none to slight | small |
-| B2 | Nerve: no sorting, spread over steps | 99th -15% (measured), more if spread | none | small |
+| B2 | Nerve spread over steps | 0.5 ms off the 99th (estimate) | none | small |
 | B3 | Use all the processor's cores | -39% at 500, **-60% at 2,000** (measured) | none | medium |
 | B4 | Fewer decisions away from the fighting | -37% at 500, **-67% at 2,000** (measured) | slight | medium |
 | B5 | Arrows worked out once, on release | 0.05 to 0.5 ms (estimate) | slight | medium |
@@ -98,7 +118,6 @@ step 400, so their worst moments are still to come. Read those rows as a compari
 | C4 | Volleys by the squad | most of the archer cost (estimate) | noticeable, maybe better | medium |
 | C5 | 30 steps a second | -50% of everything (estimate) | noticeable | large |
 | C6 | Shorter, more decisive battles | removes the slow tail (estimate) | big, by design | design |
-| D1 | Ask who won once a frame | 0.7 ms; **11.9 ms at 2,000** (measured) | none | small |
 | D2 | Do not place who is off screen | 1.1 ms (measured) | none | small |
 | D3 | Do not keep 27 hidden objects a soldier | 1.2 ms (measured) | none | medium |
 | D4 | One picture sheet | 270 to 835 batches down to 10 to 30 (estimate) | none | medium |
@@ -110,7 +129,6 @@ step 400, so their worst moments are still to come. Read those rows as a compari
 | D10 | Ask for the squad summary once a step | 0.1 to 0.5 ms (estimate) | none | small |
 | D11 | Paint every picture before the fight | removes stutters (estimate) | none, smoother | small |
 | D12 | Far crowds as one block | needed past 2,000 on screen (estimate) | noticeable | large |
-| E1 | Slow down instead of freezing | turns a freeze into slow motion | noticeable, better | small |
 | E2 | Fight on its own thread | up to the whole step a frame (estimate) | none | medium |
 | E3 | Fight log off the main thread | 0.05 to 0.3 ms, fewer spikes (estimate) | none | small |
 | E4 | The panel redraws less | 0.2 to 1 ms (estimate) | none | small |
@@ -147,61 +165,16 @@ lasts.
 
 No retuning and no playtest needed. Do these first.
 
-### A1. Bows: cheap checks first
-- **Slow because:** `crates/sim/src/execution.rs:179` looks through all 500 for a friend in the lane,
-  then again for a friend near the target, before the cheap questions: is the arc off cooldown, is there
-  stamina, is the target even inside flat range? Often the answer never mattered.
-- **Fix:** ask the cheap questions first and scan only if the answer can still change. Work out "fire
-  anyway" only when a friend is in the way.
-- **Win, measured:** 11.5 to 6.5 ms mean, 39 to 18 ms at the 99th percentile. The best gain for its size
-  in this list.
-
-### A2. Nearest enemy by position
-- **Slow because:** `ai/broken.rs:182` builds a full description of each of 250 enemies (what they are
-  doing, when their blow lands) and throws 249 away.
-- **Fix:** compare distances only, then describe the one chosen.
-- **Win, measured:** about 5% of the mean. Worth less once B1 is in.
-
-### A3. Look around only when it is used
-- **Slow because:** `ai.rs:328` runs `around` for every soldier every step: everyone within 8 m, with an
-  angle for each. Archers then shoot and never read it.
-- **Fix:** move the call below the archer and hold branches. Later, also skip it while marching with no
-  enemy near.
-- **Win, measured:** 6.1 to 5.3 ms mean.
-
-### A4. Pick targets lazily
-- **Slow because:** `world/targeting.rs:85` makes up to four passes over all enemies and asks "can I shoot
-  this one?" of each. It also works out each sort key several times over.
-- **Fix:** ask only about an enemy who would beat the best so far, and count claims before lanes.
-- **Win, measured:** within the noise for `mixed-500`, about 15% for `crowd-500`.
-
-### A5. Small lists, slots and squads once a step
+### A5. Small lists and slots once a step
 - **Slow because:**
   - A soldier's record is 400 bytes, and every scan drags all of it through memory to read a position.
-  - "Which squad am I in?" (`world/company.rs:18`) searches every squad's member list, many times a step.
-  - "Where is my place in line?" (`execution.rs:55`) builds a fresh list of the whole squad for each
-    member, so a squad of 100 does it 100 times.
-  - Several places search the whole list for an id that is already the position in the list.
-- **Fix:** once a step, make a short list of positions for each side, a squad number for each soldier and
-  a place for each soldier. Read those. Look ids up directly.
+  - "Where is my place in line?" (`dressed_slot` in `execution.rs`) counts through the whole squad for
+    each member, so a squad of 100 does it 100 times.
+- **Fix:** once a step, make a short list of positions for each side and a place for each soldier. Read
+  those.
 - **Watch for:** anything that moves a soldier, splits a squad or changes an order mid-step must refresh
   it. Put the lists in one type with one owner, and add a debug check against the slow answer.
 - **Win, measured:** 5.2 to 4.1 ms mean, 16.6 to 12.0 at the 99th. It also makes B3 and later work faster.
-
-### A6. Lunge and engagement checks
-- **Slow because:** `combat.rs:220` looks for a lunge target for every soldier every step, even those who
-  pressed nothing. `line.rs:430` builds and sorts a neighbour list for each soldier to answer one yes or
-  no: is an enemy close?
-- **Fix:** look for the lunge only on an attack press. Stop the engagement search at the first enemy.
-- **Win, measured:** 2.9 to 2.6 ms mean with B1 in place; `crowd-500` 4.9 to 3.8.
-
-### A7. Find neighbours once, push four times
-- **Slow because:** `bodies/separate.rs:51` runs four times a step, and each pass rebuilds the grid,
-  then searches and sorts neighbours for everyone. The grid is rebuilt about seven times a step in all.
-- **Fix:** gather neighbours once with a little slack (0.4 m was enough for identical golden fights), then
-  do four passes over the same list. Next, share one grid across the whole step.
-- **Watch for:** a dash or knock longer than the slack. Gather again if anyone moved further than it.
-- **Win, measured:** 2.6 to 2.3 ms mean; `crowd-500` 3.8 to 3.1.
 
 ### A8. Shared threat facts for archers and shields
 - **Slow because:** each archer looks through everyone for an enemy archer mid-draw (`ai.rs:310`), and each
@@ -250,14 +223,12 @@ Mitchell to agree that the fight still feels right.
   A person could not tell.
 - **Win, measured:** 4.1 to 2.9 ms mean, 12.0 to 7.1 at the 99th. This is the step that gets under budget.
 
-### B2. Nerve: no sorting, spread over steps
-- **Slow because:** every sixth step, `line.rs:231` gathers and sorts everyone within 12 m or more for
-  each soldier. It costs 2.2 ms at 500 and 7.4 ms at 1,000, all in one step, so it sets the worst steps.
-- **Fix:** a plain pass over A5's short lists was faster than the sorted grid. Then sample a sixth of the
-  soldiers each step instead of all of them every sixth.
+### B2. Nerve spread over steps
+- **Slow because:** every sixth step, `line.rs` (`nerve_sample`) asks each soldier about everyone near.
+  The sorting is gone, but it is still all in one step, so it sets some of the worst ones.
+- **Fix:** sample a sixth of the soldiers each step instead of all of them every sixth.
 - **Player notices:** nothing. Nerve moves slowly.
-- **Win, measured** (without spreading): 5.8 to 5.0 at the 99th; `crowd-500` 5.2 to 3.1. **Estimate** with
-  spreading: another 0.5 ms off the 99th, and several at 1,000.
+- **Win, estimate:** 0.5 ms off the 99th, and several at 1,000.
 
 ### B3. Use all the processor's cores
 - **Slow because:** all soldiers decide one after another on one core.
@@ -395,15 +366,10 @@ battles of thousands, and some might make the game better as well as faster.
 Time on the main processor to prepare a frame, without the fight or the graphics card: 3.7 to 3.9 ms at 500,
 7.0 at 1,000 and **21.3 at 2,000**. With D2 and D3 it was 2.0, 2.7 and 5.2.
 
-### D1. Ask who won once a frame
-- **Slow because:** `draw/place.rs:119` asks who won the fight for each of a soldier's 23 sprites, and the
-  answer searches the list for someone standing on each side. That grows with the square of the crowd.
-- **Fix:** ask once a frame. Work out feet, facing and pose once a soldier, not once a sprite.
-- **Win, measured** for asking once: 1.3 to 0.6 ms at 500, 3.5 to 0.9 at 1,000, 14.5 to 2.6 at 2,000.
-
 ### D2. Do not place who is off screen
 - **Slow because:** all 500 are fully posed, turned and placed, and their pictures looked up, every frame.
-- **Fix:** skip anyone outside the view plus a margin. Also skip the seven swing dots unless someone is
+- **Fix:** work out feet, facing and pose once a soldier, not once a sprite. Skip anyone outside the
+  view plus a margin. Also skip the seven swing dots unless someone is
   swinging.
 - **Win, measured:** 3.7 to 2.5 ms of frame time.
 - **Player notices:** nothing, if the margin is wider than the longest weapon and shadow.
@@ -484,15 +450,6 @@ Time on the main processor to prepare a frame, without the fight or the graphics
 
 ## E. The program around the fight
 
-### E1. Slow down instead of freezing
-- **Slow because:** when a step takes longer than 16.7 ms, the game falls behind and runs several steps in
-  the next frame to catch up, which makes that frame longer still. Bevy allows up to a quarter of a second
-  of catching up, about 15 steps. Today that is most of the opening: the middle step there takes 28 ms.
-- **Fix:** allow two steps a frame, then let the fight run slower than real time.
-- **Player notices:** slow motion in the worst moments instead of a freeze. Better, and controls still
-  answer.
-- **Win:** no speed, but the worst case becomes bearable. Worth doing whatever else is done.
-
 ### E2. Fight on its own thread
 - **Slow because:** the fight and the drawing share the main thread, so they add up.
 - **Fix:** run the next step while the current one is drawn. The view already blends between two steps.
@@ -542,12 +499,10 @@ Costs that do not exist yet. Each is cheap to avoid now and dear to remove later
 
 ## Suggested order
 
-1. **Now, as a small fix of its own:** A1, A3, A6, A7, then A5. Same fights, no playtest, and 500 goes
-   from 39 to about 12 ms. Add E1.
-2. **Then, with a batch comparison:** B1 and B2. 500 is inside the budget, with room.
-3. **Before backgrounds and the mage:** D1, D2, D3, D4 and D9.
-4. **For 1,000:** B4, with archers treated separately, then B3.
-5. **For 2,000 and up:** design C1, with C2 and C3.
+1. **Next, with a batch comparison:** B1. 500 is then inside the budget with room.
+2. **Before backgrounds and the mage:** D2, D3, D4 and D9.
+3. **For 1,000:** the rest of A5, B4 with archers treated separately, then B3.
+4. **For 2,000 and up:** design C1, with C2 and C3.
 
 Leave C5 and D12 until everything else has been tried.
 

@@ -83,7 +83,18 @@ step.
 
 In a throwaway copy, changing only the order of that function's checks took the 99th percentile to 18 ms
 with the same final state. Seven such fixes together took it to about 12 ms with the golden hashes
-unchanged, and two more that change fights slightly took it to 5 ms. None of it is built. The list, with
+unchanged, and two more that change fights slightly took it to 5 ms. The list, with
 numbers: `docs/specs/2027-01-01-performance-opportunities.md`.
 
 `crowd-500` now ends by rout after about 2 seconds (seeds 1 to 4), so its timing no longer says much.
+
+## The first round of fixes built (2027-01-01, on top of `c1ca52c`, cloud VM, release, seed 1, timing alone)
+
+`mixed-500`, three runs: mean 3.0 to 3.2 ms, 99th percentile 7.95, 7.96 and 13.85 ms (one noisy: same
+fight, same final state). Before, on the same machine: mean 12.7 to 14.4, 99th 41 to 57. The fight itself is
+unchanged. That is at the 8.3 ms budget on this VM, not comfortably inside it.
+
+`terrain-mixed-500`, never timed before: mean 4.2 ms and 99th 10.7, from over 55 ms mean. Its worst steps
+are those where churned ground makes every shared route out of date at once.
+
+Open until `mixed-500` is timed on the M1 Max.
