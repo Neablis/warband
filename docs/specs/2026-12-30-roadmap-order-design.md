@@ -1,4 +1,12 @@
-# Roadmap order after M4: design
+# Roadmap order design
+
+> **Superseded in part 2026-12-31 by Mitchell:** stop rule 2 passed after M7.
+> M9 is now abilities plus deeper stats/leveling (XP, archetype auto-level
+> or manual level-up); a new M10 Gear lands before the mage and cleric;
+> M11 is Career and the overworld (travel, hiring, setting squads); the
+> lines renumber to M12 (mage/cleric arrive there) and quick battles to
+> M13. `TODO.md` is the live roadmap; the M9-M11 sections below are the
+> original 2026-12-30 reasoning, kept for history.
 
 Status: **approved by Mitchell, 2026-12-30:** the order and what each milestone is for. No build is
 approved: each milestone is still planned with Mitchell first.

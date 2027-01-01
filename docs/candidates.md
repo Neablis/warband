@@ -10,7 +10,7 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
   of careers with simple bots. It should show whether one troop build always wins, whether money stops
   mattering, and whether commander or soldier is always richer, safer or faster. Real fights could
   replace the quick ones later. It needs its own design, approved by Mitchell, before anything is built.
-  M11's gate deletes this entry.
+  M13's gate deletes this entry.
 - **A minimum supported computer** (2026-12-29)
   The speed target is Mitchell's M1 Max. Pick the weakest machine worth supporting before the game,
   not the sandbox, sets its zone sizes.
