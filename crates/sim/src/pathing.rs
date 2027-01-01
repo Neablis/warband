@@ -172,7 +172,7 @@ impl FlowField {
         self.dims == terrain.dims()
             && self.routing_revision == terrain.routing_revision()
             && self.rows == *rows
-            && terrain.tile_at(anchor) == terrain.tile_at(self.anchor)
+            && effective_tile(terrain, anchor) == effective_tile(terrain, self.anchor)
     }
 
     /// Whether a passable route from `pos` to the anchor exists.
@@ -283,11 +283,35 @@ impl FlowField {
             (c10 - c00) * (1.0 - frac.y) + (c11 - c01) * frac.y,
             (c01 - c00) * (1.0 - frac.x) + (c11 - c10) * frac.x,
         );
-        if gradient == Vec2::ZERO {
+        let way = if gradient == Vec2::ZERO {
             straight
         } else {
             (-gradient).normalize_or_zero()
+        };
+        // A gradient that crosses blocking ground within a tile —
+        // opposite the middle of a symmetric wall the north and
+        // south ways cancel and what is left points into the wall —
+        // stalls a soldier against the bank. Choose instead the
+        // lowest-cost passable neighbour, in the fixed way order
+        // where costs tie, so the choice is the same every build
+        // and always downhill: some neighbour is cheaper than here
+        // wherever a route exists and here is not the target.
+        if segment_blocked(terrain, rows, pos, pos + way * tile) {
+            let mut best: Option<(f32, Vec2)> = None;
+            for (dx, dy) in WAYS {
+                let Some((nx, ny)) = neighbour(terrain, rows, x, y, dx, dy) else {
+                    continue;
+                };
+                let cost = self.cost[ny * self.dims.0 + nx];
+                if cost < here && best.is_none_or(|(known, _)| cost < known) {
+                    best = Some((cost, terrain.tile_center(nx, ny)));
+                }
+            }
+            if let Some((_, centre)) = best {
+                return (centre - pos).normalize_or_zero();
+            }
         }
+        way
     }
 
     /// The destination place this field drains to.
@@ -337,6 +361,22 @@ fn neighbour(
     Some((nx, ny))
 }
 
+/// The tile a place routes as: its own tile, or the edge tile an
+/// off-grid place clamps to. Two off-grid places clamped to
+/// different edge tiles are different destinations, however alike
+/// their `tile_at` readings (both `None`) look.
+fn effective_tile(terrain: &Terrain, pos: Vec2) -> (usize, usize) {
+    if let Some(tile) = terrain.tile_at(pos) {
+        return tile;
+    }
+    let (width, height) = terrain.dims();
+    let local = (pos - terrain.origin()) / terrain.tile_metres();
+    (
+        (local.x.floor() as i64).clamp(0, width as i64 - 1) as usize,
+        (local.y.floor() as i64).clamp(0, height as i64 - 1) as usize,
+    )
+}
+
 /// The nearest passable tile to a place, searching outward ring by
 /// ring in a fixed order. `None` only where every tile blocks.
 fn nearest_passable_tile(
@@ -345,15 +385,9 @@ fn nearest_passable_tile(
     pos: Vec2,
 ) -> Option<(usize, usize)> {
     let (width, height) = terrain.dims();
-    let (cx, cy) = match terrain.tile_at(pos) {
-        Some(tile) => (tile.0 as i64, tile.1 as i64),
-        None => {
-            let local = (pos - terrain.origin()) / terrain.tile_metres();
-            (
-                (local.x.floor() as i64).clamp(0, width as i64 - 1),
-                (local.y.floor() as i64).clamp(0, height as i64 - 1),
-            )
-        }
+    let (cx, cy) = {
+        let tile = effective_tile(terrain, pos);
+        (tile.0 as i64, tile.1 as i64)
     };
     let most = (width.max(height)) as i64;
     for ring in 0..=most {
@@ -511,15 +545,18 @@ pub fn pace(terrain: &Terrain, rows: &TerrainTuning, pos: Vec2) -> f32 {
 }
 
 /// A displacement refused by blocking ground, slid along it: the
-/// full step where it lands passable, else its larger axis alone,
-/// else its smaller, else nothing. A soldier already in blocking
-/// ground (placed or pushed there before this rule could refuse)
-/// may move freely, so he can always walk out. This is the one
-/// guard every displacement passes — walk, dodge, dash, knock and
-/// separation alike — so nobody ends a step in deep water however
-/// he was moved, possessed or AI.
+/// full step where its whole swept segment crosses no blocking
+/// tile, else its larger axis alone under the same swept check,
+/// else its smaller, else nothing. Checking only the landing let
+/// a long dash or knock cross a deep column and finish on grass
+/// beyond it. A soldier already in blocking ground (placed or
+/// pushed there before this rule could refuse) may move freely,
+/// so he can always walk out. This is the one guard every
+/// displacement passes — walk, dodge, dash, knock, lunge and
+/// separation alike — so nobody crosses or ends a step in deep
+/// water however he was moved, possessed or AI.
 pub fn slide(terrain: &Terrain, rows: &TerrainTuning, from: Vec2, delta: Vec2) -> Vec2 {
-    if !terrain.passable(from, rows) || terrain.passable(from + delta, rows) {
+    if !terrain.passable(from, rows) || !segment_blocked(terrain, rows, from, from + delta) {
         return delta;
     }
     let (first, second) = if delta.x.abs() >= delta.y.abs() {
@@ -528,21 +565,131 @@ pub fn slide(terrain: &Terrain, rows: &TerrainTuning, from: Vec2, delta: Vec2) -
         (Vec2::new(0.0, delta.y), Vec2::new(delta.x, 0.0))
     };
     for part in [first, second] {
-        if part != Vec2::ZERO && terrain.passable(from + part, rows) {
+        if part != Vec2::ZERO && !segment_blocked(terrain, rows, from, from + part) {
             return part;
         }
     }
     Vec2::ZERO
 }
 
-/// The backstop for every other displacement — a lunge step-in, a
-/// future shove: a soldier who ends a step in blocking ground,
-/// having started it on passable ground, is slid back along the
-/// step he took. One who started there is left to walk out.
+/// The backstop for every other displacement — a future shove: a
+/// soldier whose step crossed blocking ground, having started it
+/// on passable ground, is slid back along the step he took,
+/// wherever he landed. One who started there is left to walk out.
 pub fn refuse(terrain: &Terrain, rows: &TerrainTuning, prev: Vec2, pos: Vec2) -> Vec2 {
-    if terrain.passable(pos, rows) || !terrain.passable(prev, rows) {
+    if !terrain.passable(prev, rows) || !segment_blocked(terrain, rows, prev, pos) {
         pos
     } else {
         prev + slide(terrain, rows, prev, pos - prev)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::TerrainKind;
+    use glam::vec2;
+
+    /// Grass 20x12 of 2 m tiles centred on the origin, with a deep
+    /// column at world x in [0, 2) for the given tile rows.
+    fn deep_column(rows: std::ops::Range<usize>) -> Terrain {
+        let mut terrain = Terrain::new(2.0, 20, 12, TerrainKind::Grass);
+        for y in rows {
+            assert!(terrain.set_tile(10, y, TerrainKind::Deep));
+        }
+        terrain
+    }
+
+    #[test]
+    fn slide_and_refuse_check_the_swept_segment_not_just_the_landing() {
+        let terrain = deep_column(0..12);
+        let rows = TerrainTuning::default();
+        // Lands on grass east of the deep column, but crosses it:
+        // refused whole, and the east axis alone is refused too.
+        assert_eq!(
+            slide(&terrain, &rows, vec2(-3.0, 0.0), vec2(6.0, 0.0)),
+            Vec2::ZERO
+        );
+        // The north axis alone crosses nothing and still slides.
+        assert_eq!(
+            slide(&terrain, &rows, vec2(-3.0, 0.0), vec2(6.0, 1.0)),
+            vec2(0.0, 1.0)
+        );
+        // Refuse is the same swept check for a step already taken.
+        assert_eq!(
+            refuse(&terrain, &rows, vec2(-3.0, 0.0), vec2(3.0, 0.0)),
+            vec2(-3.0, 0.0)
+        );
+        assert_eq!(
+            refuse(&terrain, &rows, vec2(-3.0, 0.0), vec2(3.0, 1.0)),
+            vec2(-3.0, 1.0)
+        );
+        // Starting in blocking ground may still walk out of it.
+        assert_eq!(
+            slide(&terrain, &rows, vec2(1.0, 0.0), vec2(6.0, 0.0)),
+            vec2(6.0, 0.0)
+        );
+        assert_eq!(
+            refuse(&terrain, &rows, vec2(1.0, 0.0), vec2(7.0, 0.0)),
+            vec2(7.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn off_grid_anchors_answer_only_for_their_own_edge_tile() {
+        let terrain = deep_column(0..0);
+        let rows = TerrainTuning::default();
+        // Built for a place west of the grid, level with the middle:
+        // it drains to the west edge's middle tile.
+        let field = FlowField::build(&terrain, &rows, vec2(-30.0, 0.0));
+        assert!(field.answers_for(&terrain, &rows, vec2(-25.0, 0.5)));
+        // A different off-grid place, clamped to a different edge
+        // tile, is a different destination.
+        assert!(!field.answers_for(&terrain, &rows, vec2(-30.0, 10.0)));
+        assert!(!field.answers_for(&terrain, &rows, vec2(30.0, 0.0)));
+    }
+
+    #[test]
+    fn the_field_does_not_stall_opposite_the_middle_of_a_symmetric_wall() {
+        // A deep wall with a gap at each end, anchor due east of its
+        // middle, soldier due west on the symmetry line: north and
+        // south gradients cancel, and following the field must still
+        // pick a way round instead of pressing into the wall.
+        // Odd height, so the middle row, the wall and the anchor
+        // are all symmetric about y = 0, tile for tile.
+        let mut terrain = Terrain::new(2.0, 20, 13, TerrainKind::Grass);
+        for y in 3..10 {
+            assert!(terrain.set_tile(10, y, TerrainKind::Deep));
+        }
+        let rows = TerrainTuning::default();
+        let anchor = vec2(10.0, 0.0);
+        let field = FlowField::build(&terrain, &rows, anchor);
+        // On the symmetry line a tile from the wall, the gradient
+        // points east into it with the north and south ways
+        // cancelling: the field must choose a side, deterministically
+        // the lower-cost passable neighbour (north, by the fixed way
+        // order), not press into the wall.
+        let way = field.direction(&terrain, &rows, vec2(-1.9, 0.0), anchor);
+        assert!(
+            way.y > 0.2,
+            "way opposite the wall's middle should choose a side, got {way:?}"
+        );
+        let mut pos = vec2(-10.0, 0.0);
+        for _ in 0..800 {
+            if pos.distance(anchor) < 2.0 {
+                break;
+            }
+            let way = field.direction(&terrain, &rows, pos, anchor);
+            assert!(way.length() > 0.5, "field gave no way at {pos:?}");
+            pos += way * 0.25;
+            assert!(
+                terrain.passable(pos, &rows),
+                "field led into blocking ground at {pos:?}"
+            );
+        }
+        assert!(
+            pos.distance(anchor) < 2.0,
+            "following the field stalled at {pos:?}, anchor {anchor:?}"
+        );
     }
 }

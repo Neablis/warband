@@ -54,6 +54,30 @@ pub struct ShotPreview {
     pub fraction: f32,
 }
 
+/// The flat range of a shot from `pos` aimed at `aim` (an offset;
+/// zero aims ahead at the sheet's range): the sheet's range scaled
+/// by height above the aimed ground, `Terrain::range_mult` — the
+/// same relative rule targeting reads to the target's own ground
+/// (`execution::bow_range_mult`), so a target the bow calls in
+/// range is in range of the arrow, and preview, flight and
+/// targeting cannot disagree. Both on level 2 is the sheet's
+/// range; down two levels reaches a fifth further. No terrain is
+/// the sheet's range exactly.
+fn flat_range(
+    terrain: Option<&crate::terrain::Terrain>,
+    pos: Vec2,
+    facing: Vec2,
+    aim: Vec2,
+    base: f32,
+) -> f32 {
+    let aimed = if aim == Vec2::ZERO {
+        pos + facing * base
+    } else {
+        pos + aim
+    };
+    base * terrain.map_or(1.0, |terrain| terrain.range_mult(pos, aimed))
+}
+
 /// Looses finished draws and flies every arrow one step, after melee,
 /// reading brace windows from the verb book: a braced shield stops a
 /// volley at the brace share, in the window.
@@ -247,17 +271,15 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
         world.shots += 1;
         events.push(Event::Shot { who: id, arcing });
         // The ground she stands on (M8 part 4): arrows leave from
-        // its height, and a flat shot from a hill flies further.
-        // No terrain is ground 0 and the sheet's own range, exactly
+        // its height, and a flat shot flies by height above the
+        // aimed ground (`flat_range`, the targeting rule). No
+        // terrain is ground 0 and the sheet's own range, exactly
         // the shot there has always been.
         let ground = world
             .terrain
             .as_ref()
             .map_or(0.0, |terrain| terrain.ground_metres(pos));
-        let flat_range = stats.arrow_range
-            * world.terrain.as_ref().map_or(1.0, |terrain| {
-                crate::terrain::height_range_mult(f32::from(terrain.height(pos)))
-            });
+        let flat_range = flat_range(world.terrain.as_ref(), pos, facing, aim, stats.arrow_range);
         // Pressure, movement and an exhausted hold shake the aim.
         let spread = spread_of(world, i, fraction);
         let mut dice =
@@ -625,6 +647,58 @@ mod tests {
             (shield_rear - shield_flank).abs() < 0.01,
             "shield rear {shield_rear}"
         );
+    }
+
+    #[test]
+    fn flat_range_is_height_above_the_aimed_ground_in_preview_and_flight() {
+        // The targeting rule is relative: levels above the target.
+        // Preview and flight must read the same rule, so two archers
+        // both on level 2 shoot the sheet's 20 m, a level-0 archer
+        // reaches 24 m down to level -2, and 16 m up to level 2.
+        for (shooter, target, want) in [(2, 2, 20.0), (0, -2, 24.0), (2, 0, 24.0), (0, 2, 16.0)] {
+            let scenario = by_name("duel").expect("scenario");
+            let mut world = World::new(&scenario, Tuning::default(), 7);
+            let mut terrain =
+                crate::terrain::Terrain::new(2.0, 40, 12, crate::terrain::TerrainKind::Grass);
+            // Shooter at (-20, 0), aimed ground at (2, 0).
+            assert!(terrain.set_height(10, 6, shooter));
+            assert!(terrain.set_height(21, 6, target));
+            world.terrain = Some(terrain);
+            world.fighters[0].troop = crate::troops::TroopKind::Archer;
+            world.fighters[0].pos = Vec2::new(-20.0, 0.0);
+            world.fighters[0].facing = Vec2::X;
+            world.fighters[0].arrows_left = 20;
+            world.fighters[1].pos = Vec2::new(60.0, 0.0);
+            world.fighters[0].stance = Stance::Drawing {
+                left: 0,
+                arcing: false,
+                aim: Vec2::new(22.0, 0.0),
+                drawn: 200,
+                held: 0,
+            };
+            let preview = preview_shot(&world, world.fighters[0].id).expect("preview");
+            let preview_range = preview.landing.distance(preview.start);
+            assert!(
+                (preview_range - want).abs() < 0.01,
+                "preview {shooter}->{target}: {preview_range}, want {want}"
+            );
+            let mut events = Vec::new();
+            let rows = world.tuning.verbs;
+            loose_and_fly_verbs(
+                &mut world,
+                VerbBook {
+                    states: &[],
+                    rows: &rows,
+                },
+                &mut events,
+            );
+            let arrow = world.projectiles.last().expect("arrow loosed");
+            let flown = arrow.vel.length() * f32::from(arrow.flight) / f32::from(STEPS_PER_SECOND);
+            assert!(
+                (flown - want).abs() < 0.6,
+                "flight {shooter}->{target}: {flown}, want {want}"
+            );
+        }
     }
 
     #[test]

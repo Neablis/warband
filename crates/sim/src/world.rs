@@ -43,10 +43,12 @@ mod field;
 mod flow;
 mod grouping;
 mod hash;
+mod history;
 mod orders;
 mod overlay;
 mod placement;
 mod targeting;
+use field::spawn_arrows;
 pub use orders::Seen;
 use orders::company_sized;
 
@@ -167,8 +169,16 @@ pub struct World {
 }
 
 impl World {
-    /// Blue starts facing +x and Red -x.
+    /// Blue starts facing +x and Red -x; an unmakeable battlefield
+    /// fails by name here, never as silent flat ground (see `try_new`).
+    #[expect(clippy::panic, reason = "named startup error; try_new reports it")]
     pub fn new(scenario: &Scenario, tuning: Tuning, seed: u64) -> World {
+        World::try_new(scenario, tuning, seed).unwrap_or_else(|why| panic!("{why}"))
+    }
+
+    /// Battle startup that can refuse: see `battlefield::startup`.
+    pub fn try_new(scenario: &Scenario, tuning: Tuning, seed: u64) -> Result<World, String> {
+        let (terrain, objective) = battlefield::startup(scenario, &tuning.terrain)?;
         let fighters: Vec<Fighter> = (0u32..)
             .zip(&scenario.spawns)
             .map(|(id, spawn)| {
@@ -252,7 +262,7 @@ impl World {
             history: VecDeque::with_capacity(HISTORY),
             stats_tuning: tuning.clone(),
             line_fight: scenario.line_fight || company_sized(scenario, &tuning),
-            terrain: battlefield::terrain_for_scenario(scenario, &tuning.terrain),
+            terrain,
             flow_cache: FlowCache::new(),
             aura_engine: AuraEngine::new(tuning.aura.clone()),
             tuning,
@@ -270,7 +280,7 @@ impl World {
             company_touched: false,
             shots: 0,
             possessed: None,
-            objective: scenario.objective,
+            objective,
             hold_ticks: [0; 2],
             objective_winner: None,
             rout_winner: None,
@@ -286,44 +296,7 @@ impl World {
         world.refresh_aura();
         world.refresh_order_states(&[]);
         world.remember(&[]);
-        world
-    }
-
-    /// `who` as they were `steps_ago` steps ago, 0 being now. The oldest kept if
-    /// that is further back than the fight or the memory goes.
-    pub fn seen(&self, who: FighterId, steps_ago: u16) -> Option<&Seen> {
-        let back = usize::from(steps_ago).min(self.history.len().saturating_sub(1));
-        let index = usize::try_from(who.0).ok()?;
-        self.history.get(back)?.get(index)
-    }
-
-    /// `knocked` are those a knock carried on this step, in list order.
-    fn remember(&mut self, knocked: &[FighterId]) {
-        // The oldest list is filled again, so a long fight allocates nothing.
-        let mut now = if self.history.len() >= HISTORY {
-            self.history.pop_back().unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        now.clear();
-        now.extend(self.fighters.iter().map(|f| Seen {
-            pos: f.pos,
-            // The pinned go nowhere of their own, and a knock soon stops: leading
-            // either would put them metres from where they will be.
-            // A knock can outlast its pin, and its last part leaves none still to come.
-            vel: if f.pinned_left > 0 || knocked.binary_search(&f.id).is_ok() {
-                Vec2::ZERO
-            } else {
-                (f.pos - f.prev_pos) * f32::from(STEPS_PER_SECOND)
-            },
-            facing: f.facing,
-            stance: f.stance,
-            stamina: f.stamina,
-            health: f.health,
-            pinned: f.pinned_left > 0,
-            pinnable: f.pinned_left == 0 && f.pin_immune_left == 0,
-        }));
-        self.history.push_front(now);
+        Ok(world)
     }
 
     /// Advances one step. `commands` holds each fighter's at its id (see
@@ -393,7 +366,13 @@ impl World {
         self.refresh_order_states(commands);
         let effective = self.effective_commands(commands, events);
         combat::advance_stances(&mut self.fighters, &effective, &self.tuning, events);
-        combat::apply_commands(&mut self.fighters, &effective, &self.tuning, events);
+        combat::apply_commands(
+            &mut self.fighters,
+            &effective,
+            &self.tuning,
+            self.terrain.as_ref(),
+            events,
+        );
         let knocked = &mut self.moving.knocked;
         bodies::move_fighters(
             &mut self.fighters,
@@ -420,6 +399,7 @@ impl World {
             &mut self.fighters,
             book,
             &self.tuning,
+            self.terrain.as_ref(),
             events,
             &mut self.striking,
         );
@@ -583,18 +563,6 @@ impl World {
         }
         hasher.finish()
     }
-}
-
-/// Arrows a spawn starts with: its own count, else its skills'
-/// profile, else its bow's.
-fn spawn_arrows(spawn: &crate::scenario::Spawn, tuning: &Tuning) -> u16 {
-    spawn.arrows.unwrap_or_else(|| {
-        if spawn.skills.is_empty() {
-            tuning.bow(spawn.troop).map_or(0, |b| b.arrows)
-        } else {
-            skills::profile(&spawn.skills, spawn.level).arrows
-        }
-    })
 }
 
 #[cfg(test)]

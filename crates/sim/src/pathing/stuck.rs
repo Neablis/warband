@@ -32,8 +32,6 @@ struct Watched {
     best: f32,
     /// Steps since progress of `PROGRESS_METRES` was last made.
     since_progress: u32,
-    /// Ever counted stuck under this order.
-    stuck: bool,
 }
 
 /// The stuck-soldier count (M8 measurement): fed the world once a
@@ -45,6 +43,12 @@ struct Watched {
 #[derive(Clone, Debug, Default)]
 pub struct StuckMeasure {
     watched: Vec<Option<Watched>>,
+    /// Ever counted stuck this battle, by fighter id. Kept apart
+    /// from the resettable watchers: an anchor change, death, rout
+    /// or a non-movement order clears a soldier's clock, never the
+    /// record that he was stuck, or a batch count loses every
+    /// failure that ended before the battle did.
+    ever_stuck: Vec<bool>,
 }
 
 impl StuckMeasure {
@@ -56,10 +60,15 @@ impl StuckMeasure {
     pub fn observe(&mut self, world: &World) {
         if self.watched.len() < world.fighters.len() {
             self.watched.resize(world.fighters.len(), None);
+            self.ever_stuck.resize(world.fighters.len(), false);
         }
+        let Self {
+            watched,
+            ever_stuck,
+        } = self;
         for f in &world.fighters {
             let at = usize::try_from(f.id.0).unwrap_or(usize::MAX);
-            let Some(slot) = self.watched.get_mut(at) else {
+            let Some(slot) = watched.get_mut(at) else {
                 continue;
             };
             let squad = world.squad_of(f.id);
@@ -131,7 +140,6 @@ impl StuckMeasure {
                         anchor,
                         best: progress,
                         since_progress: 0,
-                        stuck: false,
                     });
                 }
                 Some(watched) => {
@@ -140,8 +148,10 @@ impl StuckMeasure {
                         watched.since_progress = 0;
                     } else {
                         watched.since_progress = watched.since_progress.saturating_add(1);
-                        if watched.since_progress >= STUCK_SECONDS * u32::from(STEPS_PER_SECOND) {
-                            watched.stuck = true;
+                        if watched.since_progress >= STUCK_SECONDS * u32::from(STEPS_PER_SECOND)
+                            && let Some(ever) = ever_stuck.get_mut(at)
+                        {
+                            *ever = true;
                         }
                     }
                 }
@@ -149,15 +159,15 @@ impl StuckMeasure {
         }
     }
 
-    /// Soldiers counted stuck so far, in id order.
+    /// Soldiers counted stuck so far this battle, in id order:
+    /// the cumulative record, not only those whose watcher still
+    /// stands.
     pub fn stuck(&self) -> Vec<FighterId> {
-        self.watched
+        self.ever_stuck
             .iter()
             .enumerate()
-            .filter_map(|(at, watched)| {
-                watched
-                    .filter(|w| w.stuck)
-                    .map(|_| FighterId(u32::try_from(at).unwrap_or(u32::MAX)))
+            .filter_map(|(at, ever)| {
+                ever.then_some(FighterId(u32::try_from(at).unwrap_or(u32::MAX)))
             })
             .collect()
     }

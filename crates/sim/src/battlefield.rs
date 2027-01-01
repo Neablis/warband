@@ -25,7 +25,10 @@ mod hand;
 pub use hand::{SPECIALS, special};
 mod finish;
 mod paint;
+mod startup;
 mod validity;
+
+pub use startup::startup;
 
 /// The ground a battlefield is mostly made of. Identity only: which
 /// kind fills the grid is the one row of data each biome carries, and
@@ -560,37 +563,4 @@ pub fn generate(
         spec.seed,
         reasons.join(", ")
     ))
-}
-
-/// The terrain a scenario's spec makes, if it has one. A spec that
-/// cannot generate gives `None` — flat — rather than failing a
-/// constructor that cannot error; files are refused at load by
-/// `ScenarioFile::validate` for numbers, and a spec whose features
-/// cannot make a valid field is `generate`'s named error for
-/// callers that can report it.
-/// The terrain a scenario fights on, sized for its armies and
-/// objective where the spec asks dynamic.
-pub fn terrain_for_scenario(
-    scenario: &crate::scenario::Scenario,
-    rows: &TerrainTuning,
-) -> Option<Terrain> {
-    terrain_of(
-        scenario.battlefield.as_ref(),
-        rows,
-        scenario.spawns.len(),
-        match scenario.objective {
-            crate::scenario::Objective::HoldGround { radius, .. } => radius,
-            crate::scenario::Objective::None => 0.0,
-        },
-    )
-}
-
-pub fn terrain_of(
-    spec: Option<&BattlefieldSpec>,
-    rows: &TerrainTuning,
-    army_total: usize,
-    objective_radius: f32,
-) -> Option<Terrain> {
-    spec.and_then(|spec| generate(&spec.sized_for(army_total, objective_radius), rows).ok())
-        .map(|generated| generated.terrain)
 }

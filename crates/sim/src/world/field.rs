@@ -282,3 +282,15 @@ impl World {
         }
     }
 }
+
+/// Arrows a spawn starts with: its own count, else its skills'
+/// profile, else its bow's.
+pub(super) fn spawn_arrows(spawn: &crate::scenario::Spawn, tuning: &Tuning) -> u16 {
+    spawn.arrows.unwrap_or_else(|| {
+        if spawn.skills.is_empty() {
+            tuning.bow(spawn.troop).map_or(0, |b| b.arrows)
+        } else {
+            skills::profile(&spawn.skills, spawn.level).arrows
+        }
+    })
+}

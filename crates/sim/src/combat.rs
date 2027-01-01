@@ -131,6 +131,7 @@ pub(crate) fn apply_commands(
     fighters: &mut [Fighter],
     commands: &[Command],
     tuning: &Tuning,
+    terrain: Option<&crate::terrain::Terrain>,
     events: &mut Vec<Event>,
 ) {
     for at in 0..fighters.len() {
@@ -147,22 +148,10 @@ pub(crate) fn apply_commands(
             continue;
         }
         // A draw is re-aimed while it lasts; its kind does not change.
-        if let Stance::Drawing {
-            left,
-            arcing,
-            drawn,
-            held,
-            ..
-        } = f.stance
+        if let Stance::Drawing { aim, .. } = &mut f.stance
             && command.aim != Vec2::ZERO
         {
-            f.stance = Stance::Drawing {
-                left,
-                arcing,
-                aim: command.aim,
-                drawn,
-                held,
-            };
+            *aim = command.aim;
         }
         if new_guard
             && matches!(f.stance, Stance::WindUp { .. } | Stance::Drawing { .. })
@@ -187,9 +176,13 @@ pub(crate) fn apply_commands(
             let remembered = f.remembered.take().map(|r| r.press);
             match pressed.or(remembered) {
                 _ if command.shoot_pressed && troop(f.troop).has_bow => start_draw(f, command),
-                Some(Press::Attack) => start_attack(f, AttackKind::Quick, tuning, events, lunge),
+                Some(Press::Attack) => {
+                    start_attack(f, AttackKind::Quick, tuning, terrain, events, lunge)
+                }
                 Some(Press::Dodge) => start_dodge(f, command.mv, tuning, events),
-                Some(Press::Shove) => start_attack(f, AttackKind::Shove, tuning, events, None),
+                Some(Press::Shove) => {
+                    start_attack(f, AttackKind::Shove, tuning, terrain, events, None)
+                }
                 None => {}
             }
             if matches!(f.stance, Stance::Ready | Stance::Guarding) {
@@ -218,28 +211,24 @@ pub(crate) fn apply_commands(
     }
 }
 
-/// Lands every swing's blows, worked out first and applied together,
-/// reading brace windows from the verb book:
-/// inside one a guard takes the brace share and no breath is spent.
+/// Lands every swing's blows, worked out first and applied together, reading brace
+/// windows from the verb book: inside one a guard takes the brace share, no breath spent.
 pub(crate) fn resolve_verbs(
     fighters: &mut [Fighter],
     book: VerbBook<'_>,
     tuning: &Tuning,
+    terrain: Option<&crate::terrain::Terrain>,
     events: &mut Vec<Event>,
     buffers: &mut Buffers,
 ) {
-    collect_blows(fighters, tuning, events, buffers);
+    collect_blows(fighters, tuning, terrain, events, buffers);
     let blows = &mut buffers.blows;
     blows.sort_by_key(|blow| blow.on);
-    for on_one in blows.chunk_by(|a, b| a.on == b.on) {
-        apply_to_guard(fighters, book, on_one, tuning, events);
-    }
-    for on_one in blows.chunk_by(|a, b| a.on == b.on) {
-        apply_to_body(fighters, book, on_one, tuning, events);
-    }
-    // Last, so that no one is pinned who the step's blows have felled.
-    for on_one in blows.chunk_by(|a, b| a.on == b.on) {
-        apply_pins(fighters, book, on_one, tuning, events);
+    // Guard, then body, then pins last, so no one is pinned who the blows felled.
+    for apply in [apply_to_guard, apply_to_body, apply_pins] {
+        for on_one in blows.chunk_by(|a, b| a.on == b.on) {
+            apply(fighters, book, on_one, tuning, events);
+        }
     }
 }
 
@@ -317,6 +306,7 @@ pub(crate) struct Buffers {
 fn collect_blows(
     fighters: &mut [Fighter],
     tuning: &Tuning,
+    terrain: Option<&crate::terrain::Terrain>,
     events: &mut Vec<Event>,
     buffers: &mut Buffers,
 ) {
@@ -359,8 +349,11 @@ fn collect_blows(
             let on = usize::try_from(id.0).ok()?;
             let target = fighters.get(on)?;
             let fresh = !attacker.struck.contains(&id) && !attacker.slipped.contains(&id);
+            // No blow crosses a high wall or building; a low wall is fought over.
             let reached = target.side != attacker.side
-                && within_arc(attacker.pos, attacker.facing, target.pos, numbers.arc_deg);
+                && within_arc(attacker.pos, attacker.facing, target.pos, numbers.arc_deg)
+                && terrain
+                    .is_none_or(|t| !t.melee_blocked(attacker.pos, target.pos, &tuning.terrain));
             (fresh && reached).then(|| (attacker.pos.distance(target.pos), on))
         }));
         // Nearest first. The sort is stable and ids arrive ascending, which breaks ties.
@@ -868,10 +861,54 @@ mod tests {
             &mut world.fighters,
             book,
             &tuning,
+            None,
             &mut events,
             &mut buffers,
         );
         (world.fighters[1].guard, world.fighters[1].stamina)
+    }
+
+    #[test]
+    fn a_swing_does_not_cross_a_high_wall_or_building() {
+        // Attacker and target two metres apart with one 1 m tile
+        // between them: inside heavy reach, so only the tile can
+        // save the target. A low wall is fought over; a high wall
+        // or building stops the blow outright.
+        for (kind, lands) in [
+            (None, true),
+            (Some(crate::terrain::TerrainKind::LowWall), true),
+            (Some(crate::terrain::TerrainKind::HighWall), false),
+            (Some(crate::terrain::TerrainKind::Building), false),
+            (Some(crate::terrain::TerrainKind::CavernWall), false),
+        ] {
+            let scenario = by_name("duel").expect("scenario");
+            let mut world = World::new(&scenario, Tuning::default(), 7);
+            let mut terrain =
+                crate::terrain::Terrain::new(1.0, 20, 20, crate::terrain::TerrainKind::Grass);
+            if let Some(kind) = kind {
+                assert!(terrain.set_tile(10, 10, kind));
+            }
+            world.terrain = Some(terrain);
+            world.fighters[0].pos = Vec2::new(-0.5, 0.5);
+            world.fighters[0].facing = Vec2::X;
+            world.fighters[0].stance = Stance::Active {
+                kind: AttackKind::Heavy,
+                left: 3,
+            };
+            world.fighters[1].pos = Vec2::new(1.5, 0.5);
+            world.fighters[1].facing = Vec2::NEG_X;
+            world.fighters[1].stance = Stance::Ready;
+            let health = world.fighters[1].health;
+            let mut events = Vec::new();
+            world.step(&[Command::default(), Command::default()], &mut events);
+            assert_eq!(
+                world.fighters[1].health < health,
+                lands,
+                "{kind:?}: health {} -> {}",
+                health,
+                world.fighters[1].health
+            );
+        }
     }
 
     #[test]

@@ -140,20 +140,20 @@ attributes in, a good battlefield out.
 
 ## Exit gate
 
-- Mitchell plays at least river-bridge and one other archetype in
+- [ ] Mitchell plays at least river-bridge and one other archetype in
   both seats and terrain changes his plan (where he puts shields,
   whether archers cross, when he commits) — his verdict, not a proxy.
-- Generated battlefields: ≥99% of sampled specs pass validity
+- [ ] Generated battlefields: ≥99% of sampled specs pass validity
   (reachable, crossings, legal spawns) after internal re-rolls;
   rejection reasons reported.
-- Archetype win rates measured, none impossible for either side
+- [ ] Archetype win rates measured, none impossible for either side
   under scripted reasonable command; commanded beats naive on at
   least the river archetype (terrain rewards command).
-- Troops visibly slow in mud/water, speed on road, refuse deep
+- [ ] Troops visibly slow in mud/water, speed on road, refuse deep
   water; AI squads cross at bridge/ford without player babysitting.
-- Battlefield reads at a glance in screenshots Mitchell approves:
+- [ ] Battlefield reads at a glance in screenshots Mitchell approves:
   ground kind, crossings, cover, selected squad still legible.
-- Flat-ground regression guard holds; CI green; no scope creep.
+- [ ] Flat-ground regression guard holds; CI green; no scope creep.
 
 ## Decisions for Mitchell before building
 
@@ -191,7 +191,10 @@ archers into cover or onto height, and routes around slow
 ground by road when the detour pays; the decision log names
 `TerrainCrossing` / `TerrainCover` / `TerrainAvoidSlow` with
 the ground in the detail. Blood/churned/deck render as sparse
-overlay sprites respawned on the overlay revision alone.
+overlay sprites keyed by (tile, kind): an overlay revision
+spawns, despawns or repaints only the tiles that changed. The
+examine panel names the ground under the held soldier — kind,
+pace, cover and height level.
 
 Measurement (`node scripts/terrain-measure.mjs --fights 20
 --seed 1`, release, run alone on the shared 1.5-CPU VM — step

@@ -4,10 +4,14 @@
 //! a tile is drawn because `World::terrain` holds it, with the
 //! neighbours the grid gives it, so transitions and wall lines land
 //! where the rules put them. The sparse dynamic overlay — blood,
-//! churned ground, placed bridge decks — respawns on its own
-//! revision, so a hurt redraws a few tiles, not the field. Flat
+//! churned ground, placed bridge decks — is keyed by (tile,
+//! kind) and diffed on its own revision, so a hurt spawns,
+//! despawns or repaints only the tiles that changed, not the
+//! whole layer. Flat
 //! fights (no terrain) keep the grass they have always had, spawn
 //! none of this, and carry no blood state at all.
+
+use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use sim::terrain::{OverlayKind, Terrain, TerrainKind};
@@ -23,16 +27,22 @@ use crate::terrain_art::{self, TileLook};
 pub(crate) struct TerrainPiece;
 
 /// A dynamic overlay sprite: blood, churned ground, a placed
-/// deck. Respawned on the overlay revision alone, so a hurt
-/// never respawns the whole field.
-#[derive(Component)]
-pub(crate) struct OverlayPiece;
+/// deck, keyed by the (tile, kind) it draws and carrying the
+/// picture bucket it was painted at, so an overlay revision
+/// diffs against what is on screen instead of respawning the
+/// whole layer for one hurt.
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OverlayPiece {
+    tile: u32,
+    kind: OverlayKind,
+    bucket: u8,
+}
 
 /// Which battlefield is on screen: the painted grid by
 /// fingerprint, and the sparse overlay by (fingerprint,
 /// revision), so tiles respawn only when the ground itself
-/// changes — a new scenario, not a new step — and overlay
-/// pieces only when the deforming state moves.
+/// changes — a new scenario, not a new step — and the overlay
+/// is diffed only when the deforming state moves.
 #[derive(Resource, Default)]
 pub(crate) struct ShownTerrain {
     base: Option<u64>,
@@ -79,17 +89,18 @@ fn fingerprint(terrain: &Terrain) -> u64 {
 }
 
 /// Keeps the drawn ground the sim's ground: respawns tiles and
-/// props when the battlefield changes, overlay pieces when the
-/// deforming state moves, clears both for a flat fight, and
-/// darkens the surround where the fight is underground.
+/// props when the battlefield changes, diffs overlay pieces
+/// when the deforming state moves, clears both for a flat
+/// fight, and darkens the surround where the fight is
+/// underground.
 pub(crate) fn sync(
     sim: Res<SimState>,
     (zoom, mut shown): (Res<Zoom>, ResMut<ShownTerrain>),
     mut commands: Commands,
     (mut art, mut images): (ResMut<Art>, ResMut<Assets<Image>>),
     pieces: Query<Entity, With<TerrainPiece>>,
-    overlay_pieces: Query<Entity, With<OverlayPiece>>,
-    mut surround: Query<&mut Sprite, With<Ground>>,
+    mut overlay_pieces: Query<(Entity, &mut OverlayPiece, &mut Sprite), Without<Ground>>,
+    mut surround: Query<&mut Sprite, (With<Ground>, Without<OverlayPiece>)>,
 ) {
     let wanted = sim.world.terrain.as_ref().map(fingerprint);
     let wanted_overlay = sim
@@ -100,7 +111,8 @@ pub(crate) fn sync(
     if wanted == shown.base && wanted_overlay == shown.overlay {
         return;
     }
-    if wanted != shown.base {
+    let base_changed = wanted != shown.base;
+    if base_changed {
         shown.base = wanted;
         for entity in &pieces {
             commands.entity(entity).despawn();
@@ -130,53 +142,144 @@ pub(crate) fn sync(
     }
     if wanted_overlay != shown.overlay {
         shown.overlay = wanted_overlay;
-        for entity in &overlay_pieces {
+        sync_overlay(
+            sim.world.terrain.as_ref(),
+            base_changed,
+            *zoom,
+            &mut commands,
+            &mut art,
+            &mut images,
+            &mut overlay_pieces,
+        );
+    }
+}
+
+/// Diffs the sparse deforming state against the sprites on
+/// screen, keyed by (tile, kind): added entries spawn, cleared
+/// entries despawn, an entry whose picture bucket moved is
+/// repainted in place, and every other sprite is left alone —
+/// a hurt redraws its own tiles, not the layer. Only a new
+/// battlefield (`base_changed`, where tile geometry and painted
+/// size may differ under the same key) respawns the layer
+/// whole, as does clearing to a flat fight. Entries are sorted
+/// in the sim, so spawn order — and therefore draw order at
+/// equal depth — is stable.
+fn sync_overlay(
+    terrain: Option<&Terrain>,
+    base_changed: bool,
+    zoom: Zoom,
+    commands: &mut Commands,
+    art: &mut Art,
+    images: &mut Assets<Image>,
+    pieces: &mut Query<(Entity, &mut OverlayPiece, &mut Sprite), Without<Ground>>,
+) {
+    let existing: Vec<(Entity, OverlayPiece)> = pieces
+        .iter()
+        .map(|(entity, piece, _)| (entity, *piece))
+        .collect();
+    let Some(terrain) = terrain.filter(|terrain| terrain.dims().0 > 0) else {
+        for (entity, _) in existing {
             commands.entity(entity).despawn();
         }
-        if let Some(terrain) = &sim.world.terrain {
-            spawn_overlay(terrain, *zoom, &mut commands, &mut art, &mut images);
+        return;
+    };
+    let wanted: Vec<OverlayPiece> = terrain
+        .overlays()
+        .iter()
+        .map(|entry| OverlayPiece {
+            tile: entry.tile,
+            kind: entry.kind,
+            bucket: if entry.kind == OverlayKind::Bridge {
+                0
+            } else {
+                terrain_art::overlay_bucket(entry.strength)
+            },
+        })
+        .collect();
+    if base_changed {
+        for (entity, _) in existing {
+            commands.entity(entity).despawn();
+        }
+        for piece in &wanted {
+            spawn_overlay_piece(terrain, *piece, zoom, commands, art, images);
+        }
+        return;
+    }
+    let mut shown: BTreeMap<(u32, OverlayKind), (Entity, OverlayPiece)> = BTreeMap::new();
+    for (entity, piece) in existing {
+        // One sprite per key by construction; a duplicate is a
+        // leftover, not a second drawing of the same tile.
+        if let Some((stale, _)) = shown.insert((piece.tile, piece.kind), (entity, piece)) {
+            commands.entity(stale).despawn();
+        }
+    }
+    let wanted_keys: BTreeMap<(u32, OverlayKind), OverlayPiece> = wanted
+        .iter()
+        .map(|piece| ((piece.tile, piece.kind), *piece))
+        .collect();
+    for (key, (entity, _)) in &shown {
+        if !wanted_keys.contains_key(key) {
+            commands.entity(*entity).despawn();
+        }
+    }
+    for piece in &wanted {
+        match shown.get(&(piece.tile, piece.kind)) {
+            None => spawn_overlay_piece(terrain, *piece, zoom, commands, art, images),
+            Some((entity, old)) if old.bucket != piece.bucket => {
+                // Same tile, same place: repaint the sprite it
+                // already has rather than respawning it.
+                if let Ok((_, mut shown_piece, mut sprite)) = pieces.get_mut(*entity) {
+                    *shown_piece = *piece;
+                    *sprite = overlay_sprite(terrain, *piece, art, images);
+                }
+            }
+            Some(_) => {}
         }
     }
 }
 
-/// The sparse deforming state as sprites: one per overlay entry,
-/// sized to its tile. Entries are sorted in the sim, so spawn
-/// order — and therefore draw order at equal depth — is stable.
-fn spawn_overlay(
+fn spawn_overlay_piece(
     terrain: &Terrain,
+    piece: OverlayPiece,
     zoom: Zoom,
     commands: &mut Commands,
     art: &mut Art,
     images: &mut Assets<Image>,
 ) {
     let (width, _) = terrain.dims();
-    if width == 0 {
-        return;
-    }
+    let (x, y) = ((piece.tile as usize) % width, (piece.tile as usize) / width);
+    let centre = snapped(to_pixels(terrain.tile_center(x, y)), zoom);
+    let depth = match piece.kind {
+        OverlayKind::Churned => CHURNED_Z,
+        OverlayKind::Bridge => DECK_Z,
+        OverlayKind::Blood => BLOOD_Z,
+    };
+    commands.spawn((
+        piece,
+        overlay_sprite(terrain, piece, art, images),
+        Transform::from_translation(centre.extend(depth + y as f32 * 0.001)),
+    ));
+}
+
+fn overlay_sprite(
+    terrain: &Terrain,
+    piece: OverlayPiece,
+    art: &mut Art,
+    images: &mut Assets<Image>,
+) -> Sprite {
+    let (width, _) = terrain.dims();
+    let (x, y) = ((piece.tile as usize) % width, (piece.tile as usize) / width);
     let side_px = terrain.tile_metres() * PIXELS_PER_METRE;
     let painted = side_px.round().clamp(8.0, 160.0) as u16;
-    for entry in terrain.overlays() {
-        let (x, y) = ((entry.tile as usize) % width, (entry.tile as usize) / width);
-        let bucket = if entry.kind == OverlayKind::Bridge {
-            0
-        } else {
-            terrain_art::overlay_bucket(entry.strength)
-        };
-        let picture = Picture::Overlay(entry.kind, bucket, terrain_art::variant(x, y), painted);
-        let mut sprite = Sprite::from_image(art.get(picture, images));
-        sprite.custom_size = Some(Vec2::splat(side_px));
-        let centre = snapped(to_pixels(terrain.tile_center(x, y)), zoom);
-        let depth = match entry.kind {
-            OverlayKind::Churned => CHURNED_Z,
-            OverlayKind::Bridge => DECK_Z,
-            OverlayKind::Blood => BLOOD_Z,
-        };
-        commands.spawn((
-            OverlayPiece,
-            sprite,
-            Transform::from_translation(centre.extend(depth + y as f32 * 0.001)),
-        ));
-    }
+    let picture = Picture::Overlay(
+        piece.kind,
+        piece.bucket,
+        terrain_art::variant(x, y),
+        painted,
+    );
+    let mut sprite = Sprite::from_image(art.get(picture, images));
+    sprite.custom_size = Some(Vec2::splat(side_px));
+    sprite
 }
 
 fn spawn_tiles(
@@ -374,5 +477,49 @@ mod tests {
         world.run_system_once(sync).expect("sync flat again");
         assert_eq!(pieces(&mut world), 0);
         assert_eq!(overlay_pieces(&mut world), 0);
+    }
+
+    #[test]
+    fn overlay_revision_updates_only_the_tiles_that_changed() {
+        let mut world = bevy::prelude::World::new();
+        world.init_resource::<ArtResource>();
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<ShownTerrain>();
+        world.insert_resource(Zoom::default());
+
+        let mut terrain = Terrain::new(2.0, 4, 2, TerrainKind::Grass);
+        assert!(terrain.set_overlay_tile(0, 0, OverlayKind::Blood, 40));
+        assert!(terrain.set_overlay_tile(1, 0, OverlayKind::Blood, 40));
+        assert!(terrain.set_overlay_tile(2, 0, OverlayKind::Churned, 40));
+        // One tile deepens past a picture bucket, one clears, one
+        // is new; the churned tile is untouched.
+        let mut next = terrain.clone();
+        assert!(next.set_overlay_tile(0, 0, OverlayKind::Blood, 200));
+        assert!(next.set_overlay_tile(1, 0, OverlayKind::Blood, 0));
+        assert!(next.set_overlay_tile(3, 0, OverlayKind::Blood, 40));
+
+        world.insert_resource(sim_with(Some(terrain)));
+        world.run_system_once(sync).expect("sync overlay");
+        let before: Vec<Entity> = world
+            .query_filtered::<Entity, With<OverlayPiece>>()
+            .iter(&world)
+            .collect();
+        assert_eq!(before.len(), 3);
+
+        world.insert_resource(sim_with(Some(next)));
+        world.run_system_once(sync).expect("sync overlay again");
+        let after: Vec<Entity> = world
+            .query_filtered::<Entity, With<OverlayPiece>>()
+            .iter(&world)
+            .collect();
+        assert_eq!(after.len(), 3);
+        // The deepened and the untouched sprite are the same
+        // entities (updated in place / left alone); only the
+        // cleared tile's sprite is gone and the new tile's is new.
+        let kept = after
+            .iter()
+            .filter(|entity| before.contains(entity))
+            .count();
+        assert_eq!(kept, 2, "overlay revision respawned unchanged tiles");
     }
 }

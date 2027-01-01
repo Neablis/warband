@@ -24,9 +24,11 @@ pub(crate) fn separate(
         push_apart(fighters, radius, terrain, buffers);
     }
     if let Some((terrain, rows)) = terrain {
-        // The backstop: whatever else moved a soldier this step —
-        // a lunge step-in is the known one — nobody ends it in
-        // blocking ground he did not start it in.
+        // The backstop: whatever else moved a soldier this step,
+        // nobody ends it across blocking ground he did not start
+        // it in. The lunge step-in is refused before it applies
+        // (it moves `prev_pos` with it, so this backstop alone
+        // would read him as having started in the river).
         for f in fighters {
             f.pos = pathing::refuse(terrain, rows, f.prev_pos, f.pos);
             // Bounds backstop, rout exempt: separation, lunges and

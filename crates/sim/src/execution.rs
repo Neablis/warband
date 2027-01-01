@@ -22,7 +22,9 @@ use crate::world::World;
 
 mod route;
 
-pub use route::{fallback_mv, route_reachable, route_toward, sealed_hold, shield_mv};
+pub use route::{
+    fallback_mv, route_reachable, route_to_slot, route_toward, sealed_hold, shield_mv,
+};
 
 /// What an executing order asks of an individual, in purpose terms.
 /// Toggles ride beside the movement order and never replace it.
@@ -132,19 +134,29 @@ fn way_on(world: &World, own: &Fighter, slot: Vec2) -> Vec2 {
         return straight;
     }
     // The squad's shared field, where it still answers for the
-    // anchor. An anchor moved between steps (placement) or a slot
-    // that is not the anchor's (a routed soldier's home across the
-    // river, where the field would lead him back to his squad)
-    // routes on the spot instead: rarer, and never wrong.
-    if let Some(squad_id) = world.squad_of(own.id)
+    // anchor and the slot is a dressed slot of that anchor: a
+    // standing member's slot, which is every slot correction is
+    // handed. A valid detour may point away from the slot — the
+    // bridge is behind him — and that is the field working, not a
+    // reason to build a whole Dijkstra per soldier per step. A
+    // genuinely different destination (a routed soldier's home
+    // across the river, where the squad field would lead him back
+    // to his squad) or an anchor moved between steps (placement)
+    // reads a standing field for the slot itself where one
+    // answers, and only then routes on the spot: rarer, and never
+    // wrong.
+    if !own.routed
+        && own.stance != Stance::Down
+        && let Some(squad_id) = world.squad_of(own.id)
         && let Some(squad) = world.squad(squad_id)
+        && squad.members.contains(&own.id)
         && let Some(field) = world.flow_field(squad_id)
         && field.answers_for(terrain, rows, squad.anchor.pos)
     {
-        let way = field.direction(terrain, rows, own.pos, slot);
-        if way.dot(straight) > -0.5 {
-            return way;
-        }
+        return field.direction(terrain, rows, own.pos, slot);
+    }
+    if let Some(field) = world.cached_field(slot) {
+        return field.direction(terrain, rows, own.pos, slot);
     }
     FlowField::build(terrain, rows, slot).direction(terrain, rows, own.pos, slot)
 }

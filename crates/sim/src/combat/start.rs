@@ -39,6 +39,7 @@ pub(super) fn start_attack(
     f: &mut Fighter,
     kind: AttackKind,
     tuning: &Tuning,
+    terrain: Option<&crate::terrain::Terrain>,
     events: &mut Vec<Event>,
     lunge: Option<Vec2>,
 ) {
@@ -49,11 +50,25 @@ pub(super) fn start_attack(
         return;
     }
     pay(f, cost);
-    f.lunge_swing = kind == AttackKind::Quick && lunge.is_some();
+    f.lunge_swing = false;
     if let Some(step) = lunge.filter(|_| kind == AttackKind::Quick) {
-        f.lunge_left = tuning.orders.warrior_lunge_cooldown_steps;
-        f.pos += step;
-        f.prev_pos += step;
+        // Refused by blocking ground before it is applied, like
+        // every other displacement: sliding only the landing, or
+        // moving `prev_pos` with the lunge and letting separation's
+        // backstop read a soldier who started the step in deep
+        // water, both let a lunge finish in the river. `prev_pos`
+        // moves by the step actually taken, so the recorded
+        // velocity stays the walk's, not the lunge's.
+        let step = match terrain {
+            Some(terrain) => crate::pathing::slide(terrain, &tuning.terrain, f.pos, step),
+            None => step,
+        };
+        if step != Vec2::ZERO {
+            f.lunge_swing = true;
+            f.lunge_left = tuning.orders.warrior_lunge_cooldown_steps;
+            f.pos += step;
+            f.prev_pos += step;
+        }
     }
     f.stance = Stance::WindUp { kind, elapsed: 0 };
     events.push(Event::WindUpStarted { who: f.id, kind });

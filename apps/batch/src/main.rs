@@ -135,15 +135,20 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        print!(
-            "{}",
-            terrain::terrain_report(
-                &tuning,
-                args.fights.unwrap_or(20),
-                args.seed.unwrap_or(1),
-                args.format,
-            )
-        );
+        let report = match terrain::terrain_report(
+            &tuning,
+            args.fights.unwrap_or(20),
+            args.seed.unwrap_or(1),
+            args.jobs,
+            args.format,
+        ) {
+            Ok(report) => report,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        print!("{report}");
         if matches!(args.format, Format::Json) {
             println!();
         }

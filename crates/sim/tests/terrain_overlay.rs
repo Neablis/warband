@@ -264,7 +264,61 @@ fn injury_and_death_blood_the_nearby_tiles_only_where_terrain_stands() {
         terrain.clear_overlays();
     }
     assert_ne!(cleared.state_hash(), before);
-    // Flat: no terrain, no blood state, exactly the old fight.
+    // Flat: no terrain, and so no blood state. Absence is all
+    // this shows; that the flat fight itself is unchanged from
+    // before M8 is the golden tests' claim (`tests/golden.rs`),
+    // not this one's.
     let flat = fight(None);
-    assert!(flat.terrain.is_none());
+    assert!(flat.terrain.is_none(), "a flat fight grew terrain state");
+}
+
+#[test]
+fn a_bridge_deck_refuses_solid_obstacles_and_never_makes_them_passable() {
+    let rows = Tuning::default().terrain;
+    // A deck buys a crossing over water, a ford, even a low wall it
+    // ramps over — never a floor inside a building, high wall, rock
+    // or cavern wall, where sight and arrows still stop.
+    for kind in [
+        TerrainKind::Building,
+        TerrainKind::HighWall,
+        TerrainKind::CavernWall,
+        TerrainKind::Rock,
+    ] {
+        let mut terrain = Terrain::new(2.0, 20, 12, kind);
+        assert!(
+            !terrain.can_place_bridge(vec2(0.0, 0.0), &rows),
+            "{kind:?} accepted a bridge deck"
+        );
+        assert!(!terrain.place_bridge(vec2(0.0, 0.0), &rows), "{kind:?}");
+        assert!(terrain.overlays().is_empty(), "{kind:?}");
+        // Even state written past placement (a loaded overlay) does
+        // not make a solid obstacle standable.
+        assert!(terrain.set_overlay(vec2(0.0, 0.0), OverlayKind::Bridge, 255));
+        assert!(
+            !terrain.passable(vec2(0.0, 0.0), &rows),
+            "{kind:?} passable"
+        );
+    }
+    for kind in [TerrainKind::Deep, TerrainKind::LowWall] {
+        let mut terrain = Terrain::new(2.0, 20, 12, kind);
+        assert!(terrain.place_bridge(vec2(0.0, 0.0), &rows), "{kind:?}");
+        assert!(terrain.passable(vec2(0.0, 0.0), &rows), "{kind:?}");
+    }
+}
+
+#[test]
+fn overlay_rows_compose_pace_override_then_factor() {
+    let rows = Tuning::default().terrain;
+    let mut terrain = river();
+    assert!(terrain.place_bridge(vec2(-1.0, 0.0), &rows));
+    assert!(terrain.add_overlay(vec2(-1.0, 0.0), OverlayKind::Churned, 255));
+    // The deck's pace override, then churn's factor on top of it:
+    // a churned bridge is slower than a clean one, not restored to
+    // the painted water's pace.
+    let expected = rows.bridge.move_mult * OverlayKind::Churned.row().pace_factor;
+    let pace = terrain.move_mult(vec2(-1.0, 0.0), &rows);
+    assert!(
+        (pace - expected).abs() < 0.001,
+        "pace {pace}, want {expected}"
+    );
 }
