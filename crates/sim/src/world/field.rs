@@ -294,4 +294,3 @@ pub(super) fn spawn_arrows(spawn: &crate::scenario::Spawn, tuning: &Tuning) -> u
         }
     })
 }
-

@@ -46,8 +46,8 @@ mod orders;
 mod overlay;
 mod placement;
 mod targeting;
-pub use orders::Seen;
 use field::spawn_arrows;
+pub use orders::Seen;
 use orders::company_sized;
 
 use hash::{hash_fighter, hash_vector, hash_verb_state, legacy_order_of, squad_order_of};

@@ -101,10 +101,8 @@ impl Stage<'_> {
                     | Action::DiscardDraft
                     | Action::Load { .. }
             )
+            || (self.many.running() && matches!(action, Action::Pause) && self.game.0.paused)
         {
-            return;
-        }
-        if self.many.running() && matches!(action, Action::Pause) && self.game.0.paused {
             return;
         }
         let session = &mut self.game.0;
@@ -132,22 +130,7 @@ impl Stage<'_> {
                 self.game.0.choose(file);
                 self.start_again();
             }
-            Action::Generated(file) => {
-                if self.draft.dirty() {
-                    self.draft.error = Some(self.unsaved());
-                    return;
-                }
-                match file.validate() {
-                    Ok(()) => {
-                        let path = self.scenarios.path(&file.name);
-                        self.watch.follow(path.clone());
-                        *self.draft = Draft::of(file.clone(), path);
-                        self.game.0.choose(file);
-                        self.start_again();
-                    }
-                    Err(why) => self.game.0.message = Some(why),
-                }
-            }
+            Action::Generated(file) => self.generated(file),
             Action::PlayDraft => {
                 let file = self.draft.pruned();
                 match file.validate() {
@@ -229,6 +212,26 @@ impl Stage<'_> {
                 session.paused = false;
             }
             Action::Load { seed, watch } => self.load(seed, watch),
+        }
+    }
+
+    /// A battle generated from the selector's inputs: validated,
+    /// taken into the draft so the editor can save it, and played.
+    /// Unsaved editor edits refuse, as picking a scenario does.
+    fn generated(&mut self, file: ScenarioFile) {
+        if self.draft.dirty() {
+            self.draft.error = Some(self.unsaved());
+            return;
+        }
+        match file.validate() {
+            Ok(()) => {
+                let path = self.scenarios.path(&file.name);
+                self.watch.follow(path.clone());
+                *self.draft = Draft::of(file.clone(), path);
+                self.game.0.choose(file);
+                self.start_again();
+            }
+            Err(why) => self.game.0.message = Some(why),
         }
     }
 

@@ -114,6 +114,7 @@ impl Generate {
             road: self.road,
             walls: self.walls,
             interior: self.interior,
+            hand: None,
         }
     }
 

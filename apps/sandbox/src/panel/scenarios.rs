@@ -36,6 +36,7 @@ pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 9] = [
             "terrain-mountain-pass",
             "terrain-cavern",
             "terrain-walled-field",
+            "terrain-old-bridge-town",
         ],
     ),
     (

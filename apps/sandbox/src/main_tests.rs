@@ -939,6 +939,7 @@ fn keys_typed_in_the_name_field_do_not_move_the_fighter() -> Result<(), String> 
     let mut app = sandbox()?;
     start(&mut app);
     app.insert_resource(Tab::Editor)
+        .insert_resource(DebugMode(true))
         .init_resource::<bevy_egui::EguiUserTextures>();
     let entity = app.world_mut().spawn(bevy_egui::PrimaryEguiContext).id();
     let mut context = app
