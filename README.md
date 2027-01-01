@@ -78,10 +78,10 @@ it counters, it counters by mechanism you can watch happen.
 
 ### Shield
 
-The wall. A tower shield and the widest guard arc on the field: arrows that would kill
+The wall. A tower shield, a long spear and the widest guard arc on the field: arrows that would kill
 anyone else thud into the shield for almost nothing, and a formed shield wall anchors —
-it cannot simply be shoved aside, and there are no gaps to slip through. Slow, and not
-deadly alone; a shield's job is to be the place the enemy cannot go, so the archers
+it cannot simply be shoved aside, and there are no gaps to slip through. The spear pokes over the rim, and a
+heavy thrust drives a man back. Slow, and not deadly alone; a shield's job is to be the place the enemy cannot go, so the archers
 behind it can work. Fight one from the front and you are fighting the shield. Flank it,
 break its guard, or make it move.
 

@@ -3,7 +3,7 @@
 
 use glam::Vec2;
 
-use crate::combat::Event;
+use crate::combat::{Event, weapon};
 use crate::command::Command;
 use crate::company::AdoptionEvent;
 use crate::fight::{self, FightResult, PerSeed};
@@ -245,7 +245,8 @@ impl Trace {
     /// Openings and wind-ups, as they begin.
     fn look(&mut self, view: &StepView<'_>, own: &Fighter) {
         let world = view.world;
-        let reach = world.tuning.heavy.reach + world.tuning.body_radius;
+        let reach =
+            weapon::reach(&world.tuning, own.troop, AttackKind::Heavy) + world.tuning.body_radius;
         for (f, was_open) in world.fighters.iter().zip(&mut self.open) {
             if f.side == own.side {
                 continue;

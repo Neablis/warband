@@ -187,7 +187,7 @@ pub(super) fn land(
     if stops && arrow.pierce_share <= 0.0 {
         // Shield-wall unlock, as in melee: the wall share, never
         // multiplied with a brace or a timed intercept.
-        let wall = target.order_buff && target.shield_wall_locked;
+        let wall = target.in_planted_wall();
         let guard_share = match (braced, timed) {
             (true, _) => book.rows.brace_guard_share,
             (false, true) => 0.5,

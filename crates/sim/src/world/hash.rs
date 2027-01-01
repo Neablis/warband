@@ -60,6 +60,8 @@ pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         order_buff: _,
         squad_coherence: _,
         shield_wall_locked: _,
+        // Follows from the squads and where their shields stand.
+        wall: _,
         lunge_swing: _,
         lunge_left: _,
         arc_left: _,
@@ -266,6 +268,9 @@ pub(super) fn hash_company(
         }
         (extra.hold_fire, extra.shield_wall, extra.executed_changes).hash(hasher);
         extra.claims.hash(hasher);
+        if let Some(facing) = extra.wall_facing {
+            hash_vector(facing, hasher);
+        }
     }
     adoptions.hash(hasher);
     if *ablations != Ablations::default() {

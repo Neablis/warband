@@ -5,9 +5,18 @@
 use std::collections::BTreeMap;
 
 use super::{
-    ARROW_HEIGHT, ARROW_WIDTH, BURST_FRAMES, BURST_SIZE, Canvas, GOLD, LANDING_SIZE, PATCH_LEVELS,
-    PATCH_SIZE, PUFF_HEIGHT, PUFF_WIDTH, RING_HEIGHT, RING_WIDTH, Rgb, SPENT_HEIGHT, SPENT_WIDTH,
+    ARROW_HEIGHT, ARROW_WIDTH, BURST_FRAMES, BURST_SIZE, Canvas, GOLD, PUFF_HEIGHT, PUFF_WIDTH,
+    RING_HEIGHT, RING_WIDTH, Rgb,
 };
+
+/// Width and height of the glow where arrows are about to land.
+pub const PATCH_SIZE: u32 = 52;
+/// How many strengths of glow there are.
+pub const PATCH_LEVELS: u8 = 4;
+/// Width and height of the ring where one arrow is about to land.
+pub const LANDING_SIZE: u32 = 19;
+pub const SPENT_WIDTH: u32 = 17;
+pub const SPENT_HEIGHT: u32 = 9;
 
 /// The thick yellow ring that lies round the feet of one who is pinned, wide enough
 /// to show either side of the bars under them.

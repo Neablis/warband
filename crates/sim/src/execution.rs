@@ -13,11 +13,12 @@
 use glam::Vec2;
 
 use crate::bodies::Grid;
+use crate::combat::weapon;
 use crate::company::{SquadOrder, Verb};
-use crate::fighter::{Fighter, FighterId, Stance};
+use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
 use crate::pathing::{self, FlowField};
 use crate::stats::aura;
-use crate::troops::troop;
+use crate::troops::{TroopKind, troop};
 use crate::world::World;
 
 mod route;
@@ -59,7 +60,11 @@ pub fn purpose(order: SquadOrder) -> Purpose {
 /// slots the placement preview drew. After a casualty the survivors
 /// re-dress to the same width and depth instead of leaving a gap
 /// where the fallen stood. No squad dresses at home.
+/// A shield in a formed wall belongs at its place in that.
 pub fn dressed_slot(world: &World, own: &Fighter) -> Vec2 {
+    if let Some(place) = own.wall {
+        return place.slot;
+    }
     let Some(squad_id) = world.squad_of(own.id) else {
         return passable(world, own.home);
     };
@@ -181,7 +186,7 @@ pub fn blocked_between(world: &World, a: Vec2, b: Vec2) -> bool {
 /// the soldier invents.
 pub fn within_leash(world: &World, own: &Fighter, slot: Vec2, enemy_pos: Vec2) -> bool {
     enemy_pos.distance(slot) <= world.tuning.execution.leash_metres
-        || enemy_pos.distance(own.pos) <= world.tuning.heavy.reach + world.tuning.body_radius + 0.2
+        || enemy_pos.distance(own.pos) <= danger_range(world, own, own.troop)
 }
 
 /// A push away from allies crowding within arm's reach and a bit:
@@ -449,7 +454,7 @@ pub fn verb_for(
         // when the order is closing. A charge dashes to close; an
         // advance dashes only at a staggered or broken enemy.
         let dash = Verb::DashStrike { dir: toward };
-        let quick_range = world.tuning.quick.reach + world.tuning.body_radius - 0.1;
+        let quick_range = quick_range(world, own);
         // Lunge unlock: a compliant warrior's dash reaches further,
         // costs its share, and at squad coherence an advance lunges
         // to close, not only at an opening.
@@ -506,16 +511,26 @@ fn arrow_imminent(world: &World, own: &Fighter) -> bool {
     })
 }
 
-pub fn quick_range(world: &World) -> f32 {
-    world.tuning.quick.reach + world.tuning.body_radius - 0.1
+/// Centre to centre distance from which `own`'s quick lands, with a
+/// little to spare; then the same for its heavy and its shove.
+pub fn quick_range(world: &World, own: &Fighter) -> f32 {
+    reach(world, own.troop, AttackKind::Quick) + world.tuning.body_radius - 0.1
 }
-
-pub fn heavy_range(world: &World) -> f32 {
-    world.tuning.heavy.reach + world.tuning.body_radius - 0.1
+pub fn heavy_range(world: &World, own: &Fighter) -> f32 {
+    reach(world, own.troop, AttackKind::Heavy) + world.tuning.body_radius - 0.1
 }
 pub fn shove_range(world: &World) -> f32 {
     world.tuning.shove.reach + world.tuning.body_radius - 0.1
 }
-pub fn danger_range(world: &World) -> f32 {
-    world.tuning.heavy.reach + world.tuning.body_radius + 0.2
+
+/// How near is hand to hand between `own` and one of `other`: within the
+/// longer of their two heavies, and a little.
+pub fn danger_range(world: &World, own: &Fighter, other: TroopKind) -> f32 {
+    let longer =
+        reach(world, own.troop, AttackKind::Heavy).max(reach(world, other, AttackKind::Heavy));
+    longer + world.tuning.body_radius + 0.2
+}
+
+fn reach(world: &World, troop: TroopKind, kind: AttackKind) -> f32 {
+    weapon::reach(&world.tuning, troop, kind)
 }

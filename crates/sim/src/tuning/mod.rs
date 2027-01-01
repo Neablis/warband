@@ -8,16 +8,20 @@ use serde::{Deserialize, Serialize};
 mod classes;
 mod fields;
 mod orders;
+mod table;
 mod terrain;
 
 pub use orders::{ArcheryTuning, OrdersTuning};
 use terrain::default_terrain;
 pub use terrain::{TerrainKindRow, TerrainTuning};
 
-pub use classes::{BowTuning, ClassTuning, ClassesTuning, EngagementTuning, NerveTuning};
+pub use classes::{
+    BowTuning, ClassTuning, ClassesTuning, EngagementTuning, NerveTuning, WeaponTuning,
+};
 use classes::{default_classes, default_engagement, default_nerve};
 pub use fields::Field;
-use fields::{FIELDS, to_count};
+use fields::to_count;
+use table::FIELDS;
 
 /// One kind of attack.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -375,24 +379,6 @@ fn one_arrow() -> u16 {
 
 fn default_multishot_spread() -> f32 {
     0.06
-}
-
-impl Tuning {
-    /// One class's numbers.
-    pub fn class(&self, kind: crate::troops::TroopKind) -> &ClassTuning {
-        match kind {
-            crate::troops::TroopKind::Shield => &self.classes.shield,
-            crate::troops::TroopKind::Warrior => &self.classes.warrior,
-            crate::troops::TroopKind::Archer => &self.classes.archer,
-        }
-    }
-
-    /// The bow a type carries, if it carries one.
-    pub fn bow(&self, kind: crate::troops::TroopKind) -> Option<BowTuning> {
-        crate::troops::troop(kind)
-            .has_bow
-            .then(|| self.class(kind).bow)
-    }
 }
 
 impl Default for Tuning {

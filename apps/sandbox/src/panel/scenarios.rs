@@ -65,6 +65,7 @@ pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 9] = [
         false,
         &[
             "warrior-v-shield",
+            "shield-wall-pass",
             "shield-v-archer",
             "archer-v-warrior",
             "archers-v-charge",

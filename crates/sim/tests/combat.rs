@@ -1818,7 +1818,7 @@ fn dash_with_no_one_to_strike_travels_its_row_distance_scaled_by_walk() {
     for _ in 0..verbs.dash_steps {
         advance(&mut w, &mut st, &verbs, &mut events);
     }
-    let want = verbs.dash_distance * 2.4 / 3.0;
+    let want = verbs.dash_distance * Tuning::default().classes.shield.walk_speed / 3.0;
     assert!(
         (w.fighters[0].pos.x - want).abs() < 0.001,
         "{} vs {want}",

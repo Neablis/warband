@@ -22,8 +22,8 @@ const AWAY_METRES: f32 = 4.0;
 /// The furthest from their feet that anything of a fighter is drawn, in art pixels:
 /// the longest swing, and half the picture of a weapon past it.
 fn furthest(tuning: &Tuning) -> f32 {
-    let reach = tuning.quick.reach.max(tuning.heavy.reach);
-    reach.max(tuning.shove.reach) * figure::PIXELS_PER_METRE + figure::WEAPON_SIZE as f32 / 2.0
+    let reach = sim::combat::weapon::longest(tuning);
+    reach * figure::PIXELS_PER_METRE + figure::WEAPON_SIZE as f32 / 2.0
 }
 
 pub(crate) fn fighters(
@@ -135,7 +135,7 @@ impl Frame<'_> {
         let (angle, up) = facing(f);
         Some(Spot {
             look: Look::new(f.side, f.level >= CHAMPION, f.troop),
-            hold: figure::hold(&f.stance, &self.sim.world.tuning),
+            hold: figure::hold(&f.stance, f.troop, &self.sim.world.tuning),
             at,
             hop,
             hand: at + Vec2::new(0.0, AIM_HEIGHT + hop),
@@ -352,22 +352,30 @@ impl Frame<'_> {
         }
     }
 
-    /// The dots along the arc of a blow. A shove cuts no air.
+    /// The dots along the path of a blow. A shove cuts no air.
     fn swing(&self, f: &Fighter, spot: &Spot, marks: &mut Vec<Mark>) {
         let Stance::Active { kind, .. } = f.stance else {
             return;
         };
         let tuning = &self.sim.world.tuning;
         // A heavy's sweep is gold and fat; a quick's is thin white.
-        let (arc, colour, size) = match kind {
-            AttackKind::Heavy => (tuning.heavy.arc_deg, Color::srgb_u8(255, 190, 60), 4.0),
-            AttackKind::Quick => (tuning.quick.arc_deg, Color::srgba(1.0, 1.0, 1.0, 0.6), 2.0),
+        let (colour, size) = match kind {
+            AttackKind::Heavy => (Color::srgb_u8(255, 190, 60), 4.0),
+            AttackKind::Quick => (Color::srgba(1.0, 1.0, 1.0, 0.6), 2.0),
             AttackKind::Shove | AttackKind::Arrow => return,
         };
-        let out = spot.hold.weapon_reach * figure::PIXELS_PER_METRE;
+        let (_, arc) = sim::combat::weapon::shape(tuning, f.troop, kind);
+        let reach = spot.hold.weapon_reach * figure::PIXELS_PER_METRE;
         for dot in 0..SWOOSH_DOTS {
-            let across = f32::from(dot) / f32::from(SWOOSH_DOTS - 1) - 0.5;
-            let direction = Vec2::from_angle(spot.angle + across * arc.to_radians());
+            let part = f32::from(dot) / f32::from(SWOOSH_DOTS - 1);
+            // A spear leaves a streak along its thrust, and a blade a sweep
+            // across the arc it covers.
+            let (turned, out) = if f.troop == TroopKind::Shield {
+                (0.0, reach * (0.55 + 0.45 * part))
+            } else {
+                ((part - 0.5) * arc.to_radians(), reach)
+            };
+            let direction = Vec2::from_angle(spot.angle + turned);
             let at = snapped(spot.hand + direction * out, self.zoom);
             marks.push(Mark::block(colour, Vec2::splat(size), at, 400.0));
         }

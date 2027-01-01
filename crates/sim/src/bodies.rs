@@ -17,6 +17,7 @@ use crate::world::STEPS_PER_SECOND;
 
 mod grid;
 mod separate;
+mod wall;
 
 pub use grid::Grid;
 
@@ -28,6 +29,7 @@ pub(crate) struct Buffers {
     found: Vec<(FighterId, Vec2)>,
     neighbours: separate::Neighbours,
     pushes: Vec<Vec2>,
+    walls: wall::Walls,
     /// Those a knock carried on the last step, in list order.
     pub(crate) knocked: Vec<FighterId>,
 }
@@ -180,6 +182,7 @@ fn turn(facing: Vec2, face: Vec2, max: f32) -> Vec2 {
 }
 
 pub(crate) use separate::separate;
+pub(crate) use wall::{close_enough, holds, rock_beside, settle, shielded, wall_faces};
 
 /// One step of a dash-strike: carried `distance` metres along `dir`.
 /// The speed is voluntary movement, so no breath comes back mid-dash.
@@ -214,9 +217,9 @@ pub(crate) fn dash_step(
     };
 }
 
-/// Sets a lane-shove's knock: `distance` metres along `dir`, spread
-/// over steps no longer than a body's radius, as a shove's knock is.
-pub(crate) fn lane_knock(f: &mut Fighter, dir: Vec2, distance: f32, tuning: &Tuning) {
+/// Sets a knock: `distance` metres along `dir`, spread over steps no
+/// longer than a body's radius, so that no one is thrown past anybody.
+pub(crate) fn knock_back(f: &mut Fighter, dir: Vec2, distance: f32, tuning: &Tuning) {
     let needed = (distance / tuning.body_radius.max(0.01)).ceil();
     // The `as` saturates; the max keeps a still knock to one step.
     let steps = (needed as u16).max(1);
@@ -345,7 +348,8 @@ pub fn advance_verbs(
 /// quick reach, ties to the lower id, as a swing chooses.
 fn dash_target(fighters: &[Fighter], at: usize, dir: Vec2, tuning: &Tuning) -> Option<usize> {
     let f = &fighters[at];
-    let reach = tuning.quick.reach + tuning.body_radius;
+    let (reach, arc_deg) = combat::weapon::shape(tuning, f.troop, AttackKind::Quick);
+    let reach = reach + tuning.body_radius;
     fighters
         .iter()
         .enumerate()
@@ -353,7 +357,7 @@ fn dash_target(fighters: &[Fighter], at: usize, dir: Vec2, tuning: &Tuning) -> O
             t.side != f.side
                 && t.stance != Stance::Down
                 && f.pos.distance(t.pos) <= reach
-                && combat::within_arc(f.pos, dir, t.pos, tuning.quick.arc_deg)
+                && combat::within_arc(f.pos, dir, t.pos, arc_deg)
         })
         .min_by(|(ai, a), (bi, b)| {
             f.pos
@@ -399,7 +403,7 @@ fn dash_strike(
         combat::guard_arc(target, tuning),
     );
     let braced = target.stance == Stance::Guarding && states.get(on).is_some_and(VerbState::braced);
-    if target.stance == Stance::Guarding && in_front {
+    if shielded(target) && in_front {
         let lost = guard_damage * if braced { verbs.brace_guard_share } else { 1.0 };
         let cost = if braced {
             0.0
