@@ -436,6 +436,7 @@ name = "batch"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "glam",
  "sim",
 ]
 

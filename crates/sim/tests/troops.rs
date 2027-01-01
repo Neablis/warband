@@ -35,6 +35,7 @@ fn world(spawns: Vec<Spawn>) -> World {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     };
     World::new(&scenario, Tuning::default(), 7)
 }
@@ -1568,6 +1569,7 @@ fn measure_guard_quiver() {
                 stalemate_draw: true,
                 line_fight: false,
                 objective: Default::default(),
+                battlefield: None,
             };
             let mut w = World::new(&scenario, Tuning::default(), seed);
             let mut driver = Driver::new(&w, seed);
@@ -1656,6 +1658,7 @@ fn class_stats_are_sweepable_data_with_todays_defaults() {
             stalemate_draw: true,
             line_fight: false,
             objective: Default::default(),
+            battlefield: None,
         };
         World::new(&scenario, swept, 7)
     };

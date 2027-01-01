@@ -37,6 +37,7 @@ fn scenario(spawns: Vec<Spawn>) -> Scenario {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     }
 }
 

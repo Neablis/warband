@@ -15,9 +15,16 @@ use glam::Vec2;
 use crate::bodies::Grid;
 use crate::company::{SquadOrder, Verb};
 use crate::fighter::{Fighter, FighterId, Stance};
+use crate::pathing::{self, FlowField};
 use crate::stats::aura;
 use crate::troops::troop;
 use crate::world::World;
+
+mod route;
+
+pub use route::{
+    fallback_mv, route_reachable, route_to_slot, route_toward, sealed_hold, shield_mv,
+};
 
 /// What an executing order asks of an individual, in purpose terms.
 /// Toggles ride beside the movement order and never replace it.
@@ -54,10 +61,10 @@ pub fn purpose(order: SquadOrder) -> Purpose {
 /// where the fallen stood. No squad dresses at home.
 pub fn dressed_slot(world: &World, own: &Fighter) -> Vec2 {
     let Some(squad_id) = world.squad_of(own.id) else {
-        return own.home;
+        return passable(world, own.home);
     };
     let Some(squad) = world.squad(squad_id) else {
-        return own.home;
+        return passable(world, own.home);
     };
     // The routed dress nowhere: they are out of the line until they
     // rally, so the survivors close up without them and a routed
@@ -74,9 +81,20 @@ pub fn dressed_slot(world: &World, own: &Fighter) -> Vec2 {
         })
         .collect();
     let Some(index) = standing.iter().position(|id| *id == own.id) else {
-        return own.home;
+        return passable(world, own.home);
     };
-    squad.anchor.dressed_slot(index, standing.len())
+    passable(world, squad.anchor.dressed_slot(index, standing.len()))
+}
+
+/// A slot on passable ground: itself on flat ground or passable
+/// terrain, the nearest passable ground where the anchor was
+/// dragged onto a river or a wall (M8 part 2). Nobody is ordered
+/// to stand where nobody may stand.
+fn passable(world: &World, slot: Vec2) -> Vec2 {
+    match &world.terrain {
+        Some(terrain) => pathing::passable_slot(terrain, &world.tuning.terrain, slot),
+        None => slot,
+    }
 }
 
 /// The walk that corrects toward the dressed slot, at the correction
@@ -98,7 +116,60 @@ pub fn correction_mv(world: &World, own: &Fighter, slot: Vec2) -> Vec2 {
     // Full correction pace far from the slot, easing in close so the
     // line settles instead of oscillating through it.
     let pace = rate * distance.min(1.0);
-    to_slot.normalize_or_zero() * pace
+    way_on(world, own, slot) * pace
+}
+
+/// The way to the slot: straight where the straight way crosses no
+/// blocking ground, otherwise down the squad's flow field from its
+/// order anchor (M8 part 2), so a squad ordered across a river
+/// files over the bridge and re-dresses on the far side instead of
+/// piling into the bank. Flat ground is straight, as it always was.
+fn way_on(world: &World, own: &Fighter, slot: Vec2) -> Vec2 {
+    let straight = (slot - own.pos).normalize_or_zero();
+    let Some(terrain) = &world.terrain else {
+        return straight;
+    };
+    let rows = &world.tuning.terrain;
+    if !pathing::segment_blocked(terrain, rows, own.pos, slot) {
+        return straight;
+    }
+    // The squad's shared field, where it still answers for the
+    // anchor and the slot is a dressed slot of that anchor: a
+    // standing member's slot, which is every slot correction is
+    // handed. A valid detour may point away from the slot — the
+    // bridge is behind him — and that is the field working, not a
+    // reason to build a whole Dijkstra per soldier per step. A
+    // genuinely different destination (a routed soldier's home
+    // across the river, where the squad field would lead him back
+    // to his squad) or an anchor moved between steps (placement)
+    // reads a standing field for the slot itself where one
+    // answers, and only then routes on the spot: rarer, and never
+    // wrong.
+    if !own.routed
+        && own.stance != Stance::Down
+        && let Some(squad_id) = world.squad_of(own.id)
+        && let Some(squad) = world.squad(squad_id)
+        && squad.members.contains(&own.id)
+        && let Some(field) = world.flow_field(squad_id)
+        && field.answers_for(terrain, rows, squad.anchor.pos)
+    {
+        return field.direction(terrain, rows, own.pos, slot);
+    }
+    if let Some(field) = world.cached_field(slot) {
+        return field.direction(terrain, rows, own.pos, slot);
+    }
+    FlowField::build(terrain, rows, slot).direction(terrain, rows, own.pos, slot)
+}
+
+/// Whether blocking ground bars the straight way between two
+/// places. A holding soldier whose enemy is across a river or a
+/// wall dresses at his slot (the flow field files him there)
+/// instead of walking straight at the enemy into the bank.
+pub fn blocked_between(world: &World, a: Vec2, b: Vec2) -> bool {
+    world
+        .terrain
+        .as_ref()
+        .is_some_and(|terrain| pathing::segment_blocked(terrain, &world.tuning.terrain, a, b))
 }
 
 /// Whether a holding soldier steps out for this enemy: inside the
@@ -169,13 +240,47 @@ pub fn in_lane_width(from: Vec2, to: Vec2, at: Vec2, width: f32) -> bool {
     (0.05..0.95).contains(&t) && (from + step * t).distance(at) <= width
 }
 
+/// The bow-range multiplier terrain gives a shot from `from` to
+/// `to`: height above the target reaches further (M8 part 4).
+/// Flat ground, and no terrain at all, is exactly 1.
+pub fn bow_range_mult(world: &World, from: Vec2, to: Vec2) -> f32 {
+    world
+        .terrain
+        .as_ref()
+        .map_or(1.0, |terrain| terrain.range_mult(from, to))
+}
+
+/// Whether a flat shot from `from` to `to` has sight and a clear
+/// lane over terrain: she can see him, and no high wall or
+/// building stops the arrow. Forest and low walls pass, at cover.
+/// No terrain is always clear, as it always was.
+pub fn flat_shot_clear(world: &World, from: Vec2, to: Vec2) -> bool {
+    world.terrain.as_ref().is_none_or(|terrain| {
+        terrain.line_of_sight(from, to, &world.tuning.terrain)
+            && !terrain.flat_blocked(from, to, &world.tuning.terrain)
+    })
+}
+
+/// Whether an arcing shot from `from` to `to` clears terrain: its
+/// apex over every obstacle between. Sight is not asked — lobbing
+/// over a wall at a man she cannot see flat is the arc's job. No
+/// terrain is always clear.
+pub fn arc_shot_clear(world: &World, from: Vec2, to: Vec2) -> bool {
+    world
+        .terrain
+        .as_ref()
+        .is_none_or(|terrain| !terrain.arc_blocked(from, to, &world.tuning.terrain))
+}
+
 /// Whether `own`'s bow can actually shoot `target` now: a living
 /// enemy, unrouted unless the order is a charge (`chase_routed`),
-/// inside the bow's arc range, with a safe shot on offer — a flat
-/// lane no friend stands in, or an arc she can pay for that does
-/// not land on friends. This is the validity a stale, far or
-/// lane-blocked target fails, so the bow re-evaluates instead of
-/// arcing at empty ground. No bow, no shot: false.
+/// inside the bow's arc range as height stretches or shortens it,
+/// with a safe shot on offer — a flat lane no friend stands in
+/// with sight over the terrain, or an arc she can pay for that
+/// clears the terrain and does not land on friends. This is the
+/// validity a stale, far, lane-blocked or wall-hidden target
+/// fails, so the bow re-evaluates instead of arcing at empty
+/// ground. No bow, no shot: false.
 pub fn bow_target_shootable(
     world: &World,
     own: &Fighter,
@@ -190,7 +295,8 @@ pub fn bow_target_shootable(
         return false;
     }
     let distance = own.pos.distance(target.pos);
-    if distance > bow.arc_max_range {
+    let range_mult = bow_range_mult(world, own.pos, target.pos);
+    if distance > bow.arc_max_range * range_mult {
         return false;
     }
     let rows = world.tuning.archery;
@@ -201,7 +307,10 @@ pub fn bow_target_shootable(
             && f.stance != Stance::Down
             && in_lane_width(own.pos, target.pos, f.pos, rows.lane_width_metres)
     });
-    if distance <= own.stats.arrow_range && (!friend_in_lane || anyway) {
+    if distance <= own.stats.arrow_range * range_mult
+        && (!friend_in_lane || anyway)
+        && flat_shot_clear(world, own.pos, target.pos)
+    {
         return true;
     }
     let scatter_mult = if own.order_buff {
@@ -227,6 +336,7 @@ pub fn bow_target_shootable(
             .orders
             .stamina_share(own.order_buff, own.squad_coherence);
     distance >= bow.arc_min_range
+        && arc_shot_clear(world, own.pos, target.pos)
         && (!friend_at_risk || anyway)
         && own.arc_left == 0
         && own.stamina >= arc_cost

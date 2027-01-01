@@ -1,8 +1,14 @@
 //! The permanent testing program: `cargo run -p sandbox -- [scenario]`, where the
 //! scenario is a name in `content/scenarios/` or a path to a `.ron` file.
 //!
-//! `--panel controls|editor|run-many` picks the left window's tab, and
-//! `--shot <png> --at-step <n>` takes a picture of that step and leaves.
+//! `--debug` adds the fine-tuned controls: the tuning sliders, the
+//! scenario editor and Run many on the left window's tabs, and the
+//! declutter toggles and frame times on the battle selector.
+//! Without it the panels are the game-facing ones: controls, and
+//! picking a scenario or generating a battle. `--panel
+//! controls|editor|run-many|tuning` picks the left window's tab
+//! (a fine-tuned tab implies `--debug`), and `--shot <png>
+//! --at-step <n>` takes a picture of that step and leaves.
 //!
 //! Every fight is written to `fight-logs/`; `cargo run -p sandbox -- log [file]`
 //! gives a readable account of one, by default the latest.
@@ -101,13 +107,15 @@ pub(crate) enum Tab {
     Controls,
     Editor,
     RunMany,
+    Tuning,
 }
 
 /// Each tab, as `--panel` names it and as it is labelled.
-pub(crate) const TABS: [(Tab, &str, &str); 3] = [
+pub(crate) const TABS: [(Tab, &str, &str); 4] = [
     (Tab::Controls, "controls", "Controls"),
     (Tab::Editor, "editor", "Editor"),
     (Tab::RunMany, "run-many", "Run many"),
+    (Tab::Tuning, "tuning", "Tuning"),
 ];
 
 /// How long the latest frames took.
@@ -144,6 +152,11 @@ pub(crate) struct FallLine(pub(crate) Option<String>);
 
 #[derive(Resource, Default)]
 pub(crate) struct Waiting(pub(crate) Gate);
+
+/// `--debug` was given: show the fine-tuned controls. Off, the
+/// panels are only what a player needs.
+#[derive(Resource, Default)]
+pub(crate) struct DebugMode(pub(crate) bool);
 
 /// A panel is being typed in, so the keys are its and not the fight's.
 #[derive(Resource, Default)]
@@ -193,6 +206,7 @@ const PAD_NOT_A_START: [GamepadButton; 4] = [
 /// The systems that run the fight.
 pub(crate) fn fight(app: &mut App) {
     app.init_resource::<Waiting>()
+        .init_resource::<DebugMode>()
         .init_resource::<Typing>()
         .init_resource::<ExamineShown>()
         .init_resource::<Many>()
@@ -530,6 +544,7 @@ fn panel_system(
         offered: &stage.scenarios.offered,
         watch_error: stage.watch.error.as_deref(),
         many: &stage.many,
+        debug: stage.debug.0,
         music: &stage.music,
     };
     let told = frames.told();

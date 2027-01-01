@@ -1,0 +1,31 @@
+// Old bridge town — a hand-authored special location (M8). Ordinary
+// fields generate from attributes; this place is painted tile by
+// tile in the same spec format, and the same validity checks judge
+// it. Hold the bridge ring, or cross and take the town side.
+(
+    version: 1, line_fight: true,
+    objective: HoldGround(center: (0.0, 0.0), radius: 5.0, hold_steps: 1800),
+    battlefield: Some((hand: Some((rows: [
+        "TTTT..........##......TTTT....",
+        "TT....,.......##...T..::::HH..",
+        "......,....T..##....::HH::....",
+        "...........T..##....::::......",
+        "..........T...##..w..::::::...",
+        "..........====BB=====::::.....",
+        ".......,......##...T....::....",
+        "..............##......w:......",
+        ".T............##..T......T....",
+        "....,....T....##.......,....T.",
+        "......===.....##....===.......",
+        "..T...........##......T....TT.",
+    ])))),
+    groups: [
+        (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (-14.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors", side: Blue, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (-17.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-20.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-shields", side: Red, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (14.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-warriors", side: Red, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (17.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (20.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-warriors", slot: 0)),
+)

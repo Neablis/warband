@@ -85,6 +85,7 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     };
     World::new(&scenario, Tuning::default(), 1)
 }
@@ -1732,6 +1733,7 @@ fn verb_world(fighters: &[(Side, TroopKind, Vec2)]) -> World {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     };
     World::new(&scenario, Tuning::default(), 1)
 }
@@ -1754,7 +1756,7 @@ fn fire(
 
 fn advance(w: &mut World, st: &mut [VerbState], verbs: &VerbTuning, events: &mut Vec<Event>) {
     let tuning = Tuning::default();
-    advance_verbs(&mut w.fighters, st, &tuning, verbs, events);
+    advance_verbs(&mut w.fighters, st, &tuning, verbs, None, events);
 }
 
 #[test]

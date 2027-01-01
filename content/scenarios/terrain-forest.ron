@@ -1,0 +1,21 @@
+// Forest — cover is the line (M8 terrain). Trees everywhere and a road through them. Forest slows a charge and blunts arrows, so where the archers stand matters more than how many. The ring is in a clearing east of centre; the road is the fast way there and the exposed one.
+// Symmetric companies, level 3: 4 shields, 8 warriors, 6 archers a
+// side, deployed in the generator's zones on the seed-7 field.
+// You command blue (Q command seat, E select squad, drag to place,
+// Alt+click to possess); red is under its AI commander, which
+// crosses, seeks cover and avoids slow ground. Hold the ring
+// uncontested for 30 seconds, or break them.
+(
+    version: 1, line_fight: true,
+    objective: HoldGround(center: (5.0, -1.0), radius: 6.0, hold_steps: 1800),
+    battlefield: Some((seed: 7, biome: Forest, forest_density: 0.45, road: true)),
+    groups: [
+        (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (-21.0, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors", side: Blue, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (-24.0, 1.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-27.5, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-shields", side: Red, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (21.0, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-warriors", side: Red, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (24.0, 1.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (27.5, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-warriors", slot: 0)),
+)

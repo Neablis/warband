@@ -286,6 +286,7 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     };
     let mut w = World::new(&scenario, Tuning::default(), seed);
     let mut driver = Driver::new(&w, seed);

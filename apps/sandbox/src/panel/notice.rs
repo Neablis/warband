@@ -640,6 +640,7 @@ mod tests {
             stalemate_draw: true,
             line_fight: true,
             objective: Objective::None,
+            battlefield: None,
         };
         let mut world = sim::world::World::new(&scenario, sim::tuning::Tuning::default(), 7);
         world.fighters[1].stance = Stance::Down;

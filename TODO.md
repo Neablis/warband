@@ -55,7 +55,7 @@ M7 was revised by Mitchell 2026-12-31 to three command levels proven by
 chained battles at overwhelming odds (muster/report/persistence dropped),
 built, and closed/merged 2026-12-31 on his verdict ("way more fun, and
 enjoyable commanding armys now"). Open carried items are in the milestone
-file. Next: M8 Terrain planning. Stop rule 2 passed 2026-12-31 (below).
+file. Next: M8 Terrain (built on PR #69, draft; playtest gate open). Stop rule 2 passed 2026-12-31 (below).
 
 **Stop rule 2 (passed 2026-12-31):** Mitchell played First command, called commanding armies
 "way more fun", and said keep going. The force is worth taking into the next battle; milestones
@@ -67,7 +67,15 @@ lands before the mage and cleric arrive, and career becomes the overworld. The l
 battles renumber after career. Each milestone still polishes one aspect to good before the next;
 nothing below is approved to build until it is planned.
 
-- [ ] **M8 Terrain:** ground that blocks, slows or gives height, and the ford
+- [ ] **M8 Terrain and the generated battlefield:** terrain tiles that slow/block/give cover and
+  height (mud, grass, water, forest, road), sprites/textures so ground reads at a glance, and
+  battlefield generation from overworld-style attributes (river with bridge/ford, mountain,
+  town, forest) with validity checks. The overworld itself is M11; M8 defines the attribute
+  shape it will feed. Built 2026-12-31 on PR #69 (draft): parts 1–7 plus
+  deforming ground (blood, churned earth, movable bridge decks as a sparse
+  overlay); awaiting Mitchell's both-seats playtest, screenshot verdict
+  and merge call — gate boxes open in the milestone file
+  → `docs/milestones/M8-terrain.md`, plan `docs/plans/2026-12-31-m8-terrain.md`
 - [ ] **M9 Abilities, stats and leveling:** abilities as data (the archer's skills moved over
   first, then live reload, one relic; no new class skills in Rust before this), plus a deeper
   stat system and leveling: how troops earn XP and level up, hired troops given an archetype
@@ -76,10 +84,11 @@ nothing below is approved to build until it is planned.
   built on the gear system, not retrofitted to it
 - [ ] **M10 Gear:** the gear system end to end: gear as data, equipping troops, and auto-upgrading
   a troop's gear from a pool (after-battle loot, or an inventory shaped by the troop's
-  archetype), with manual equipping for troops the player wants to shape. Deep dive before
+  archetype), with manual equipping for troops the player wants to shape; race gear fit/preferences ride on the
+  same system. Deep dive before
   mages and clerics so every class, including the support classes, equips the same way
-- [ ] **M11 Career and the overworld:** traveling the world, hiring troops, and setting troops
-  into squads; the loop around battles (hire, equip, level, travel, fight) worth repeating
+- [ ] **M11 Career and the overworld:** traveling the world, hiring troops (race hiring pools by region), and setting troops
+  into squads; overworld tiles supply the battlefield attributes M8 generation consumes; the loop around battles (hire, equip, level, travel, fight) worth repeating
 - [ ] **M12 The lines:** 40 v 40 with all five basic troops (mage and cleric arrive here, on
   M9 abilities/leveling and M10 gear), support roles worth playing, role-swap checks
 - [ ] **M13 Quick battles and the career table:** unwatched battles settled in moments and still fair

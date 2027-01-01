@@ -8,6 +8,7 @@ pub mod alarm;
 #[allow(clippy::too_many_lines)]
 pub mod arrows;
 pub mod battle;
+pub mod battlefield;
 pub mod bodies;
 pub(crate) mod breath;
 pub mod chain;
@@ -24,6 +25,7 @@ pub mod fun;
 pub mod line;
 mod maths;
 pub mod old_lineups;
+pub mod pathing;
 pub mod policy;
 pub mod power;
 pub mod scenario;
@@ -32,6 +34,7 @@ pub mod skills;
 // Grandfathered until touched; examine splits when it next changes.
 #[allow(clippy::too_many_lines)]
 pub mod stats;
+pub mod terrain;
 pub mod trace;
 pub mod troops;
 pub mod tuning;

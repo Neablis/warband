@@ -3,6 +3,36 @@
 
 use super::*;
 
+/// Archer mirror: a drawing enemy archer is a tell. Skilled
+/// archers step off the line instead of trading mutual death.
+pub(super) fn mirror_dodge(
+    world: &World,
+    own: &Fighter,
+    enemy: &Enemy,
+    mind: &mut Mind,
+    skill: f32,
+) -> Option<Command> {
+    if own.troop == TroopKind::Archer
+        && !matches!(own.stance, Stance::Drawing { .. })
+        && world.fighters.iter().any(|f| {
+            f.side != own.side
+                && f.troop == TroopKind::Archer
+                && matches!(f.stance, Stance::Drawing { drawn, .. } if drawn > 30)
+                && f.pos.distance(own.pos) < 24.0
+        })
+        && own.stamina >= world.tuning.dodge_stamina
+        && mind.dice.chance(0.08 + skill * 0.32)
+    {
+        return Some(Command {
+            face: enemy.pos - own.pos,
+            mv: (enemy.pos - own.pos).normalize_or_zero().perp() * mind.turn,
+            dodge_pressed: true,
+            ..Command::default()
+        });
+    }
+    None
+}
+
 /// An archer executing its order against its policy target: shoot
 /// it as `archer_shoot` executes, kite when someone is on top of
 /// her, dress to her slot for a lane. No target scoring and no post
@@ -95,8 +125,9 @@ pub(super) fn archer_act(
             ..Command::default()
         });
     }
-    if enemy.distance > bow.arc_max_range {
-        // Out of bow range: holding archers hold, advancing archers
+    if enemy.distance > bow.arc_max_range * execution::bow_range_mult(world, own.pos, enemy.pos) {
+        // Out of bow range, as height stretches or shortens it:
+        // holding archers hold, advancing archers
         // are walked in by the purpose gate. A draw whose target
         // stepped out of range is let down on the way, not loosed
         // at far empty ground when the hold releases.
@@ -110,7 +141,7 @@ pub(super) fn archer_act(
             }),
             Purpose::Advance | Purpose::Charge if drawing => Some(Command {
                 face,
-                mv: toward,
+                mv: execution::route_toward(world, own, enemy.pos),
                 guard: true,
                 ..Command::default()
             }),
@@ -174,7 +205,9 @@ pub(super) fn scavenge_command(
     if own.arrows_left > 0
         && !hold_fire
         && own.shot_left == 0
-        && enemy.is_some_and(|(_, distance)| distance <= bow.arc_max_range)
+        && enemy.is_some_and(|(pos, distance)| {
+            distance <= bow.arc_max_range * execution::bow_range_mult(world, own.pos, pos)
+        })
     {
         return None;
     }
@@ -243,7 +276,11 @@ pub(super) fn scavenge_command(
     });
     let (_, _, source) = *candidates.first()?;
     let face = match enemy {
-        Some((pos, distance)) if distance <= bow.arc_max_range => pos - own.pos,
+        Some((pos, distance))
+            if distance <= bow.arc_max_range * execution::bow_range_mult(world, own.pos, pos) =>
+        {
+            pos - own.pos
+        }
         _ => source - own.pos,
     };
     Some(Command {
@@ -334,7 +371,15 @@ fn archer_shoot(
             .min(arc_arrows.max(1)),
     ) * arc_share
         * rows.arc_hit_share;
-    let flat_ok = distance <= own.stats.arrow_range && (!friend_in_lane || anyway);
+    // Terrain (M8 part 4): height stretches both ranges, a flat
+    // shot needs sight past walls and buildings, and an arc needs
+    // its apex over them. A wall-hidden man is an arc target, not
+    // a flat one, and a man neither shot reaches is no shot.
+    let range_mult = execution::bow_range_mult(world, own.pos, pos);
+    let flat_range = own.stats.arrow_range * range_mult;
+    let arc_max_range = bow.arc_max_range * range_mult;
+    let flat_clear = execution::flat_shot_clear(world, own.pos, pos);
+    let flat_ok = distance <= flat_range && (!friend_in_lane || anyway) && flat_clear;
     let lane_clear = flat_ok && !lane_blocked;
     let arc_cost = rows.arc_stamina
         * world
@@ -343,14 +388,16 @@ fn archer_shoot(
             .stamina_share(own.order_buff, own.squad_coherence);
     let arc_ready = own.arc_left == 0 && own.stamina >= arc_cost;
     let arc_ok = distance >= bow.arc_min_range
-        && distance <= bow.arc_max_range
+        && distance <= arc_max_range
+        && execution::arc_shot_clear(world, own.pos, pos)
         && (!friend_at_risk || anyway)
         && arc_ready;
     let arcing = if lane_clear && arc_value <= rows.direct_expected_share {
         false
     } else if arc_ok
         && (lane_blocked
-            || distance > own.stats.arrow_range
+            || !flat_clear
+            || distance > flat_range
             || arc_value > rows.direct_expected_share)
     {
         true
@@ -378,7 +425,7 @@ fn archer_shoot(
         _ => own.stats.draw_steps,
     };
     let sweep_want = if arcing {
-        crate::arrows::arc_sweep_steps_to(&bow, own.stats.arc_sweep_steps, distance)
+        crate::arrows::arc_sweep_steps_to(&bow, own.stats.arc_sweep_steps, distance, arc_max_range)
     } else {
         0
     };
@@ -439,6 +486,7 @@ fn archer_shoot(
             &bow,
             own.stats.arc_sweep_steps,
             own.pos.distance(aim_at),
+            arc_max_range,
         ))
     } else {
         path_want

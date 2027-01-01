@@ -17,8 +17,8 @@ use crate::many::Many;
 use crate::session::{Gate, Session};
 use crate::shot::{self, Shot};
 use crate::{
-    FallLine, Game, LOGS, Logs, MUSIC, SCENARIOS, SEED, SHOT_RUN, Scenarios, TABS, TUNING, Tab,
-    Waiting, log, no_tab_focus, panel_system,
+    DebugMode, FallLine, Game, LOGS, Logs, MUSIC, SCENARIOS, SEED, SHOT_RUN, Scenarios, TABS,
+    TUNING, Tab, Waiting, log, no_tab_focus, panel_system,
 };
 
 /// What the program was started with.
@@ -27,6 +27,10 @@ pub(crate) struct Args {
     pub(crate) scenario: Option<String>,
     pub(crate) shot: Option<Shot>,
     pub(crate) tab: Tab,
+    /// `--debug`: the fine-tuned controls. Asking for a fine-tuned
+    /// tab with `--panel` implies it, so a picture of one needs no
+    /// second flag.
+    pub(crate) debug: bool,
 }
 
 pub(crate) fn arguments(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -37,6 +41,7 @@ pub(crate) fn arguments(args: impl IntoIterator<Item = String>) -> Result<Args, 
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
+            "--debug" => read.debug = true,
             "--shot" => picture = Some(PathBuf::from(value()?)),
             "--at-step" => {
                 let given = value()?;
@@ -47,8 +52,13 @@ pub(crate) fn arguments(args: impl IntoIterator<Item = String>) -> Result<Args, 
                 let given = value()?;
                 let tab = TABS.iter().find(|(_, name, _)| *name == given);
                 read.tab = tab
-                    .ok_or_else(|| format!("--panel {given}: controls, editor or run-many"))?
+                    .ok_or_else(|| {
+                        format!("--panel {given}: controls, editor, run-many or tuning")
+                    })?
                     .0;
+                if read.tab != Tab::Controls {
+                    read.debug = true;
+                }
             }
             _ if arg.starts_with('-') || read.scenario.is_some() => {
                 return Err(format!("{arg}: not understood"));
@@ -138,6 +148,7 @@ pub(crate) fn run() -> AppExit {
     .insert_resource(draft)
     .insert_resource(watch)
     .insert_resource(args.tab)
+    .insert_resource(DebugMode(args.debug))
     .insert_resource(many)
     .insert_resource(playlist)
     .init_resource::<FallLine>()
@@ -186,6 +197,7 @@ pub(crate) fn editing(
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
         player_policy: Default::default(),
     });
     (Draft::of(file, path), watch)

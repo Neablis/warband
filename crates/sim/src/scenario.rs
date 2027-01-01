@@ -3,6 +3,7 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::battlefield::BattlefieldSpec;
 use crate::fighter::Side;
 use crate::scenario_file::ScenarioFile;
 use crate::skills::Skill;
@@ -86,6 +87,11 @@ pub struct Scenario {
     pub line_fight: bool,
     #[serde(default, skip_serializing_if = "is_none_objective")]
     pub objective: Objective,
+    /// The battlefield asked for, if any. Absent is flat ground and
+    /// exactly the battle there has always been (M8 regression
+    /// guard); present, `World` generates its terrain from this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battlefield: Option<BattlefieldSpec>,
 }
 
 fn yes() -> bool {
@@ -154,6 +160,7 @@ pub fn champion_against(name: &str, recruits: u16) -> Scenario {
             stalemate_draw: true,
             line_fight: false,
             objective: Objective::None,
+            battlefield: None,
         },
         |file| file.expand(0),
     )
