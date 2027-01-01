@@ -242,9 +242,14 @@ last-stand: 200 fights from seed 1
 tuning                      content/tuning.ron
 blue wins                108 (54.0%, 47 to 61)
 red wins                  92 (46.0%, 39 to 53)
+draws                         0 (0.0%, 0 to 2)
+  no blows 20 s               0 (0.0%, 0 to 2)
+  time up                     0 (0.0%, 0 to 2)
+median seconds                            17.5
+fights/second                              732
 ```
 
-Close to even. Add a sixth recruit and Blue wins only 23%.
+Close to even. (`fights/second` depends on your machine.) Add a sixth recruit and Blue wins only 23%.
 
 More questions to ask it, each added after `cargo run --release -p batch --`:
 
