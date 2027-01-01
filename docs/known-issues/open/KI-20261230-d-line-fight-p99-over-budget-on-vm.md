@@ -97,4 +97,7 @@ unchanged. That is at the 8.3 ms budget on this VM, not comfortably inside it.
 `terrain-mixed-500`, never timed before: mean 4.2 ms and 99th 10.7, from over 55 ms mean. Its worst steps
 are those where churned ground makes every shared route out of date at once.
 
+Then bows with no shot took up the thinking rhythm everyone else has (B1 in the list, which changes fights):
+`mixed-500` mean 2.1 to 2.2 ms, 99th 4.8, two runs. Inside the budget on this VM.
+
 Open until `mixed-500` is timed on the M1 Max.

@@ -97,6 +97,8 @@ pub struct Mind {
     pub target: Option<FighterId>,
     dice: Dice,
     has_thought: bool,
+    /// Whether a bow could shoot its target a step ago.
+    had_shot: bool,
     /// Rises while the target is seen guarding and falls while it is not.
     guard_seen: u16,
     swing: Swing,
@@ -144,6 +146,7 @@ impl Mind {
             target: None,
             dice,
             has_thought: false,
+            had_shot: false,
             guard_seen: 0,
             swing: Swing::Quick,
             resting: false,
@@ -272,11 +275,8 @@ pub(crate) fn decide_on(
     }
     let enemy = mind
         .target
-        .and_then(|id| {
-            world
-                .fighter(id)
-                .and_then(|f| seen_enemy(world, own, f, delay))
-        })
+        .and_then(|id| world.fighter(id))
+        .and_then(|f| seen_enemy(world, own, f, delay))
         .or(nearest);
     let Some(enemy) = enemy else {
         mind.target = None;

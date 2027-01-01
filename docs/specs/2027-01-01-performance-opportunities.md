@@ -27,8 +27,28 @@ Milliseconds a step, seed 1, alone on a 4-core cloud VM, first 60 seconds. Not c
 The one that does not is `terrain-mixed-500`, because of the route fix: 208 standing at the end instead
 of 198. Nerve came out exactly the same, where the trial below had moved it a little.
 
-What is left of a step is still mostly bows asking "can I shoot this one?", so B1 is the next big gain.
-It changes fights. The M1 Max timing is still to be done.
+### B1, which changes fights, built after those
+
+Bows with no shot now look for one ten times a second, like everyone else's thinking. `mixed-500` went from
+3.0 mean and 7.9 at the 99th to 2.1 to 2.2 and 4.8, which is inside the budget on this VM.
+
+Built as the list had it, it was not harmless: an archer whose shot was blocked mid-draw let the draw down
+instead of moving it to another man. Blue's wins in `chain-1-hold-the-ring` fell from 62% to 38%. So a bow
+looks again at once when it loses its shot, or has none mid-draw. That costs no speed. Blue's share of
+wins, same seeds before and after:
+
+| Fight | Fights | Before | After |
+|---|---|---|---|
+| `archer-v-warrior` | 2,000 | 72.9% | 73.2% |
+| `archers-v-charge` | 1,000 | 51.4% | 51.3% |
+| `chain-1-hold-the-ring` | 1,000 | 60.8% | 59.4% |
+| `company-shield-archer` | 1,000 | 70.6% | 70.1% |
+| `company-mixed` | 1,000 | 51.1% | 55.5% |
+| `company-archers-hold` | 400 | 24.2% | 24.5% |
+| `mixed-40` | 250 | 41.6% | 37.6% |
+
+`company-mixed` is at the edge of what chance alone would do. `terrain-mixed-500` gained little: its worst
+steps are routes, not bows. The M1 Max timing is still to be done.
 
 **The rest of this file is the list as it was written before that.** "Today" below means `7e7cc8f`.
 
@@ -106,7 +126,6 @@ step 400, so their worst moments are still to come. Read those rows as a compari
 | A9 | Aura, orders and tuning copies | 0.1 to 0.2 ms (estimate) | none | small |
 | A10 | Lists that only grow | small, grows with fight length (estimate) | none | small |
 | A11 | Stop scanning the fallen | up to 30% late in a fight (estimate) | none | medium |
-| B1 | Bows re-check targets ten times a second | **mean -30%, 99th -41%** (measured) | none to slight | small |
 | B2 | Nerve spread over steps | 0.5 ms off the 99th (estimate) | none | small |
 | B3 | Use all the processor's cores | -39% at 500, **-60% at 2,000** (measured) | none | medium |
 | B4 | Fewer decisions away from the fighting | -37% at 500, **-67% at 2,000** (measured) | slight | medium |
@@ -214,14 +233,6 @@ No retuning and no playtest needed. Do these first.
 
 These change results a little. Each needs the golden hashes re-recorded and a batch comparison, and
 Mitchell to agree that the fight still feels right.
-
-### B1. Bows re-check targets ten times a second
-- **Slow because:** melee soldiers think every sixth step, but a bow re-checks its target and every other
-  enemy on all 60 (`ai/broken.rs:121`, `|| has_bow`).
-- **Fix:** let bows use the same rhythm, except when the target falls or flees, which is checked at once.
-- **Player notices:** an archer may take up to a tenth of a second longer to give up on a blocked shot.
-  A person could not tell.
-- **Win, measured:** 4.1 to 2.9 ms mean, 12.0 to 7.1 at the 99th. This is the step that gets under budget.
 
 ### B2. Nerve spread over steps
 - **Slow because:** every sixth step, `line.rs` (`nerve_sample`) asks each soldier about everyone near.
@@ -499,10 +510,9 @@ Costs that do not exist yet. Each is cheap to avoid now and dear to remove later
 
 ## Suggested order
 
-1. **Next, with a batch comparison:** B1. 500 is then inside the budget with room.
-2. **Before backgrounds and the mage:** D2, D3, D4 and D9.
-3. **For 1,000:** the rest of A5, B4 with archers treated separately, then B3.
-4. **For 2,000 and up:** design C1, with C2 and C3.
+1. **Before backgrounds and the mage:** D2, D3, D4 and D9.
+2. **For 1,000:** the rest of A5, B4 with archers treated separately, then B3.
+3. **For 2,000 and up:** design C1, with C2 and C3.
 
 Leave C5 and D12 until everything else has been tried.
 

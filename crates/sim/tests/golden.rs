@@ -96,14 +96,15 @@ fn the_same_fights_end_in_the_same_state() {
 /// Companies with bows, kept apart from the table above, which is the fights built
 /// into the program and has almost no archers. Who a bow may shoot, and past whom,
 /// is where speeding `sim` up is likeliest to change a fight.
+// Re-recorded when bows with no shot took up the thinking rhythm everyone else has.
 #[test]
 fn companies_with_archers_end_in_the_same_state() {
     let tuning = Tuning::from_ron(include_str!("../../../content/tuning.ron"))
         .expect("the shipped tuning loads");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
     for (name, steps, hash) in [
-        ("company-mixed", 1193, "f71508a1bf440480"),
-        ("company-archers-hold", 1374, "2a938eb617167948"),
+        ("company-mixed", 1071, "29ba991409c60ff0"),
+        ("company-archers-hold", 1369, "197771aec5068eae"),
     ] {
         let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
         let (took, end) = end_of(&file.expand(SEED), tuning.clone());
