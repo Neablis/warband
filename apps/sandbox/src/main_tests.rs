@@ -1476,14 +1476,14 @@ fn company_scenarios_are_one_enemy_squad_against_a_composition() -> Result<(), S
         (
             "company-mixed",
             &[
-                (TroopKind::Shield, 6),
-                (TroopKind::Warrior, 6),
+                (TroopKind::Shield, 4),
+                (TroopKind::Warrior, 4),
                 (TroopKind::Archer, 6),
             ],
         ),
         (
             "company-shield-archer",
-            &[(TroopKind::Shield, 8), (TroopKind::Archer, 6)],
+            &[(TroopKind::Shield, 5), (TroopKind::Archer, 6)],
         ),
         (
             "company-archers-hold",

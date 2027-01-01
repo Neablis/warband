@@ -178,6 +178,20 @@ fn possessed_aim(
     aimed.unwrap_or_default()
 }
 
+/// The command seat's pad buttons this frame, from whichever pad.
+fn pad_command(pads: &Pads, stick: Vec2) -> command::PadCommand {
+    let pressed = |button| pads.iter().any(|(p, _)| p.just_pressed(button));
+    command::PadCommand {
+        north: pressed(GamepadButton::North),
+        prev: pressed(GamepadButton::DPadLeft),
+        next: pressed(GamepadButton::DPadRight),
+        stick,
+        place: pressed(GamepadButton::South),
+        cycle_order: pressed(GamepadButton::East),
+        fire: pressed(GamepadButton::Select),
+    }
+}
+
 /// Reads the keyboard, mouse, controllers and window into the latch.
 pub(crate) fn gather(
     (keys, mouse, pads): (
@@ -244,27 +258,7 @@ pub(crate) fn gather(
     let cursor = ground_cursor(&window, camera, camera_transform, shake.offset());
     let commanding = match (&mut sim, &mut ui) {
         (Some(sim), Some(ui)) => command_seat(
-            command::PadCommand {
-                north: pads
-                    .iter()
-                    .any(|(p, _)| p.just_pressed(GamepadButton::North)),
-                prev: pads
-                    .iter()
-                    .any(|(p, _)| p.just_pressed(GamepadButton::DPadLeft)),
-                next: pads
-                    .iter()
-                    .any(|(p, _)| p.just_pressed(GamepadButton::DPadRight)),
-                stick: walk,
-                place: pads
-                    .iter()
-                    .any(|(p, _)| p.just_pressed(GamepadButton::South)),
-                cycle_order: pads
-                    .iter()
-                    .any(|(p, _)| p.just_pressed(GamepadButton::East)),
-                fire: pads
-                    .iter()
-                    .any(|(p, _)| p.just_pressed(GamepadButton::Select)),
-            },
+            pad_command(&pads, walk),
             &keys,
             &mouse,
             cursor,

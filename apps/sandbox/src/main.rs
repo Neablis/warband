@@ -148,14 +148,8 @@ pub(crate) struct Typing(pub(crate) bool);
 
 /// Whether the paused character examine panel shows. Off by default, explicit C only:
 /// pausing is how you look at who you are holding. C toggles it.
-#[derive(Resource)]
+#[derive(Resource, Default)]
 pub(crate) struct ExamineShown(pub(crate) bool);
-
-impl Default for ExamineShown {
-    fn default() -> Self {
-        ExamineShown(false)
-    }
-}
 
 /// Keys that belong to the computer, such as those of Cmd-Tab, and the
 /// sandbox's own, which do their one job and do not start the fight.

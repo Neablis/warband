@@ -155,7 +155,7 @@ pub(crate) fn banner(context: &egui::Context, view: &PanelView<'_>) {
                 popup_width(ui);
                 ui.vertical_centered(|ui| {
                     ui.label(egui::RichText::new(headline).size(16.0).strong().color(egui::Color32::WHITE));
-                    if sim.driver.possessed.is_none() { if let Some(id)=view.selected { let hf=sim.world.hold_fire(id); ui.label(egui::RichText::new(if hf {"Fire: HOLD FIRE  (G: fire at will)"} else {"Fire: FIRE AT WILL  (G: hold fire)"}).size(13.0).strong().color(egui::Color32::from_rgb(255,224,150))); } }
+                    if sim.driver.possessed.is_none() && let Some(id)=view.selected { let hf=sim.world.hold_fire(id); ui.label(egui::RichText::new(if hf {"Fire: HOLD FIRE  (G: fire at will)"} else {"Fire: FIRE AT WILL  (G: hold fire)"}).size(13.0).strong().color(egui::Color32::from_rgb(255,224,150))); }
                     ui.label(egui::RichText::new(hint).size(12.0).color(egui::Color32::from_rgb(210, 220, 235)));
                     if practice {
                         ui.label(egui::RichText::new("Practice: 1) Q to command  2) E to change squad  3) drag a squad to place it  4) X advance / B charge toward the red dummies  5) Q back into a soldier, Enter to possess the selected squad").size(12.0).color(egui::Color32::from_rgb(255, 224, 150)));

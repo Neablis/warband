@@ -470,19 +470,6 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
     command
 }
 
-/// A swing under way: a press remembered, a stance mid-blow, or a
-/// dash travelling to its strike (the stance reads Ready through
-/// the dash, so without this the place frees mid-dash and a third
-/// attacker joins a pinned champion).
-fn swinging(world: &World, own: &Fighter) -> bool {
-    own.remembered.is_some()
-        || world.dashing(own.id)
-        || matches!(
-            own.stance,
-            Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
-        )
-}
-
 /// Gives up a place against a feared enemy when an order or the bow takes
 /// this soldier out of that fight, so the place is not blocked from afar.
 /// A swing under way keeps it, as in `take_place`.

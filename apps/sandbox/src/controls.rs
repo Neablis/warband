@@ -155,7 +155,7 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
     }
 }
 
-fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool) -> Vec<Group> {
+fn desk_fight(archer: bool, watching: bool) -> Vec<(&'static str, &'static str)> {
     let mut fight = Vec::new();
     if watching {
         fight.push(("Tab", "take control of the next fighter"));
@@ -184,6 +184,11 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
         fight.push(("Space", "dodge"));
         fight.push(("F", "shove: pins the feet, does no harm"));
     }
+    fight
+}
+
+fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool) -> Vec<Group> {
+    let fight = desk_fight(archer, watching);
     let all = vec![
         group(
             "Command squads · start here",
@@ -466,9 +471,15 @@ mod tests {
     #[test]
     fn lunge_is_not_a_control_row() {
         let warrior = text(&groups(&shown(Device::Desk, Some(TroopKind::Warrior))));
-        assert!(warrior.contains("no key"), "lunge key implied:\n{warrior}");
-        assert!(warrior.contains("charge (Q, then B)"), "no how:\n{warrior}");
+        assert!(
+            !warrior.to_lowercase().contains("lunge"),
+            "lunge row:\n{warrior}"
+        );
         let archer = text(&groups(&shown(Device::Desk, Some(TroopKind::Archer))));
+        assert!(
+            !archer.to_lowercase().contains("lunge"),
+            "lunge row:\n{archer}"
+        );
     }
 
     #[test]

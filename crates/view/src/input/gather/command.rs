@@ -52,14 +52,15 @@ fn kind_of(fighters: &[Fighter], squad: &sim::company::Squad) -> Option<TroopKin
 fn issue(sim: &mut SimState, ui: &mut CommandUi, squad: SquadId, order: SquadOrder) {
     // Before the battle a MoveTo places instantly through the sim API:
     // troops dress at the anchor now, nothing is queued for start.
-    if ui.pre_battle && sim.world.tick == 0 {
-        if let SquadOrder::MoveTo(anchor) = order {
-            if sim.world.place_squad_before_battle(squad, anchor) {
-                ui.record(squad, order);
-                ui.planned.retain(|(id, _)| *id != squad);
-            }
-            return;
+    if ui.pre_battle
+        && sim.world.tick == 0
+        && let SquadOrder::MoveTo(anchor) = order
+    {
+        if sim.world.place_squad_before_battle(squad, anchor) {
+            ui.record(squad, order);
+            ui.planned.retain(|(id, _)| *id != squad);
         }
+        return;
     }
     if sim.world.issue_squad_order(squad, order) {
         ui.record(squad, order);
