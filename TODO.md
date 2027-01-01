@@ -55,7 +55,7 @@ M7 was revised by Mitchell 2026-12-31 to three command levels proven by
 chained battles at overwhelming odds (muster/report/persistence dropped),
 built, and closed/merged 2026-12-31 on his verdict ("way more fun, and
 enjoyable commanding armys now"). Open carried items are in the milestone
-file. Next: M8 Terrain (built on PR #69, draft; playtest gate open). Stop rule 2 passed 2026-12-31 (below).
+file. M8 Terrain merged 2027-01-01 (PR #69) with its playtest gate open; M9 is planned next. Stop rule 2 passed 2026-12-31 (below).
 
 **Stop rule 2 (passed 2026-12-31):** Mitchell played First command, called commanding armies
 "way more fun", and said keep going. The force is worth taking into the next battle; milestones
@@ -64,40 +64,44 @@ commander and the next job as soldier.)
 
 Roadmap revised by Mitchell 2026-12-31: M9 deepens stats and leveling, a new gear milestone
 lands before the mage and cleric arrive, and career becomes the overworld. The lines and quick
-battles renumber after career. Each milestone still polishes one aspect to good before the next;
+battles renumber after career. Revised again 2027-01-01: races are their own milestone (M10),
+before gear, and everything after moves down one. Each milestone still polishes one aspect to good before the next;
 nothing below is approved to build until it is planned.
 
 - [ ] **M8 Terrain and the generated battlefield:** terrain tiles that slow/block/give cover and
   height (mud, grass, water, forest, road), sprites/textures so ground reads at a glance, and
   battlefield generation from overworld-style attributes (river with bridge/ford, mountain,
-  town, forest) with validity checks. The overworld itself is M11; M8 defines the attribute
-  shape it will feed. Built 2026-12-31 on PR #69 (draft): parts 1–7 plus
+  town, forest) with validity checks. The overworld itself is M12; M8 defines the attribute
+  shape it will feed. Built 2026-12-31 and merged on PR #69: parts 1–7 plus
   deforming ground (blood, churned earth, movable bridge decks as a sparse
-  overlay); awaiting Mitchell's both-seats playtest, screenshot verdict
-  and merge call — gate boxes open in the milestone file
+  overlay); awaiting Mitchell's both-seats playtest and screenshot
+  verdict — gate boxes open in the milestone file
   → `docs/milestones/M8-terrain.md`, plan `docs/plans/2026-12-31-m8-terrain.md`
-- [ ] **M9 Abilities, stats and leveling:** abilities as data (the archer's skills moved over
-  first, then live reload, one relic; no new class skills in Rust before this), plus a deeper
-  stat system and leveling: how troops earn XP and level up, hired troops given an archetype
-  that auto-levels them, or manual level-up choices for troops the player wants to shape.
-  The mage and cleric do not arrive here; they wait until after gear (M10) so their kit is
-  built on the gear system, not retrofitted to it
-- [ ] **M10 Gear:** the gear system end to end: gear as data, equipping troops, and auto-upgrading
-  a troop's gear from a pool (after-battle loot, or an inventory shaped by the troop's
-  archetype), with manual equipping for troops the player wants to shape; race gear fit/preferences ride on the
-  same system. Deep dive before
-  mages and clerics so every class, including the support classes, equips the same way
-- [ ] **M11 Career and the overworld:** traveling the world, hiring troops (race hiring pools by region), and setting troops
-  into squads; overworld tiles supply the battlefield attributes M8 generation consumes; the loop around battles (hire, equip, level, travel, fight) worth repeating
-- [ ] **M12 The lines:** 40 v 40 with all five basic troops (mage and cleric arrive here, on
-  M9 abilities/leveling and M10 gear), support roles worth playing, role-swap checks
-- [ ] **M13 Quick battles and the career table:** unwatched battles settled in moments and still fair
+- [ ] **M9 Abilities, stats and leveling:** one battle, a level-up screen, and the same battle again.
+  Experience by enemy worth, levels that are only attributes, race growth, auto level, titles,
+  weapons that can change, skills as data with live reload, and twelve skills for sword and shield.
+  Planned 2027-01-01, not approved to build
+  → `docs/milestones/M9-leveling.md`, plan `docs/plans/2027-01-01-m9-leveling.md`
+- [ ] **M10 Races:** how elves, orcs and others look, built the way gear will be: one shared body
+  changed by race (taller and slender, green and muscled, red), with no separate art per race and no
+  loss of speed. Starting scores too; growth by race is in M9
+- [ ] **M11 Gear:** the gear system end to end: gear as data that changes looks, equipping troops, and
+  auto-upgrading a troop's gear from a pool (after-battle loot, or an inventory shaped by what the
+  troop has become), with manual equipping for troops the player wants to shape; one relic; race gear
+  fit rides on the same system. Deep dive before mages and clerics so every class, including the
+  support classes, equips the same way
+- [ ] **M12 Career and the overworld:** traveling the world, hiring troops (race hiring pools by region,
+  Charisma limiting how many), and setting troops into squads; overworld tiles supply the battlefield
+  attributes M8 generation consumes; the loop around battles (hire, equip, level, travel, fight) worth repeating
+- [ ] **M13 The lines:** 40 v 40 with all five basic troops (mage and cleric arrive here, on
+  M9 abilities/leveling and M11 gear), support roles worth playing, role-swap checks
+- [ ] **M14 Quick battles and the career table:** unwatched battles settled in moments and still fair
 
 ## Later, in this order, not yet scoped
 
 No milestone numbers until each is planned, because playing the ones above will change them.
 
-1. Ultimates (after M13): one per class, once every basic class is fun without one
+1. Ultimates (after M14): one per class, once every basic class is fun without one
    (`docs/specs/2026-12-29-class-roles-design.md`)
 2. One war, both careers: one army, the full loop, to captain or as a soldier to the end
 3. The world: factions, towns, distant armies, every start

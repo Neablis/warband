@@ -7,10 +7,9 @@ ways a commander can read at a glance and plan around — and the troops
 and AI cope with it without breaking M1–M7.
 
 Plan: `docs/plans/2026-12-31-m8-terrain.md` (decomposition map there).
-**Status: built on PR #69 (draft, `sunny/roadmap-m9-m11`), parts
+**Status: merged on PR #69, parts
 1–7 plus Mitchell's deforming-ground addition; awaiting his
-both-seats playtest and screenshot verdict. Merging stays his
-call; no gate box below is ticked by the builder.**
+both-seats playtest and screenshot verdict; no gate box below is ticked by the builder.**
 
 Mitchell's expansion 2026-12-31: not just terrain rules — sprites and
 textures to improve looks, movement speed through tiles (mud, grass,
