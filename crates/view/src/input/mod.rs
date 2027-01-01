@@ -19,13 +19,15 @@ pub(super) const TRIGGER_UP: f32 = 0.15;
 pub(super) const SCROLL_NOTCH: f32 = 40.0;
 
 /// The keys whose press says the person is at the keyboard.
-pub(super) const DESK_KEYS: [KeyCode; 6] = [
+pub(super) const DESK_KEYS: [KeyCode; 8] = [
     KeyCode::KeyW,
     KeyCode::KeyA,
     KeyCode::KeyS,
     KeyCode::KeyD,
     KeyCode::Space,
     KeyCode::KeyF,
+    KeyCode::KeyQ,
+    KeyCode::KeyE,
 ];
 
 /// Which controller is in hand, by the names on its buttons.
@@ -461,6 +463,9 @@ impl InputLatch {
             aim: self.aim / crate::figure::PIXELS_PER_METRE,
             order: self.pending_order.take(),
             fire_anyway: self.pending_fire.take(),
+            // Squad orders are issued by the command seat (M6 part 6),
+            // not latched here.
+            ..Command::default()
         }
     }
 

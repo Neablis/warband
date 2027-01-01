@@ -5,6 +5,7 @@ use glam::Vec2;
 
 use crate::combat::Event;
 use crate::command::Command;
+use crate::company::AdoptionEvent;
 use crate::fight::{self, FightResult, PerSeed};
 use crate::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use crate::maths;
@@ -66,6 +67,17 @@ pub struct Sample {
     pub stance: Stance,
     /// Centre to centre, infinite with no enemy up.
     pub nearest_enemy: f32,
+    /// Mean distance of living allies (player included) from their centroid, metres.
+    /// NaN with no ally up. Squad-coherence proxy before squads exist (M6).
+    pub ally_spread: f32,
+    /// Player's distance from the living allies' centroid, metres. NaN as above.
+    pub to_ally_centroid: f32,
+    /// Aura channels on the player at this sample (M6 part 7): latency
+    /// and correction multipliers, 1.0 unaided, and how many sources
+    /// reach them. Split by exposure, these are the aura gate's numbers.
+    pub aura_latency: f32,
+    pub aura_correction: f32,
+    pub aura_sources: u32,
 }
 
 /// An enemy within the player's reach became unable to answer.
@@ -114,6 +126,9 @@ pub struct Trace {
     pub samples: Vec<Sample>,
     pub openings: Vec<Opening>,
     pub warnings: Vec<Warning>,
+    /// Adoption events as the world recorded them (M6 part 7): orders
+    /// adopted wholesale and soldier targets adopted as fact.
+    pub adoptions: Vec<AdoptionEvent>,
     /// Which fighters were an opening a step ago.
     open: Vec<bool>,
 }
@@ -159,6 +174,9 @@ impl Trace {
         }
         let tick = world.tick;
         self.steps = tick;
+        if world.adoption_events().len() > self.adoptions.len() {
+            self.adoptions = world.adoption_events().to_vec();
+        }
         self.events
             .extend(view.events.iter().map(|&event| Timed { tick, event }));
         let Some(own) = view.player.and_then(|id| fighter(world, id)) else {
@@ -195,12 +213,32 @@ impl Trace {
             .filter(|f| f.side != own.side && f.stance != Stance::Down)
             .map(|f| f.pos.distance(own.pos))
             .fold(f32::INFINITY, f32::min);
+        let allies: Vec<Vec2> = world
+            .fighters
+            .iter()
+            .filter(|f| f.side == own.side && f.stance != Stance::Down)
+            .map(|f| f.pos)
+            .collect();
+        let (ally_spread, to_ally_centroid) = if allies.is_empty() {
+            (f32::NAN, f32::NAN)
+        } else {
+            let centroid = allies.iter().copied().sum::<Vec2>() / allies.len() as f32;
+            let spread =
+                allies.iter().map(|p| p.distance(centroid)).sum::<f32>() / allies.len() as f32;
+            (spread, own.pos.distance(centroid))
+        };
+        let field = world.aura_field(own.id);
         self.samples.push(Sample {
             tick: world.tick,
             pos: own.pos,
             facing: own.facing,
             stance: own.stance,
             nearest_enemy,
+            ally_spread,
+            to_ally_centroid,
+            aura_latency: field.channels.latency,
+            aura_correction: field.channels.correction,
+            aura_sources: u32::try_from(field.sources.len()).unwrap_or(u32::MAX),
         });
     }
 

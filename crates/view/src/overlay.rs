@@ -5,6 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use sim::ai::Intent;
+use sim::company::SquadId;
 use sim::fighter::{AttackKind, Fighter, FighterId, Stance};
 
 use crate::SimState;
@@ -13,9 +14,42 @@ use crate::draw::{AIM_HEIGHT, Zoom, feet, snapped, to_pixels};
 /// Art pixels above the feet that an intent is written.
 const INTENT_HEIGHT: f32 = 24.0;
 
-/// Whether the overlays are drawn.
-#[derive(Resource, Default)]
-pub struct Overlays(pub bool);
+/// How much helper drawing is on screen. The defaults are the quiet
+/// picture a player needs: the selected (or your own) squad's order,
+/// subtle ground arrows for the rest, bars only under your own soldier.
+/// `debug` is the old everything-at-once view, for working on the game.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct Overlays {
+    /// Every arc, intent word, aura, label and bar, for everyone.
+    pub debug: bool,
+    /// Bars under everyone standing, not just your own soldier.
+    pub all_bars: bool,
+    /// Faint anchor-and-facing arrows for squads that are not selected.
+    pub ground_arrows: bool,
+}
+impl Default for Overlays {
+    fn default() -> Self {
+        Overlays {
+            debug: false,
+            all_bars: false,
+            ground_arrows: true,
+        }
+    }
+}
+
+mod company;
+mod placement;
+
+pub(crate) use company::company;
+pub use company::{
+    CommandTuning, CommandUi, MarkKind, MarkView, OverlayMark, Seat, company_marks, focus_squad,
+    squad_label,
+};
+pub use placement::{
+    ClickPress, Drag, DragMode, OrderKey, Preset, PresetRow, click_press, order_label,
+    place_pre_battle, planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions,
+    standing, toggled_order,
+};
 
 /// The words over one fighter's head.
 #[derive(Component)]
@@ -78,15 +112,32 @@ fn arc(gizmos: &mut Gizmos, centre: Vec2, facing: Vec2, degrees: f32, radius: f3
 pub(crate) fn arcs(
     on: Res<Overlays>,
     sim: Res<SimState>,
+    ui: Option<Res<CommandUi>>,
     (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
     mut gizmos: Gizmos,
 ) {
-    if !on.0 {
-        return;
-    }
+    company(&sim, ui.as_deref(), *on, &mut gizmos);
     let tuning = &sim.world.tuning;
+    // Quiet by default: your own reach arc, and the selected squad's
+    // while commanding. Debug draws everyone's, as before.
+    let focus = focus_squad(&sim, ui.as_deref());
+    let focus_members: Vec<sim::fighter::FighterId> = focus
+        .and_then(|id| {
+            sim.world
+                .company_snapshot()
+                .squads
+                .into_iter()
+                .find(|s| s.id == id)
+                .map(|s| s.members)
+        })
+        .unwrap_or_default();
     for f in &sim.world.fighters {
         if f.stance == Stance::Down {
+            continue;
+        }
+        let mine = sim.driver.possessed == Some(f.id);
+        if !on.debug && !mine && !(sim.driver.possessed.is_none() && focus_members.contains(&f.id))
+        {
             continue;
         }
         // Around the body's middle on screen, where aim is taken from.
@@ -99,13 +150,19 @@ pub(crate) fn arcs(
         };
         // A blow lands on a body whose edge is inside this.
         let reach = to_pixels(Vec2::new(numbers.reach, 0.0)).x;
-        let red = Color::srgb(1.0, 0.35, 0.25);
+        let red = if on.debug {
+            Color::srgb(1.0, 0.35, 0.25)
+        } else {
+            Color::srgba(1.0, 0.35, 0.25, 0.35)
+        };
         arc(&mut gizmos, centre, f.facing, numbers.arc_deg, reach, red);
         let near = to_pixels(Vec2::new(tuning.body_radius * 2.0, 0.0)).x;
         let yellow = if f.stance == Stance::Guarding {
             Color::srgb(1.0, 0.9, 0.2)
-        } else {
+        } else if on.debug {
             Color::srgba(1.0, 0.9, 0.2, 0.25)
+        } else {
+            Color::srgba(1.0, 0.9, 0.2, 0.12)
         };
         arc(
             &mut gizmos,
@@ -191,6 +248,24 @@ pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
     }
 }
 
+/// The squad labels' system parameters, bundled as one.
+type SquadLabels<'w, 's> = (
+    Query<
+        'w,
+        's,
+        (
+            &'static SquadText,
+            &'static mut Text2d,
+            &'static mut Transform,
+            &'static mut Visibility,
+        ),
+        Without<IntentText>,
+    >,
+    Option<Res<'w, CommandUi>>,
+    Local<'s, usize>,
+    Local<'s, usize>,
+);
+
 pub(crate) fn intents(
     mut commands: Commands,
     on: Res<Overlays>,
@@ -198,7 +273,7 @@ pub(crate) fn intents(
     (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
     camera: Single<&Projection, With<Camera2d>>,
     mut texts: Query<(&IntentText, &mut Text2d, &mut Transform, &mut Visibility)>,
-    mut written: Local<usize>,
+    (mut squad_texts, ui, mut written, mut written_squads): SquadLabels,
 ) {
     for f in sim.world.fighters.iter().skip(*written) {
         commands.spawn((
@@ -225,7 +300,8 @@ pub(crate) fn intents(
             continue;
         };
         // With no enemy left, the last intent is still on the mind but means nothing.
-        if !on.0
+        if !on.debug
+            || sim.world.winner().is_some()
             || f.stance == Stance::Down
             || sim.driver.possessed == Some(*who)
             || mind.target.is_none()
@@ -245,7 +321,78 @@ pub(crate) fn intents(
         transform.translation = at.extend(600.0);
         transform.scale = Vec3::splat(scale);
     }
+    // Order labels over the focus squad's anchor (every squad's in
+    // debug): whose order stands is the command seat's whole picture,
+    // and while possessed it is your own squad's order only.
+    let snapshot = sim.world.company_snapshot();
+    for squad in snapshot.squads.iter().skip(*written_squads) {
+        commands.spawn((
+            SquadText(squad.id),
+            Text2d::default(),
+            TextFont::from_font_size(14.0),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+    }
+    *written_squads = (*written_squads).max(snapshot.squads.len());
+    let tuning = ui
+        .as_ref()
+        .map_or_else(CommandTuning::default, |ui| ui.tuning);
+    let marks = company_marks(
+        &snapshot,
+        &sim.world.fighters,
+        sim.world.tick,
+        ui.as_ref().and_then(|ui| ui.selected),
+        ui.as_ref().and_then(|ui| ui.drag.as_ref()),
+        &tuning,
+        MarkView {
+            focus: focus_squad(&sim, ui.as_deref()),
+            debug: on.debug,
+            ground_arrows: on.ground_arrows,
+        },
+    );
+    let labels: Vec<(SquadId, Vec2, String)> = if sim.world.winner().is_some() {
+        Vec::new()
+    } else {
+        marks
+    }
+    .into_iter()
+    .filter_map(|m| match m {
+        OverlayMark::Label { squad, at, text } => Some((squad, at, text)),
+        _ => None,
+    })
+    .collect();
+    for (SquadText(who), mut text, mut transform, mut visibility) in &mut squad_texts {
+        let Some(squad) = snapshot.squads.iter().find(|s| s.id == *who) else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        // The squad's own label is the one nearest its anchor; the drag
+        // label rides above it.
+        let Some((_, at, said)) = labels
+            .iter()
+            .filter(|(squad_id, _, _)| squad_id == who)
+            .min_by(|a, b| {
+                a.1.distance_squared(squad.anchor.pos)
+                    .total_cmp(&b.1.distance_squared(squad.anchor.pos))
+            })
+        else {
+            *visibility = Visibility::Hidden;
+            continue;
+        };
+        *visibility = Visibility::Inherited;
+        if text.0 != *said {
+            said.clone_into(&mut text.0);
+        }
+        let at = snapped(to_pixels(*at), *zoom);
+        transform.translation = at.extend(601.0);
+        transform.scale = Vec3::splat(scale);
+    }
 }
+
+/// The words over one squad's anchor.
+#[derive(Component)]
+pub(crate) struct SquadText(SquadId);
 
 #[cfg(test)]
 mod tests {
@@ -274,7 +421,10 @@ mod tests {
             driver,
             events: Vec::new(),
         });
-        world.insert_resource(Overlays(true));
+        world.insert_resource(Overlays {
+            debug: true,
+            ..Overlays::default()
+        });
         world.init_resource::<Time<Fixed>>();
         world.init_resource::<Zoom>();
         world.spawn((Camera2d, Projection::default()));

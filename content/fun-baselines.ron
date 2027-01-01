@@ -14,6 +14,20 @@
 // Measured 2026-12-30, seeds 1 to 400, shipped tuning, on a cloud x86 machine. A
 // record, not compared by anything.
 //
+// M6 part 7 (2026-12-31): the company compositions are left out below
+// with reasons; they are measured by `batch --gate` (60 seeds, gate
+// table in docs/milestones/M6-the-company.md), not the five alarms.
+// Win matrix at part 7, 60 seeds, no script: company-mixed blue 0%,
+// company-shield-archer 10%, company-archers-hold 50%,
+// company-naive-baseline 0%. Recorded, not tuned to a band (M6 scope).
+// QoL part C (2026-12-31) retuned the company compositions for
+// winnability under orders (Mitchell could not win them; a playtest
+// blocker for the ordering goal, not balance-band tuning): shipped
+// hold / naive / scripted-command blue win, 100 seeds from 1:
+// company-mixed 31/0/74%, company-shield-archer 9/0/66%,
+// company-archers-hold 22/0/64%, company-guards-archers 33/0/79%.
+// Detail in docs/milestones/M6-the-company.md.
+//
 //                             dead  over passive          unseen deaths  draws        top action
 //   duel ai:0.3               1%    62.9% (57.9 to 67.2)  1% (0 to 3)    0% (0 to 1)  54% (53 to 54)
 //   duel ai:0.5               1%    79.8% (75.8 to 83.2)  4% (0 to 8)    0% (0 to 0)  53% (52 to 54)
@@ -77,8 +91,13 @@
         (name: "recruit-in-forty", known: [
             (
                 alarm: WinOverPassive,
-                players: ["ai:0.5"],
-                reason: "One recruit among forty moves its side's win rate little. With the M5 ground rules on, acting measured 6.0 points over passive (-0.5 to 12.8), down from 14.0 (8.0 to 20.0) before them; tuning stopped at M5 close by Mitchell call; M6 revisits whether the edge is real.",
+                players: ["ai:0.3"],
+                reason: "One recruit among forty moves its side's win rate little. At M6 close ai:0.3 acting measured 4.8 points over passive (0.0 to 9.5); ai:0.5 and ai:0.8 clear. Recorded, no line moved (KI-20261231-a).",
+            ),
+            (
+                alarm: UnseenDeathShare,
+                players: ["ai:0.3", "ai:0.5", "ai:0.8"],
+                reason: "A recruit in a forty-fighter line mostly dies to blows from outside its guard arc: 74-80% unseen at M6 close, up from 33-39% before M6 squad execution. Recorded, no line moved (KI-20261231-a).",
             ),
         ]),
     ],
@@ -100,5 +119,12 @@
         (name: "archer-mirror", reason: "M4 archer-path measure: mirror duel measured in the archer path run, not yet in the fun baselines."),
         (name: "deadeye-v-skirmisher", reason: "M4 archer-path measure: focused paths measured in the archer path run, not yet in the fun baselines."),
         (name: "mixed-40-hold-ground", reason: "M4 line-fight battle: 400 fights of 80 soldiers is not a CI fun baseline, as mixed-40."),
+        (name: "company-mixed", reason: "M6 command prototype: measured by batch --gate arms and Mitchell's playtest, not the five alarms."),
+        (name: "company-shield-archer", reason: "M6 command prototype: measured by batch --gate arms and Mitchell's playtest, not the five alarms."),
+        (name: "company-archers-hold", reason: "M6 command prototype: measured by batch --gate arms and Mitchell's playtest, not the five alarms."),
+        (name: "company-guards-archers", reason: "M6 command scenario: measured by batch naive/commanded arms and Mitchell's playtest, not the five alarms."),
+        (name: "company-naive-baseline", reason: "M6 part 7 naive arm: a measuring baseline for batch --gate, not a fight anyone plays."),
+        (name: "company-commander-synergy", reason: "M6 orders-reward measure: same company both sides, read by its compliance tests and batch, not the five alarms."),
+        (name: "company-practice", reason: "M6 practice: the red dummies hold rank until ordered at, so there is no fight for the five alarms to read."),
     ],
 )

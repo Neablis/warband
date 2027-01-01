@@ -214,6 +214,39 @@ pub(super) static FIELDS: &[Field] = &[
     real!(0.0, 1000.0, nerve.rally_at),
     whole!(1.0, 500.0, nerve.rout_min_standing),
     whole!(1.0, 100.0, nerve.rout_share_percent),
+    whole!(0.0, 500.0, nerve.company_min_fighters),
+    real!(0.0, 50.0, nerve.cohesion_radius),
+    real!(0.0, 100.0, nerve.cohesion_full_friends),
+    real!(0.0, 2.0, nerve.shock_cohesion_share),
+    real!(0.0, 5.0, nerve.shock_isolation_mult),
+    real!(0.0, 10.0, nerve.cohesion_steady_rate),
+    real!(0.0, 10.0, nerve.cohesion_steady_cap),
+    real!(0.0, 10.0, nerve.routed_contagion_rate),
+    real!(0.0, 10.0, nerve.routed_contagion_cap),
+    real!(0.0, 10.0, nerve.compliance_steady_rate),
+    real!(0.0, 10.0, nerve.local_superiority_rate),
+    real!(0.0, 2.0, nerve.local_hold_rout_share),
+    real!(0.0, 5.0, nerve.local_outnumbered_rout_mult),
+    real!(0.0, 10.0, nerve.rally_cohesion_rate),
+    real!(0.0, 100.0, nerve.rout_escape_metres),
+    Field {
+        name: "nerve.rout_escape_steps",
+        min: 0.0,
+        max: 36000.0,
+        get: |t| t.nerve.rout_escape_steps as f32,
+        set: |t, v| t.nerve.rout_escape_steps = v.round() as u32,
+    },
+    real!(0.0, 50.0, nerve.rout_home_metres),
+    whole!(0.0, 100.0, nerve.rout_victory_margin_percent),
+    Field {
+        name: "nerve.rally_min_routed_steps",
+        min: 0.0,
+        max: 36000.0,
+        get: |t| t.nerve.rally_min_routed_steps as f32,
+        set: |t, v| t.nerve.rally_min_routed_steps = v.round() as u32,
+    },
+    real!(0.0, 100.0, nerve.rally_enemy_clear_metres),
+    real!(0.0, 1.0, nerve.rally_aura_clear_share),
     real!(0.0, 20.0, engagement.radius),
     real!(-1.0, 1.0, engagement.give_ground_dot),
     real!(0.0, 1.0, engagement.give_ground_speed),
@@ -224,4 +257,317 @@ pub(super) static FIELDS: &[Field] = &[
     real!(0.0, 100.0, blocked_heavy_stamina),
     real!(0.0, 1.0, backward_speed_share),
     real!(0.0, 10.0, recovery_max_speed_share),
+    // M6 part 5: verb, aura and execution rows. Aura recipes also carry
+    // end conditions and a banner flag, which are not numbers and have
+    // no slider; every number below does.
+    real!(0.0, 100.0, verbs.dash_stamina),
+    real!(0.0, 20.0, verbs.dash_distance),
+    real!(0.0, 5.0, verbs.dash_damage_share),
+    real!(0.0, 100.0, verbs.brace_stamina),
+    real!(0.0, 1.0, verbs.brace_guard_share),
+    real!(0.0, 100.0, verbs.lane_stamina),
+    real!(0.0, 20.0, verbs.lane_distance),
+    real!(0.0, 10.0, verbs.lane_reach),
+    real!(0.0, 360.0, verbs.lane_arc_deg),
+    real!(0.0, 100.0, verbs.personal_stamina),
+    whole!(0.0, 1200.0, verbs.dash_cooldown_steps),
+    whole!(0.0, 120.0, verbs.dash_steps),
+    whole!(0.0, 120.0, verbs.dash_recovery_steps),
+    whole!(0.0, 1200.0, verbs.brace_cooldown_steps),
+    whole!(0.0, 120.0, verbs.brace_window_steps),
+    whole!(0.0, 1200.0, verbs.lane_cooldown_steps),
+    whole!(0.0, 20.0, verbs.lane_max_targets),
+    whole!(0.0, 120.0, verbs.lane_recovery_steps),
+    whole!(0.0, 1200.0, verbs.personal_cooldown_steps),
+    Field {
+        name: "aura.rookie_latency_ticks",
+        min: 1.0,
+        max: 3600.0,
+        get: |t| t.aura.rookie_latency_ticks as f32,
+        set: |t, v| t.aura.rookie_latency_ticks = v.round() as u32,
+    },
+    real!(0.0, 200.0, aura.charisma.radius),
+    real!(0.0, 200.0, aura.charisma.falloff),
+    real!(0.0, 10.0, aura.charisma.channels.latency),
+    real!(0.0, 10.0, aura.charisma.channels.correction),
+    real!(0.0, 10.0, aura.charisma.channels.discipline),
+    real!(0.0, 10.0, aura.charisma.channels.nerve),
+    real!(0.0, 10.0, aura.charisma.channels.recovery),
+    whole!(0.0, 20.0, aura.charisma.stacking_group),
+    real!(0.0, 200.0, aura.level.radius),
+    real!(0.0, 200.0, aura.level.falloff),
+    real!(0.0, 10.0, aura.level.channels.latency),
+    real!(0.0, 10.0, aura.level.channels.correction),
+    real!(0.0, 10.0, aura.level.channels.discipline),
+    real!(0.0, 10.0, aura.level.channels.nerve),
+    real!(0.0, 10.0, aura.level.channels.recovery),
+    whole!(0.0, 20.0, aura.level.stacking_group),
+    real!(0.0, 200.0, aura.item.radius),
+    real!(0.0, 200.0, aura.item.falloff),
+    real!(0.0, 10.0, aura.item.channels.latency),
+    real!(0.0, 10.0, aura.item.channels.correction),
+    real!(0.0, 10.0, aura.item.channels.discipline),
+    real!(0.0, 10.0, aura.item.channels.nerve),
+    real!(0.0, 10.0, aura.item.channels.recovery),
+    whole!(0.0, 20.0, aura.item.stacking_group),
+    Field {
+        name: "aura.skills.radius",
+        min: 0.0,
+        max: 200.0,
+        get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.radius),
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.radius = v
+            }
+        },
+    },
+    Field {
+        name: "aura.skills.falloff",
+        min: 0.0,
+        max: 200.0,
+        get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.falloff),
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.falloff = v
+            }
+        },
+    },
+    Field {
+        name: "aura.skills.channels.latency",
+        min: 0.0,
+        max: 10.0,
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| r.channels.latency)
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.latency = v
+            }
+        },
+    },
+    Field {
+        name: "aura.skills.channels.correction",
+        min: 0.0,
+        max: 10.0,
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| r.channels.correction)
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.correction = v
+            }
+        },
+    },
+    Field {
+        name: "aura.skills.channels.discipline",
+        min: 0.0,
+        max: 10.0,
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| r.channels.discipline)
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.discipline = v
+            }
+        },
+    },
+    Field {
+        name: "aura.skills.channels.nerve",
+        min: 0.0,
+        max: 10.0,
+        get: |t| t.aura.skills.first().map_or(0.0, |(_, r)| r.channels.nerve),
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.nerve = v
+            }
+        },
+    },
+    Field {
+        name: "aura.skills.channels.recovery",
+        min: 0.0,
+        max: 10.0,
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| r.channels.recovery)
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.channels.recovery = v
+            }
+        },
+    },
+    Field {
+        name: "aura.skills.stacking_group",
+        min: 0.0,
+        max: 20.0,
+        get: |t| {
+            t.aura
+                .skills
+                .first()
+                .map_or(0.0, |(_, r)| f32::from(r.stacking_group))
+        },
+        set: |t, v| {
+            if let Some((_, r)) = t.aura.skills.first_mut() {
+                r.stacking_group = to_count(v)
+            }
+        },
+    },
+    Field {
+        name: "aura.cha_threshold",
+        min: 1.0,
+        max: 30.0,
+        get: |t| f32::from(t.aura.cha_threshold),
+        set: |t, v| t.aura.cha_threshold = v.round() as i16,
+    },
+    Field {
+        name: "aura.cha_full",
+        min: 1.0,
+        max: 30.0,
+        get: |t| f32::from(t.aura.cha_full),
+        set: |t, v| t.aura.cha_full = v.round() as i16,
+    },
+    real!(0.0, 1.0, aura.cha_level_floor),
+    Field {
+        name: "aura.cha_level_full",
+        min: 1.0,
+        max: 20.0,
+        get: |t| f32::from(t.aura.cha_level_full),
+        set: |t, v| t.aura.cha_level_full = v.round() as u8,
+    },
+    Field {
+        name: "aura.level_threshold",
+        min: 1.0,
+        max: 20.0,
+        get: |t| f32::from(t.aura.level_threshold),
+        set: |t, v| t.aura.level_threshold = v.round() as u8,
+    },
+    Field {
+        name: "aura.level_full",
+        min: 1.0,
+        max: 20.0,
+        get: |t| f32::from(t.aura.level_full),
+        set: |t, v| t.aura.level_full = v.round() as u8,
+    },
+    real!(0.0, 1.0, aura.second_share),
+    real!(1.0, 4.0, aura.stacking_cap),
+    real!(0.0, 1000.0, aura.shock_nerve_dip),
+    real!(0.0, 1000.0, aura.shock_dip_cap),
+    Field {
+        name: "aura.shock_latency_ticks",
+        min: 0.0,
+        max: 3600.0,
+        get: |t| t.aura.shock_latency_ticks as f32,
+        set: |t, v| t.aura.shock_latency_ticks = v.round() as u32,
+    },
+    Field {
+        name: "aura.shock_latency_add_ticks",
+        min: 0.0,
+        max: 3600.0,
+        get: |t| t.aura.shock_latency_add_ticks as f32,
+        set: |t, v| t.aura.shock_latency_add_ticks = v.round() as u32,
+    },
+    real!(0.0, 1.0, execution.off_policy_share),
+    real!(0.0, 1.0, execution.correction_rate),
+    real!(0.0, 50.0, execution.leash_metres),
+    whole!(0.0, 100.0, orders.min_squad_members),
+    real!(0.0, 50.0, orders.anchor_full_metres),
+    real!(0.0, 100.0, orders.anchor_zero_metres),
+    real!(0.0, 50.0, orders.role_full_metres),
+    real!(0.0, 100.0, orders.role_zero_metres),
+    real!(-50.0, 50.0, orders.shield_role_offset),
+    real!(-50.0, 50.0, orders.warrior_role_offset),
+    real!(-50.0, 50.0, orders.archer_role_offset),
+    real!(0.0, 10.0, orders.anchor_weight),
+    real!(0.0, 10.0, orders.role_weight),
+    real!(0.0, 10.0, orders.order_weight),
+    real!(0.0, 1.0, orders.compliance_threshold),
+    real!(0.0, 1.0, orders.role_gate),
+    real!(0.0, 5.0, orders.basic_damage_mult),
+    real!(0.0, 5.0, orders.basic_guard_damage_mult),
+    real!(0.0, 2.0, orders.basic_stamina_share),
+    real!(0.0, 5.0, orders.basic_recovery_mult),
+    real!(0.0, 2.0, orders.synergy_damage_bonus),
+    real!(0.0, 1.0, orders.synergy_stamina_bonus),
+    real!(0.0, 1.0, orders.shield_wall_guard_share),
+    real!(0.0, 1.0, orders.shield_wall_stamina_share),
+    whole!(0.0, 20.0, orders.archer_volley_arrows),
+    real!(0.0, 2.0, orders.archer_volley_damage_share),
+    real!(0.0, 5.0, orders.archer_volley_scatter_mult),
+    real!(0.0, 2.0, orders.archer_volley_cooldown_share),
+    real!(0.0, 20.0, orders.warrior_lunge_distance),
+    real!(0.0, 5.0, orders.warrior_lunge_damage_mult),
+    real!(0.0, 2.0, orders.warrior_lunge_stamina_share),
+    real!(0.0, 1.0, orders.warrior_lunge_ai_coherence),
+    whole!(0.0, 3600.0, orders.warrior_lunge_cooldown_steps),
+    real!(0.0, 180.0, orders.auto_face_arc_deg),
+    real!(0.0, 360.0, orders.auto_face_rate_deg_per_sec),
+    real!(0.0, 200.0, orders.auto_face_range_metres),
+    real!(0.0, 10.0, archery.lane_width_metres),
+    real!(0.0, 50.0, archery.arc_cluster_radius),
+    real!(0.0, 2.0, archery.direct_expected_share),
+    real!(0.0, 2.0, archery.arc_hit_share),
+    real!(0.0, 200.0, archery.arc_stamina),
+    whole!(0.0, 3600.0, archery.arc_cooldown_steps),
+    whole!(0.0, 20.0, archery.arc_multishot_count),
+    real!(0.0, 2.0, archery.arc_arrow_damage_share),
+    real!(0.0, 5.0, archery.arc_scatter_mult),
+    real!(0.0, 5.0, archery.arc_exhausted_cooldown_mult),
+    real!(0.0, 10.0, archery.friend_risk_scatter_share),
+    whole!(0.0, 40.0, archery.scavenge_below_arrows),
+    real!(0.0, 100.0, archery.scavenge_max_distance_metres),
+    real!(0.0, 100.0, archery.scavenge_safe_enemy_metres),
+    real!(0.0, 100.0, archery.scavenge_source_safe_enemy_metres),
+    whole!(0.0, 40.0, archery.max_shooters_per_target),
+    real!(0.0, 600.0, gate.agency_bar_per_minute),
+    real!(0.0, 600.0, gate.command_cap_per_minute),
+    real!(0.0, 1.0, gate.preset_win_tolerance),
+    Field {
+        name: "gate.contact_minute_ticks",
+        min: 1.0,
+        max: 36000.0,
+        get: |t| t.gate.contact_minute_ticks as f32,
+        set: |t, v| t.gate.contact_minute_ticks = v.round() as u32,
+    },
+    Field {
+        name: "gate.spam_cadence_ticks",
+        min: 1.0,
+        max: 36000.0,
+        get: |t| t.gate.spam_cadence_ticks as f32,
+        set: |t, v| t.gate.spam_cadence_ticks = v.round() as u32,
+    },
+    Field {
+        name: "gate.committed_cadence_ticks",
+        min: 1.0,
+        max: 36000.0,
+        get: |t| t.gate.committed_cadence_ticks as f32,
+        set: |t, v| t.gate.committed_cadence_ticks = v.round() as u32,
+    },
+    Field {
+        name: "gate.script_cadence_ticks",
+        min: 1.0,
+        max: 36000.0,
+        get: |t| t.gate.script_cadence_ticks as f32,
+        set: |t, v| t.gate.script_cadence_ticks = v.round() as u32,
+    },
+    real!(-20.0, 20.0, gate.hand_shield_forward_metres),
+    real!(-20.0, 20.0, gate.hand_archer_back_metres),
+    real!(-20.0, 20.0, gate.hand_warrior_out_metres),
+    Field {
+        name: "gate.decision_debounce_ticks",
+        min: 1.0,
+        max: 36000.0,
+        get: |t| t.gate.decision_debounce_ticks as f32,
+        set: |t, v| t.gate.decision_debounce_ticks = v.round() as u32,
+    },
 ];

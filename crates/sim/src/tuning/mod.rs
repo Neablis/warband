@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 mod classes;
 mod fields;
+mod orders;
+
+pub use orders::{ArcheryTuning, OrdersTuning};
 
 pub use classes::{BowTuning, ClassTuning, ClassesTuning, EngagementTuning, NerveTuning};
 use classes::{default_classes, default_engagement, default_nerve};
@@ -163,6 +166,188 @@ pub struct Tuning {
     /// A share no walk reaches is off.
     #[serde(default = "recovery_off")]
     pub recovery_max_speed_share: f32,
+    /// Player-verb rows (M6 part 3), sequenced into the file by part 5.
+    #[serde(default)]
+    pub verbs: crate::combat::VerbTuning,
+    /// Aura recipe rows (M6 part 4): sources are data, never private code.
+    #[serde(default)]
+    pub aura: crate::stats::aura::AuraTuning,
+    /// Individual-execution rows (M6 part 5): how a soldier carries out
+    /// an order, never what purpose they choose.
+    #[serde(default)]
+    pub execution: ExecutionTuning,
+    /// Orders-reward rows (M6 playtest fixes): compliance, the
+    /// basic-action buff, commander synergy and the role unlocks.
+    #[serde(default)]
+    pub orders: OrdersTuning,
+    /// Archer shot-selection rows: direct versus arc, and the arc's
+    /// stamina, cooldown and multishot price.
+    #[serde(default)]
+    pub archery: ArcheryTuning,
+    /// Agency-gate measurement rows (M6 part 7): bars and scripted-arm
+    /// cadences. Measurement data, never a rule: changing a bar changes
+    /// no fight, only what the gate table calls passing.
+    #[serde(default)]
+    pub gate: GateTuning,
+}
+
+/// The M6 gate's bars and scripted arms, as tweakable data.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GateTuning {
+    /// Meaningful decisions a minute asked of the contact minute.
+    pub agency_bar_per_minute: f32,
+    /// Useful command actions a minute the command seat may spend.
+    pub command_cap_per_minute: f32,
+    /// Preset placement may trail hand placement by this win-rate share.
+    pub preset_win_tolerance: f32,
+    /// Ticks in the contact minute the agency proxy is read over.
+    pub contact_minute_ticks: u32,
+    /// Order-spam arm: re-issue cadence in ticks.
+    pub spam_cadence_ticks: u32,
+    /// Committed-orders arm: re-issue cadence in ticks.
+    pub committed_cadence_ticks: u32,
+    /// Scripted commander / adoption-report cadence in ticks.
+    pub script_cadence_ticks: u32,
+    /// Hand-placement arm: shields this many metres further forward.
+    pub hand_shield_forward_metres: f32,
+    /// Hand-placement arm: archers this many metres further back.
+    pub hand_archer_back_metres: f32,
+    /// Hand-placement arm: warriors this many metres further out.
+    pub hand_warrior_out_metres: f32,
+    /// A verb-class switch counts as a decision only if the last
+    /// counted switch was at least this many ticks ago: sustained
+    /// intent, not per-tick command jitter.
+    pub decision_debounce_ticks: u32,
+}
+
+impl Default for GateTuning {
+    fn default() -> Self {
+        Self {
+            agency_bar_per_minute: 6.0,
+            command_cap_per_minute: 8.0,
+            preset_win_tolerance: 0.10,
+            contact_minute_ticks: 3600,
+            spam_cadence_ticks: 10,
+            committed_cadence_ticks: 600,
+            script_cadence_ticks: 600,
+            hand_shield_forward_metres: 1.0,
+            hand_archer_back_metres: 1.0,
+            hand_warrior_out_metres: 1.0,
+            decision_debounce_ticks: 300,
+        }
+    }
+}
+
+impl GateTuning {
+    fn validate(&self) -> Result<(), String> {
+        for (name, value, min, max) in [
+            (
+                "gate.agency_bar_per_minute",
+                self.agency_bar_per_minute,
+                0.0,
+                600.0,
+            ),
+            (
+                "gate.command_cap_per_minute",
+                self.command_cap_per_minute,
+                0.0,
+                600.0,
+            ),
+            (
+                "gate.preset_win_tolerance",
+                self.preset_win_tolerance,
+                0.0,
+                1.0,
+            ),
+            (
+                "gate.hand_shield_forward_metres",
+                self.hand_shield_forward_metres,
+                -20.0,
+                20.0,
+            ),
+            (
+                "gate.hand_archer_back_metres",
+                self.hand_archer_back_metres,
+                -20.0,
+                20.0,
+            ),
+            (
+                "gate.hand_warrior_out_metres",
+                self.hand_warrior_out_metres,
+                -20.0,
+                20.0,
+            ),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(format!(
+                    "tuning: {name} is {value}, but must be from {min} to {max}"
+                ));
+            }
+        }
+        for (name, value) in [
+            ("gate.contact_minute_ticks", self.contact_minute_ticks),
+            ("gate.spam_cadence_ticks", self.spam_cadence_ticks),
+            ("gate.committed_cadence_ticks", self.committed_cadence_ticks),
+            ("gate.script_cadence_ticks", self.script_cadence_ticks),
+            ("gate.decision_debounce_ticks", self.decision_debounce_ticks),
+        ] {
+            if value == 0 || value > 36000 {
+                return Err(format!(
+                    "tuning: {name} is {value}, but must be from 1 to 36000"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How execution quality reads without an aura (M6 part 5). The aura
+/// channels multiply these; none of them chooses a purpose.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionTuning {
+    /// Share of target choices that break policy for the nearest enemy,
+    /// before the discipline channel divides it.
+    pub off_policy_share: f32,
+    /// Dressed-slot correction pace unaided, as a share of walk speed.
+    /// The correction channel multiplies it, capped at full pace.
+    pub correction_rate: f32,
+    /// Metres from its dressed slot a holding soldier will step out to
+    /// meet an enemy. Past it, the enemy is not theirs to chase.
+    pub leash_metres: f32,
+}
+
+impl Default for ExecutionTuning {
+    fn default() -> Self {
+        Self {
+            off_policy_share: 0.25,
+            correction_rate: 0.5,
+            leash_metres: 5.0,
+        }
+    }
+}
+
+impl ExecutionTuning {
+    fn validate(&self) -> Result<(), String> {
+        for (name, value, min, max) in [
+            (
+                "execution.off_policy_share",
+                self.off_policy_share,
+                0.0,
+                1.0,
+            ),
+            ("execution.correction_rate", self.correction_rate, 0.0, 1.0),
+            ("execution.leash_metres", self.leash_metres, 0.0, 50.0),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Err(format!(
+                    "tuning: {name} is {value}, but must be from {min} to {max}"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn recovery_off() -> f32 {
@@ -306,6 +491,12 @@ impl Default for Tuning {
             blocked_heavy_stamina: 12.0,
             backward_speed_share: 0.5,
             recovery_max_speed_share: 0.7,
+            verbs: crate::combat::VerbTuning::default(),
+            aura: crate::stats::aura::AuraTuning::default(),
+            execution: ExecutionTuning::default(),
+            orders: OrdersTuning::default(),
+            archery: ArcheryTuning::default(),
+            gate: GateTuning::default(),
         }
     }
 }
@@ -358,8 +549,17 @@ impl Tuning {
                 self.heavy.stamina, self.quick.stamina
             ));
         }
+        self.verbs.validate()?;
+        self.aura.validate()?;
+        self.execution.validate()?;
+        self.orders.validate()?;
+        self.archery.validate()?;
+        self.gate.validate()?;
         for (name, cost) in [
             ("quick.stamina", self.quick.stamina),
+            ("verbs.dash_stamina", self.verbs.dash_stamina),
+            ("verbs.brace_stamina", self.verbs.brace_stamina),
+            ("verbs.lane_stamina", self.verbs.lane_stamina),
             ("heavy.stamina", self.heavy.stamina),
             ("shove.stamina", self.shove.stamina),
             ("dodge_stamina", self.dodge_stamina),
@@ -513,9 +713,16 @@ mod tests {
     #[test]
     fn every_number_in_the_file_has_its_own_field() {
         let before = Tuning::default().to_ron();
+        // Aura recipes carry end-condition lists and a banner flag
+        // beside their numbers; those lines are not numbers and have
+        // no field. Every numeric line does.
         let numbers = before
             .lines()
-            .filter(|line| line.contains(':') && !line.trim_end().ends_with('('))
+            .filter(|line| {
+                line.split_once(':').is_some_and(|(_, value)| {
+                    value.trim().trim_end_matches(',').parse::<f32>().is_ok()
+                })
+            })
             .count();
         assert_eq!(Tuning::fields().len(), numbers);
 

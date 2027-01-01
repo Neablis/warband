@@ -5,7 +5,7 @@ use bevy::input::gamepad::{ButtonSettings, GamepadSettings};
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use sim::fighter::{Fighter, Stance};
+use sim::fighter::{Fighter, FighterId, Stance};
 use sim::troops::{Order, TroopKind};
 use sim::world::World as Fight;
 
@@ -16,6 +16,11 @@ use super::{
 use crate::SimState;
 use crate::draw::{AIM_HEIGHT, Zoom, to_pixels};
 use crate::feel::Shake;
+use crate::overlay::CommandUi;
+
+mod command;
+
+use command::command_seat;
 
 /// Lets a controller's right trigger count from a light pull.
 pub(crate) fn light_trigger(mut pads: Query<&mut GamepadSettings, Added<GamepadSettings>>) {
@@ -113,6 +118,80 @@ pub(super) fn pad_aim(point: Vec2) -> Vec2 {
     point.normalize_or_zero() * metres * crate::figure::PIXELS_PER_METRE
 }
 
+/// The command seat's frame state, bundled as one system parameter.
+type CommandFrame<'w, 's> = (
+    Option<ResMut<'w, SimState>>,
+    Option<ResMut<'w, CommandUi>>,
+    Commands<'w, 's>,
+    Local<'s, Option<FighterId>>,
+);
+
+/// The cursor on the ground, in metres, for the command seat.
+fn ground_cursor(
+    window: &Window,
+    camera: &Camera,
+    transform: &GlobalTransform,
+    shake: Vec2,
+) -> Option<Vec2> {
+    window.cursor_position().and_then(|cursor| {
+        camera
+            .viewport_to_world_2d(transform, cursor)
+            .ok()
+            .map(|pixels| (pixels - to_pixels(shake)) / crate::figure::PIXELS_PER_METRE)
+    })
+}
+
+/// Which way the possessed fighter faces: the right stick, or the
+/// cursor. The view was drawn jolted, and a hand that has not moved
+/// must not turn the fighter.
+#[allow(clippy::too_many_arguments)]
+fn possessed_aim(
+    sim: Option<&SimState>,
+    on_pad: bool,
+    point: Vec2,
+    window: &Window,
+    camera: &Camera,
+    camera_transform: &GlobalTransform,
+    shake: Vec2,
+) -> Vec2 {
+    let Some(sim) = sim else {
+        return Vec2::ZERO;
+    };
+    let aimed = (|| {
+        let player = sim.driver.possessed?;
+        let fighter = sim.world.fighters.iter().find(|f| f.id == player)?;
+        if on_pad {
+            return Some(if point == Vec2::ZERO {
+                nearest_enemy(&sim.world, fighter) * crate::figure::PIXELS_PER_METRE
+            } else {
+                pad_aim(point)
+            });
+        }
+        let cursor = window.cursor_position()?;
+        let cursor = camera.viewport_to_world_2d(camera_transform, cursor).ok()?;
+        // The view was drawn jolted, and a hand that has not moved must not
+        // turn the fighter. Nothing changes the shake between then and now.
+        let cursor = cursor - to_pixels(shake);
+        // Pointing at a body, not at the ground under its feet, faces it.
+        Some(cursor - to_pixels(fighter.pos) - Vec2::new(0.0, AIM_HEIGHT))
+    })();
+    aimed.unwrap_or_default()
+}
+
+/// The command seat's pad buttons this frame, from whichever pad.
+fn pad_command(pads: &Pads, stick: Vec2) -> command::PadCommand {
+    let pressed = |button| pads.iter().any(|(p, _)| p.just_pressed(button));
+    command::PadCommand {
+        north: pressed(GamepadButton::North),
+        prev: pressed(GamepadButton::DPadLeft),
+        next: pressed(GamepadButton::DPadRight),
+        stick,
+        place: pressed(GamepadButton::South),
+        cycle_order: pressed(GamepadButton::East),
+        fire: pressed(GamepadButton::Select),
+    }
+}
+
 /// Reads the keyboard, mouse, controllers and window into the latch.
 pub(crate) fn gather(
     (keys, mouse, pads): (
@@ -122,7 +201,7 @@ pub(crate) fn gather(
     ),
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<(&Camera, &GlobalTransform)>,
-    sim: Option<Res<SimState>>,
+    (mut sim, mut ui, mut commands, mut was_possessed): CommandFrame,
     // What was last drawn over the fight and to the view of it.
     (over_panel, shake): (Res<PointerOverPanel>, Res<Shake>),
     mut latch: ResMut<InputLatch>,
@@ -171,26 +250,34 @@ pub(crate) fn gather(
     });
 
     let (camera, camera_transform) = *camera;
-    let aim = sim
-        .and_then(|sim| {
-            let player = sim.driver.possessed?;
-            let fighter = sim.world.fighters.iter().find(|f| f.id == player)?;
-            if latch.hands.on_pad {
-                return Some(if point == Vec2::ZERO {
-                    nearest_enemy(&sim.world, fighter) * crate::figure::PIXELS_PER_METRE
-                } else {
-                    pad_aim(point)
-                });
-            }
-            let cursor = window.cursor_position()?;
-            let cursor = camera.viewport_to_world_2d(camera_transform, cursor).ok()?;
-            // The view was drawn jolted, and a hand that has not moved must not
-            // turn the fighter. Nothing changes the shake between then and now.
-            let cursor = cursor - to_pixels(shake.offset());
-            // Pointing at a body, not at the ground under its feet, faces it.
-            Some(cursor - to_pixels(fighter.pos) - Vec2::new(0.0, AIM_HEIGHT))
-        })
-        .unwrap_or_default();
+    if ui.is_none() {
+        // The view plugin's resource list is another part's; the
+        // command UI arrives with its first frame of input.
+        commands.insert_resource(CommandUi::default());
+    }
+    let cursor = ground_cursor(&window, camera, camera_transform, shake.offset());
+    let commanding = match (&mut sim, &mut ui) {
+        (Some(sim), Some(ui)) => command_seat(
+            pad_command(&pads, walk),
+            &keys,
+            &mouse,
+            cursor,
+            over_panel.0,
+            sim,
+            ui,
+            &mut was_possessed,
+        ),
+        _ => false,
+    };
+    let aim = possessed_aim(
+        sim.as_deref(),
+        latch.hands.on_pad,
+        point,
+        &window,
+        camera,
+        camera_transform,
+        shake.offset(),
+    );
     let keyed = Vec2::new(
         axis(KeyCode::KeyD, KeyCode::KeyA),
         axis(KeyCode::KeyW, KeyCode::KeyS),
@@ -198,12 +285,14 @@ pub(crate) fn gather(
     latch.frame(RawInput {
         mv: if walk == Vec2::ZERO { keyed } else { walk },
         aim,
-        primary_down: down(&mouse, MouseButton::Left),
-        secondary_down: down(&mouse, MouseButton::Right),
+        primary_down: !commanding && down(&mouse, MouseButton::Left),
+        secondary_down: !commanding && down(&mouse, MouseButton::Right),
         guard_down: down(&keys, KeyCode::ShiftLeft) || down(&keys, KeyCode::ShiftRight),
         dodge_down: down(&keys, KeyCode::Space),
         shove_down: down(&keys, KeyCode::KeyF),
-        pick: if keys.just_pressed(KeyCode::Digit1) {
+        pick: if commanding {
+            None
+        } else if keys.just_pressed(KeyCode::Digit1) {
             Some(TroopKind::Shield)
         } else if keys.just_pressed(KeyCode::Digit2) {
             Some(TroopKind::Warrior)
@@ -212,7 +301,9 @@ pub(crate) fn gather(
         } else {
             None
         },
-        order: if keys.just_pressed(KeyCode::KeyZ) {
+        order: if commanding {
+            None
+        } else if keys.just_pressed(KeyCode::KeyZ) {
             Some(Order::Hold)
         } else if keys.just_pressed(KeyCode::KeyX) {
             Some(Order::Advance)
@@ -221,7 +312,7 @@ pub(crate) fn gather(
         } else {
             None
         },
-        fire_toggle: keys.just_pressed(KeyCode::KeyG),
+        fire_toggle: !commanding && keys.just_pressed(KeyCode::KeyG),
         focused: window.focused,
         over_panel: over_panel.0,
         pad: RawPad {

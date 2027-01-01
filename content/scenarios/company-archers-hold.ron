@@ -1,0 +1,16 @@
+// Archers hold: 4 level 5 shields in front of 12 level 3 archers
+// in two ranks, against 18 level 1 warriors charging. Starts
+// paused in the command seat. Holding as placed loses mostly;
+// widening the shield line and the archers (right-drag) and
+// loosing - fire anyway, G - is what wins. Sending the shields
+// forward abandons the archers and loses. Alt+click or Enter
+// possesses an archer; Q returns to the command seat.
+(
+    version: 1, line_fight: true,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [5], order: Some(Hold), at: (-3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 12, class: Archer, levels: [3], order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 18, class: Warrior, levels: [1], order: Some(Advance), at: (9.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-archers", slot: 0)),
+)

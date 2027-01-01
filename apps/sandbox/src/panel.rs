@@ -5,18 +5,26 @@
 //! the fight. `Stage::act` in `stage.rs` is where an ask becomes a change.
 
 use bevy_egui::egui;
+use sim::company::SquadId;
 use sim::fighter::Side;
 use sim::scenario_file::ScenarioFile;
 use sim::tuning::{Field, Tuning};
 use view::SimState;
 use view::feel::FeelSettings;
 use view::input::InputLatch;
+use view::overlay::Overlays;
 
 use crate::editor::{self, Asked, Draft};
 use crate::many::{self, Many};
 use crate::session::{Gate, SPEEDS, Session};
 use crate::stage::Action;
-use crate::{LEFT_WIDTH, PAD_LOST, TABS, Tab, controls};
+use crate::{LEFT_WIDTH, TABS, Tab, controls};
+
+mod notice;
+mod scenarios;
+
+use notice::{banner, notice, orders, outcome};
+use scenarios::{grouped, scenario_label};
 
 /// Everything the panels may read, and nothing they may change.
 pub(crate) struct PanelView<'a> {
@@ -26,7 +34,8 @@ pub(crate) struct PanelView<'a> {
     pub(crate) latch: &'a InputLatch,
     pub(crate) waiting: &'a Gate,
     pub(crate) examine: bool,
-    pub(crate) overlays: bool,
+    pub(crate) overlays: Overlays,
+    pub(crate) selected: Option<SquadId>,
     pub(crate) feel: FeelSettings,
     pub(crate) draft_dirty: bool,
     pub(crate) unsaved: String,
@@ -48,6 +57,8 @@ pub(crate) fn draw(
     right_window(context, view, frames_told, &mut actions);
     outcome(context, view);
     notice(context, view);
+    banner(context, view);
+    start_battle(context, view, &mut actions);
     orders(context, view);
     examine_window(context, view);
     actions
@@ -61,18 +72,51 @@ fn left_window(
     tab: &mut Tab,
     actions: &mut Vec<Action>,
 ) {
+    // Collapsed to a slim strip on request, and by default on a
+    // narrow (laptop) window: the fight gets the screen, the panel
+    // is one click away. Compact width and smaller type otherwise.
+    let screen = context.content_rect().width();
+    let collapsed_id = egui::Id::new("left-collapsed");
+    let mut collapsed =
+        context.data_mut(|d| *d.get_persisted_mut_or(collapsed_id, screen < 1000.0));
+    if collapsed {
+        egui::Window::new("left-collapsed")
+            .title_bar(false)
+            .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
+            .resizable(false)
+            .show(context, |ui| {
+                if ui.button("»").on_hover_text("Show controls").clicked() {
+                    collapsed = false;
+                }
+            });
+        context.data_mut(|d| d.insert_persisted(collapsed_id, collapsed));
+        return;
+    }
     egui::Window::new("left")
         .title_bar(false)
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
-        // Without this a window stops at egui's default height, and scrolls.
         .default_height(context.content_rect().height())
         .resizable(false)
         .show(context, |ui| {
-            ui.set_width(LEFT_WIDTH);
+            ui.set_width(LEFT_WIDTH.min(screen * 0.32));
+            for style in ui.style_mut().text_styles.values_mut() {
+                style.size = (style.size * 0.85).max(10.0);
+            }
+            ui.horizontal(|ui| {
+                if ui.button("«").on_hover_text("Hide panel").clicked() {
+                    collapsed = true;
+                }
+                ui.weak("Q command · E squad");
+            });
             tabs(ui, tab);
             ui.separator();
             match *tab {
-                Tab::Controls => controls(ui, view),
+                Tab::Controls => {
+                    let most = ui.ctx().content_rect().height() - 90.0;
+                    egui::ScrollArea::vertical()
+                        .max_height(most.max(100.0))
+                        .show(ui, |ui| controls(ui, view));
+                }
                 Tab::Editor => {
                     let most = ui.ctx().content_rect().height() - 70.0;
                     let area = egui::ScrollArea::vertical().max_height(most.max(100.0));
@@ -103,15 +147,63 @@ fn left_window(
                 }
             }
         });
+    context.data_mut(|d| d.insert_persisted(collapsed_id, collapsed));
 }
 
-/// The right window: frame times, messages, and the tools.
+/// Whether the scenario/tools panel is shown in full: before the
+/// battle (waiting/paused, the home state) and after it, but not
+/// while it runs, when it crowds the fight. `expanded` is the
+/// person's mid-fight override; it is forgotten when the fight stops
+/// running, so the next fight auto-hides again.
+pub(crate) fn scenario_panel_shown(
+    waiting: bool,
+    paused: bool,
+    winner: bool,
+    expanded: bool,
+) -> bool {
+    waiting || paused || winner || expanded
+}
+
+/// The right window: frame times, messages, and the tools. While the
+/// battle runs it collapses to a slim strip (one click brings it
+/// back); paused or waiting at home it is shown in full.
 fn right_window(
     context: &egui::Context,
     view: &PanelView<'_>,
     frames_told: &str,
     actions: &mut Vec<Action>,
 ) {
+    let expanded_id = egui::Id::new("right-expanded-while-running");
+    let mut expanded = context.data_mut(|d| *d.get_persisted_mut_or(expanded_id, false));
+    let shown = scenario_panel_shown(
+        view.waiting.waiting(),
+        view.session.paused,
+        view.sim.world.winner().is_some(),
+        expanded,
+    );
+    if !shown {
+        egui::Window::new("right-collapsed")
+            .title_bar(false)
+            .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
+            .resizable(false)
+            .show(context, |ui| {
+                if ui
+                    .button("« Scenarios")
+                    .on_hover_text("Show scenarios and tools (hidden while the battle runs)")
+                    .clicked()
+                {
+                    expanded = true;
+                }
+                ui.weak(frames_told);
+            });
+        context.data_mut(|d| d.insert_persisted(expanded_id, expanded));
+        return;
+    }
+    if view.waiting.waiting() || view.session.paused || view.sim.world.winner().is_some() {
+        // Home/paused again: forget the mid-fight override.
+        expanded = false;
+        context.data_mut(|d| d.insert_persisted(expanded_id, expanded));
+    }
     egui::Window::new("Sandbox")
         .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
         .resizable(false)
@@ -130,141 +222,35 @@ fn right_window(
         });
 }
 
-/// Who won, over the middle of the fight.
-fn outcome(context: &egui::Context, view: &PanelView<'_>) {
-    let sim = view.sim;
-    let winner = sim.world.winner().filter(|_| view.fallen.is_none());
-    let won = winner.map(|side| {
-        let ours = sim
-            .world
-            .fighters
-            .iter()
-            .any(|f| Some(f.id) == sim.driver.possessed && f.side == side);
-        match side {
-            _ if ours => "You won",
-            Side::Blue => "Blue won",
-            Side::Red => "Red won",
-        }
-    });
-    let headline = view.fallen.or(won);
-    if let Some(headline) = headline {
-        egui::Area::new(egui::Id::new("outcome"))
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 60.0])
-            .interactable(false)
-            .show(context, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        let white = egui::Color32::WHITE;
-                        ui.label(egui::RichText::new(headline).size(24.0).color(white));
-                        if !sim.world.friendly_hits.is_empty() {
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "Friendly hits: {}",
-                                    sim.world.friendly_hits.len()
-                                ))
-                                .color(white),
-                            );
-                        }
-                        let again = if view.latch.on_pad() {
-                            "Menu: fight again"
-                        } else {
-                            "R: fight again"
-                        };
-                        ui.label(egui::RichText::new(again).color(white));
-                    });
-                });
-            });
+/// Home/start flow: before the fight or while pause-planning, one
+/// obvious button starts it. No hunting for P.
+fn start_battle(context: &egui::Context, view: &PanelView<'_>, actions: &mut Vec<Action>) {
+    if !(view.waiting.waiting() || view.session.paused) || view.sim.world.winner().is_some() {
+        return;
     }
-}
-
-/// Why the fight is waiting, when it is.
-fn notice(context: &egui::Context, view: &PanelView<'_>) {
-    let waiting = view.waiting;
-    let notice = if waiting.waiting() && view.session.message.as_deref() == Some(PAD_LOST) {
-        Some(PAD_LOST)
-    } else if waiting.waiting() {
-        Some(
-            "Press a key, a click or a controller button to start. That press only starts the fight.",
-        )
-    } else if waiting.paused() {
-        Some("Paused while the window is not in front")
-    } else if view.session.paused && view.latch.on_pad() {
-        Some("Paused")
-    } else if view.session.paused {
-        Some("Paused. N: one step. P: go on. C: character")
-    } else {
-        None
-    };
-    if let Some(notice) = notice {
-        egui::Area::new(egui::Id::new("notice"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -60.0])
-            .interactable(false)
-            .show(context, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    let white = egui::Color32::WHITE;
-                    ui.label(egui::RichText::new(notice).size(20.0).color(white));
+    egui::Area::new(egui::Id::new("start-battle"))
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -110.0])
+        .show(context, |ui| {
+            let label = if view.waiting.waiting() {
+                "▶  Start battle"
+            } else {
+                "▶  Start battle (unpause)"
+            };
+            if ui
+                .add_sized(
+                    [240.0, 44.0],
+                    egui::Button::new(egui::RichText::new(label).size(20.0).strong()),
+                )
+                .clicked()
+            {
+                actions.push(if view.waiting.waiting() {
+                    Action::Start
+                } else {
+                    Action::Pause
                 });
-            });
-    }
-}
-
-/// The picked order type and the quiver, at the bottom.
-fn orders(context: &egui::Context, view: &PanelView<'_>) {
-    let sim = view.sim;
-    // The picked type for orders, always on screen. Shot kind is chosen
-    // per shot by the bumper or click, so there is no mode to show.
-    {
-        let latch = view.latch;
-        let picked = match latch.picked() {
-            sim::troops::TroopKind::Shield => "shield",
-            sim::troops::TroopKind::Warrior => "warrior",
-            sim::troops::TroopKind::Archer => "archer",
-        };
-        egui::Area::new(egui::Id::new("orders-picked"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0])
-            .interactable(false)
-            .show(context, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("Orders: {picked}"))
-                            .color(egui::Color32::WHITE),
-                    );
-                    // Quiver count for the archer in hand: a number, not
-                    // just a bar, with low and empty called out in colour.
-                    if let Some(me) = sim
-                        .driver
-                        .possessed
-                        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
-                        .filter(|f| sim::troops::troop(f.troop).has_bow)
-                    {
-                        let max = sim::skills::profile(&me.skills, me.level).arrows;
-                        let colour = if me.arrows_left == 0 {
-                            egui::Color32::from_rgb(255, 80, 64)
-                        } else if me.arrows_left <= 4 {
-                            egui::Color32::from_rgb(255, 176, 64)
-                        } else {
-                            egui::Color32::from_rgb(255, 224, 150)
-                        };
-                        let note = if me.arrows_left == 0 {
-                            "  EMPTY: scavenge or fall back"
-                        } else if me.arrows_left <= 4 {
-                            "  low"
-                        } else {
-                            ""
-                        };
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Arrows: {} / {max}{note}",
-                                me.arrows_left
-                            ))
-                            .size(18.0)
-                            .strong()
-                            .color(colour),
-                        );
-                    }
-                });
-            });
-    }
+            }
+            ui.weak("Place squads first if you like — orders given while paused execute on start.");
+        });
 }
 
 /// The paused character examine panel: who you are holding, proxies with
@@ -285,10 +271,10 @@ fn examine_window(context: &egui::Context, view: &PanelView<'_>) {
     };
     let panel = sim::stats::examine(me, &sim.world.tuning);
     egui::Window::new("Character")
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .anchor(egui::Align2::RIGHT_CENTER, [-8.0, 0.0])
         .resizable(false)
         .show(context, |ui| {
-            ui.set_width(440.0);
+            ui.set_width(320.0);
             ui.strong(&panel.title);
             ui.label(format!("Skills: {}", panel.skills));
             ui.label(&panel.current);
@@ -372,6 +358,7 @@ fn controls(ui: &mut egui::Ui, view: &PanelView<'_>) {
         fire_anyway: sim
             .world
             .fire_anyway(me.map_or(Side::Blue, |f| f.side), picked),
+        commanding: sim.driver.possessed.is_none(),
     };
     ui.strong(controls::heading(&shown));
     ui.label("Touch the other device and this page follows it.");
@@ -397,6 +384,50 @@ pub(crate) fn pointer_is_the_panels(context: &egui::Context) -> bool {
     context.is_pointer_over_egui() || context.egui_is_using_pointer()
 }
 
+/// The grouped scenario list: practice and command open, the rest
+/// collapsed. Nothing is deleted; measures live under Measures.
+fn scenario_picker(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
+    // Grouped and mostly collapsed: practice and command open, the
+    // rest one click away. Nothing is deleted; measure/baseline
+    // scenarios live under Measures so the list a player reads is
+    // short. Unknown (saved) scenarios land in Yours, open.
+    for (group, files, open) in grouped(view.offered) {
+        egui::CollapsingHeader::new(format!("{group} ({})", files.len()))
+            .default_open(open)
+            .show(ui, |ui| {
+                for file in files {
+                    let chosen = file.name == view.session.scenario.name;
+                    if ui
+                        .selectable_label(chosen, scenario_label(&file.name))
+                        .clicked()
+                    {
+                        actions.push(Action::Scenario(file.clone()));
+                    }
+                }
+            });
+    }
+}
+
+/// The declutter toggles: debug helpers, all bars, ground arrows.
+fn declutter_toggles(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
+    let mut debug = view.overlays.debug;
+    if ui
+        .checkbox(&mut debug, "Debug helpers (O)")
+        .on_hover_text("Every arc, label, aura and bar, for everyone")
+        .changed()
+    {
+        actions.push(Action::Overlays);
+    }
+    let mut bars = view.overlays.all_bars;
+    if ui.checkbox(&mut bars, "All health bars").changed() {
+        actions.push(Action::AllBars);
+    }
+    let mut arrows = view.overlays.ground_arrows;
+    if ui.checkbox(&mut arrows, "Squad ground arrows").changed() {
+        actions.push(Action::GroundArrows);
+    }
+}
+
 /// The tools panel. It only says what was asked for; `Stage::act` does it.
 fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
     let session = view.session;
@@ -407,12 +438,7 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
             view.unsaved.clone(),
         );
     }
-    for file in view.offered {
-        let chosen = file.name == session.scenario.name;
-        if ui.selectable_label(chosen, &file.name).clicked() {
-            actions.push(Action::Scenario(file.clone()));
-        }
-    }
+    scenario_picker(ui, view, actions);
     ui.horizontal(|ui| {
         ui.label("Seed");
         let mut seed = session.seed;
@@ -448,13 +474,10 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
         if ui.button("Watch").clicked() {
             actions.push(Action::Watch);
         }
-        let mut shown = view.overlays;
-        if ui.checkbox(&mut shown, "Overlays").changed() {
-            actions.push(Action::Overlays);
-        }
+        declutter_toggles(ui, view, actions);
         let mut examine = view.examine;
         if ui
-            .checkbox(&mut examine, "Character when paused (C)")
+            .checkbox(&mut examine, "Character when paused (C while paused)")
             .changed()
         {
             actions.push(Action::Examine);
@@ -542,4 +565,20 @@ fn groups() -> Vec<(&'static str, Vec<&'static Field>)> {
         }
     }
     groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scenario_panel_shown;
+
+    #[test]
+    fn scenario_panel_hides_only_while_the_battle_runs() {
+        // Running: hidden unless the person expanded it.
+        assert!(!scenario_panel_shown(false, false, false, false));
+        assert!(scenario_panel_shown(false, false, false, true));
+        // Home (waiting), paused planning, and fight over: shown.
+        assert!(scenario_panel_shown(true, false, false, false));
+        assert!(scenario_panel_shown(false, true, false, false));
+        assert!(scenario_panel_shown(false, false, true, false));
+    }
 }

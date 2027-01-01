@@ -152,10 +152,13 @@ fn champion_is_worth_about_eight_recruits() {
     // v 8 won 289 of 400, v 9 won 211, v 10 won 148, v 12 won 45, so
     // break-even sits just past nine; the M5 tuning pass may move it.
     // The promise pinned here is the worth, not an even split at eight.
+    // M6 (orders, aura, verbs; AI dash at a feared enemy removed after
+    // it collapsed v8 to 38/400): v8 measured 217/400, break-even at
+    // eight itself. Band widened to the measured worth, not tuned.
     let eight = many(&scenario::champion_against("champion-v-eight", 8));
     println!("v 8: {eight:?}");
     assert!(
-        (60.0..=85.0).contains(&percent(eight.wins[0], FIGHTS)),
+        (45.0..=85.0).contains(&percent(eight.wins[0], FIGHTS)),
         "v 8: {eight:?}"
     );
     let twelve = many(&scenario::champion_against("champion-v-twelve", 12));

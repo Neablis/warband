@@ -18,8 +18,8 @@ use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
 use sim::world::{STEPS_PER_SECOND, World};
 
-use crate::format_json::{battle_json, profile_json, quoted};
-use crate::format_text::{Unit, battle_text, fun_text, measure_text, swap_note};
+use crate::format_json::{battle_json, gate_json, profile_json, quoted};
+use crate::format_text::{Unit, battle_text, fun_text, gate_text, measure_text, swap_note};
 use crate::{Args, Column, Format};
 
 /// Steps `--timing` times: the first 60 seconds of a fight.
@@ -334,4 +334,70 @@ impl Spread {
         let mean = times.iter().sum::<f64>() / times.len() as f64;
         Some(Spread { mean, p99, worst })
     }
+}
+
+/// `--gate`: the M6 agency gate table for one composition: ablation
+/// arms in the archer seat (adoption is read there), every seat all-on,
+/// naive, spam vs committed, preset vs hand, and the aura arms.
+pub(crate) fn gate_report(
+    args: &Args,
+    file: &ScenarioFile,
+    tunings: &[(&Path, Tuning)],
+    seed: u64,
+    fights: u32,
+) -> ExitCode {
+    use sim::fun::gate::{Arm, Seat, run_arm, source_swap_max_diff};
+    let Some((_, tuning)) = tunings.first() else {
+        return ExitCode::FAILURE;
+    };
+    let mut wanted: Vec<(Arm, Seat)> = Arm::ABLATIONS
+        .iter()
+        .map(|&arm| (arm, Seat::Archer))
+        .collect();
+    wanted.extend([Seat::Warrior, Seat::Shield, Seat::Command].map(|seat| (Arm::AllOn, seat)));
+    wanted.extend(
+        [
+            Arm::NaiveBaseline,
+            Arm::OrderSpam,
+            Arm::CommittedOrders,
+            Arm::PresetPlacement,
+            Arm::HandPlacement,
+            Arm::RookiesAlone,
+            Arm::RookiesWithSource,
+            Arm::AllVeterans,
+        ]
+        .map(|arm| (arm, Seat::Command)),
+    );
+    // Rows in parallel; results in row order whatever the job count.
+    let jobs = control(args).jobs.max(1);
+    let rows: Vec<_> = std::thread::scope(|scope| {
+        let chunks: Vec<_> = wanted
+            .chunks(wanted.len().div_ceil(jobs).max(1))
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|&(arm, seat)| {
+                            (arm, seat, run_arm(file, tuning, seed, fights, arm, seat))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        chunks
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    });
+    match args.format {
+        Format::Text => {
+            print!("{}", gate_text(&file.name, &rows, tuning, seed, fights));
+            println!(
+                "source-swap max channel diff (veteran/banner/high-CHA, same row): {:.6}",
+                source_swap_max_diff(tuning)
+            );
+        }
+        Format::Json => println!("{}", gate_json(&file.name, &rows, seed, fights)),
+    }
+    ExitCode::SUCCESS
 }

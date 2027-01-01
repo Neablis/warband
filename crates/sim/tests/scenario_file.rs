@@ -11,9 +11,9 @@ use sim::tuning::Tuning;
 const TEN: &str = r#"(
     version: 1,
     groups: [
-        (id: "blue", side: Blue, count: 10, at: (-4.0, 0.0), skill: (0.1, 0.9),
+        (id: "blue", side: Blue, count: 10, order: Some(Advance), at: (-4.0, 0.0), skill: (0.1, 0.9),
          shape: Line(ranks: 2, spacing: 1.2)),
-        (id: "red", side: Red, count: 10, at: (6.0, 0.0), shape: Scatter(spacing: 1.5)),
+        (id: "red", side: Red, count: 10, order: Some(Advance), at: (6.0, 0.0), shape: Scatter(spacing: 1.5)),
     ],
     player: Some((group: "blue", slot: 9)),
 )"#;

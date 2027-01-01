@@ -164,4 +164,26 @@ pub struct Fighter {
     /// guard breaks however many guard points remain. Set and cleared
     /// within the step that lands the blows.
     pub breath_broke: bool,
+    /// Orders-reward state (M6 playtest fixes), refreshed each step
+    /// from anchor, role and order behaviour. `order_buff` is the
+    /// live buff; the scores are the personal indicator's reading.
+    pub order_compliance: f32,
+    pub order_anchor_score: f32,
+    pub order_role_score: f32,
+    pub order_order_score: f32,
+    pub order_buff: bool,
+    /// Share of standing squadmates following orders, 0..1.
+    pub squad_coherence: f32,
+    /// Shields locked, by toggle or by holding rank dressed.
+    pub shield_wall_locked: bool,
+    /// The current swing is a warrior lunge step-in.
+    pub lunge_swing: bool,
+    /// Steps before this warrior may lunge-step again.
+    pub lunge_left: u16,
+    /// Steps before another arcing shot may start.
+    pub arc_left: u16,
+    /// Steps spent routed, for escape.
+    pub routed_steps: u32,
+    /// Fled while routed: down for standing, alive for casualties.
+    pub escaped: bool,
 }

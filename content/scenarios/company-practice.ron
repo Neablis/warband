@@ -1,0 +1,27 @@
+// Company practice: learn squad commanding with nobody shooting at
+// you. Your company (6 shields, 6 warriors, 6 archers) starts holding
+// rank; the red warriors far east are holding too, so nothing happens
+// until you order it. You start in a shield.
+//
+// 1. Q leaves the soldier for the command seat. The banner names the
+//    selected squad; E selects the next squad (Shift+E back), or
+//    click a squad to select it.
+// 2. Drag a selected squad to place it; right-drag to face and widen.
+// 3. Z hold, X advance, C fall back, B charge, G fire/hold fire,
+//    H shield wall. Try advancing the shields, then charging the
+//    warriors at the nearer red group; keep the archers behind.
+// 4. Q goes back into your soldier with orders standing; Enter in
+//    the command seat possesses the selected squad's next soldier.
+// Warriors lunge by themselves when their squad charges: watch for
+// it on the charge. R restarts the practice.
+(
+    version: 1,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 6, class: Shield, order: Some(Hold), at: (-6.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors", side: Blue, count: 6, class: Warrior, order: Some(Hold), at: (-6.0, 8.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, order: Some(Hold), at: (-10.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-dummies-near", side: Red, count: 6, class: Warrior, skill: (0.1, 0.1), order: Some(Hold), at: (14.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-dummies-far", side: Red, count: 6, class: Warrior, skill: (0.1, 0.1), order: Some(Hold), at: (24.0, -6.0), shape: Line(ranks: 1, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-shields", slot: 0)),
+)

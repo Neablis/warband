@@ -497,3 +497,321 @@ fn the_hash_sees_any_change() {
     assert_ne!(changed(|w| w.fighters[1].knock.y = 0.1), base);
     assert_ne!(changed(|w| w.fighters[1].knock_left = 3), base);
 }
+
+// ---- M6 part 2: orders, intent adoption, squad grouping ----
+
+use sim::company::{AdoptionKind, Anchor, SquadId, SquadOrder, TargetPolicy, Verb};
+use sim::troops::TroopKind;
+
+fn typed(side: Side, kind: TroopKind, pos: Vec2) -> Spawn {
+    Spawn {
+        troop: kind,
+        ..spawn(side, 1, pos)
+    }
+}
+
+/// Blue: 3 archers (0..3), 2 warriors (3..5); red: 3 warriors (5..8).
+fn company_world() -> World {
+    world_of(vec![
+        typed(Side::Blue, TroopKind::Archer, vec2(-10.0, -2.0)),
+        typed(Side::Blue, TroopKind::Archer, vec2(-10.0, 0.0)),
+        typed(Side::Blue, TroopKind::Archer, vec2(-10.0, 2.0)),
+        typed(Side::Blue, TroopKind::Warrior, vec2(-8.0, -1.0)),
+        typed(Side::Blue, TroopKind::Warrior, vec2(-8.0, 1.0)),
+        typed(Side::Red, TroopKind::Warrior, vec2(10.0, -2.0)),
+        typed(Side::Red, TroopKind::Warrior, vec2(10.0, 0.0)),
+        typed(Side::Red, TroopKind::Warrior, vec2(10.0, 2.0)),
+    ])
+}
+
+fn step_n(w: &mut World, n: u32) {
+    for _ in 0..n {
+        w.step(&none(), &mut Vec::new());
+    }
+}
+
+#[test]
+fn squads_group_by_side_and_type_at_spawn_with_anchor() {
+    let w = company_world();
+    assert_eq!(w.squads().len(), 3);
+    let archers = w.squad_of(FighterId(0)).expect("archer squad");
+    assert_eq!(w.squad(archers).expect("squad").members.len(), 3);
+    assert_ne!(archers, w.squad_of(FighterId(3)).expect("warrior squad"));
+    let anchor = w.squad(archers).expect("squad").anchor;
+    assert_eq!(anchor.pos, vec2(-10.0, 0.0));
+    assert_eq!(anchor.width, 4.0);
+    // No order invented: holding rank, executed from tick 0.
+    assert_eq!(w.executed_order(archers), Some(SquadOrder::HoldRank));
+    let snap = w.company_snapshot();
+    assert_eq!(snap.squads.len(), 3);
+    assert!(snap.adoptions.is_empty());
+}
+
+#[test]
+fn an_order_executes_at_its_commitment_tick_not_before() {
+    let mut w = company_world();
+    let squad = w.squad_of(FighterId(3)).expect("squad");
+    assert!(w.issue_squad_order(squad, SquadOrder::Advance));
+    let commit = w.squad(squad).expect("squad").commitment_until;
+    // Rookie latency: 3x the slowest member reaction (24 steps at skill 0.5
+    // is 20, so 60); whatever the stat data says, it is not instant.
+    assert!(commit > w.tick, "commit {commit} tick {}", w.tick);
+    let wait = commit - w.tick - 1;
+    step_n(&mut w, wait);
+    assert_eq!(w.executed_order(squad), Some(SquadOrder::HoldRank));
+    step_n(&mut w, 1);
+    assert_eq!(w.tick, commit);
+    assert_eq!(w.executed_order(squad), Some(SquadOrder::Advance));
+    // Adopted wholesale, exactly once, at the commitment tick.
+    let adopted: Vec<_> = w
+        .adoption_events()
+        .iter()
+        .filter(|e| e.kind == AdoptionKind::OrderAdopted)
+        .collect();
+    assert_eq!(adopted.len(), 1);
+    assert_eq!(adopted[0].tick, commit);
+}
+
+#[test]
+fn order_spam_executes_strictly_fewer_changes_than_committed_orders() {
+    let run = |every: u32| {
+        let mut w = company_world();
+        let squad = w.squad_of(FighterId(3)).expect("squad");
+        let mut flip = false;
+        while w.tick < 600 {
+            if w.tick.is_multiple_of(every) {
+                flip = !flip;
+                w.issue_squad_order(
+                    squad,
+                    if flip {
+                        SquadOrder::Advance
+                    } else {
+                        SquadOrder::FallBack
+                    },
+                );
+            }
+            w.step(&none(), &mut Vec::new());
+        }
+        (w.executed_order_changes(squad), w.state_hash())
+    };
+    let (spam, spam_hash) = run(10);
+    // Once per commitment window: latency is at most 72 ticks, so 90 is past it.
+    let (committed, _) = run(90);
+    println!("spam executed {spam}, committed executed {committed}, spam hash {spam_hash:016x}");
+    assert!(spam < committed, "spam {spam} committed {committed}");
+}
+
+#[test]
+fn reissuing_before_commitment_costs_nerve_and_time() {
+    let mut w = company_world();
+    let squad = w.squad_of(FighterId(3)).expect("squad");
+    let nerve_before = w.fighters[3].nerve;
+    w.issue_squad_order(squad, SquadOrder::Advance);
+    let first_commit = w.squad(squad).expect("squad").commitment_until;
+    step_n(&mut w, 10);
+    w.issue_squad_order(squad, SquadOrder::FallBack);
+    assert!(w.squad(squad).expect("squad").commitment_until > first_commit);
+    assert!(w.fighters[3].nerve < nerve_before);
+}
+
+#[test]
+fn a_possessed_archers_target_is_a_fact_not_an_order() {
+    let mut w = company_world();
+    let squad = w.squad_of(FighterId(0)).expect("squad");
+    // Archer 0 (possessed) chooses red 7; the fact is adopted exactly once
+    // however often the same choice is reported.
+    let command = Command {
+        verb: Some(Verb::PersonalShot {
+            target: Some(FighterId(7)),
+            arcing: false,
+        }),
+        ..Command::default()
+    };
+    for _ in 0..5 {
+        w.step(&only(0, command), &mut Vec::new());
+    }
+    let facts: Vec<_> = w
+        .adoption_events()
+        .iter()
+        .filter(|e| matches!(e.kind, AdoptionKind::FactAdopted { .. }))
+        .collect();
+    assert_eq!(facts.len(), 1);
+    assert_eq!(
+        facts[0].kind,
+        AdoptionKind::FactAdopted {
+            who: FighterId(0),
+            target: FighterId(7)
+        }
+    );
+    // Claimed-target accounting: other archers stay off 7 under Nearest,
+    // the claimant keeps her own target, and Focus overrides the claim.
+    assert_eq!(w.policy_target(squad, FighterId(0)), Some(FighterId(7)));
+    assert_ne!(w.policy_target(squad, FighterId(1)), Some(FighterId(7)));
+    assert!(w.set_target_policy(squad, TargetPolicy::Focus(FighterId(7))));
+    assert_eq!(w.policy_target(squad, FighterId(1)), Some(FighterId(7)));
+    // The squad order itself was never rewritten by the fact.
+    assert_eq!(w.executed_order(squad), Some(SquadOrder::HoldRank));
+}
+
+#[test]
+fn target_policies_pick_what_they_name() {
+    let mut w = company_world();
+    let squad = w.squad_of(FighterId(3)).expect("squad");
+    w.fighters[6].health = 5.0;
+    assert!(w.set_target_policy(squad, TargetPolicy::Weakest));
+    assert_eq!(w.policy_target(squad, FighterId(3)), Some(FighterId(6)));
+    w.fighters[6].health = 100.0;
+    assert!(w.set_target_policy(squad, TargetPolicy::Nearest));
+    assert_eq!(w.policy_target(squad, FighterId(3)), Some(FighterId(5)));
+    // RangedFirst: no red archers here, so it falls back to nearest.
+    assert!(w.set_target_policy(squad, TargetPolicy::RangedFirst));
+    assert_eq!(w.policy_target(squad, FighterId(3)), Some(FighterId(5)));
+}
+
+#[test]
+fn split_and_merge_keep_membership_anchor_and_order() {
+    let mut w = company_world();
+    let archers = w.squad_of(FighterId(0)).expect("squad");
+    let anchor = Anchor {
+        pos: vec2(-12.0, 3.0),
+        facing: Vec2::X,
+        width: 6.0,
+    };
+    w.issue_squad_order(archers, SquadOrder::MoveTo(anchor));
+    let commit = w.squad(archers).expect("squad").commitment_until;
+    step_n(&mut w, commit);
+    // MoveTo auto-face may rotate the anchor a little toward threat;
+    // place and width are the order, facing is autonomy's.
+    let held = w.squad(archers).expect("squad").anchor;
+    assert_eq!((held.pos, held.width), (anchor.pos, anchor.width));
+    assert!(held.facing.dot(anchor.facing) > 0.99, "{held:?}");
+    let split = w
+        .split_squad(archers, &[FighterId(2)])
+        .expect("split off one archer");
+    assert_eq!(w.squad(split).expect("squad").members, vec![FighterId(2)]);
+    assert_eq!(w.squad(split).expect("squad").anchor, held);
+    assert_eq!(w.executed_order(split), Some(SquadOrder::MoveTo(anchor)));
+    // No member in two squads.
+    let mut seen: Vec<FighterId> = w
+        .squads()
+        .iter()
+        .flat_map(|s| s.members.iter().copied())
+        .collect();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), 8);
+    assert!(w.merge_squads(archers, split));
+    assert_eq!(w.squad(archers).expect("squad").members.len(), 3);
+    assert!(w.squad(split).is_none());
+    assert_eq!(w.squad_of(FighterId(2)), Some(archers));
+}
+
+#[test]
+fn move_to_dresses_members_along_the_anchor_width() {
+    let mut w = company_world();
+    let warriors = w.squad_of(FighterId(3)).expect("squad");
+    let anchor = Anchor {
+        pos: vec2(-6.0, 0.0),
+        facing: Vec2::X,
+        width: 4.0,
+    };
+    w.issue_squad_order(warriors, SquadOrder::MoveTo(anchor));
+    let commit = w.squad(warriors).expect("squad").commitment_until;
+    step_n(&mut w, commit);
+    // Homes are the dressed slots: ends of the 4 m line facing +x.
+    assert_eq!(w.fighters[3].home, vec2(-6.0, -2.0));
+    assert_eq!(w.fighters[4].home, vec2(-6.0, 2.0));
+}
+
+#[test]
+fn hold_fire_and_shield_wall_are_toggles_beside_the_movement_order() {
+    let mut w = world_of(vec![
+        typed(Side::Blue, TroopKind::Shield, vec2(-5.0, 0.0)),
+        typed(Side::Blue, TroopKind::Archer, vec2(-8.0, 0.0)),
+        typed(Side::Red, TroopKind::Warrior, vec2(5.0, 0.0)),
+    ]);
+    let shields = w.squad_of(FighterId(0)).expect("squad");
+    let archers = w.squad_of(FighterId(1)).expect("squad");
+    w.issue_squad_order(shields, SquadOrder::Advance);
+    w.issue_squad_order(shields, SquadOrder::ShieldWall(true));
+    w.issue_squad_order(archers, SquadOrder::HoldFire);
+    let commit = w
+        .squads()
+        .iter()
+        .map(|s| s.commitment_until)
+        .max()
+        .expect("squads");
+    step_n(&mut w, commit);
+    assert!(w.shield_wall(shields));
+    assert!(w.hold_fire(archers));
+    // The movement order survived the toggle.
+    assert_eq!(w.executed_order(shields), Some(SquadOrder::Advance));
+    // Hold fire strips the shot; a personal shot (player trumps) does not.
+    let shot = Command {
+        shoot_pressed: true,
+        shoot_held: true,
+        face: Vec2::X,
+        ..Command::default()
+    };
+    w.step(&only(1, shot), &mut Vec::new());
+    assert!(!matches!(w.fighters[1].stance, Stance::Drawing { .. }));
+    w.issue_squad_order(archers, SquadOrder::FireAtWill);
+    let commit = w.squad(archers).expect("squad").commitment_until;
+    let wait = commit - w.tick;
+    step_n(&mut w, wait);
+    assert!(!w.hold_fire(archers));
+}
+
+#[test]
+fn squad_orders_ride_on_commands_like_everything_else() {
+    let mut w = company_world();
+    let warriors = w.squad_of(FighterId(3)).expect("squad");
+    let command = Command {
+        squad_order: Some((warriors, SquadOrder::Charge)),
+        squad_policy: Some((warriors, TargetPolicy::Weakest)),
+        ..Command::default()
+    };
+    w.step(&only(3, command), &mut Vec::new());
+    assert_eq!(
+        w.squad(warriors).expect("squad").target_policy,
+        TargetPolicy::Weakest
+    );
+    let commit = w.squad(warriors).expect("squad").commitment_until;
+    let wait = commit - w.tick;
+    step_n(&mut w, wait);
+    assert_eq!(w.executed_order(warriors), Some(SquadOrder::Charge));
+    // The legacy per-type view the old AI reads follows the squad.
+    assert_eq!(
+        w.order(Side::Blue, TroopKind::Warrior),
+        Some(sim::troops::Order::Commit)
+    );
+}
+
+#[test]
+fn same_seed_same_squad_hash_and_orders_move_it() {
+    let run = |order: bool| {
+        let mut w = company_world();
+        if order {
+            let squad = w.squad_of(FighterId(3)).expect("squad");
+            w.issue_squad_order(squad, SquadOrder::Advance);
+        }
+        step_n(&mut w, 120);
+        w.state_hash()
+    };
+    assert_eq!(run(true), run(true));
+    assert_ne!(run(true), run(false));
+}
+
+#[test]
+fn adoption_ablation_turns_off_claims_and_events() {
+    let mut w = company_world();
+    w.ablations.adoption = false;
+    let squad = w.squad_of(FighterId(0)).expect("squad");
+    assert!(!w.adopt_fact(FighterId(0), FighterId(7)));
+    assert!(w.adoption_events().is_empty());
+    // Without adoption accounting, policy may still pick the claimed target
+    // for someone else if it is their policy target.
+    assert!(w.set_target_policy(squad, TargetPolicy::Focus(FighterId(7))));
+    assert_eq!(w.policy_target(squad, FighterId(1)), Some(FighterId(7)));
+    let _ = SquadId(0);
+}

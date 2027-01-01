@@ -92,7 +92,8 @@ Mitchell amends a gate.
 
 ## Conventions
 
-- Branches: `claude/m<N>-part<K>-<slug>` for a milestone part, `claude/<slug>` otherwise.
+- Branches: `claude/m<N>-part<K>-<slug>` for a milestone part (`sunny/m<N>-part<K>-<slug>`
+  where the plan names it, as M6 does), `claude/<slug>` or `sunny/<slug>` otherwise.
 - Commits: `feat:`, `fix:`, `docs:`, `chore:`, `test:`; one logical change each. No secrets, no model
   ids, no private details.
 - Engine versions are pinned exactly and change only between milestones.

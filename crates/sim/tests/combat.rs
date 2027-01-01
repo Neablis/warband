@@ -4,11 +4,13 @@
 //! a 14 step wind-up lands on step 14.
 
 use glam::{Vec2, vec2};
-use sim::combat::{Caught, Event};
+use sim::combat::{Caught, Event, VerbRefusal, VerbState, VerbTuning, advance_verbs, apply_verb};
 use sim::command::{Command, orders};
+use sim::company::Verb;
 use sim::dice::Dice;
 use sim::fighter::{AttackKind, FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
+use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
 
@@ -29,6 +31,12 @@ const IDLE: Command = Command {
     aim: Vec2::ZERO,
     order: None,
     fire_anyway: None,
+    squad_order: None,
+    squad_policy: None,
+    split_squad: None,
+    merge_squads: None,
+    verb: None,
+    adopt_target: None,
 };
 /// Down and up again within the step.
 const CLICK: Command = Command {
@@ -1687,4 +1695,683 @@ fn no_breath_comes_back_while_moving_fast() {
     let (stamina, guard) = (w.fighters[0].stamina, w.fighters[0].guard);
     play(&mut w, 60, |_| (IDLE, IDLE));
     assert!(w.fighters[0].stamina > stamina && w.fighters[0].guard > guard);
+}
+
+// ---- M6 part 3: player verbs -------------------------------------------
+// Verbs are shared primitives gated by kit properties (a heavy blade, an
+// arrow-stopping guard, a bow), never by class name, and priced in
+// stamina and cooldown from `VerbTuning` data. `apply_verb` is what a
+// command carrying a `Verb` resolves to; `advance_verbs` runs once a
+// step before new verbs are applied, as the world wiring will.
+
+fn verb_world(fighters: &[(Side, TroopKind, Vec2)]) -> World {
+    let spawns = fighters
+        .iter()
+        .map(|&(side, troop, pos)| Spawn {
+            side,
+            level: 1,
+            ai_skill: 0.5,
+            pos,
+            stands: false,
+            troop,
+            order: None,
+            fire_anyway: false,
+            arrows: None,
+            skills: Vec::new(),
+            abilities: None,
+            modifiers: Vec::new(),
+        })
+        .collect();
+    let scenario = Scenario {
+        name: "verbs".to_owned(),
+        spawns,
+        player: None,
+        stalemate_draw: true,
+        line_fight: false,
+        objective: Default::default(),
+    };
+    World::new(&scenario, Tuning::default(), 1)
+}
+
+fn states(w: &World) -> Vec<VerbState> {
+    vec![VerbState::default(); w.fighters.len()]
+}
+
+fn fire(
+    w: &mut World,
+    st: &mut [VerbState],
+    who: FighterId,
+    verb: Verb,
+    verbs: &VerbTuning,
+    events: &mut Vec<Event>,
+) -> Result<(), VerbRefusal> {
+    let tuning = Tuning::default();
+    apply_verb(&mut w.fighters, st, who, verb, &tuning, verbs, events)
+}
+
+fn advance(w: &mut World, st: &mut [VerbState], verbs: &VerbTuning, events: &mut Vec<Event>) {
+    let tuning = Tuning::default();
+    advance_verbs(&mut w.fighters, st, &tuning, verbs, events);
+}
+
+#[test]
+fn dash_strike_closes_and_strikes_for_exactly_its_stamina_row() {
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Warrior, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(4.0, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert_eq!(w.fighters[0].stamina, 100.0 - verbs.dash_stamina);
+    for _ in 0..verbs.dash_steps {
+        advance(&mut w, &mut st, &verbs, &mut events);
+    }
+    // It stopped on arrival in reach instead of dashing through the target.
+    assert!(
+        w.fighters[0].pos.x > 1.9 && w.fighters[0].pos.x < 2.3,
+        "{}",
+        w.fighters[0].pos
+    );
+    assert_eq!(w.fighters[1].health, 75.0, "derived quick damage, whole");
+    assert!(events.iter().any(
+        |e| matches!(e, Event::Hurt { who: B, amount, .. } if (*amount - 25.0).abs() < 0.001)
+    ));
+}
+
+#[test]
+fn dash_with_no_one_to_strike_travels_its_row_distance_scaled_by_walk() {
+    // A shield has a heavy blade too, so the primitive is hers as well;
+    // her slower walk shortens it by the stat ratio, not by class code.
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Shield, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(30.0, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike {
+            dir: vec2(2.0, 0.0),
+        },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    for _ in 0..verbs.dash_steps {
+        advance(&mut w, &mut st, &verbs, &mut events);
+    }
+    let want = verbs.dash_distance * 2.4 / 3.0;
+    assert!(
+        (w.fighters[0].pos.x - want).abs() < 0.001,
+        "{} vs {want}",
+        w.fighters[0].pos.x
+    );
+    assert_eq!(w.fighters[1].health, 100.0);
+}
+
+#[test]
+fn dash_short_of_stamina_fails_cleanly_with_no_partial_move() {
+    let mut w = duel_of(1, 1, 6.0);
+    let mut st = states(&w);
+    let verbs = VerbTuning::default();
+    w.fighters[0].stamina = verbs.dash_stamina - 0.1;
+    let mut events = Vec::new();
+    let refused = fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    );
+    assert_eq!(refused, Err(VerbRefusal::Tired));
+    assert_eq!(w.fighters[0].pos, Vec2::ZERO);
+    assert_eq!(w.fighters[0].stamina, verbs.dash_stamina - 0.1);
+    assert_eq!(w.fighters[0].stance, Stance::Ready);
+    // No cooldown was spent on the refusal: with breath back it fires.
+    w.fighters[0].stamina = 100.0;
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+}
+
+#[test]
+fn dash_cannot_fire_during_its_cooldown_and_can_on_the_first_tick_after() {
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Warrior, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(30.0, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning {
+        dash_cooldown_steps: 30,
+        ..VerbTuning::default()
+    };
+    let mut events = Vec::new();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    for _ in 0..29 {
+        advance(&mut w, &mut st, &verbs, &mut events);
+        w.step(&[IDLE, IDLE], &mut events);
+    }
+    let refused = fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    );
+    assert_eq!(refused, Err(VerbRefusal::OnCooldown { left: 1 }));
+    advance(&mut w, &mut st, &verbs, &mut events);
+    w.step(&[IDLE, IDLE], &mut events);
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_stagger_interrupts_the_dash_before_it_strikes() {
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Warrior, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(3.0, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning {
+        dash_cooldown_steps: 0,
+        ..VerbTuning::default()
+    };
+    let mut events = Vec::new();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    advance(&mut w, &mut st, &verbs, &mut events);
+    let stopped_at = w.fighters[0].pos;
+    w.fighters[0].stance = Stance::Staggered { left: 12 };
+    for _ in 0..verbs.dash_steps {
+        advance(&mut w, &mut st, &verbs, &mut events);
+    }
+    assert_eq!(w.fighters[0].pos, stopped_at);
+    assert_eq!(w.fighters[1].health, 100.0);
+}
+
+#[test]
+fn brace_pulse_retimes_a_held_guard_for_exactly_its_row() {
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Shield, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(6.0, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning::default();
+    w.fighters[0].stance = Stance::Guarding;
+    w.fighters[0].guard_age = 100;
+    let mut events = Vec::new();
+    fire(&mut w, &mut st, A, Verb::BracePulse, &verbs, &mut events).unwrap();
+    assert_eq!(w.fighters[0].stamina, 100.0 - verbs.brace_stamina);
+    assert_eq!(w.fighters[0].stance, Stance::Guarding);
+    assert_eq!(w.fighters[0].guard_age, 0, "the pulse is the timing");
+    let refused = fire(&mut w, &mut st, A, Verb::BracePulse, &verbs, &mut events);
+    assert_eq!(
+        refused,
+        Err(VerbRefusal::OnCooldown {
+            left: verbs.brace_cooldown_steps
+        })
+    );
+}
+
+#[test]
+fn brace_inside_its_window_resists_a_lane_shove_and_outside_it_does_not() {
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Shield, Vec2::ZERO),
+        (Side::Red, TroopKind::Shield, vec2(1.2, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning {
+        lane_cooldown_steps: 0,
+        ..VerbTuning::default()
+    };
+    w.fighters[1].facing = Vec2::NEG_X;
+    let mut events = Vec::new();
+    fire(&mut w, &mut st, B, Verb::BracePulse, &verbs, &mut events).unwrap();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::LaneShove { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert_eq!(
+        w.fighters[1].pos,
+        vec2(1.2, 0.0),
+        "braced: the lane does not move"
+    );
+    assert_eq!(w.fighters[1].pinned_left, 0);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::ShoveResisted { who: B, by: A }))
+    );
+    for _ in 0..verbs.brace_window_steps {
+        advance(&mut w, &mut st, &verbs, &mut events);
+    }
+    w.fighters[0].stance = Stance::Ready;
+    w.fighters[0].stamina = 100.0;
+    events.clear();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::LaneShove { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert!(
+        w.fighters[1].pinned_left > 0,
+        "window over: the shove takes"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Pinned { who: B, by: A }))
+    );
+}
+
+#[test]
+fn lane_shove_displaces_by_its_row_distance_for_exactly_its_row() {
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Shield, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(1.2, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::LaneShove { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert_eq!(w.fighters[0].stamina, 100.0 - verbs.lane_stamina);
+    assert_eq!(w.fighters[1].pinned_left, Tuning::default().pin_steps);
+    for _ in 0..20 {
+        w.step(&[IDLE, IDLE], &mut events);
+    }
+    let want = 1.2 + verbs.lane_distance;
+    assert!(
+        (w.fighters[1].pos.x - want).abs() < 0.001,
+        "{} vs {want}",
+        w.fighters[1].pos.x
+    );
+}
+
+#[test]
+fn lane_shove_respects_pin_immunity_and_caps_its_targets() {
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Shield, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(1.0, 0.8)),
+        (Side::Red, TroopKind::Warrior, vec2(1.0, -0.8)),
+        (Side::Red, TroopKind::Warrior, vec2(1.3, 0.0)),
+        (Side::Red, TroopKind::Warrior, vec2(1.2, 0.45)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::LaneShove { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    let pinned = events
+        .iter()
+        .filter(|e| matches!(e, Event::Pinned { .. }))
+        .count();
+    assert_eq!(pinned, usize::from(verbs.lane_max_targets));
+
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Shield, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(1.2, 0.0)),
+    ]);
+    let mut st = states(&w);
+    w.fighters[1].pin_immune_left = 10;
+    let mut events = Vec::new();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::LaneShove { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert_eq!(w.fighters[1].pos, vec2(1.2, 0.0));
+    assert_eq!(w.fighters[1].pinned_left, 0);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::ShoveResisted { who: B, by: A }))
+    );
+    // The whiff into immunity still cost the row: commitment, not a probe.
+    assert_eq!(w.fighters[0].stamina, 100.0 - verbs.lane_stamina);
+}
+
+#[test]
+fn verbs_refuse_the_wrong_kit_without_cost() {
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Archer, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(6.0, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    for (who, verb) in [
+        (A, Verb::DashStrike { dir: Vec2::X }),
+        (A, Verb::BracePulse),
+        (A, Verb::LaneShove { dir: Vec2::X }),
+        (B, Verb::BracePulse),
+        (B, Verb::LaneShove { dir: Vec2::X }),
+        (
+            B,
+            Verb::PersonalShot {
+                target: Some(A),
+                arcing: false,
+            },
+        ),
+    ] {
+        assert_eq!(
+            fire(&mut w, &mut st, who, verb, &verbs, &mut events),
+            Err(VerbRefusal::WrongKit),
+            "{verb:?}"
+        );
+    }
+    assert_eq!(w.fighters[0].stamina, w.fighters[0].stats.max_stamina);
+    assert_eq!(w.fighters[1].stamina, 100.0);
+}
+
+#[test]
+fn verb_rows_are_data_a_tweak_moves_cost_and_distance() {
+    let verbs = VerbTuning {
+        dash_stamina: 5.0,
+        dash_distance: 1.4,
+        dash_steps: 7,
+        ..VerbTuning::default()
+    };
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Warrior, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(30.0, 0.0)),
+    ]);
+    let mut st = states(&w);
+    let mut events = Vec::new();
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::DashStrike { dir: Vec2::X },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert_eq!(w.fighters[0].stamina, 95.0);
+    for _ in 0..verbs.dash_steps {
+        advance(&mut w, &mut st, &verbs, &mut events);
+    }
+    assert!(
+        (w.fighters[0].pos.x - 1.4).abs() < 0.001,
+        "{}",
+        w.fighters[0].pos.x
+    );
+    // The rows round-trip as data and refuse nonsense by name.
+    let text = ron::to_string(&verbs).unwrap();
+    assert_eq!(ron::from_str::<VerbTuning>(&text).unwrap(), verbs);
+    let bad = VerbTuning {
+        dash_distance: -1.0,
+        ..verbs
+    };
+    assert!(bad.validate().unwrap_err().contains("dash_distance"));
+}
+
+fn personal_world() -> (World, Vec<VerbState>) {
+    // Archer, a shield in the lane, the named target behind her.
+    let w = verb_world(&[
+        (Side::Blue, TroopKind::Archer, Vec2::ZERO),
+        (Side::Red, TroopKind::Shield, vec2(10.0, 0.0)),
+        (Side::Red, TroopKind::Warrior, vec2(20.0, 0.0)),
+    ]);
+    let st = states(&w);
+    (w, st)
+}
+
+fn loose_personal(w: &mut World, st: &mut [VerbState], hold: u32) -> Vec<Event> {
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    for step in 0..hold + 120 {
+        advance(w, st, &verbs, &mut events);
+        let archer = Command {
+            face: Vec2::X,
+            shoot_held: step < hold,
+            ..IDLE
+        };
+        let shield = Command {
+            face: Vec2::NEG_X,
+            guard: true,
+            ..IDLE
+        };
+        w.step(&[archer, shield, IDLE], &mut events);
+    }
+    events
+}
+
+#[test]
+fn a_personal_flat_shot_is_stopped_by_the_shield_in_the_lane() {
+    let (mut w, mut st) = personal_world();
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    let target = FighterId(2);
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::PersonalShot {
+            target: Some(target),
+            arcing: false,
+        },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert!(matches!(
+        w.fighters[0].stance,
+        Stance::Drawing { arcing: false, .. }
+    ));
+    let events = loose_personal(&mut w, &mut st, 80);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::Shot {
+            who: A,
+            arcing: false
+        }
+    )));
+    assert_eq!(w.fighters[2].health, 100.0, "the named target is untouched");
+    assert_eq!(
+        w.fighters[1].health, 100.0,
+        "the shield took it on the guard"
+    );
+    assert!(w.fighters[1].guard < 150.0);
+    assert_eq!(
+        w.fighters[0].arrows_left, 19,
+        "same ammo rules as any archer"
+    );
+}
+
+#[test]
+fn a_personal_arcing_shot_clears_the_shield_and_lands_on_the_named_target() {
+    let (mut w, mut st) = personal_world();
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    let target = FighterId(2);
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::PersonalShot {
+            target: Some(target),
+            arcing: true,
+        },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert!(
+        matches!(w.fighters[0].stance, Stance::Drawing { arcing: true, aim, .. } if aim == vec2(20.0, 0.0))
+    );
+    let events = loose_personal(&mut w, &mut st, 110);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::Shot {
+            who: A,
+            arcing: true
+        }
+    )));
+    assert_eq!(w.fighters[1].health, 100.0);
+    assert_eq!(w.fighters[1].guard, 150.0, "the arc never asked the shield");
+    assert!(
+        w.fighters[2].health < 100.0,
+        "landed on the named target: {}",
+        w.fighters[2].health
+    );
+}
+
+#[test]
+fn a_personal_shot_tracks_its_target_and_can_be_reaimed_mid_draw() {
+    let (mut w, mut st) = personal_world();
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    let target = FighterId(2);
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::PersonalShot {
+            target: Some(target),
+            arcing: true,
+        },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    w.fighters[2].pos = vec2(18.0, 6.0);
+    advance(&mut w, &mut st, &verbs, &mut events);
+    assert!(matches!(w.fighters[0].stance, Stance::Drawing { aim, .. } if aim == vec2(18.0, 6.0)));
+    // Re-aim flat at the shield without restarting the draw.
+    let drawn_before = match w.fighters[0].stance {
+        Stance::Drawing { drawn, .. } => drawn,
+        s => panic!("{s:?}"),
+    };
+    fire(
+        &mut w,
+        &mut st,
+        A,
+        Verb::PersonalShot {
+            target: Some(B),
+            arcing: false,
+        },
+        &verbs,
+        &mut events,
+    )
+    .unwrap();
+    assert!(
+        matches!(w.fighters[0].stance, Stance::Drawing { arcing: false, drawn, .. } if drawn == drawn_before)
+    );
+    assert!(w.fighters[0].facing.x > 0.99);
+}
+
+#[test]
+fn a_personal_shot_refuses_friends_the_fallen_and_an_empty_quiver() {
+    let (mut w, mut st) = personal_world();
+    let verbs = VerbTuning::default();
+    let mut events = Vec::new();
+    let friend = Verb::PersonalShot {
+        target: Some(A),
+        arcing: false,
+    };
+    assert_eq!(
+        fire(&mut w, &mut st, A, friend, &verbs, &mut events),
+        Err(VerbRefusal::BadTarget)
+    );
+    w.fighters[2].stance = Stance::Down;
+    let fallen = Verb::PersonalShot {
+        target: Some(FighterId(2)),
+        arcing: true,
+    };
+    assert_eq!(
+        fire(&mut w, &mut st, A, fallen, &verbs, &mut events),
+        Err(VerbRefusal::BadTarget)
+    );
+    w.fighters[2].stance = Stance::Ready;
+    w.fighters[0].arrows_left = 0;
+    let empty = Verb::PersonalShot {
+        target: Some(FighterId(2)),
+        arcing: false,
+    };
+    assert_eq!(
+        fire(&mut w, &mut st, A, empty, &verbs, &mut events),
+        Err(VerbRefusal::NoShot)
+    );
+    w.fighters[0].arrows_left = 5;
+    w.fighters[0].shot_left = 10;
+    assert_eq!(
+        fire(&mut w, &mut st, A, empty, &verbs, &mut events),
+        Err(VerbRefusal::NoShot)
+    );
+    assert_eq!(
+        w.fighters[0].stance,
+        Stance::Ready,
+        "no refusal started a draw"
+    );
 }

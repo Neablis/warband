@@ -94,6 +94,10 @@ test("unknown or cyclic dependencies and a partial integration order fail", () =
   assert.ok(problems(at(partial)).some((p) => /integration order must name every part/.test(p)));
 });
 
+test("a sunny part branch passes the same wall as a claude one", () => {
+  assert.deepEqual(problems(at(PLAN.replaceAll("claude/m6-part", "sunny/m6-part"))), []);
+});
+
 test("a branch that is not this part's, and acceptance with no red-first evidence, fail", () => {
   const branch = PLAN.replace("claude/m6-part2-habits", "claude/m6-part3-habits");
   assert.ok(problems(at(branch)).some((p) => /worktree \/ branch must name/i.test(p)));

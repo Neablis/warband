@@ -43,6 +43,11 @@ fn traced(distance: f32) -> Trace {
             facing: Vec2::X,
             stance: Stance::Ready,
             nearest_enemy: distance,
+            ally_spread: 0.0,
+            to_ally_centroid: 0.0,
+            aura_latency: 1.0,
+            aura_correction: 1.0,
+            aura_sources: 0,
         })
         .collect();
     trace
@@ -722,4 +727,121 @@ fn a_share_of_a_few_events_has_a_range_as_wide_as_so_few_allow() {
     // With many, the fights redrawn are the range.
     let [unseen, ..] = ranges(30);
     assert_eq!(unseen, (1.0, 1.0));
+}
+
+/// M6 agency proxies: a still player is a turret, verb changes count, ally
+/// damage concentrated on one enemy is full focus.
+#[test]
+fn agency_proxies_measure_turret_verbs_and_focus() {
+    let mut trace = traced(10.0);
+    trace.fighters.push(entrant(FighterId(2), Side::Blue));
+    trace.fighters.push(entrant(FighterId(3), Side::Red));
+    for (i, command) in trace.commands.iter_mut().enumerate() {
+        command.guard = i % 2 == 0;
+    }
+    trace.events = vec![
+        hurt(60, FOE, FighterId(2), 30.0, Caught::Open),
+        hurt(120, FOE, FighterId(2), 10.0, Caught::Open),
+    ];
+    let facts = scored(&trace, None);
+    assert!(facts.still > 90, "still {}", facts.still);
+    // Part 7: switches are debounced sustained intent, so guard
+    // toggling every tick counts twice in 600 ticks, not 599 times.
+    assert_eq!(facts.verb_switches, 2, "switches {}", facts.verb_switches);
+    assert_eq!(facts.ally_damage, 40.0);
+    assert_eq!(facts.ally_damage_top, 40.0);
+    let raw = alone(facts).raw;
+    assert!(value(raw.turret_share).is_some_and(|v| v > 0.9));
+    assert_eq!(value(raw.focus_share), Some(1.0));
+    assert!(value(raw.verb_switches_a_minute).is_some_and(|v| v > 0.0));
+}
+
+#[test]
+fn contact_agency_counts_only_the_contact_minute() {
+    // Hand-computed: contact at tick 60 (first Hurt involving player),
+    // contact minute 3600 ticks. Verb switches before contact count as
+    // approach, in the window as contact, after it as resolution.
+    let mut trace = traced(1.0);
+    trace.steps = 7200;
+    trace.commands = vec![Command::default(); 7200];
+    trace.stances = vec![Stance::Ready; 7200];
+    trace.samples = (0..=1200)
+        .map(|i| Sample {
+            tick: i * 6,
+            pos: Vec2::ZERO,
+            facing: Vec2::X,
+            stance: Stance::Ready,
+            nearest_enemy: 1.0,
+            ally_spread: 0.0,
+            to_ally_centroid: 0.0,
+            aura_latency: 1.0,
+            aura_correction: 1.0,
+            aura_sources: 0,
+        })
+        .collect();
+    trace.events = vec![hurt(60, FOE, ME, 1.0, Caught::Open)];
+    // One switch in approach (tick 10), two in contact (100, 200),
+    // one in resolution (4000): guard on/off toggles the verb class.
+    for tick in [10usize, 500, 1000, 4000] {
+        trace.commands[tick - 1].guard = true;
+    }
+    let facts = scored(&trace, None);
+    assert_eq!(facts.phase_agency, [1, 2, 1], "debounced switches by phase");
+    assert!(facts.phase_live[1] > 0);
+    let profile = alone(facts);
+    assert!(profile.raw.contact_agency_a_minute.is_some());
+    assert!(profile.raw.approach_agency_a_minute.is_some());
+}
+
+#[test]
+fn command_actions_and_overrides_are_counted() {
+    use sim::company::{SquadId, SquadOrder};
+    let mut trace = traced(1.0);
+    trace.commands[10].squad_order = Some((SquadId(0), SquadOrder::Advance));
+    trace.commands[20].adopt_target = Some(FOE);
+    let facts = scored(&trace, None);
+    assert_eq!(facts.command_actions, 1);
+    assert_eq!(facts.overrides, 2);
+}
+
+#[test]
+fn gate_arms_differ_only_where_they_say() {
+    use sim::fun::gate::{Arm, Seat, run_arm, source_swap_max_diff};
+    let file = ScenarioFile::from_ron(include_str!("../../../content/scenarios/company-mixed.ron"))
+        .expect("company-mixed loads");
+    let tuning = Tuning::default();
+    assert_eq!(source_swap_max_diff(&tuning), 0.0, "same row, same field");
+    let on = run_arm(&file, &tuning, 1, 4, Arm::AllOn, Seat::Archer);
+    let off = run_arm(&file, &tuning, 1, 4, Arm::AdoptionOff, Seat::Archer);
+    assert!(on.facts.adoptions > 0, "adoption on records events");
+    assert_eq!(off.facts.adoptions, 0, "adoption off records none");
+    let spam = run_arm(&file, &tuning, 1, 4, Arm::OrderSpam, Seat::Command);
+    let committed = run_arm(&file, &tuning, 1, 4, Arm::CommittedOrders, Seat::Command);
+    assert!(
+        spam.facts.command_actions > committed.facts.command_actions,
+        "spam issues more: {} vs {}",
+        spam.facts.command_actions,
+        committed.facts.command_actions
+    );
+    // Recorded, not asserted: at the shipped latency an order lands
+    // inside the spam cadence, so spam executes often; whether it
+    // beats committed orders on outcome is the gate's question.
+    assert!(spam.executed_order_changes > 0.0);
+    assert!(committed.executed_order_changes > 0.0);
+}
+
+#[test]
+fn formation_ablation_zeroes_correction() {
+    use sim::execution::correction_mv;
+    use sim::scenario::Scenario;
+    use sim::world::World;
+    let file = ScenarioFile::from_ron(include_str!("../../../content/scenarios/company-mixed.ron"))
+        .expect("loads");
+    let scenario: Scenario = file.expand(1);
+    let mut world = World::new(&scenario, Tuning::default(), 1);
+    let own = world.fighters[0].clone();
+    let slot = own.pos + Vec2::new(3.0, 0.0);
+    assert!(correction_mv(&world, &own, slot).length() > 0.0);
+    world.ablations.formation = false;
+    assert_eq!(correction_mv(&world, &own, slot), Vec2::ZERO);
 }

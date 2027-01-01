@@ -102,8 +102,10 @@ fn a_wound_alone_restarts_the_quiet_clock() {
 fn a_long_fight_with_blows_is_not_cut_short() {
     let scenario = by_name("champion-v-twenty").expect("built in");
     let result = fight::run(&scenario, &Tuning::default(), 1, fight::MAX_STEPS, None);
-    // 1507 steps with the M5 ground rules on (1626 before them).
-    assert_eq!((result.draw, result.steps), (None, 1507));
+    // 904 steps at M6 close: ordered advance and verb timing close
+    // it faster than M5 (1507), slower than the 1079 measured before
+    // AI dash at a feared enemy was removed.
+    assert_eq!((result.draw, result.steps), (None, 904));
 }
 
 /// Cancels the run as the fifth seed is set up.
@@ -154,8 +156,8 @@ fn a_step_budget_keeps_the_first_fights_that_fit() {
 fn swapping_sides_swaps_the_wins() {
     let uneven = ScenarioFile::from_ron(
         "(version: 1, stalemate_draw: false, groups: [\
-         (id: \"a\", side: Blue, count: 1, levels: [9], skill: (0.8, 0.8), at: (-3.0, 0.0)),\
-         (id: \"b\", side: Red, count: 1, at: (4.0, 0.0))])",
+         (id: \"a\", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-3.0, 0.0)),\
+         (id: \"b\", side: Red, count: 1, order: Some(Advance), at: (4.0, 0.0))])",
     )
     .expect("it loads");
     let tuning = Tuning::default();

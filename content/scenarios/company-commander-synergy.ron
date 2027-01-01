@@ -1,0 +1,23 @@
+// M6 playtest fixes measure: the same company both sides. Blue is
+// placed and ordered coherently (shields front, warriors on the
+// flanks, archers behind, all advancing) so compliance, the
+// basic-action buff, the role unlocks and commander synergy are
+// live. Red is the same troops unordered: archers in front,
+// warriors in the middle, shields at the back, everyone advancing.
+// Blue outperforming Red here is troops outperforming their sum
+// under good orders; the orders-neutral tuning arm on this file
+// isolates the buff itself from the placement. You start as a
+// shield; Q is the command seat.
+(
+    version: 1, line_fight: true,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 6, class: Shield, order: Some(Advance), at: (-3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors-north", side: Blue, count: 3, class: Warrior, order: Some(Advance), at: (-3.8, 5.4), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors-south", side: Blue, count: 3, class: Warrior, order: Some(Advance), at: (-3.8, -5.4), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, order: Some(Advance), at: (-8.2, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 6, class: Archer, order: Some(Advance), at: (3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-warriors", side: Red, count: 6, class: Warrior, order: Some(Advance), at: (6.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-shields", side: Red, count: 6, class: Shield, order: Some(Advance), at: (8.2, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-shields", slot: 0)),
+)

@@ -179,7 +179,7 @@ mod tests {
                 .systems
                 .iter()
                 .any(|(_, system, _)| system.system_type() == mark),
-            "no one hit would get bars"
+            "a blocked blow's breath tell would never show"
         );
         Ok(())
     }

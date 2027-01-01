@@ -15,8 +15,8 @@ use sim::tuning::Tuning;
 fn mirror(count: u16) -> ScenarioFile {
     ScenarioFile::from_ron(&format!(
         "(version: 1, player: Some((group: \"blue\", slot: 1)), groups: [\
-         (id: \"blue\", side: Blue, count: {count}, at: (-3.0, 0.0)),\
-         (id: \"red\", side: Red, count: {count}, at: (3.0, 0.0))])"
+         (id: \"blue\", side: Blue, count: {count}, order: Some(Advance), at: (-3.0, 0.0)),\
+         (id: \"red\", side: Red, count: {count}, order: Some(Advance), at: (3.0, 0.0))])"
     ))
     .expect("a scenario")
 }
@@ -170,8 +170,8 @@ fn a_fight_far_beyond_the_others_is_named_with_its_seed() {
 fn a_sides_output_is_the_points_the_other_side_lost() {
     let champion = ScenarioFile::from_ron(
         "(version: 1, groups: [\
-         (id: \"a\", side: Blue, count: 1, levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0)),\
-         (id: \"b\", side: Red, count: 12, levels: [1, 3], at: (3.0, 0.0),\
+         (id: \"a\", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0)),\
+         (id: \"b\", side: Red, count: 12, order: Some(Advance), levels: [1, 3], at: (3.0, 0.0),\
           shape: Column(files: 4, spacing: 1.2))])",
     )
     .expect("a scenario");
@@ -252,8 +252,8 @@ fn anomalies(report: &Report, is: impl Fn(Odd) -> bool) -> Vec<(u32, u64)> {
 fn a_level_that_returns_under_its_points_is_named() {
     let twelve = ScenarioFile::from_ron(
         "(version: 1, groups: [\
-         (id: \"a\", side: Blue, count: 1, levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0)),\
-         (id: \"b\", side: Red, count: 12, at: (3.0, 0.0),\
+         (id: \"a\", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0)),\
+         (id: \"b\", side: Red, count: 12, order: Some(Advance), at: (3.0, 0.0),\
           shape: Column(files: 5, spacing: 1.2))])",
     )
     .expect("a scenario");
@@ -629,7 +629,7 @@ fn mixed_mirror(groups: &[(&str, u16, f32)]) -> ScenarioFile {
     for (side, x) in [("Blue", -1.0), ("Red", 1.0)] {
         for (i, (levels, count, at)) in groups.iter().enumerate() {
             text += &format!(
-                "(id: \"{side}{i}\", side: {side}, count: {count}, levels: [{levels}], \
+                "(id: \"{side}{i}\", side: {side}, count: {count}, order: Some(Advance), levels: [{levels}], \
                  at: ({:?}, 0.0)),",
                 x * *at
             );

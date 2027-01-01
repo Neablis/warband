@@ -23,8 +23,8 @@
 //!   a multishot per full +6.
 //! - WIS: reaction steps and arc scatter divided by (1 + 4% per point),
 //!   guard arc +1 degree, nerve +2%.
-//! - CHA: nerve +3%, command radius +5% (derived and shown; no rule reads
-//!   the radius yet, it is the placeholder a command system will spend).
+//! - CHA: nerve +3%, command radius +5%, and aura source derivation
+//!   (below): charisma scaled by level is one aura recipe row.
 //!
 //! Gear, skills-as-items and scenario overrides speak [`StatModifier`]:
 //! additive first, then multiplicative, with the *total* multiplier per
@@ -39,10 +39,28 @@ use crate::skills::{self, Skill};
 use crate::troops::TroopKind;
 use crate::tuning::Tuning;
 
+#[path = "aura.rs"]
+pub mod aura;
 #[path = "stats_examine.rs"]
 mod examine;
 
 pub use examine::{Examine, ExamineLine, ProxyLine, examine, sheet_lines};
+
+/// The aura source this fighter emits, if any, through the same
+/// derivation every recipe shares (`aura::troop_source`): strongest of
+/// charisma-scaled-by-level, level past its threshold, and named-skill
+/// rows wins, so nobody stacks with themselves. Examine/overlay data
+/// for the field it feeds is `aura::examine` / `aura::overlay`.
+pub fn aura_source_for(
+    id: crate::company::AuraSourceId,
+    fighter: crate::fighter::FighterId,
+    abilities: Abilities,
+    level: u8,
+    skills: &[Skill],
+    tuning: &aura::AuraTuning,
+) -> Option<crate::company::AuraSource> {
+    aura::troop_source(id, fighter, abilities.cha, level, skills, tuning)
+}
 
 /// The six proxies. Scores run 1..=30 as written in a scenario file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -159,8 +177,8 @@ pub struct DerivedStats {
     pub multishot_spread: f32,
     /// The nerve a line fight starts from and recovers toward.
     pub nerve: f32,
-    /// How far a commander's presence reaches. Derived and displayed;
-    /// no rule spends it yet.
+    /// How far a commander's presence reaches, derived and displayed.
+    /// Aura reach itself is a recipe row in `aura`, not this number.
     pub command_radius: f32,
 }
 

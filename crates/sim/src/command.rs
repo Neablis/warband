@@ -3,6 +3,7 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::company::{SquadId, SquadOrder, TargetPolicy, Verb};
 use crate::fighter::FighterId;
 use crate::troops::{Order, TroopKind};
 
@@ -31,6 +32,23 @@ pub struct Command {
     pub order: Option<(TroopKind, Order)>,
     /// Set whether one type on this fighter's side may fire with a friend at risk.
     pub fire_anyway: Option<(TroopKind, bool)>,
+    /// An order to one squad, in the only command language (M6). Player,
+    /// squad AI and army AI all give orders this way; the order is adopted
+    /// wholesale and executes at its commitment tick.
+    pub squad_order: Option<(SquadId, SquadOrder)>,
+    /// A new target policy for one squad.
+    pub squad_policy: Option<(SquadId, TargetPolicy)>,
+    /// Split every member of one type out of a squad into its own squad:
+    /// splitting the warriors out is a command decision, not a menu.
+    pub split_squad: Option<(SquadId, TroopKind)>,
+    /// Merge the second squad into the first.
+    pub merge_squads: Option<(SquadId, SquadId)>,
+    /// A timed individual action (M6 part 3 resolves them; a personal
+    /// shot's target is adopted as fact by part 2's accounting).
+    pub verb: Option<Verb>,
+    /// This fighter's chosen target, reported as a fact for the squad to
+    /// account for, not an order for the squad to copy.
+    pub adopt_target: Option<FighterId>,
 }
 
 /// Far more than any fight holds, and a list this long is still cheap.

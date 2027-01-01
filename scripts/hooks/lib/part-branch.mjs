@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 
-// A milestone part's branch: `claude/m<N>-part<K>-<slug>`, with K >= 1 and N a
+// A milestone part's branch: `claude/m<N>-part<K>-<slug>` or
+// `sunny/m<N>-part<K>-<slug>` (M6 onward, matching part 0), with K >= 1 and N a
 // milestone number with an optional letter. Part 0 is prose only and lives on the
 // session's own branch, which never matches. The part-only rules (opens as a
 // draft, the review nudge after a push) apply on these branches and nowhere else.
-export const PART_BRANCH = /^claude\/m\d+[a-z]?-part[1-9]\d*/;
+export const PART_BRANCH = /^(?:claude|sunny)\/m\d+[a-z]?-part[1-9]\d*/;
 
 /** True when `branch` (optionally `owner:branch` or `refs/heads/...`) is a part's. */
 export function isPartBranch(branch) {

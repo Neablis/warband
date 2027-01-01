@@ -1,5 +1,11 @@
-//! The opponent. It sends the same `Command` a player does, and knows others only as
-//! they were its reaction time ago.
+//! The opponent as an executor (M6 part 5): the same `Command` a player sends, others
+//! known only as they were its reaction time ago, its squad's order carried out at
+//! its execution quality. Commands choose purpose, target policy and claimed targets
+//! divide the work; the local brain spaces, faces, times verbs and fights who is in
+//! reach. Macro purpose-choosing for individuals is stripped: no shield protect
+//! assignments, archer target scoring, behind-the-line posts or objective-seeking.
+//! A low archer scavenging safe arrows is execution, not purpose; her order resumes
+//! her after. With no order a squad holds its anchor.
 
 use std::f32::consts::PI;
 
@@ -7,19 +13,24 @@ use glam::Vec2;
 
 use crate::combat;
 use crate::command::Command;
+use crate::company::Verb;
 use crate::dice::Dice;
+use crate::execution::{self, Purpose};
 use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
 use crate::maths;
 use crate::power::points;
-use crate::troops::{Order, TroopKind, troop};
+use crate::troops::{TroopKind, troop};
 use crate::world::{STEPS_PER_SECOND, World};
 
-/// Steps between one choice of intent and the next.
-const THINK_EVERY: u16 = 6;
+mod archer;
+mod broken;
+use archer::{archer_act, scavenge_command};
+use broken::{decided_command, nearest_enemy, routed_command, validity_pick};
+
+const THINK_EVERY: u16 = 6; // steps between choices of intent
 /// Steps a blocked blow goes on looking like an opening, once it has been noticed.
 const COUNTER_WINDOW: u16 = 12;
-/// Steps of seeing a guard before it counts as one that will not drop.
-const GUARD_IS_HABIT: u16 = 30;
+const GUARD_IS_HABIT: u16 = 30; // steps of seeing a guard before it is a habit
 /// Below this share of stamina it backs off, until it has recovered to `RESTED`.
 const EXHAUSTED: f32 = 0.25;
 const RESTED: f32 = 0.5;
@@ -51,15 +62,6 @@ const BEHIND: f32 = 0.5;
 /// The most that keeping the other enemies on one side adds to a walk. Below the 1 of a
 /// step toward or from the target, so that it bends such a step and never undoes it.
 const CLEAR: f32 = 0.5;
-
-/// Protect score at which a shield leaves the generic fight for its archer.
-const PROTECT_ENGAGE: f32 = 16.0;
-/// Steps a protect assignment is committed before an ordinary switch.
-const PROTECT_COMMIT: u32 = 180;
-/// Steps between protect rescoring, staggered by id.
-const PROTECT_RECHECK: u32 = 30;
-/// At most this many shields assigned to one protect threat.
-const PROTECT_CAP: u16 = 2;
 
 /// What the AI is trying to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,18 +121,9 @@ pub struct Mind {
     think_phase: u32,
     /// Aim error for the shot being drawn, radians, rolled when it starts.
     aim_error: f32,
-    /// Tick until which an archer keeps its chosen target without rescoring.
-    archer_until: u32,
-    /// Shield protect assignment: the friendly archer being covered and the
-    /// enemy threatening her. Public so measures and a future view tell can
-    /// read who a shield thinks it is protecting.
-    pub protect_archer: Option<FighterId>,
-    pub protect_threat: Option<FighterId>,
-    /// Protect-threat changes after the first assignment: the thrashing metric.
-    pub protect_switches: u32,
-    protect_until: u32,
-    protect_recheck: u32,
-    protect_score: f32,
+    /// Target choices that broke squad policy for the nearest enemy:
+    /// the discipline measure. The aura discipline channel cuts it.
+    pub off_policy_swaps: u32,
 }
 
 impl Mind {
@@ -162,13 +155,7 @@ impl Mind {
             turn,
             think_phase: u32::from(think_phase),
             aim_error: 0.0,
-            archer_until: 0,
-            protect_archer: None,
-            protect_threat: None,
-            protect_switches: 0,
-            protect_until: 0,
-            protect_recheck: 0,
-            protect_score: 0.0,
+            off_policy_swaps: 0,
         }
     }
 }
@@ -210,186 +197,10 @@ struct Around {
     ally_flanks: bool,
 }
 
-/// Per-side archer accounts for one step, worked out once by the driver:
-/// allies committed to each enemy, and arrow damage already flying at
-/// them. Recomputing these per archer is quadratic in a crowd.
-#[derive(Default)]
-pub struct Accounts {
-    pub committed: [Vec<u16>; 2],
-    pub incoming: [Vec<f32>; 2],
-    /// Centre of each side's standing shields, if any.
-    pub shield_line: [Option<Vec2>; 2],
-    /// Shields already assigned to each enemy as a protect threat, per side.
-    pub protect_committed: [Vec<u16>; 2],
-    /// Top protect candidates per side, worked out once a step so a shield
-    /// never rescans every archer against every enemy.
-    pub protect_candidates: [Vec<ProtectCandidate>; 2],
-}
-
-/// One enemy threatening one friendly archer, as scored once a step.
-#[derive(Clone, Copy)]
-pub struct ProtectCandidate {
-    pub archer: FighterId,
-    pub threat: FighterId,
-    pub archer_pos: Vec2,
-    pub threat_pos: Vec2,
-    /// Where a shield stands to be between them.
-    pub post: Vec2,
-    pub score: f32,
-    /// The threat has got past the shield line toward the archer.
-    pub past_line: bool,
-    /// Melee threat (engage/shove) rather than a bow to block.
-    pub melee: bool,
-}
-
-impl Accounts {
-    pub fn refresh(&mut self, world: &World, minds: &[Mind]) {
-        for side in 0..2 {
-            self.committed[side].clear();
-            self.committed[side].resize(world.fighters.len(), 0);
-            self.incoming[side].clear();
-            self.incoming[side].resize(world.fighters.len(), 0.0);
-            self.protect_committed[side].clear();
-            self.protect_committed[side].resize(world.fighters.len(), 0);
-            self.protect_candidates[side].clear();
-        }
-        for (f, mind) in world.fighters.iter().zip(minds) {
-            if f.troop != TroopKind::Shield || f.stance == Stance::Down {
-                continue;
-            }
-            let side = usize::from(f.side == crate::fighter::Side::Red);
-            if let Some(at) = mind
-                .protect_threat
-                .and_then(|id| usize::try_from(id.0).ok())
-                && let Some(count) = self.protect_committed[side].get_mut(at)
-            {
-                *count += 1;
-            }
-        }
-        self.shield_line = [None, None];
-        let mut shield_sum = [Vec2::ZERO; 2];
-        let mut shield_n = [0u32; 2];
-        for a in world.fighters.iter().filter(|a| a.stance != Stance::Down) {
-            let side = usize::from(a.side == crate::fighter::Side::Red);
-            if a.troop == TroopKind::Shield {
-                shield_sum[side] += a.pos;
-                shield_n[side] += 1;
-            }
-            if let Some(at) = a.target.and_then(|id| usize::try_from(id.0).ok())
-                && let Some(count) = self.committed[side].get_mut(at)
-            {
-                *count += 1;
-            }
-        }
-        for side in 0..2 {
-            if shield_n[side] > 0 {
-                self.shield_line[side] = Some(shield_sum[side] / shield_n[side] as f32);
-            }
-        }
-        self.fill_protect_candidates(world);
-        for arrow in &world.projectiles {
-            let side = usize::from(arrow.side == crate::fighter::Side::Red);
-            for (at, f) in world.fighters.iter().enumerate() {
-                if f.side == arrow.side || f.stance == Stance::Down {
-                    continue;
-                }
-                let threatened = if arrow.arcing {
-                    arrow.landing.distance(f.pos) <= 1.0
-                } else {
-                    let step = arrow.vel;
-                    let t = ((f.pos - arrow.pos).dot(step) / step.length_squared().max(0.01))
-                        .clamp(0.0, f32::from(arrow.left) / f32::from(STEPS_PER_SECOND));
-                    (arrow.pos + step * t).distance(f.pos) <= 0.6
-                };
-                if threatened {
-                    self.incoming[side][at] += world.tuning.quick.health_damage;
-                }
-            }
-        }
-    }
-
-    /// Score enemies threatening friendly archers, top few per archer.
-    /// A threat is an enemy closing on an archer with a clear path, one who
-    /// has got between the shield line and her, one targeting her, or a bow
-    /// drawing on her. Local only: archers with no shield near get none.
-    fn fill_protect_candidates(&mut self, world: &World) {
-        for archer in world
-            .fighters
-            .iter()
-            .filter(|f| f.troop == TroopKind::Archer && f.stance != Stance::Down)
-        {
-            let side = usize::from(archer.side == crate::fighter::Side::Red);
-            let Some(line) = self.shield_line[side] else {
-                continue;
-            };
-            if line.distance(archer.pos) > 18.0 {
-                continue;
-            }
-            let mut mine: Vec<ProtectCandidate> = Vec::new();
-            for enemy in world
-                .fighters
-                .iter()
-                .filter(|f| f.side != archer.side && f.stance != Stance::Down && !f.routed)
-            {
-                let d = enemy.pos.distance(archer.pos);
-                let melee = enemy.troop != TroopKind::Archer;
-                if !melee || d > 13.0 {
-                    continue;
-                }
-                let vel = world.seen(enemy.id, 0).map_or(Vec2::ZERO, |s| s.vel);
-                let closing = if d > 0.1 {
-                    vel.dot((archer.pos - enemy.pos) / d)
-                } else {
-                    0.0
-                };
-                // Past the line: on the archer's side of the shield centroid,
-                // or nearer her than the line is.
-                let to_line = line - archer.pos;
-                let past_line = melee
-                    && ((enemy.pos - archer.pos).dot(to_line) < to_line.length_squared() * 0.55
-                        || d < to_line.length());
-                let mut score = 34.0 / (1.0 + d) + closing.max(0.0) * 5.0;
-                if past_line {
-                    score += 26.0;
-                }
-                if enemy.target == Some(archer.id) {
-                    score += 12.0;
-                }
-                if archer.health < 55.0 {
-                    score += 8.0; // she is being hit; cover matters more
-                }
-                if melee && d < 4.0 {
-                    score += 18.0;
-                }
-                let post = archer.pos
-                    + (enemy.pos - archer.pos).normalize_or_zero() * if melee { 1.7 } else { 1.4 };
-                mine.push(ProtectCandidate {
-                    archer: archer.id,
-                    threat: enemy.id,
-                    archer_pos: archer.pos,
-                    threat_pos: enemy.pos,
-                    post,
-                    score,
-                    past_line,
-                    melee,
-                });
-            }
-            mine.sort_by(|a, b| b.score.total_cmp(&a.score));
-            mine.truncate(4);
-            self.protect_candidates[side].extend(mine);
-        }
-    }
-}
-
-/// What `me` does this step. `places` counts, for each fighter, those holding a place
-/// against it, and is kept up to date.
-pub fn decide(
-    world: &World,
-    me: FighterId,
-    mind: &mut Mind,
-    places: &mut [u8],
-    accounts: &Accounts,
-) -> Command {
+/// What `me` does this step: execute its squad's order. `places`
+/// counts, for each fighter, those holding a place against it, and is
+/// kept up to date.
+pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) -> Command {
     let Some(own) = usize::try_from(me.0)
         .ok()
         .and_then(|i| world.fighters.get(i))
@@ -399,11 +210,93 @@ pub fn decide(
     if own.stance == Stance::Down {
         return Command::default();
     }
+    if let Some(command) = routed_command(world, own, mind, places) {
+        return command;
+    }
+    if let Some(command) = decided_command(world, own, mind, places) {
+        return command;
+    }
     let skill = own.ai_skill.clamp(0.0, 1.0);
     let delay = own.stats.reaction_steps;
-    let Some(mut enemy) = choose_target(world, own, delay, places, mind.engaging) else {
+    let order = world
+        .squad_of(me)
+        .and_then(|squad| world.executed_order(squad))
+        .unwrap_or_default();
+    let purpose = execution::purpose(order);
+    let slot = execution::dressed_slot(world, own);
+
+    // Local target choice within policy on the think cadence;
+    // stale targets break it. Routed enemies chased only on charge.
+    let nearest = nearest_enemy(
+        world,
+        own,
+        delay,
+        places,
+        mind.engaging,
+        purpose == Purpose::Charge,
+    );
+    let validity_pick = validity_pick(world, own, mind, purpose, nearest.as_ref());
+    let spread = world.tick.wrapping_add(mind.think_phase);
+    let rethink =
+        validity_pick || !mind.has_thought || spread.is_multiple_of(u32::from(THINK_EVERY));
+    if rethink || mind.target.is_none() {
+        mind.has_thought = true;
+        let policy = if world.ablations.policy {
+            world.squad_of(me).and_then(|squad| {
+                if validity_pick {
+                    return world.policy_target(squad, me);
+                }
+                match world.squad(squad).map(|s| s.target_policy) {
+                    // Nearest keeps stickiness unless claimed targets
+                    // must be accounted for (part 7).
+                    Some(crate::company::TargetPolicy::Nearest) | None
+                        if world.ablations.adoption && !world.claimed_targets(squad).is_empty() =>
+                    {
+                        world.policy_target(squad, me)
+                    }
+                    Some(crate::company::TargetPolicy::Nearest) | None => nearest.map(|e| e.id),
+                    Some(_) => world.policy_target(squad, me),
+                }
+            })
+        } else {
+            None
+        };
+        // The temptation roll is still rolled on a validity
+        // re-evaluation, so the dice stream does not shift under
+        // every later choice; it just cannot win against validity.
+        let off_policy = policy.is_some_and(|p| Some(p) != nearest.map(|e| e.id))
+            && mind.dice.chance(execution::off_policy_share(world, own))
+            && !validity_pick;
+        let (chosen, broke) = execution::choose_target(policy, nearest.map(|e| e.id), off_policy);
+        if broke {
+            mind.off_policy_swaps = mind.off_policy_swaps.saturating_add(1);
+        }
+        mind.target = chosen;
+    }
+    let enemy = mind
+        .target
+        .and_then(|id| {
+            world
+                .fighters
+                .iter()
+                .find(|f| f.id == id)
+                .and_then(|f| seen_enemy(world, own, f, delay))
+        })
+        .or(nearest);
+    let Some(enemy) = enemy else {
         mind.target = None;
-        return Command::default();
+        // No living, unrouted enemy to fight: a low archer refills
+        // first, else dress at the anchor. A draw whose target is
+        // gone is let down, not loosed at the ground he stood on.
+        if let Some(command) = scavenge_command(world, own, purpose, None) {
+            return command;
+        }
+        return Command {
+            face: slot - own.pos,
+            mv: execution::correction_mv(world, own, slot),
+            guard: matches!(own.stance, Stance::Drawing { .. }),
+            ..Command::default()
+        };
     };
     mind.target = Some(enemy.id);
     if own.stands {
@@ -414,69 +307,9 @@ pub fn decide(
             ..Command::default()
         };
     }
-    // Orders and type defaults come before the duel brain: an order changes
-    // where they go, never what type they are. The circling step is worked
-    // out first, so an advance arrives spread round its enemy like an
-    // approach does, instead of in a straight radial line.
-    if own.routed {
-        // Rout: run for home ground, rally there; no fighting on the way.
-        let home = own.home - own.pos;
-        return Command {
-            face: enemy.pos - own.pos,
-            mv: if home.length() > 1.0 {
-                home.normalize_or_zero()
-            } else {
-                -(enemy.pos - own.pos).normalize_or_zero()
-            },
-            ..Command::default()
-        };
-    }
-    // Reserve: hold behind the line until committed by order, contact, or
-    // the line in front breaking (friends routing nearby).
-    if world.order(own.side, own.troop) == Some(Order::Reserve) && !own.engaged {
-        let line_broken = world
-            .fighters
-            .iter()
-            .any(|f| f.side == own.side && f.routed && f.pos.distance(own.pos) < 14.0);
-        if !line_broken && enemy.distance > 7.0 {
-            let home = own.home - own.pos;
-            return Command {
-                face: enemy.pos - own.pos,
-                mv: if home.length() > 1.2 {
-                    home.normalize_or_zero()
-                } else {
-                    Vec2::ZERO
-                },
-                guard: enemy.distance < 18.0,
-                ..Command::default()
-            };
-        }
-    }
-    // Objective: in a hold-ground fight, ground is a destination.
-    if let crate::scenario::Objective::HoldGround { center, radius, .. } = world.objective {
-        let dist = own.pos.distance(center);
-        let contested = world.fighters.iter().any(|f| {
-            f.side != own.side && f.stance != Stance::Down && f.pos.distance(center) <= radius
-        });
-        if dist > radius * 0.75 && !own.engaged && enemy.distance > 4.0 {
-            return Command {
-                face: enemy.pos - own.pos,
-                mv: (center - own.pos).normalize_or_zero(),
-                ..Command::default()
-            };
-        }
-        if dist <= radius && contested && own.troop == TroopKind::Shield {
-            // Shields plant on the ground; others fight as usual.
-            return Command {
-                face: enemy.pos - own.pos,
-                mv: (center - own.pos).normalize_or_zero() * 0.3,
-                guard: true,
-                ..Command::default()
-            };
-        }
-    }
     // Archer mirror: a drawing enemy archer is a tell. Skilled archers
-    // step/dodge off the line instead of trading mutual death.
+    // step off the line instead of trading mutual death. Local
+    // execution, whatever the order.
     if own.troop == TroopKind::Archer
         && !matches!(own.stance, Stance::Drawing { .. })
         && world.fighters.iter().any(|f| {
@@ -495,99 +328,153 @@ pub fn decide(
             ..Command::default()
         };
     }
-    // Protect first: a shield whose archer has an enemy past the line or
-    // closing on her goes for that enemy, not the generic nearest.
-    if own.troop == TroopKind::Shield {
-        update_protect(world, own, mind, accounts);
-        if let Some(threat) = mind.protect_threat
-            && mind.protect_score >= PROTECT_ENGAGE
-            && let Some(f) = world.fighters.iter().find(|f| f.id == threat)
-            && f.troop != TroopKind::Archer
-            && let Some(seen) = seen_enemy(world, own, f, delay)
-        {
-            enemy = seen;
-            mind.target = Some(enemy.id);
+    let around = around(world, own, &enemy, delay, mind.turn);
+    // Purpose gates: the order decides where execution happens. The
+    // duel brain below only fights who the order brings into reach.
+    match purpose {
+        Purpose::Hold => {
+            if let Some(command) = archer_act(world, own, &enemy, mind, skill, purpose) {
+                release_place(world, own, mind, places);
+                return command;
+            }
+            if !execution::within_leash(world, own, slot, enemy.pos)
+                && enemy.distance > execution::danger_range(world)
+            {
+                // Hold the anchor: dress, face the threat, guard
+                // against arrows. No advance, no chase.
+                release_place(world, own, mind, places);
+                let mut command = Command {
+                    face: enemy.pos - own.pos,
+                    // The slot already spaces the line; a spacing push
+                    // here would dress wider than ordered.
+                    mv: execution::correction_mv(world, own, slot),
+                    guard: troop(own.troop).guard_stops_arrows
+                        && (enemy.distance <= 20.0
+                            || world.projectiles.iter().any(|a| a.side != own.side)),
+                    ..Command::default()
+                };
+                command.verb = execution::verb_for(
+                    world,
+                    own,
+                    enemy.pos,
+                    enemy.distance,
+                    enemy.stance,
+                    purpose,
+                    false,
+                );
+                return command;
+            }
+        }
+        Purpose::FallBack => {
+            if enemy.distance > execution::quick_range(world) {
+                release_place(world, own, mind, places);
+                let toward = (enemy.pos - own.pos).normalize_or_zero();
+                let mut command = Command {
+                    face: enemy.pos - own.pos,
+                    mv: -toward + execution::spacing(world, own) * 0.5,
+                    // Falling back lets a draw down; it does not
+                    // loose it over a shoulder at stale ground.
+                    guard: enemy.distance <= execution::danger_range(world) + 1.0
+                        || matches!(own.stance, Stance::Drawing { .. }),
+                    ..Command::default()
+                };
+                command.verb = execution::verb_for(
+                    world,
+                    own,
+                    enemy.pos,
+                    enemy.distance,
+                    enemy.stance,
+                    purpose,
+                    false,
+                );
+                return command;
+            }
+        }
+        Purpose::Advance | Purpose::Charge => {
+            if let Some(command) = archer_act(world, own, &enemy, mind, skill, purpose) {
+                release_place(world, own, mind, places);
+                return command;
+            }
+            if enemy.distance > execution::danger_range(world) + 0.5
+                && !feared(own, &enemy)
+                && own.stamina >= EXHAUSTED * own.stats.max_stamina
+            {
+                // Advance keeping the line: toward the policy enemy,
+                // spread round them, spacing kept, shields guarded
+                // against arrows on the way in.
+                release_place(world, own, mind, places);
+                let toward = (enemy.pos - own.pos).normalize_or_zero();
+                let mut command = Command {
+                    face: enemy.pos - own.pos,
+                    mv: toward - toward.perp() * around.step + execution::spacing(world, own) * 0.5,
+                    guard: troop(own.troop).guard_stops_arrows
+                        && enemy.distance <= 20.0
+                        && (world.projectiles.iter().any(|a| a.side != own.side)
+                            || matches!(enemy.stance, Stance::Drawing { .. })),
+                    ..Command::default()
+                };
+                command.verb = execution::verb_for(
+                    world,
+                    own,
+                    enemy.pos,
+                    enemy.distance,
+                    enemy.stance,
+                    purpose,
+                    true,
+                );
+                return command;
+            }
         }
     }
-    // Urgent protect: intercept at full pace and pin the slip-through.
-    // Guarding here is how a shield arrives after the archer is dead.
-    if own.troop == TroopKind::Shield
-        && mind.protect_score >= PROTECT_ENGAGE
-        && let Some(archer_id) = mind.protect_archer
-        && let Some(archer) = world.fighters.iter().find(|f| f.id == archer_id)
-        && enemy.pos.distance(archer.pos) < 7.0
-        && world
-            .fighters
-            .iter()
-            .any(|f| f.id == enemy.id && f.troop != TroopKind::Archer)
-    {
-        let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
-        let mut command = Command {
-            face: enemy.pos - own.pos,
-            mv: (enemy.pos - own.pos).normalize_or_zero(),
-            guard: matches!(enemy.stance, Stance::WindUp { .. }),
-            ..Command::default()
-        };
-        if free && enemy.distance <= shove_range(world) && enemy.pinnable {
-            command.shove_pressed = true;
-            command.mv = Vec2::ZERO;
-        } else if free && enemy.distance <= quick_range(world) {
-            command.attack_pressed = true;
-            command.mv = Vec2::ZERO;
-        }
-        mind.intent = Intent::Shove;
-        release_place(own, mind, places);
+    if let Some(command) = shield_act(world, own, &enemy, purpose, slot) {
+        release_place(world, own, mind, places);
         return command;
     }
-    let around = around(world, own, &enemy, own.stats.reaction_steps, mind.turn);
-    if let Some(command) = shield_act(world, own, &enemy, mind) {
-        mind.intent = Intent::Block;
-        release_place(own, mind, places);
-        return command;
-    }
-    if let Some(command) = empty_quiver_act(world, own, &enemy) {
-        mind.intent = Intent::BackOff;
-        release_place(own, mind, places);
-        return command;
-    }
-    if let Some(command) = ordered(world, own, &enemy, &around) {
-        mind.intent = Intent::Approach;
-        release_place(own, mind, places);
-        return command;
-    }
-    if let Some(command) = archer_act(world, own, &enemy, mind, skill, accounts) {
-        mind.intent = Intent::Strike;
-        release_place(own, mind, places);
-        return command;
-    }
-    note_block(world.tick, own, own.stats.reaction_steps, mind);
+    note_block(world.tick, own, delay, mind);
     mind.guard_seen = if enemy.stance == Stance::Guarding {
         mind.guard_seen.saturating_add(1).min(2 * GUARD_IS_HABIT)
     } else {
         mind.guard_seen.saturating_sub(1)
     };
-
     if skill < TRAINED {
         weigh_habits(skill, enemy.stance, mind);
     }
-    let spread = world.tick.wrapping_add(mind.think_phase);
-    if !mind.has_thought || spread.is_multiple_of(u32::from(THINK_EVERY)) {
-        mind.has_thought = true;
+    if rethink {
         mind.intent = think(world, own, &enemy, &around, skill, mind);
     }
-    take_place(own, &enemy, mind, places);
-    act(world, own, &enemy, &around, mind)
+    take_place(world, own, &enemy, mind, places);
+    let mut command = act(world, own, &enemy, &around, mind);
+    // Verb timing in contact: dash at a punish, brace or lane-shove
+    // for a shield. The verb rides the same command a player sends.
+    if command.verb.is_none() {
+        // No dash at a feared enemy (collapsed champion worth).
+        let closing = matches!(
+            mind.intent,
+            Intent::Strike | Intent::Punish | Intent::Approach
+        ) && purpose != Purpose::Hold
+            && !feared(own, &enemy);
+        command.verb = execution::verb_for(
+            world,
+            own,
+            enemy.pos,
+            enemy.distance,
+            enemy.stance,
+            purpose,
+            closing,
+        );
+        if command.verb.is_some() {
+            command.attack_pressed = false;
+            command.shove_pressed = false;
+        }
+    }
+    command
 }
 
 /// Gives up a place against a feared enemy when an order or the bow takes
 /// this soldier out of that fight, so the place is not blocked from afar.
 /// A swing under way keeps it, as in `take_place`.
-fn release_place(own: &Fighter, mind: &mut Mind, places: &mut [u8]) {
-    let swinging = own.remembered.is_some()
-        || matches!(
-            own.stance,
-            Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
-        );
+fn release_place(world: &World, own: &Fighter, mind: &mut Mind, places: &mut [u8]) {
+    let swinging = broken::swinging(world, own);
     if swinging {
         return;
     }
@@ -601,13 +488,9 @@ fn release_place(own: &Fighter, mind: &mut Mind, places: &mut [u8]) {
 /// Gives up a place no longer used, and takes one before going at a feared enemy.
 /// First come, first served: whoever thinks first, then the order of the fighters.
 /// With none free it hangs back.
-fn take_place(own: &Fighter, enemy: &Enemy, mind: &mut Mind, places: &mut [u8]) {
+fn take_place(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind, places: &mut [u8]) {
     // A swing under way, or a press that will become one, keeps the place.
-    let swinging = own.remembered.is_some()
-        || matches!(
-            own.stance,
-            Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
-        );
+    let swinging = broken::swinging(world, own);
     let holds_off = matches!(
         mind.intent,
         Intent::HangBack | Intent::BackOff | Intent::Dodge
@@ -685,7 +568,7 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     let mut apart_from_foes = Vec2::ZERO;
     let mut flanked = false;
     let mut ally_flanks = false;
-    let strike = quick_range(world);
+    let strike = execution::quick_range(world);
     for f in &world.fighters {
         if f.id == own.id || f.id == enemy.id {
             continue;
@@ -702,7 +585,8 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
                 round_foes += away_from(seen.pos - enemy.pos);
                 let away = (own.pos - seen.pos).normalize_or_zero();
                 apart_from_foes += away * (1.0 - distance / SHARED);
-                flanked |= distance <= danger_range(world) && toward.dot(-away) < guarded;
+                flanked |=
+                    distance <= execution::danger_range(world) && toward.dot(-away) < guarded;
             }
             continue;
         }
@@ -741,7 +625,7 @@ fn shove_is_worth_it(world: &World, own: &Fighter, enemy: &Enemy, around: &Aroun
         && enemy.pinnable
         && around.ally_flanks
         && guards(world, enemy, own.pos)
-        && enemy.distance <= danger_range(world)
+        && enemy.distance <= execution::danger_range(world)
         && own.stamina >= world.tuning.shove.stamina
 }
 
@@ -785,58 +669,12 @@ fn weigh_habits(skill: f32, seen: Stance, mind: &mut Mind) {
     mind.saw_recovery = matches!(seen, Stance::Recovery { .. });
 }
 
-/// The enemy `own` goes for: every choice of one goes through here. With no
-/// `target_stickiness` it is the nearest. Otherwise it keeps the one it has until
-/// another is nearer by more than that, and passes over a feared one whose places are
-/// all taken while there is another.
-fn choose_target(
-    world: &World,
-    own: &Fighter,
-    delay: u16,
-    places: &[u8],
-    engaging: Option<FighterId>,
-) -> Option<Enemy> {
-    let margin = world.tuning.target_stickiness;
-    let taken = |who: FighterId| {
-        let at = usize::try_from(who.0).ok();
-        at.and_then(|i| places.get(i)).copied().unwrap_or(0)
-    };
-    // Each with whether it is full: a feared one with no place left for `own`.
-    let mut nearest: Option<(bool, Enemy)> = None;
-    let mut kept: Option<(bool, Enemy)> = None;
-    for f in world.fighters.iter().filter(|f| f.side != own.side) {
-        let Some(enemy) = seen_enemy(world, own, f, delay) else {
-            continue;
-        };
-        // The cheap tests first: almost no one is taken, and `feared` is not free.
-        let full = margin > 0.0
-            && taken(enemy.id) >= PLACES
-            && engaging != Some(enemy.id)
-            && feared(own, &enemy);
-        if own.target == Some(enemy.id) {
-            kept = Some((full, enemy));
-        }
-        // The first of equals, so the lowest id.
-        if nearest.is_none_or(|(was_full, was)| {
-            full.cmp(&was_full)
-                .then(enemy.distance.total_cmp(&was.distance))
-                .is_lt()
-        }) {
-            nearest = Some((full, enemy));
-        }
-    }
-    let (full, nearest) = nearest?;
-    match kept {
-        Some((kept_full, kept))
-            if margin > 0.0 && kept_full == full && kept.distance <= nearest.distance + margin =>
-        {
-            Some(kept)
-        }
-        _ => Some(nearest),
-    }
-}
-
-/// `f` as `own` believes it to be now, unless it was seen down.
+/// The nearest enemy as `own` sees them, kept by stickiness: with no
+/// `target_stickiness` it is the nearest, otherwise the one it has
+/// until another is nearer by more than that, passing over a feared
+/// one whose places are all taken while there is another. This is the
+/// off-policy temptation and the fallback; policy choice is
+/// `execution::choose_target`.
 fn seen_enemy(world: &World, own: &Fighter, f: &Fighter, delay: u16) -> Option<Enemy> {
     let seconds = f32::from(delay) / f32::from(STEPS_PER_SECOND);
     let seen = world.seen(f.id, delay)?;
@@ -895,20 +733,6 @@ fn heavy_lands_in(world: &World, stance: Stance, delay: u16) -> Option<u16> {
 }
 
 /// Centre to centre distance from which each attack reaches, with a little to spare.
-fn quick_range(world: &World) -> f32 {
-    world.tuning.quick.reach + world.tuning.body_radius - 0.1
-}
-
-fn heavy_range(world: &World) -> f32 {
-    world.tuning.heavy.reach + world.tuning.body_radius - 0.1
-}
-fn shove_range(world: &World) -> f32 {
-    world.tuning.shove.reach + world.tuning.body_radius - 0.1
-}
-fn danger_range(world: &World) -> f32 {
-    world.tuning.heavy.reach + world.tuning.body_radius + 0.2
-}
-
 fn think(
     world: &World,
     own: &Fighter,
@@ -927,7 +751,7 @@ fn think(
     let choice = if mind.resting {
         Intent::BackOff
     } else if enemy.heavy_in.is_some()
-        && enemy.distance <= danger_range(world) + 0.3
+        && enemy.distance <= execution::danger_range(world) + 0.3
         && enemy.facing.dot(own.pos - enemy.pos) > 0.0
     {
         Intent::Dodge
@@ -950,9 +774,9 @@ fn think(
         Intent::Strike
     } else if mind.guard_seen >= GUARD_IS_HABIT {
         Intent::Strike
-    } else if enemy.distance > danger_range(world) + 1.0 {
+    } else if enemy.distance > execution::danger_range(world) + 1.0 {
         Intent::Approach
-    } else if around.flanked && enemy.distance <= danger_range(world) {
+    } else if around.flanked && enemy.distance <= execution::danger_range(world) {
         // Waiting behind a guard is for a duel: here it is struck from the side or back.
         Intent::Strike
     } else if mind
@@ -960,7 +784,7 @@ fn think(
         .chance(RASH_AT_NO_SKILL + (RASH_AT_FULL_SKILL - RASH_AT_NO_SKILL) * skill)
     {
         Intent::Strike
-    } else if enemy.distance <= danger_range(world) {
+    } else if enemy.distance <= execution::danger_range(world) {
         Intent::Block
     } else {
         Intent::Approach
@@ -1002,7 +826,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
     };
     // Counter-clockwise round the enemy, toward the open side.
     let round = -toward.perp() * around.step;
-    let close_in = if enemy.distance > quick_range(world) {
+    let close_in = if enemy.distance > execution::quick_range(world) {
         toward + round
     } else {
         round
@@ -1028,7 +852,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
     match mind.intent {
         Intent::Approach => command.mv = toward + round,
         Intent::Circle => {
-            let drift = (enemy.distance - danger_range(world)).clamp(-1.0, 1.0);
+            let drift = (enemy.distance - execution::danger_range(world)).clamp(-1.0, 1.0);
             command.mv = crate::breath::circle(toward.perp() * mind.turn + toward * drift, breath);
         }
         Intent::BackOff => crate::breath::back_off(
@@ -1037,7 +861,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             enemy.distance,
             enemy.busy,
             enemy.stance,
-            danger_range(world),
+            execution::danger_range(world),
             toward,
             face,
         ),
@@ -1057,14 +881,14 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             &mut command,
             breath,
             enemy.distance,
-            danger_range(world),
+            execution::danger_range(world) + if feared(own, enemy) { 0.5 } else { 0.0 }, // feared ring wider
             enemy.busy,
             mind.expects_blow,
             toward,
             round,
         ),
         Intent::Shove => {
-            if enemy.distance > shove_range(world) {
+            if enemy.distance > execution::shove_range(world) {
                 command.mv = toward + round;
             } else if free && enemy.pinnable && own.stamina >= world.tuning.shove.stamina {
                 mind.swing = Swing::Quick;
@@ -1077,9 +901,9 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             let heavy =
                 feint || (mind.intent == Intent::Strike && mind.guard_seen >= GUARD_IS_HABIT);
             let (range, cost) = if heavy {
-                (heavy_range(world), world.tuning.heavy.stamina)
+                (execution::heavy_range(world), world.tuning.heavy.stamina)
             } else {
-                (quick_range(world), world.tuning.quick.stamina)
+                (execution::quick_range(world), world.tuning.quick.stamina)
             };
             if enemy.distance > range {
                 command.mv = toward + round;
@@ -1115,135 +939,28 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
     command
 }
 
-/// Choose or keep this shield's protect assignment. Hysteresis is the
-/// point: an assignment commits for `PROTECT_COMMIT` steps and then only
-/// yields to a materially worse threat, so alternating flank threats do
-/// not make a shield spin in a big fight. Distribution: a threat already
-/// covered by `PROTECT_CAP` shields is passed over unless it is past the
-/// line and on the archer, and distance to the post prices suitability.
-fn update_protect(world: &World, own: &Fighter, mind: &mut Mind, accounts: &Accounts) {
-    let side = usize::from(own.side == crate::fighter::Side::Red);
-    let valid = |mind: &Mind| {
-        let (Some(archer), Some(threat)) = (mind.protect_archer, mind.protect_threat) else {
-            return false;
-        };
-        let alive = |id: FighterId| {
-            world
-                .fighters
-                .iter()
-                .any(|f| f.id == id && f.stance != Stance::Down)
-        };
-        alive(archer) && alive(threat)
-    };
-    if valid(mind) && world.tick < mind.protect_recheck && world.tick < mind.protect_until {
-        return;
-    }
-    mind.protect_recheck = world.tick + PROTECT_RECHECK + (own.id.0 % PROTECT_RECHECK);
-    let mut best: Option<(f32, ProtectCandidate)> = None;
-    let mut current_present = false;
-    for cand in &accounts.protect_candidates[side] {
-        if mind.protect_threat == Some(cand.threat) && mind.protect_archer == Some(cand.archer) {
-            current_present = true;
-        }
-        if own.pos.distance(cand.archer_pos) > 18.0 {
-            continue;
-        }
-        let committed = usize::try_from(cand.threat.0)
-            .ok()
-            .and_then(|i| accounts.protect_committed[side].get(i))
-            .copied()
-            .unwrap_or(0);
-        let mine = mind.protect_threat == Some(cand.threat);
-        let others = committed.saturating_sub(u16::from(mine));
-        if others >= PROTECT_CAP
-            && !(cand.past_line && cand.threat_pos.distance(cand.archer_pos) < 4.0)
-        {
-            continue;
-        }
-        let mut score = cand.score - own.pos.distance(cand.post) * 1.1 - f32::from(others) * 9.0;
-        // Between this shield and its archer: the slip-through Mitchell
-        // named. Projection onto shield->archer, near the segment.
-        let seg = cand.archer_pos - own.pos;
-        let len2 = seg.length_squared();
-        if len2 > 1.0 {
-            let t = ((cand.threat_pos - own.pos).dot(seg) / len2).clamp(0.0, 1.0);
-            let near = own.pos + seg * t;
-            if (0.05..0.98).contains(&t) && near.distance(cand.threat_pos) < 2.2 {
-                score += 24.0;
-            }
-        }
-        if best.is_none_or(|(was, _)| score > was) {
-            best = Some((score, *cand));
-        }
-    }
-    let Some((score, cand)) = best else {
-        mind.protect_archer = None;
-        mind.protect_threat = None;
-        mind.protect_score = 0.0;
-        return;
-    };
-    if score < 7.0 {
-        mind.protect_archer = None;
-        mind.protect_threat = None;
-        mind.protect_score = 0.0;
-        return;
-    }
-    if mind.protect_threat == Some(cand.threat) && mind.protect_archer == Some(cand.archer) {
-        mind.protect_score = score;
-        mind.protect_until = world.tick + PROTECT_COMMIT;
-        return;
-    }
-    // Switch rules: invalid or expired commitment switches freely; inside
-    // the commitment only a materially worse threat (much higher score,
-    // or past the line and on the archer while the current is not) does.
-    let committed = valid(mind) && world.tick < mind.protect_until;
-    let emergency = cand.past_line
-        && cand.threat_pos.distance(cand.archer_pos) < 4.0
-        && score > mind.protect_score + 10.0;
-    if committed && !emergency && score < mind.protect_score * 1.6 + 14.0 {
-        if current_present {
-            mind.protect_until = world.tick + PROTECT_COMMIT;
-        }
-        return;
-    }
-    if !committed
-        && valid(mind)
-        && score < mind.protect_score * 1.25 + 5.0
-        && world.tick < mind.protect_until + PROTECT_COMMIT
-    {
-        // Just after commitment, still demand a clear margin, and renew
-        // so the next look is a commitment away, not a recheck away.
-        if current_present {
-            mind.protect_until = world.tick + PROTECT_COMMIT;
-        }
-        return;
-    }
-    if mind.protect_threat.is_some() && valid(mind) {
-        mind.protect_switches += 1;
-    }
-    mind.protect_archer = Some(cand.archer);
-    mind.protect_threat = Some(cand.threat);
-    mind.protect_score = score;
-    mind.protect_until = world.tick + PROTECT_COMMIT;
-}
-
-/// A shield in a battle: hold the line, face the threat, spend the guard
-/// only when it stops something. The duel brain treats a shield as a slow
-/// warrior; in a line its job is to arrive together, guard up against
-/// arrows and heavy tells, guard down between volleys so pace and guard
-/// both recover, plug gaps, and stand between danger and the archers.
-/// Melee contact hands back to the duel brain (shove included). `None`
-/// for other types, feared enemies, and hand-to-hand range.
-fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Option<Command> {
+/// A shield executing its order outside hand-to-hand range: dress at
+/// its slot or advance with the line, face the threat, spend the
+/// guard only when it stops something, brace or lane-shove on time.
+/// It does not leave the line to protect anyone: where the shield
+/// stands is the commander's placement, and composition emerges from
+/// that or not at all. `None` hand to hand, where the duel brain and
+/// its shove take over.
+fn shield_act(
+    world: &World,
+    own: &Fighter,
+    enemy: &Enemy,
+    purpose: Purpose,
+    slot: Vec2,
+) -> Option<Command> {
     if own.troop != TroopKind::Shield || feared(own, enemy) {
         return None;
     }
-    if enemy.distance <= danger_range(world) + 0.3 {
-        return None; // hand to hand: the duel brain, shove and all
+    if enemy.distance <= execution::danger_range(world) + 0.3 {
+        return None;
     }
-    let order = world.order(own.side, own.troop);
-    // Threat: enemy archers drawing and melee closing, weighted by nearness;
-    // arrows already flying at this side pull the face toward their source.
+    // Threat facing: enemy archers drawing and melee closing, weighted
+    // by nearness; arrows already flying pull the face to their source.
     let mut threat = Vec2::ZERO;
     let mut enemy_centroid = Vec2::ZERO;
     let mut enemies = 0u32;
@@ -1268,8 +985,6 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
         return None;
     }
     enemy_centroid /= enemies as f32;
-    // Timed intercepts, not a wall held all day: guard rises when an
-    // arrow is about to arrive, so stamina is spent on the volley.
     let mut arrows_near = false;
     let mut arrow_imminent = false;
     for a in world.projectiles.iter().filter(|a| a.side != own.side) {
@@ -1299,26 +1014,6 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
         threat
     };
     let front = (enemy_centroid - own.pos).normalize_or_zero();
-    // The shield line: centroid and nearest shield ally, for cohesion.
-    let mut line = Vec2::ZERO;
-    let mut shields = 0u32;
-    let mut nearest_shield = f32::MAX;
-    for f in world
-        .fighters
-        .iter()
-        .filter(|f| f.side == own.side && f.troop == TroopKind::Shield && f.stance != Stance::Down)
-    {
-        line += f.pos;
-        shields += 1;
-        if f.id != own.id {
-            nearest_shield = nearest_shield.min(own.pos.distance(f.pos));
-        }
-    }
-    let line = if shields > 0 {
-        line / shields as f32
-    } else {
-        own.pos
-    };
     // Guard discipline: up against arrows in flight or a drawing bow;
     // down between volleys. A worn guard rests unless an arrow lands.
     let guard_frac = own.guard / own.stats.max_guard.max(1.0);
@@ -1332,635 +1027,30 @@ fn shield_act(world: &World, own: &Fighter, enemy: &Enemy, mind: &Mind) -> Optio
     } else {
         arrows_near || bows_drawing
     };
-    // Alignment: stay abreast of the line along the front axis, keep
-    // spacing, and shift toward a gap beside the nearest shield.
-    let ahead = (own.pos - line).dot(front);
-    let mut mv = spacing(world, own) * 0.7;
-    if ahead > 1.0 {
-        mv -= front * (ahead - 1.0).min(1.0);
-    } else if ahead < -1.5 {
-        mv += front * (-ahead - 1.5).min(1.0);
-    }
-    if nearest_shield > 2.6 && shields > 1 {
-        mv += (line - own.pos).normalize_or_zero() * 0.5; // plug toward the line
-    }
-    // Protect the assigned archer: stand between her and the threat.
-    let mut interpose = Vec2::ZERO;
-    let mut protect_face: Option<Vec2> = None;
-    let mut protect_urgent = false;
-    if let (Some(archer_id), Some(threat_id)) = (mind.protect_archer, mind.protect_threat)
-        && mind.protect_score >= 7.0
-        && let Some(archer) = world.fighters.iter().find(|f| f.id == archer_id)
-        && let Some(threat) = world.fighters.iter().find(|f| f.id == threat_id)
-    {
-        protect_face = Some(threat.pos - own.pos);
-        let threat_to_archer = threat.pos.distance(archer.pos);
-        protect_urgent = mind.protect_score >= PROTECT_ENGAGE
-            && threat.troop != TroopKind::Archer
-            && threat_to_archer < 7.0;
-        let post = if threat.troop == TroopKind::Archer {
-            own.pos // bow cover is facing and guard, not clustering on her
-        } else if protect_urgent {
-            // Engage the slip-through itself: meet it before the archer.
-            threat.pos + (archer.pos - threat.pos).normalize_or_zero() * 0.9
-        } else {
-            archer.pos
-                + (threat.pos - archer.pos).normalize_or_zero()
-                    * if threat.troop == TroopKind::Archer {
-                        1.4
-                    } else {
-                        1.7
-                    }
-        };
-        if own.pos.distance(post) > 0.55 {
-            interpose =
-                (post - own.pos).normalize_or_zero() * if protect_urgent { 2.2 } else { 1.5 };
+    let mv = match purpose {
+        // Inside the leash the shield closes and fights; outside it
+        // holds the slot it was placed on. No rescue beyond the leash.
+        Purpose::Hold if execution::within_leash(world, own, slot, enemy.pos) => {
+            (enemy.pos - own.pos).normalize_or_zero() + execution::spacing(world, own) * 0.5
         }
-    }
-    if interpose == Vec2::ZERO && protect_face.is_none() {
-        // Against bows: stand in the lane of archers drawing on her.
-        for a in world.fighters.iter().filter(|f| {
-            f.side == own.side && f.troop == TroopKind::Archer && f.stance != Stance::Down
-        }) {
-            if own.pos.distance(a.pos) > 7.0 {
-                continue;
-            }
-            let bows = world
-                .fighters
-                .iter()
-                .any(|f| f.side != own.side && matches!(f.stance, Stance::Drawing { .. }));
-            if bows {
-                let post = a.pos + (enemy_centroid - a.pos).normalize_or_zero() * 1.4;
-                if own.pos.distance(post) > 0.8 {
-                    interpose = (post - own.pos).normalize_or_zero();
-                }
-            }
-        }
-    }
-    let face = protect_face.unwrap_or(face);
-    match order {
-        Some(Order::Advance) | Some(Order::Commit) => {
-            // Advance together: the front rank waits guarded for the line,
-            // the rear catches up at full pace with guard down.
-            let mut step = front + mv + interpose;
-            if protect_urgent {
-                step = interpose + mv * 0.25;
-            } else if ahead > 1.5 {
-                step = mv + interpose;
-            }
-            // Do not outrun the archer being defended.
-            let archer_far = world.fighters.iter().any(|f| {
-                f.side == own.side
-                    && f.troop == TroopKind::Archer
-                    && f.stance != Stance::Down
-                    && own.pos.distance(f.pos) > 8.0
-                    && (f.pos - own.pos).dot(front) < 0.0
-            });
-            if archer_far && interpose == Vec2::ZERO {
-                step = mv;
-            }
-            Some(Command {
-                face,
-                mv: step,
-                guard: guard || ahead > 1.5,
-                ..Command::default()
-            })
-        }
-        Some(Order::FallBack) => Some(Command {
-            face,
-            mv: -front + mv + interpose,
-            guard,
-            ..Command::default()
-        }),
-        Some(Order::Hold) | Some(Order::Reserve) | None => {
-            // Hold ground (the default too: a shield does not chase), plug
-            // gaps along the line, step out only to interpose.
-            let home = own.home - own.pos;
-            let mut step = if protect_urgent {
-                interpose + mv * 0.25
-            } else {
-                mv + interpose
-            };
-            if home.length() > 1.0 && !protect_urgent {
-                step += home.normalize_or_zero();
-            }
-            Some(Command {
-                face,
-                mv: step,
-                guard,
-                ..Command::default()
-            })
-        }
-    }
-}
-
-/// What an order, or a type's default, makes `own` do while the enemy is not yet
-/// in reach. `None` hands them back to the ordinary brain.
-fn ordered(world: &World, own: &Fighter, enemy: &Enemy, around: &Around) -> Option<Command> {
-    let face = enemy.pos - own.pos;
-    let toward = face.normalize_or_zero();
-    let far = enemy.distance > danger_range(world) + 0.5;
-    let bow = world.tuning.bow(own.troop);
-    match world.order(own.side, own.troop) {
-        // Hold is hold ground, not hold fire: an archer with a target in
-        // bow range falls through to the archer brain, which stands and
-        // shoots (and still falls back if someone gets on top of them).
-        Some(Order::Hold) if far && bow.is_none_or(|bow| enemy.distance > bow.arc_max_range) => {
-            Some(Command {
-                face,
-                mv: if own.pos.distance(own.home) > 1.0 {
-                    (own.home - own.pos).normalize_or_zero()
-                } else {
-                    Vec2::ZERO
-                },
-                guard: enemy.distance <= 20.0,
-                ..Command::default()
-            })
-        }
-        // An advance does not repeal fear: against a feared enemy the
-        // ordinary brain decides, so the ring and the two-attacker cap
-        // hold until an opening, exactly as without the order.
-        Some(Order::Advance) | Some(Order::Commit)
-            if far
-                && !feared(own, enemy)
-                && bow.is_none_or(|bow| enemy.distance > bow.flat_range) =>
-        {
-            Some(Command {
-                face,
-                // Spread round the enemy on the way in, as an approach does.
-                mv: toward - toward.perp() * around.step,
-                // A shield advances behind its guard while arrows are coming,
-                // and at full pace between volleys, or it never arrives.
-                guard: troop(own.troop).guard_stops_arrows
-                    && enemy.distance <= 20.0
-                    && (world.projectiles.iter().any(|a| a.side != own.side)
-                        || matches!(enemy.stance, Stance::Drawing { .. })),
-                ..Command::default()
-            })
-        }
-        Some(Order::FallBack) => Some(Command {
-            face,
-            mv: -toward,
-            guard: enemy.distance <= danger_range(world) + 1.0,
-            ..Command::default()
-        }),
-        _ => {
-            // Default: a shield does not chase. A warrior's short chase is not
-            // built: it changed M3 fights, and the Hold order covers the need.
-            let strayed = own.pos.distance(own.home);
-            let limit = match own.troop {
-                TroopKind::Shield => 4.0,
-                TroopKind::Warrior | TroopKind::Archer => return None,
-            };
-            (far && strayed > limit && enemy.distance > limit && !feared(own, enemy)).then(|| {
-                Command {
-                    face,
-                    mv: (own.home - own.pos).normalize_or_zero(),
-                    guard: own.troop == TroopKind::Shield,
-                    ..Command::default()
-                }
-            })
-        }
-    }
-}
-
-/// One chosen target: shot kind by lane and range, aim led by draw plus
-/// flight, kite while recovering. `None` when no safe shot exists.
-#[allow(clippy::too_many_arguments)]
-fn archer_shoot(
-    world: &World,
-    own: &Fighter,
-    mind: &mut Mind,
-    skill: f32,
-    accounts: &Accounts,
-    id: FighterId,
-    pos: Vec2,
-    vel: Vec2,
-    distance: f32,
-) -> Option<Command> {
-    let bow = world.tuning.bow(own.troop)?;
-    let anyway = world.fire_anyway(own.side, own.troop);
-    let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
-    let ready = free && own.shot_left == 0;
-    let drawing = matches!(own.stance, Stance::Drawing { .. });
-    let lane_blocked = world.fighters.iter().any(|f| {
-        f.side == own.side
-            && f.id != own.id
-            && f.stance != Stance::Down
-            && in_lane(own.pos, pos, f.pos)
-    });
-    let profile = crate::skills::profile(&own.skills, own.level);
-    let scatter = crate::arrows::arc_scatter(&bow, distance, own.stats.arc_scatter_mult, 0.012);
-    let friend_at_risk = world.fighters.iter().any(|f| {
-        f.side == own.side
-            && f.id != own.id
-            && f.stance != Stance::Down
-            && f.pos.distance(pos) <= 2.0 * scatter
-    });
-    let flat_ok = distance <= own.stats.arrow_range && (!lane_blocked || anyway);
-    let arc_ok = distance >= bow.arc_min_range && (!friend_at_risk || anyway);
-    // Flat when the lane is clear (faster, surer); arcing over friends
-    // or past flat range. A blocked flat lane with a safe arc arcs.
-    let arcing = if flat_ok && distance <= 16.0 {
-        false
-    } else if arc_ok {
-        true
-    } else if flat_ok {
-        false
-    } else {
-        return None;
+        Purpose::Hold => execution::correction_mv(world, own, slot),
+        Purpose::Advance | Purpose::Charge => front + execution::spacing(world, own) * 0.5,
+        Purpose::FallBack => -front + execution::spacing(world, own) * 0.5,
     };
-    mind.target = Some(id);
-    if ready {
-        // Rolled once per shot: worse at range, against movement, and
-        // without skill. Held through the draw, so re-aiming tracks
-        // the target, not the error.
-        let spread =
-            (0.004 + 0.02 * (1.0 - skill) + vel.length() * 0.002) * own.stats.flat_spread_mult;
-        mind.aim_error = mind.dice.range(-spread, spread);
-    }
-    // Deadeye waits for full draw and a held beat; Skirmisher looses
-    // partials on the move; plain archers loose at full draw. An arcing
-    // shot also waits for its ring to sweep out to the target: loosing
-    // earlier lands near, however good the aim.
-    let path_want = match profile.path {
-        crate::skills::ArcherPath::Deadeye => own.stats.draw_steps + 4,
-        crate::skills::ArcherPath::Skirmisher => own.stats.draw_steps * 3 / 5,
-        _ => own.stats.draw_steps,
-    };
-    let sweep_want = if arcing {
-        crate::arrows::arc_sweep_steps_to(&bow, own.stats.arc_sweep_steps, distance)
-    } else {
-        0
-    };
-    let drawn_now = match own.stance {
-        Stance::Drawing { drawn, .. } => drawn,
-        _ => 0,
-    };
-    let draw_left = f32::from(path_want.max(sweep_want).saturating_sub(drawn_now));
-    let flight = if arcing {
-        f32::from(bow.arc_flight_steps)
-    } else {
-        distance / bow.flat_speed * f32::from(STEPS_PER_SECOND)
-    };
-    let lead = (draw_left + flight) / f32::from(STEPS_PER_SECOND);
-    let predicted = pos + vel * lead;
-    let aim_at =
-        predicted + (predicted - own.pos).normalize_or_zero().perp() * distance * mind.aim_error;
-    // Shoot and scoot: a bow is planted while drawing, so the gap is
-    // bought back while recovering. Drawing with a warrior inside
-    // 5.5 m is how archers die mid-draw; keep giving ground instead.
-    let nearest_enemy = world
-        .fighters
-        .iter()
-        .filter(|f| f.side != own.side && f.stance != Stance::Down)
-        .map(|f| own.pos.distance(f.pos))
-        .fold(f32::MAX, f32::min);
-    let scoot = ready && nearest_enemy < 5.5 && vel.length() > 0.5;
-    let mv = if drawing {
-        Vec2::ZERO
-    } else if scoot || (!ready && nearest_enemy < 16.0) {
-        // Kite: straight back from the nearest threat, spacing kept.
-        let threat = world
-            .fighters
-            .iter()
-            .filter(|f| f.side != own.side && f.stance != Stance::Down)
-            .min_by(|a, b| own.pos.distance(a.pos).total_cmp(&own.pos.distance(b.pos)));
-        match threat {
-            Some(th) => -(th.pos - own.pos).normalize_or_zero(),
-            None => Vec2::ZERO,
-        }
-    } else if distance > 18.0 {
-        (pos - own.pos).normalize_or_zero()
-    } else {
-        Vec2::ZERO
-    } + spacing(world, own)
-        + behind_shields(accounts, own, pos);
-    let drawn = drawn_now;
-    // The aim caps the sweep at the predicted target, so holding past
-    // the sweep's arrival only builds draw; release when both are done.
-    let want = if arcing {
-        path_want.max(crate::arrows::arc_sweep_steps_to(
-            &bow,
-            own.stats.arc_sweep_steps,
-            own.pos.distance(aim_at),
-        ))
-    } else {
-        path_want
-    };
-    Some(Command {
-        face: aim_at - own.pos,
-        mv: if drawing && profile.move_draw_share < 0.3 {
-            Vec2::ZERO
-        } else {
-            mv
-        },
-        shoot_pressed: ready && !scoot,
-        shoot_held: drawing && drawn < want,
-        arcing,
-        aim: aim_at - own.pos,
-        ..Command::default()
-    })
-}
-
-/// An archer out of arrows. Diagnosis of Mitchell's "they give up and
-/// melee": `archer_act` returned `None` at zero arrows, so an Advance
-/// order walked them into the shield wall and the duel brain took over.
-/// Conserving arrows is anti-fun, so an empty quiver is a decision:
-/// scavenge field arrows or a fallen quiver, else fall back and keep
-/// range while the quiet replenish refills to its floor. Melee only when
-/// cornered, or ordered into a fight already joined. Never a suicide
-/// charge by default. `None` hands to melee.
-fn empty_quiver_act(world: &World, own: &Fighter, enemy: &Enemy) -> Option<Command> {
-    if !troop(own.troop).has_bow || own.arrows_left > 0 {
-        return None;
-    }
-    let face = enemy.pos - own.pos;
-    let toward = face.normalize_or_zero();
-    if enemy.distance <= 2.2 {
-        return None;
-    }
-    let joined = world.fighters.iter().any(|f| {
-        f.side == own.side
-            && f.id != own.id
-            && f.troop != TroopKind::Archer
-            && f.stance != Stance::Down
-            && f.pos.distance(enemy.pos) <= 3.0
-    });
-    if world.order(own.side, own.troop) == Some(Order::Advance) && joined {
-        return None;
-    }
-    if let Some(at) = world
-        .field_arrows
-        .iter()
-        .filter(|at| at.distance(enemy.pos) > 8.0)
-        .min_by(|a, b| own.pos.distance(**a).total_cmp(&own.pos.distance(**b)))
-        && own.pos.distance(*at) <= 25.0
-    {
-        return Some(Command {
-            face,
-            mv: (*at - own.pos).normalize_or_zero() + spacing(world, own),
-            guard: world.projectiles.iter().any(|a| a.side != own.side),
-            ..Command::default()
-        });
-    }
-    let quiver = world
-        .fighters
-        .iter()
-        .filter(|f| f.stance == Stance::Down && f.arrows_left > 0)
-        .min_by(|a, b| own.pos.distance(a.pos).total_cmp(&own.pos.distance(b.pos)));
-    if let Some(q) = quiver
-        && own.pos.distance(q.pos) <= 25.0
-        && q.pos.distance(enemy.pos) > 3.5
-    {
-        return Some(Command {
-            face,
-            mv: (q.pos - own.pos).normalize_or_zero() + spacing(world, own),
-            guard: world.projectiles.iter().any(|a| a.side != own.side),
-            ..Command::default()
-        });
-    }
-    let mv = if enemy.distance < 10.0 {
-        -toward
-    } else if enemy.distance > 14.0 {
-        toward * 0.5
-    } else {
-        Vec2::ZERO
-    } + spacing(world, own);
-    Some(Command {
+    let mut command = Command {
         face,
         mv,
-        guard: world.projectiles.iter().any(|a| a.side != own.side),
+        guard,
         ..Command::default()
-    })
-}
-
-/// An archer with arrows and no enemy on top of them. In bulk the old
-/// brain massed every bow on the closest exposed enemy (concentration
-/// 0.72-0.90 measured) and aimed where the target was, so most arrows
-/// missed a moving line. Now: targets are scored by exposure, threat and
-/// value, penalised for every ally already on them past the few arrows a
-/// kill needs (arrows in flight counted), and aimed where the target will
-/// be when the arrow arrives, with skill-scaled error rolled per shot.
-/// `None` once the arrows are gone or someone is close enough to fight
-/// hand to hand.
-fn archer_act(
-    world: &World,
-    own: &Fighter,
-    enemy: &Enemy,
-    mind: &mut Mind,
-    skill: f32,
-    accounts: &Accounts,
-) -> Option<Command> {
-    let bow = world.tuning.bow(own.troop)?;
-    if own.arrows_left == 0 || enemy.distance <= 3.5 {
-        return None;
-    }
-    let delay = own.stats.reaction_steps;
-    let face = enemy.pos - own.pos;
-    let toward = face.normalize_or_zero();
-    if enemy.distance < 5.0 {
-        // Fall back behind friends: away from the enemy, toward the nearest
-        // friend who can stand between, keeping spacing from other archers.
-        let friend = world
-            .fighters
-            .iter()
-            .filter(|f| f.side == own.side && f.id != own.id && f.stance != Stance::Down)
-            .min_by(|a, b| a.pos.distance(own.pos).total_cmp(&b.pos.distance(own.pos)));
-        let mv = match friend {
-            Some(f) => (f.pos - own.pos).normalize_or_zero() - toward,
-            None => -toward,
-        } + spacing(world, own);
-        return Some(Command {
-            face,
-            mv,
-            ..Command::default()
-        });
-    }
-    let side = usize::from(own.side == crate::fighter::Side::Red);
-    let committed = &accounts.committed[side];
-    let incoming = &accounts.incoming[side];
-    // Keep the chosen target for a few steps: rescoring every enemy every
-    // step is the crowd cost, and a target does not change that fast.
-    // Ready to loose, or target gone, rescores.
-    let ready_now = matches!(own.stance, Stance::Ready | Stance::Guarding) && own.shot_left == 0;
-    if !ready_now
-        && world.tick < mind.archer_until
-        && let Some(id) = mind.target
-        && let Some(f) = world.fighters.iter().find(|f| f.id == id)
-        && f.stance != Stance::Down
-        && let Some(seen) = world.seen(id, delay)
-    {
-        let pos = seen.pos + seen.vel * (f32::from(delay) / f32::from(STEPS_PER_SECOND));
-        let distance = own.pos.distance(pos);
-        if distance <= bow.arc_max_range {
-            return archer_shoot(
-                world, own, mind, skill, accounts, id, pos, seen.vel, distance,
-            );
-        }
-    }
-    mind.archer_until = world.tick + u32::from(own.stats.targeting_steps);
-    // Score every enemy in range; keep the best few to check lanes for.
-    struct Cand {
-        id: FighterId,
-        score: f32,
-        pos: Vec2,
-        vel: Vec2,
-        distance: f32,
-    }
-    let mut best: Vec<Cand> = Vec::with_capacity(5);
-    for f in world
-        .fighters
-        .iter()
-        .filter(|f| f.side != own.side && f.stance != Stance::Down)
-    {
-        let Some(seen) = world.seen(f.id, delay) else {
-            continue;
-        };
-        if seen.stance == Stance::Down {
-            continue;
-        }
-        let pos = seen.pos + seen.vel * (f32::from(delay) / f32::from(STEPS_PER_SECOND));
-        let distance = own.pos.distance(pos);
-        if distance > bow.arc_max_range {
-            continue;
-        }
-        let at = usize::try_from(f.id.0).unwrap_or(usize::MAX);
-        let allies = committed
-            .get(at)
-            .copied()
-            .unwrap_or(0)
-            .saturating_sub(u16::from(own.target == Some(f.id)));
-        let flying = incoming.get(at).copied().unwrap_or(0.0);
-        let damage = world.tuning.quick.health_damage.max(1.0);
-        let needed = ((seen.health - flying).max(0.0) / damage).ceil();
-        // Enough bows to kill, not the whole company: two at once on an
-        // ordinary soldier, one more on a champion or a broken guard.
-        let mut cap = needed.clamp(1.0, 2.0);
-        // A closing warrior is stopped by stagger, not by one arrow:
-        // three bows may work the same charger.
-        if f.troop == TroopKind::Warrior && distance < 14.0 {
-            cap = needed.clamp(1.0, 3.0);
-        }
-        if f.level >= 5 || matches!(seen.stance, Stance::Broken { .. }) {
-            cap += 1.0;
-        }
-        let mut score = distance * 0.35 + f32::from(allies) * 7.0;
-        if f32::from(allies) >= cap {
-            score += 60.0;
-        }
-        if flying >= seen.health {
-            score += 80.0; // already dead, the arrows just have not landed
-        }
-        match seen.stance {
-            Stance::Guarding if troop(f.troop).guard_stops_arrows => score += 18.0,
-            Stance::Guarding => score += 6.0,
-            Stance::Broken { .. } | Stance::Staggered { .. } => score -= 9.0,
-            Stance::Drawing { .. } | Stance::WindUp { .. } => score -= 7.0,
-            _ => {}
-        }
-        // Counter-archers and breakers first; a champion is worth arrows.
-        score -= match f.troop {
-            TroopKind::Archer => 5.0,
-            TroopKind::Warrior => 2.0,
-            TroopKind::Shield => 0.0,
-        };
-        score -= f32::from(f.level) * 1.5;
-        // A warrior closing is the clock: shoot the one about to arrive.
-        if f.troop != TroopKind::Archer && distance < 14.0 {
-            score -= (14.0 - distance) * 1.2;
-        }
-        if mind.target == Some(f.id) {
-            score -= 3.0; // stickiness, unless the account above says move on
-        }
-        // A small per-archer preference, so equals spread instead of
-        // collapsing onto the lowest id.
-        let jitter = ((u64::from(own.id.0 + 1).wrapping_mul(0x9E37_79B9)
-            ^ u64::from(f.id.0 + 1).wrapping_mul(0x85EB_CA6B))
-            % 1000) as f32
-            / 1000.0;
-        score += jitter * 4.0;
-        let cand = Cand {
-            id: f.id,
-            score,
-            pos,
-            vel: seen.vel,
-            distance,
-        };
-        let at = best.partition_point(|c| c.score <= cand.score);
-        if at < 4 {
-            best.insert(at, cand);
-            best.truncate(4);
-        }
-    }
-    for cand in &best {
-        if let Some(command) = archer_shoot(
-            world,
-            own,
-            mind,
-            skill,
-            accounts,
-            cand.id,
-            cand.pos,
-            cand.vel,
-            cand.distance,
-        ) {
-            return Some(command);
-        }
-    }
-    // Every good target is covered or unsafe: step sideways for a lane,
-    // keeping spacing, rather than loose into friends or stand idle.
-    if let Some(cand) = best.first() {
-        mind.target = Some(cand.id);
-    }
-    Some(Command {
-        face,
-        mv: toward.perp() * mind.turn + spacing(world, own),
-        ..Command::default()
-    })
-}
-
-/// Stay behind the shield line when there is one: an archer ahead of her
-/// shields is the target every enemy bow wants. Returns a walk toward a
-/// post behind the line, or zero when already covered or no line exists.
-fn behind_shields(accounts: &Accounts, own: &Fighter, enemy_pos: Vec2) -> Vec2 {
-    let side = usize::from(own.side == crate::fighter::Side::Red);
-    let Some(line) = accounts.shield_line[side] else {
-        return Vec2::ZERO;
     };
-    let front = (enemy_pos - line).normalize_or_zero();
-    let post = line - front * 2.5;
-    if (own.pos - line).dot(front) > -1.0 {
-        (post - own.pos).normalize_or_zero()
-    } else {
-        Vec2::ZERO
-    }
-}
-
-/// A push away from allies crowding within arm's reach and a bit: archers
-/// who clump share one lane and one landing ring.
-fn spacing(world: &World, own: &Fighter) -> Vec2 {
-    let mut push = Vec2::ZERO;
-    for f in world
-        .fighters
-        .iter()
-        .filter(|f| f.side == own.side && f.id != own.id && f.stance != Stance::Down)
-    {
-        let apart = own.pos.distance(f.pos);
-        if apart < 1.8 && apart > 0.01 {
-            push += (own.pos - f.pos).normalize_or_zero() * (1.8 - apart);
-        }
-    }
-    push.clamp_length_max(1.0)
-}
-
-/// Whether `at` stands in the lane from `from` to `to`, close enough to be hit.
-fn in_lane(from: Vec2, to: Vec2, at: Vec2) -> bool {
-    let step = to - from;
-    let length2 = step.length_squared();
-    if length2 == 0.0 {
-        return false;
-    }
-    let t = (at - from).dot(step) / length2;
-    (0.05..0.95).contains(&t) && (from + step * t).distance(at) <= 0.7
+    command.verb = execution::verb_for(
+        world,
+        own,
+        enemy.pos,
+        enemy.distance,
+        enemy.stance,
+        purpose,
+        matches!(purpose, Purpose::Advance | Purpose::Charge),
+    );
+    Some(command)
 }

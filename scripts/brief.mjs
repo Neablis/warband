@@ -92,8 +92,13 @@ const slug = (title) =>
 
 /** The branch part `k` has, locally or on origin, else null. */
 function existingBranch(k) {
-  const prefix = `claude/m${milestone}-part${k}-`;
-  const refs = git(["for-each-ref", "--format=%(refname)", `refs/heads/${prefix}*`, `refs/remotes/origin/${prefix}*`]);
+  const refs = ["claude", "sunny"]
+    .map((owner) => {
+      const prefix = `${owner}/m${milestone}-part${k}-`;
+      return git(["for-each-ref", "--format=%(refname)", `refs/heads/${prefix}*`, `refs/remotes/origin/${prefix}*`]);
+    })
+    .filter(Boolean)
+    .join("\n");
   const names = [...new Set(refs.split("\n").filter(Boolean).map((r) => r.replace(/^refs\/(?:heads|remotes\/origin)\//, "")))];
   if (names.length > 1) fail(`part ${k} has more than one branch: ${names.join(", ")}`);
   return names[0] ?? null;
@@ -115,7 +120,7 @@ const row = mapRow(part);
 
 /** The branch part `k` will have: the map's, else from its heading. */
 function plannedBranch(k) {
-  const named = mapRow(k)?.[5].match(new RegExp(`claude/m${milestone}-part${k}-[a-z0-9-]+`))?.[0];
+  const named = mapRow(k)?.[5].match(new RegExp(`(?:claude|sunny)/m${milestone}-part${k}-[a-z0-9-]+`))?.[0];
   if (named) return named;
   const line = lines.find((l) => new RegExp(`^### Part ${k}:`).test(l));
   if (!line) fail(`${plan.where} has no "### Part ${k}:" section to stack on`);
@@ -176,7 +181,7 @@ if (row)
   );
 
 if (flags.fix) {
-  if (!existing) fail(`part ${part} has no branch to fix (claude/m${milestone}-part${part}-*)`);
+  if (!existing) fail(`part ${part} has no branch to fix (claude/m${milestone}-part${part}-* or sunny/m${milestone}-part${part}-*)`);
   if (!existsSync(flags.fix)) fail(`no findings file at ${flags.fix}`);
   let head;
   try {

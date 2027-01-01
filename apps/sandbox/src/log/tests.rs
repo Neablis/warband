@@ -635,7 +635,7 @@ fn space_pressed_while_pinned_is_not_told_as_the_dodge_taking_the_click() {
         ..Command::default()
     };
     // The first fight in which someone shoves a person who only guards.
-    let (seed, pinned, scouted) = (1..50)
+    let (seed, pinned, scouted) = (1..300)
         .find_map(|seed| {
             let scouted = folder("pin-scout");
             let events = outnumbered(&scouted, seed, 900, u32::MAX, |_| guarding());

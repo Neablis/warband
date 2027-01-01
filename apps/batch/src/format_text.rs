@@ -26,7 +26,7 @@ pub(crate) enum Unit {
 }
 
 /// Each ranged measure under the name it has in both formats.
-pub(crate) fn measures(r: &Raw) -> [(&'static str, Unit, Option<Measure>); 19] {
+pub(crate) fn measures(r: &Raw) -> [(&'static str, Unit, Option<Measure>); 34] {
     use Unit::{Number, Share};
     [
         ("dead_share", Share, r.dead_share),
@@ -48,6 +48,49 @@ pub(crate) fn measures(r: &Raw) -> [(&'static str, Unit, Option<Measure>); 19] {
         ("warning_steps", Number(0), r.warning_steps),
         ("too_tired_a_fight", Number(1), r.too_tired_a_fight),
         ("own_damage_a_fight", Number(1), r.own_damage_a_fight),
+        (
+            "consequential_a_minute",
+            Number(1),
+            r.consequential_a_minute,
+        ),
+        ("turret_share", Share, r.turret_share),
+        (
+            "verb_switches_a_minute",
+            Number(1),
+            r.verb_switches_a_minute,
+        ),
+        ("ally_spread_metres", Number(1), r.ally_spread_metres),
+        ("focus_share", Share, r.focus_share),
+        (
+            "contact_agency_a_minute",
+            Number(1),
+            r.contact_agency_a_minute,
+        ),
+        (
+            "approach_agency_a_minute",
+            Number(1),
+            r.approach_agency_a_minute,
+        ),
+        (
+            "resolution_agency_a_minute",
+            Number(1),
+            r.resolution_agency_a_minute,
+        ),
+        (
+            "command_actions_a_minute",
+            Number(2),
+            r.command_actions_a_minute,
+        ),
+        ("overrides_a_minute", Number(2), r.overrides_a_minute),
+        ("adoptions_a_minute", Number(2), r.adoptions_a_minute),
+        ("overkill_share", Share, r.overkill_share),
+        (
+            "bows_on_player_target_share",
+            Share,
+            r.bows_on_player_target_share,
+        ),
+        ("aura_latency_mean", Number(2), r.aura_latency_mean),
+        ("aura_correction_mean", Number(2), r.aura_correction_mean),
     ]
 }
 
@@ -93,19 +136,19 @@ pub(crate) fn fun_text(
             p.player, p.fights
         );
         for (key, unit, measure) in measures(&p.raw) {
-            out += &format!("  {key:<22}{}\n", measure_text(unit, measure));
+            out += &format!("  {key:<28}{}\n", measure_text(unit, measure));
         }
         out += &format!(
-            "  {:<22}{}\n",
+            "  {:<28}{}\n",
             "top_action",
             p.raw.top_action.unwrap_or("-")
         );
         out += &format!(
-            "  {:<22}{:.1}\n",
+            "  {:<28}{:.1}\n",
             "longest_lull_seconds", p.raw.longest_lull_seconds
         );
         for (key, count) in counts(&p.raw) {
-            out += &format!("  {key:<22}{count}\n");
+            out += &format!("  {key:<28}{count}\n");
         }
     }
     let wins = |player| {
@@ -367,5 +410,65 @@ pub(crate) fn text(
         format!("{:.1}", c.summary.median_seconds)
     });
     row("fights/second", &|c| format!("{:.0}", c.fights_per_second));
+    out
+}
+
+/// The M6 gate table (part 7): one row per arm and seat, bars from the
+/// gate tuning rows. Proxies beside Mitchell's playtest, never instead.
+pub(crate) fn gate_text(
+    name: &str,
+    rows: &[(
+        sim::fun::gate::Arm,
+        sim::fun::gate::Seat,
+        sim::fun::gate::ArmResult,
+    )],
+    tuning: &sim::tuning::Tuning,
+    seed: u64,
+    fights: u32,
+) -> String {
+    use sim::fun::gate::{per_minute, phase_agency};
+    let mut out = format!(
+        "{name}: M6 gate arms, {fights} fights from seed {seed}; agency bar {:.1}/min, command cap {:.1}/min\n",
+        tuning.gate.agency_bar_per_minute, tuning.gate.command_cap_per_minute
+    );
+    out += "arm                          seat     win% (range)      dead% exch  med-s contact/min approach/min command/min override/min adopt/min overkill bows-on-target aura-lat aura-corr exec-changes latency-ticks\n";
+    let num = |v: Option<f64>| v.map_or_else(|| "-".to_owned(), |v| format!("{v:.2}"));
+    for (arm, seat, r) in rows {
+        let f = &r.facts;
+        let bows = if f.has_adopted && f.ally_arrow_damage > 0.0 {
+            Some(f64::from(f.ally_arrow_on_adopted) / f64::from(f.ally_arrow_damage))
+        } else {
+            None
+        };
+        let overkill = if f.raw_damage > 0.0 {
+            Some(f64::from(f.raw_damage - f.capped_damage) / f64::from(f.raw_damage))
+        } else {
+            None
+        };
+        out += &format!(
+            "{:<28} {:<8} {:>5.1} ({:.1} to {:.1}) {:>5.1} {:>5.2} {:>5.1} {:>11} {:>12} {:>11} {:>12} {:>9} {:>8} {:>14} {:>8} {:>9} {:>12.2} {:>13.1}\n",
+            arm.name(),
+            seat.name(),
+            r.win_rate * 100.0,
+            r.win_low * 100.0,
+            r.win_high * 100.0,
+            r.blue_dead_share * 100.0,
+            r.exchange,
+            r.median_seconds,
+            num(phase_agency(f, 1)),
+            num(phase_agency(f, 0)),
+            num(per_minute(f.command_actions, f)),
+            num(per_minute(f.overrides, f)),
+            num(per_minute(f.adoptions, f)),
+            num(overkill),
+            num(bows),
+            num((f.aura_samples > 0)
+                .then(|| f64::from(f.aura_latency_sum) / f64::from(f.aura_samples))),
+            num((f.aura_samples > 0)
+                .then(|| f64::from(f.aura_correction_sum) / f64::from(f.aura_samples))),
+            r.executed_order_changes,
+            r.order_latency_ticks,
+        );
+    }
     out
 }

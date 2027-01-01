@@ -23,6 +23,7 @@ pub struct Shown {
     pub picked: TroopKind,
     pub order: Option<Order>,
     pub fire_anyway: bool,
+    pub commanding: bool,
 }
 
 fn group(title: &str, rows: Vec<(&str, &str)>) -> Group {
@@ -75,6 +76,7 @@ struct Buttons {
     bottom: &'static str,
     right: &'static str,
     left: &'static str,
+    top: &'static str,
     lb: &'static str,
     rb: &'static str,
     lt: &'static str,
@@ -88,6 +90,7 @@ fn buttons(kind: PadKind) -> Buttons {
             bottom: "A",
             right: "B",
             left: "X",
+            top: "Y",
             lb: "LB",
             rb: "RB",
             lt: "LT",
@@ -98,6 +101,7 @@ fn buttons(kind: PadKind) -> Buttons {
             bottom: "Cross",
             right: "Circle",
             left: "Square",
+            top: "Triangle",
             lb: "L1",
             rb: "R1",
             lt: "L2",
@@ -109,6 +113,7 @@ fn buttons(kind: PadKind) -> Buttons {
             bottom: "B",
             right: "A",
             left: "Y",
+            top: "X",
             lb: "L",
             rb: "R",
             lt: "ZL",
@@ -119,6 +124,7 @@ fn buttons(kind: PadKind) -> Buttons {
             bottom: "Bottom button",
             right: "Right button",
             left: "Left button",
+            top: "Top button",
             lb: "Left bumper",
             rb: "Right bumper",
             lt: "Left trigger",
@@ -144,12 +150,12 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
         }
     );
     match shown.device {
-        Device::Desk => desk_groups(archer, watching, &orders_now),
-        Device::Pad(kind) => pad_groups(kind, archer, watching, &orders_now),
+        Device::Desk => desk_groups(archer, watching, &orders_now, shown.commanding),
+        Device::Pad(kind) => pad_groups(kind, archer, watching, &orders_now, shown.commanding),
     }
 }
 
-fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
+fn desk_fight(archer: bool, watching: bool) -> Vec<(&'static str, &'static str)> {
     let mut fight = Vec::new();
     if watching {
         fight.push(("Tab", "take control of the next fighter"));
@@ -178,7 +184,51 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
         fight.push(("Space", "dodge"));
         fight.push(("F", "shove: pins the feet, does no harm"));
     }
-    vec![
+    fight
+}
+
+fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool) -> Vec<Group> {
+    let fight = desk_fight(archer, watching);
+    let all = vec![
+        group(
+            "Command squads · start here",
+            vec![
+                (
+                    "Q",
+                    "leave your soldier and command squads; Q again goes back into him. Orders stand while you are away",
+                ),
+                (
+                    "E",
+                    "select the next squad (Shift+E: previous). The banner at the top names the selected squad",
+                ),
+                (
+                    "Click anywhere",
+                    "open ground places the selected squad centred there; clicking a squad selects it only, without moving it",
+                ),
+                (
+                    "Drag anywhere",
+                    "draw the combat line: press and release are its ends (place, width, facing)",
+                ),
+                ("Right-click a squad", "select it only, without moving it"),
+                (
+                    "P + click/drag",
+                    "pause-plan with ghost lines; drawn line auto-faces, Z anchors",
+                ),
+                (
+                    "1 / 2 / 3",
+                    "select a shield / warrior / archer squad; press again for the next squad of that type",
+                ),
+                (
+                    "Z / X / C / B",
+                    "selected squad: hold rank / advance / fall back / charge",
+                ),
+                ("G", "selected squad: fire at will, or hold fire"),
+                ("H", "selected squad: shield wall on or off"),
+                ("7 / 8 / 9", "presets: mixed, shield-archer, archers hold"),
+                ("Enter", "possess the selected squad's next soldier"),
+                ("Alt+click", "possess the soldier clicked, either side"),
+            ],
+        ),
         group(
             "Move",
             vec![
@@ -187,37 +237,65 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
                     "move: backwards is half speed; moving fast gives no breath back",
                 ),
                 ("Mouse", "aim and face"),
+                (
+                    "Tab",
+                    "control the next fighter (not squad selection: that is E)",
+                ),
             ],
         ),
         group("Fight", fight),
         group(
-            &format!("Orders · {orders_now}"),
+            &format!("Whole-type orders while possessed · {orders_now}"),
             vec![
-                ("1 / 2 / 3", "pick shield, warrior or archer"),
+                (
+                    "1 / 2 / 3",
+                    "pick every shield, warrior or archer on your side",
+                ),
                 ("Z", "the picked type holds here"),
                 ("X", "the picked type advances"),
                 ("C", "the picked type falls back"),
                 ("G", "the picked type fires anyway, or holds fire again"),
+                (
+                    "Note",
+                    "for one squad only, use the command seat (Q) instead",
+                ),
             ],
         ),
         group(
-            "Sandbox",
+            "Sandbox & declutter",
             vec![
+                (
+                    "O",
+                    "debug helpers: every arc, label and bar (off by default)",
+                ),
                 ("Mouse wheel", "zoom"),
                 ("R", "fight again"),
                 ("T", "fight again with a new seed"),
-                ("P", "pause"),
+                ("P", "pause (C while paused: character panel)"),
                 ("N", "one step while paused"),
                 ("- / =", "slower / faster"),
-                ("Tab", "control the next fighter"),
-                ("V", "watch only"),
-                ("O", "overlays"),
+                ("V", "watch only (Q then possesses a blue soldier)"),
             ],
         ),
-    ]
+    ];
+    if commanding {
+        all.into_iter()
+            .filter(|g| g.title.starts_with("Command") || g.title.starts_with("Sandbox"))
+            .collect()
+    } else {
+        all.into_iter()
+            .filter(|g| !g.title.starts_with("Command"))
+            .collect()
+    }
 }
 
-fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> Vec<Group> {
+fn pad_groups(
+    kind: PadKind,
+    archer: bool,
+    watching: bool,
+    orders_now: &str,
+    commanding: bool,
+) -> Vec<Group> {
     let b = buttons(kind);
     let mut fight: Vec<(String, String)> = Vec::new();
     let mut row = |input: &str, does: &str| {
@@ -250,7 +328,7 @@ fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> 
         row(b.bottom, "dodge");
         row(b.left, "shove: pins the feet, does no harm");
     }
-    vec![
+    let all = vec![
         group(
             "Move",
             vec![
@@ -274,10 +352,31 @@ fn pad_groups(kind: PadKind, archer: bool, watching: bool, orders_now: &str) -> 
             ],
         ),
         group(
+            "Command squads (relative)",
+            vec![
+                (b.top, "command seat / back to soldier"),
+                ("D-pad left / right", "select previous / next squad"),
+                (
+                    "Left stick",
+                    "move the placement ghost relative to the squad",
+                ),
+                (b.bottom, "place squad at ghost"),
+                (b.right, "cycle order: hold, advance, fall back, charge"),
+                (b.view, "fire at will / hold fire"),
+            ],
+        ),
+        group(
             "Sandbox",
             vec![("D-pad up / down", "zoom"), (b.menu, "fight again")],
         ),
-    ]
+    ];
+    if commanding {
+        all.into_iter()
+            .filter(|g| g.title.starts_with("Command") || g.title == "Sandbox")
+            .collect()
+    } else {
+        all
+    }
 }
 
 #[cfg(test)]
@@ -291,6 +390,7 @@ mod tests {
             picked: TroopKind::Archer,
             order: Some(Order::Advance),
             fire_anyway: false,
+            commanding: false,
         }
     }
 
@@ -346,6 +446,39 @@ mod tests {
         assert!(
             all.contains("holding fire when a friend is at risk"),
             "no fire state:\n{all}"
+        );
+    }
+
+    #[test]
+    fn the_command_seat_is_written_down() {
+        let mut s = shown(Device::Desk, None);
+        s.commanding = true;
+        let all = text(&groups(&s));
+        for said in [
+            "Command squads",
+            "E select the next squad",
+            "Click anywhere",
+            "draw the combat line",
+            "presets: mixed, shield-archer, archers hold",
+            "possess the soldier clicked",
+            "Orders stand while you are away",
+            "debug helpers",
+        ] {
+            assert!(all.contains(said), "missing {said:?}:\n{all}");
+        }
+    }
+
+    #[test]
+    fn lunge_is_not_a_control_row() {
+        let warrior = text(&groups(&shown(Device::Desk, Some(TroopKind::Warrior))));
+        assert!(
+            !warrior.to_lowercase().contains("lunge"),
+            "lunge row:\n{warrior}"
+        );
+        let archer = text(&groups(&shown(Device::Desk, Some(TroopKind::Archer))));
+        assert!(
+            !archer.to_lowercase().contains("lunge"),
+            "lunge row:\n{archer}"
         );
     }
 

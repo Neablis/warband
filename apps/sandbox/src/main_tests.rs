@@ -382,20 +382,25 @@ fn pause_holds_the_fight_and_step_moves_it_once() -> Result<(), String> {
 fn c_toggles_the_character_panel_without_starting_the_fight() -> Result<(), String> {
     let mut app = sandbox()?;
     frame(&mut app);
-    assert!(app.world().resource::<ExamineShown>().0, "shown by default");
+    assert!(
+        !app.world().resource::<ExamineShown>().0,
+        "hidden by default"
+    );
     press(&mut app, KeyCode::KeyC);
     frame(&mut app);
     assert_eq!(frame(&mut app), 0, "C started the fight");
+    assert!(
+        app.world().resource::<ExamineShown>().0,
+        "C did not show it"
+    );
+    press(&mut app, KeyCode::KeyC);
+    frame(&mut app);
     assert!(
         !app.world().resource::<ExamineShown>().0,
         "C did not hide it"
     );
     press(&mut app, KeyCode::KeyC);
     frame(&mut app);
-    assert!(
-        app.world().resource::<ExamineShown>().0,
-        "C did not show it"
-    );
     // Paused with the panel on, the panels draw without complaint.
     start(&mut app);
     press(&mut app, KeyCode::KeyP);
@@ -1455,5 +1460,119 @@ fn a_spare_controller_dropping_out_does_not_stop_a_mouse_fight() -> Result<(), S
     app.world_mut().entity_mut(pad).remove::<Gamepad>();
     frame(&mut app);
     assert!(frame(&mut app) > before, "the fight was held");
+    Ok(())
+}
+
+// --- M6 part 6: command UI scenarios and seats (red first) ---
+
+#[test]
+fn company_scenarios_are_one_enemy_squad_against_a_composition() -> Result<(), String> {
+    use sim::company::SquadId;
+    use sim::fighter::Side;
+    use sim::troops::TroopKind;
+    use sim::world::World as Fight;
+
+    let cases: [(&str, &[(TroopKind, usize)]); 3] = [
+        (
+            "company-mixed",
+            &[
+                (TroopKind::Shield, 4),
+                (TroopKind::Warrior, 4),
+                (TroopKind::Archer, 6),
+            ],
+        ),
+        (
+            "company-shield-archer",
+            &[(TroopKind::Shield, 5), (TroopKind::Archer, 6)],
+        ),
+        (
+            "company-archers-hold",
+            &[(TroopKind::Shield, 4), (TroopKind::Archer, 12)],
+        ),
+    ];
+    for (name, blue) in cases {
+        let path = Path::new(SCENARIOS).join(format!("{name}.ron"));
+        let file = ScenarioFile::load(&path).map_err(|e| format!("{name}: {e}"))?;
+        assert!(file.player.is_some(), "{name} is not offered in the panel");
+        let scenario = file.expand(1);
+        let world = Fight::new(&scenario, Tuning::default(), 1);
+        let snapshot = world.company_snapshot();
+        let red: Vec<_> = snapshot
+            .squads
+            .iter()
+            .filter(|s| s.side == Side::Red)
+            .collect();
+        assert_eq!(red.len(), 1, "{name}: the enemy is not one squad");
+        for &(kind, count) in blue {
+            let got: usize = snapshot
+                .squads
+                .iter()
+                .filter(|s| s.side == Side::Blue)
+                .filter(|s| {
+                    s.members.first().is_some_and(|id| {
+                        world
+                            .fighters
+                            .iter()
+                            .find(|f| f.id == *id)
+                            .is_some_and(|f| f.troop == kind)
+                    })
+                })
+                .map(|s| s.members.len())
+                .sum();
+            assert_eq!(got, count, "{name}: wrong {kind:?} count");
+        }
+        // Near contact: the two lines start within bow-and-charge reach,
+        // not a walk apart.
+        let blue_x = world
+            .fighters
+            .iter()
+            .filter(|f| f.side == Side::Blue)
+            .map(|f| f.pos.x)
+            .fold(f32::MIN, f32::max);
+        let red_x = world
+            .fighters
+            .iter()
+            .filter(|f| f.side == Side::Red)
+            .map(|f| f.pos.x)
+            .fold(f32::MAX, f32::min);
+        assert!(red_x - blue_x < 20.0, "{name} starts too far apart");
+        let _ = SquadId(0);
+    }
+    Ok(())
+}
+
+#[test]
+fn possess_then_release_leaves_the_squad_order_standing() -> Result<(), String> {
+    use session::Seat;
+    use sim::company::SquadOrder;
+
+    let path = Path::new(SCENARIOS).join("company-mixed.ron");
+    let file = ScenarioFile::load(&path)?;
+    let mut session = Session::from_file(file, Tuning::default(), 1);
+    let (mut world, mut driver) = session.restart();
+    let squad = world.company_snapshot().squads[0].id;
+    assert!(world.issue_squad_order(squad, SquadOrder::Advance));
+    let before = world.squad(squad).ok_or("no squad")?.clone();
+    // Possess a soldier of another squad, then come back to command.
+    let archer = *world
+        .company_snapshot()
+        .squads
+        .iter()
+        .find(|s| s.id != squad && s.side == sim::fighter::Side::Blue)
+        .and_then(|s| s.members.first())
+        .ok_or("no second blue squad")?;
+    session.possess(&world, &mut driver, archer);
+    assert_eq!(session.seat(), Seat::Possessed(archer));
+    assert_eq!(driver.possessed, Some(archer));
+    let returned = session.return_to_command(&world, &mut driver);
+    assert_eq!(session.seat(), Seat::Command);
+    assert_eq!(driver.possessed, None);
+    assert!(returned.is_empty(), "adoptions invented: {returned:?}");
+    let after = world.squad(squad).ok_or("squad gone")?;
+    assert_eq!(after.order, before.order, "the order was countermanded");
+    assert_eq!(
+        after.commitment_until, before.commitment_until,
+        "the commitment tick moved"
+    );
     Ok(())
 }
