@@ -140,8 +140,10 @@ impl Flashes {
 pub struct FeelSettings {
     pub shake: bool,
     pub pause: bool,
-    /// From 0, silent, to 1.
+    /// The fight's own sounds, from 0, silent, to 1.
     pub volume: f32,
+    /// The soundtrack, from 0, silent, to 1.
+    pub music: f32,
 }
 
 impl Default for FeelSettings {
@@ -150,6 +152,8 @@ impl Default for FeelSettings {
             shake: true,
             pause: true,
             volume: 0.6,
+            // Under the blows, which the person has to hear.
+            music: 0.35,
         }
     }
 }

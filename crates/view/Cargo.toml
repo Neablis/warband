@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 bevy.workspace = true
 glam.workspace = true
+lewton.workspace = true
+ron.workspace = true
+serde.workspace = true
 sim = { path = "../sim" }
 
 [lints]

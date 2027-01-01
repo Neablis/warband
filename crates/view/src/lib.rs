@@ -13,6 +13,7 @@ pub mod draw;
 pub mod feel;
 pub mod figure;
 pub mod input;
+pub mod music;
 pub mod overlay;
 pub mod report;
 pub mod sound;
@@ -125,6 +126,7 @@ impl Plugin for ViewPlugin {
                         .run_if(stepped),
                 ),
             )
+            .add_plugins(music::MusicPlugin)
             .add_systems(
                 Update,
                 (

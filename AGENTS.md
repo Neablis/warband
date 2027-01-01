@@ -24,7 +24,7 @@ A change that needs to break one of these stops and goes to Mitchell.
 ## Map
 
 ```
-content/          data the programs load: tuning, later classes, skills, relics, scenarios
+content/          data the programs load: tuning, scenarios, music, later classes, skills, relics
 crates/sim/       every rule, plain Rust       (invariants 1 and 4)
 crates/view/      shared Bevy layer: drawing, light, sound, input
 apps/sandbox/     the permanent testing program (invariant 2)
