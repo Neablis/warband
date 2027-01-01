@@ -9,6 +9,7 @@ use bevy_egui::{EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass};
 use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
 use view::ambience::Ambience;
+use view::draw::canopy::CanopyFade;
 use view::music::Playlist;
 use view::sound::Bank;
 use view::{SimState, ViewPlugin};
@@ -33,6 +34,9 @@ pub(crate) struct Args {
     /// tab with `--panel` implies it, so a picture of one needs no
     /// second flag.
     pub(crate) debug: bool,
+    /// `--canopy-fade auto|full|off`: how the forest canopy over
+    /// the fighters is paid for in a big battle.
+    pub(crate) canopy: CanopyFade,
 }
 
 pub(crate) fn arguments(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -46,6 +50,11 @@ pub(crate) fn arguments(args: impl IntoIterator<Item = String>) -> Result<Args, 
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--debug" => read.debug = true,
+            "--canopy-fade" => {
+                let given = value()?;
+                read.canopy = CanopyFade::from_label(&given)
+                    .ok_or_else(|| format!("--canopy-fade {given}: auto, full or off"))?;
+            }
             "--shot" => picture = Some(PathBuf::from(value()?)),
             "--at-step" => {
                 let given = value()?;
@@ -167,6 +176,7 @@ pub(crate) fn run() -> AppExit {
     .insert_resource(watch)
     .insert_resource(args.tab)
     .insert_resource(DebugMode(args.debug))
+    .insert_resource(args.canopy)
     .insert_resource(many)
     .insert_resource(playlist.unwrap_or_default())
     .insert_resource(ambience.unwrap_or_default())

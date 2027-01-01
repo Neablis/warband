@@ -1195,6 +1195,7 @@ fn the_arguments_say_what_to_play_and_what_to_picture() {
             tab: Tab::RunMany,
             // A fine-tuned tab implies --debug.
             debug: true,
+            canopy: view::draw::canopy::CanopyFade::Auto,
         })
     );
     assert_eq!(
@@ -1203,6 +1204,12 @@ fn the_arguments_say_what_to_play_and_what_to_picture() {
         "--debug is the fine-tuned controls"
     );
     assert_eq!(read("duel").map(|args| args.debug), Ok(false));
+    assert_eq!(
+        read("--canopy-fade off duel").map(|args| args.canopy),
+        Ok(view::draw::canopy::CanopyFade::Off),
+        "--canopy-fade off is the big-battle switch"
+    );
+    assert!(read("--canopy-fade sometimes duel").is_err());
     let sequence = read("--shot frame.png --at-step 600 --shot-every 12 --shot-count 24 duel")
         .ok()
         .and_then(|args| args.shot);

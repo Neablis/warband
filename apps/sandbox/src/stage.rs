@@ -9,6 +9,7 @@ use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
 use view::Blend;
 use view::SimState;
+use view::draw::canopy::CanopyFade;
 use view::feel::{FeelSettings, Flashes, Impact};
 use view::input::InputLatch;
 use view::overlay::{CommandUi, Overlays};
@@ -41,6 +42,8 @@ pub(crate) enum Action {
     Overlays,
     AllBars,
     GroundArrows,
+    /// Cycle the canopy fade quality: auto, full, off.
+    CanopyFade,
     Examine,
     Tune(Box<Tuning>),
     Save,
@@ -75,6 +78,7 @@ pub(crate) struct Stage<'w> {
     pub(crate) waiting: ResMut<'w, Waiting>,
     pub(crate) latch: ResMut<'w, InputLatch>,
     pub(crate) overlays: ResMut<'w, Overlays>,
+    pub(crate) canopy: ResMut<'w, CanopyFade>,
     pub(crate) command: Option<ResMut<'w, CommandUi>>,
     pub(crate) examine: ResMut<'w, ExamineShown>,
     pub(crate) blend: ResMut<'w, Blend>,
@@ -88,12 +92,24 @@ pub(crate) struct Stage<'w> {
 }
 
 impl Stage<'_> {
-    pub(crate) fn act(&mut self, action: Action) {
-        // While Run many simulates, the battle does not start,
-        // restart or change scenario: it would run badly against
-        // the batch threads. Cancel the run to play.
-        if self.many.running()
-            && matches!(
+    /// The picture toggles: declutter, canopy fade, examine.
+    fn toggle(&mut self, action: &Action) {
+        match action {
+            Action::Overlays => self.overlays.debug = !self.overlays.debug,
+            Action::AllBars => self.overlays.all_bars = !self.overlays.all_bars,
+            Action::GroundArrows => self.overlays.ground_arrows = !self.overlays.ground_arrows,
+            Action::CanopyFade => *self.canopy = self.canopy.next(),
+            Action::Examine => self.examine.0 = !self.examine.0,
+            _ => {}
+        }
+    }
+
+    /// While Run many simulates, the battle does not start,
+    /// restart or change scenario: it would run badly against
+    /// the batch threads. Cancel the run to play.
+    fn refused_while_many(&self, action: &Action) -> bool {
+        self.many.running()
+            && (matches!(
                 action,
                 Action::Restart
                     | Action::NewSeed
@@ -104,9 +120,22 @@ impl Stage<'_> {
                     | Action::PlayDraft
                     | Action::DiscardDraft
                     | Action::Load { .. }
-            )
-            || (self.many.running() && matches!(action, Action::Pause) && self.game.0.paused)
-        {
+            ) || (matches!(action, Action::Pause) && self.game.0.paused))
+    }
+
+    pub(crate) fn act(&mut self, action: Action) {
+        if self.refused_while_many(&action) {
+            return;
+        }
+        if matches!(
+            action,
+            Action::Overlays
+                | Action::AllBars
+                | Action::GroundArrows
+                | Action::CanopyFade
+                | Action::Examine
+        ) {
+            self.toggle(&action);
             return;
         }
         let session = &mut self.game.0;
@@ -182,10 +211,11 @@ impl Stage<'_> {
                 self.changed_hands();
             }
             Action::WakeAsAlly(on) => session.wake_as_ally = on,
-            Action::Overlays => self.overlays.debug = !self.overlays.debug,
-            Action::AllBars => self.overlays.all_bars = !self.overlays.all_bars,
-            Action::GroundArrows => self.overlays.ground_arrows = !self.overlays.ground_arrows,
-            Action::Examine => self.examine.0 = !self.examine.0,
+            Action::Overlays
+            | Action::AllBars
+            | Action::GroundArrows
+            | Action::CanopyFade
+            | Action::Examine => unreachable!("toggles return above"),
             Action::Tune(tuning) => {
                 session.set_tuning(*tuning);
                 self.retune();

@@ -120,6 +120,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<draw::Layers>()
             .init_resource::<draw::Fallen>()
             .init_resource::<draw::terrain::ShownTerrain>()
+            .init_resource::<draw::canopy::CanopyFade>()
             .init_resource::<overlay::Overlays>()
             .init_resource::<Blend>()
             .init_resource::<Kept>()
@@ -156,6 +157,7 @@ impl Plugin for ViewPlugin {
                 (
                     lend,
                     draw::terrain::sync,
+                    draw::canopy::fade_canopy,
                     // First, since only what the camera sees is drawn.
                     draw::lens,
                     draw::camera,

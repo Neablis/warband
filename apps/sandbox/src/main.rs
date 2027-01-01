@@ -554,6 +554,7 @@ fn panel_system(
         waiting: &stage.waiting.0,
         examine: stage.examine.0,
         overlays: *stage.overlays,
+        canopy: *stage.canopy,
         selected: stage.command.as_ref().and_then(|ui| ui.selected),
         feel: *stage.feel,
         draft_dirty: stage.draft.dirty(),

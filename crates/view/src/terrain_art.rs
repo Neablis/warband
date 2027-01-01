@@ -18,12 +18,12 @@ use crate::figure::Rgb;
 mod overlay;
 mod props;
 
-pub use overlay::{POOL_JOIN_BUCKET, bucket as overlay_bucket, overlay};
-pub use props::{prop, prop_present, prop_size};
+pub use overlay::{JOIN_DIRS, POOL_JOIN_BUCKET, bucket as overlay_bucket, overlay};
+pub use props::{building_variants, canopy, canopy_alpha, prop, prop_present, prop_size};
 
 /// How many texture variants one kind cycles through across a field,
 /// so a meadow is not one stamp repeated.
-pub const VARIANTS: u8 = 4;
+pub const VARIANTS: u8 = 16;
 
 /// Neighbour bits in `prop`'s mask, and edge order in `TileLook`:
 /// north is +y (up the screen, the top row of the picture).
@@ -31,6 +31,12 @@ pub const NORTH: u8 = 1;
 pub const EAST: u8 = 2;
 pub const SOUTH: u8 = 4;
 pub const WEST: u8 = 8;
+/// Diagonal neighbour bits, for corner joins: a forest mass, a
+/// rock face or a blood pool knows its corners as well as sides.
+pub const NORTH_EAST: u8 = 16;
+pub const SOUTH_EAST: u8 = 32;
+pub const SOUTH_WEST: u8 = 64;
+pub const NORTH_WEST: u8 = 128;
 
 /// The figures' own ink, so props and troops share one outline.
 const OUTLINE: Rgb = [24, 16, 28];
@@ -74,7 +80,7 @@ fn palette(kind: TerrainKind) -> Palette {
             [64, 118, 170],
             [196, 228, 240],
         ),
-        TerrainKind::Forest => ([60, 94, 42], [44, 74, 30], [82, 118, 54], [112, 88, 48]),
+        TerrainKind::Forest => ([50, 74, 34], [38, 60, 26], [66, 96, 44], [112, 88, 48]),
         TerrainKind::Rock => ([128, 124, 118], [96, 92, 88], [160, 156, 148], [70, 66, 64]),
         TerrainKind::Road => (
             [168, 140, 96],
@@ -245,11 +251,12 @@ fn water_texture(canvas: &mut Canvas, look: TileLook, pal: Palette, rng: &mut Rn
 
 fn strata(canvas: &mut Canvas, _look: TileLook, pal: Palette, rng: &mut Rng) {
     let side = canvas.width;
-    // Strata bands and a crack or two.
-    let mut y = 4 + rng.below(4);
-    while y < side {
-        canvas.rect(0, y, side, 1, pal.dark);
-        y += 6 + rng.below(5);
+    // Strata bands at fixed heights, so courses line up across
+    // tile seams, and a crack or two for variation.
+    for y in [6, 13, 20, 27] {
+        if y < side {
+            canvas.rect(0, y, side, 1, pal.dark);
+        }
     }
     for _ in 0..2 {
         let (mut x, mut y) = (rng.below(side), 0);
@@ -724,6 +731,158 @@ mod tests {
             assert!((40..480).contains(&n), "{kind:?} dressing on {n}/1600");
         }
         assert!(count(TerrainKind::Forest) > 1200, "forest without trees");
+    }
+
+    fn pixel(data: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * w + x) * 4;
+        [data[i], data[i + 1], data[i + 2], data[i + 3]]
+    }
+
+    #[test]
+    fn joined_props_reach_the_edge_without_an_outline_seam() {
+        let outline = [OUTLINE[0], OUTLINE[1], OUTLINE[2], 255];
+        // Forest floor: trunks and undergrowth over open ground,
+        // never a solid slab troops would walk on top of.
+        let all = NORTH | EAST | SOUTH | WEST | NORTH_EAST | SOUTH_EAST | SOUTH_WEST | NORTH_WEST;
+        let (w, h, forest) = prop(TerrainKind::Forest, 5, all, 32);
+        let (w, h) = (w as usize, h as usize);
+        let floor = painted(&forest);
+        assert!(
+            floor < w * h * 3 / 5,
+            "forest floor is a slab: {floor}/{} painted",
+            w * h
+        );
+        assert!(floor > 150, "forest floor is bare: {floor} painted");
+        // The canopy over it reaches the joined sides without an
+        // outline seam, but keeps light gaps: a wood of crowns,
+        // not a hedge.
+        let (cw, ch, leaves_pic) = canopy(5, all, 32);
+        let (cw, ch) = (cw as usize, ch as usize);
+        for (x, y) in [(0, ch / 2), (cw - 1, ch / 2), (cw / 2, 0)] {
+            let px = pixel(&leaves_pic, cw, x, y);
+            assert_eq!(px[3], 255, "canopy gap at joined side {x},{y}");
+            assert_ne!(px, outline, "canopy outline seam at {x},{y}");
+        }
+        let leaves = painted(&leaves_pic);
+        assert!(
+            leaves < cw * ch * 19 / 20,
+            "canopy has no light gaps: {leaves}/{}",
+            cw * ch
+        );
+        // A forest edge (south exposed) is a different picture from
+        // the interior: border crowns and thick trunks.
+        let edge = canopy(5, NORTH | EAST | WEST, 32).2;
+        assert_ne!(leaves_pic, edge);
+        // The fade: solid over an empty wood, a veil where troops
+        // stand, smooth between.
+        assert!(canopy_alpha(f32::INFINITY) > 0.9);
+        assert!(canopy_alpha(0.0) < 0.4);
+        assert!(canopy_alpha(3.0) < canopy_alpha(6.0));
+        // One tile of a joined building: its slice of the big
+        // house runs to the joined edges; a standalone house
+        // keeps its margin.
+        let pair = building_variants(2, 1, |_, _| true);
+        let (w, h, terrace) = prop(TerrainKind::Building, pair[0], EAST, 32);
+        let (w, h) = (w as usize, h as usize);
+        for (x, y) in [(w - 1, h / 3), (w - 1, h - 4)] {
+            let px = pixel(&terrace, w, x, y);
+            assert_eq!(px[3], 255, "big-house slice gap at joined edge {x},{y}");
+            assert_ne!(px, outline, "big-house outline seam at {x},{y}");
+        }
+        let alone = prop(TerrainKind::Building, 5, 0, 32).2;
+        assert_eq!(
+            pixel(&alone, w, 0, h / 3)[3],
+            0,
+            "standalone house fills its tile"
+        );
+        // Standalone houses vary in size by variant.
+        let sizes: Vec<usize> = (0..4)
+            .map(|v| painted(&prop(TerrainKind::Building, v * 4 + v, 0, 32).2))
+            .collect();
+        assert!(
+            sizes.iter().max().unwrap() - sizes.iter().min().unwrap() > 80,
+            "houses are one stamp: {sizes:?}"
+        );
+        // Rock massif joins sideways and shows a cliff face south.
+        let (w, h, rock) = prop(TerrainKind::Rock, 5, EAST | WEST | NORTH, 32);
+        let (w, h) = (w as usize, h as usize);
+        for (x, y) in [(0, h / 2), (w - 1, h / 2)] {
+            let px = pixel(&rock, w, x, y);
+            assert_eq!(px[3], 255, "rock gap at {x},{y}");
+            assert_ne!(px, outline, "rock outline seam at {x},{y}");
+        }
+        let face = pixel(&rock, w, w / 2, h - 3);
+        let top = pixel(&rock, w, w / 2, 3);
+        assert!(
+            face[0] < top[0],
+            "no darker cliff face: {face:?} vs {top:?}"
+        );
+        // A wall run reaches both joined edges across its band; a
+        // corner reaches north and east; an end cap does not leak
+        // past its post.
+        let (w, h, run) = prop(TerrainKind::LowWall, 5, EAST | WEST, 32);
+        let (w, h) = (w as usize, h as usize);
+        assert_eq!(pixel(&run, w, 0, h - 6)[3], 255, "wall run west gap");
+        assert_eq!(pixel(&run, w, w - 1, h - 6)[3], 255, "wall run east gap");
+        assert_ne!(pixel(&run, w, 0, h - 6), outline, "wall outline seam");
+        let corner = prop(TerrainKind::LowWall, 5, NORTH | EAST, 32).2;
+        assert_eq!(pixel(&corner, w, w / 2, 0)[3], 255, "wall corner north gap");
+        assert_eq!(
+            pixel(&corner, w, w - 1, h - 6)[3],
+            255,
+            "wall corner east gap"
+        );
+        let end = prop(TerrainKind::LowWall, 5, EAST, 32).2;
+        assert_eq!(pixel(&end, w, 0, h - 6)[3], 0, "wall end leaks west");
+    }
+
+    #[test]
+    fn a_joined_building_paints_as_one_big_house() {
+        // A 3x2 block of building tiles, composited as the game
+        // stacks them: each tile's picture anchored at its foot,
+        // rows overlapping north by half a tile.
+        let variants = building_variants(3, 2, |_, _| true);
+        let (tw, th) = (32usize, 48usize);
+        let (gw, gh) = (3 * tw, 2 * tw + th - tw);
+        let mut sheet = vec![[0u8; 4]; gw * gh];
+        for row in 0..2 {
+            for col in 0..3 {
+                let same = NORTH | EAST | SOUTH | WEST;
+                let (_, _, data) = prop(TerrainKind::Building, variants[row * 3 + col], same, 32);
+                let top = (1 - row) * tw;
+                for y in 0..th {
+                    for x in 0..tw {
+                        let px = pixel(&data, tw, x, y);
+                        if px[3] == 255 {
+                            sheet[(top + y) * gw + col * tw + x] = px;
+                        }
+                    }
+                }
+            }
+        }
+        // One door: the door-brown columns on the facade's bottom
+        // rows form a single run near the building's centre, not
+        // one door a tile.
+        let door = [96, 64, 36, 255];
+        let door_cols: Vec<usize> = (0..gw)
+            .filter(|&x| (gh - 12..gh - 3).any(|y| sheet[y * gw + x] == door))
+            .collect();
+        assert!(!door_cols.is_empty(), "the big house has no door");
+        let span = door_cols.last().unwrap() - door_cols.first().unwrap();
+        assert!(
+            span <= 16,
+            "doors span {span} columns: a terrace, not one house"
+        );
+        let centre = (door_cols.first().unwrap() + door_cols.last().unwrap()) / 2;
+        assert!(
+            centre.abs_diff(gw / 2) <= 6,
+            "door at {centre}, building centre {}",
+            gw / 2
+        );
+        // One roof: the ridge row is continuous across the whole
+        // width, with no per-tile gable peaks breaking it.
+        let ridge_gaps = (8..gw - 8).filter(|&x| sheet[3 * gw + x][3] == 0).count();
+        assert_eq!(ridge_gaps, 0, "the roof breaks at tile seams");
     }
 
     #[test]
