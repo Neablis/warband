@@ -454,75 +454,56 @@ pub(crate) fn order_strip(ui: &mut egui::Ui, view: &PanelView<'_>) {
     }
 }
 
-/// Whether the bottom orders strip has anything to say: only while
-/// possessed, when it names the whole-type pick and the quiver. In
-/// the command seat both lines are absent, and drawing the popup
-/// frame anyway left an empty black bar across the bottom of the
-/// fight with nothing in it to read.
-fn orders_strip_shown(possessed: bool) -> bool {
-    possessed
+/// Whether the quiver readout has anything to say: only for a
+/// possessed archer. The whole-type orders box that used to sit
+/// here anchored over the squad cards (Mitchell, 2026-12-31:
+/// "still a box behind the card") and is gone; the cards and the
+/// order buttons already say it.
+fn quiver_shown(possessed_archer: bool) -> bool {
+    possessed_archer
 }
 
-/// The picked order type and the quiver, at the bottom. Possessed
-/// only; the command seat's orders live in the top banner.
+/// The quiver count for the archer in hand, above the card strip
+/// so it never sits behind a card.
 pub(crate) fn orders(context: &egui::Context, view: &PanelView<'_>) {
-    if battle_over(view) || !orders_strip_shown(view.sim.driver.possessed.is_some()) {
+    let sim = view.sim;
+    let me = sim
+        .driver
+        .possessed
+        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
+        .filter(|f| sim::troops::troop(f.troop).has_bow);
+    if battle_over(view) || !quiver_shown(me.is_some()) {
         return;
     }
-    let sim = view.sim;
-    // The legacy whole-type pick (1/2/3 while possessed) is named as
-    // what it is; the selected/own squad is named once, in the top
-    // banner, and repeating it here was the clutter.
-    {
-        let latch = view.latch;
-        let picked = match latch.picked() {
-            sim::troops::TroopKind::Shield => "shield",
-            sim::troops::TroopKind::Warrior => "warrior",
-            sim::troops::TroopKind::Archer => "archer",
-        };
-        egui::Area::new(egui::Id::new("orders-picked"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -16.0])
-            .interactable(false)
-            .show(context, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    popup_width(ui);
-                    ui.weak(format!("Whole-type orders (1/2/3, X/C toggles): {picked}s"));
-                    // Quiver count for the archer in hand: a number, not
-                    // just a bar, with low and empty called out in colour.
-                    if let Some(me) = sim
-                        .driver
-                        .possessed
-                        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
-                        .filter(|f| sim::troops::troop(f.troop).has_bow)
-                    {
-                        let max = sim::skills::profile(&me.skills, me.level).arrows;
-                        let colour = if me.arrows_left == 0 {
-                            egui::Color32::from_rgb(255, 80, 64)
-                        } else if me.arrows_left <= 4 {
-                            egui::Color32::from_rgb(255, 176, 64)
-                        } else {
-                            egui::Color32::from_rgb(255, 224, 150)
-                        };
-                        let note = if me.arrows_left == 0 {
-                            "  EMPTY: scavenge or fall back"
-                        } else if me.arrows_left <= 4 {
-                            "  low"
-                        } else {
-                            ""
-                        };
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Arrows: {} / {max}{note}",
-                                me.arrows_left
-                            ))
-                            .size(18.0)
-                            .strong()
-                            .color(colour),
-                        );
-                    }
-                });
+    let me = me.expect("quiver shown only for a possessed archer");
+    let max = sim::skills::profile(&me.skills, me.level).arrows;
+    let colour = if me.arrows_left == 0 {
+        egui::Color32::from_rgb(255, 80, 64)
+    } else if me.arrows_left <= 4 {
+        egui::Color32::from_rgb(255, 176, 64)
+    } else {
+        egui::Color32::from_rgb(255, 224, 150)
+    };
+    let note = if me.arrows_left == 0 {
+        "  EMPTY: scavenge or fall back"
+    } else if me.arrows_left <= 4 {
+        "  low"
+    } else {
+        ""
+    };
+    egui::Area::new(egui::Id::new("quiver"))
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -132.0])
+        .interactable(false)
+        .show(context, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("Arrows: {} / {max}{note}", me.arrows_left))
+                        .size(18.0)
+                        .strong()
+                        .color(colour),
+                );
             });
-    }
+        });
 }
 
 #[cfg(test)]
@@ -531,11 +512,11 @@ mod tests {
     use sim::company::{Anchor, Formation, SquadOrder};
 
     #[test]
-    fn the_bottom_strip_is_not_an_empty_black_bar_in_the_command_seat() {
-        // Commanding: no whole-type pick, no quiver, no strip at all.
-        assert!(!orders_strip_shown(false));
-        // Possessed: the strip names the pick (and the quiver).
-        assert!(orders_strip_shown(true));
+    fn no_box_sits_behind_the_cards() {
+        // Only a possessed archer gets the quiver readout; the
+        // whole-type box behind the cards is gone.
+        assert!(!quiver_shown(false));
+        assert!(quiver_shown(true));
     }
 
     fn labels(rows: &[ButtonRow]) -> Vec<&'static str> {

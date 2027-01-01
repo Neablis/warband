@@ -172,7 +172,7 @@ pub(crate) fn squad_warning(summary: &SquadSummary) -> Option<String> {
     } else if summary.routed > 0 {
         Some(format!("! ROUTED {}", summary.routed))
     } else if summary.standing > 0 && summary.nerve < 0.3 {
-        Some("! nerve breaking".to_owned())
+        Some("! morale breaking".to_owned())
     } else {
         None
     }
@@ -195,7 +195,7 @@ pub(crate) fn summary_marks(
         // The bars in words, so the picture never needs decoding;
         // a warning rides on the same label, one per squad.
         let mut text = format!(
-            "HP {:.0}% · nerve {:.0}% · obey {:.0}%",
+            "HP {:.0}% · morale {:.0}% · obey {:.0}%",
             summary.health * 100.0,
             summary.nerve * 100.0,
             summary.obey * 100.0
@@ -250,7 +250,7 @@ pub fn squad_label(
     );
     if summary.total >= SUMMARY_MIN {
         label.push_str(&format!(
-            " · HP {:.0}% · nerve {:.0}% · obey {:.0}%",
+            " · HP {:.0}% · morale {:.0}% · obey {:.0}%",
             summary.health * 100.0,
             summary.nerve * 100.0,
             summary.obey * 100.0
@@ -398,7 +398,7 @@ mod summary_tests {
         assert!((summary.obey - 0.8).abs() < 0.02, "{summary:?}");
         let label = squad_label(&snapshot, &fight.fighters, id).expect("label");
         assert!(label.contains("HP 58%"), "{label}");
-        assert!(label.contains("nerve 80%"), "{label}");
+        assert!(label.contains("morale 80%"), "{label}");
         assert!(label.contains("obey 80%"), "{label}");
         assert!(label.contains("ROUTED 1"), "{label}");
     }

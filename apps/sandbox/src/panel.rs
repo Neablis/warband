@@ -424,7 +424,7 @@ fn declutter_toggles(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<
     {
         actions.push(Action::GroundArrows);
     }
-    ui.weak("Squad pips, top to bottom: HP (red) · nerve (purple, red = routed) · obeying (gold; dim = order still landing). A hold-ground ring's arcs are each side's banked time, blue inside, red outside.");
+    ui.weak("Squad pips, top to bottom: HP (red) · morale (purple, red = routed) · obeying (gold; dim = order still landing). A hold-ground ring's arcs are each side's banked time, blue inside, red outside.");
 }
 
 /// The tools panel. It only says what was asked for; `Stage::act` does it.

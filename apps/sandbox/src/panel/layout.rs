@@ -55,7 +55,7 @@ pub(crate) fn panel_layout(width: f32, height: f32) -> PanelLayout {
         popup_max_width: 680.0_f32.min(width * 0.72),
         // Cards stay glanceable on a laptop: four friendly squads
         // fit across half the window. Tall enough that title,
-        // order, health bar and nerve word each get their own
+        // order, health bar and morale square each get their own
         // line without crunching (Mitchell, 2026-12-31). More
         // squads scroll, they do not shrink the words or spill
         // over the side panels.

@@ -4,8 +4,10 @@
 //! and blocked planning, and its PAUSED headline said nothing the
 //! button did not. A card is the
 //! squad at a glance (Mitchell, 2026-12-31): its name and type, a
-//! health bar, its nerve in a colour and a word, and the order it
-//! follows in one short phrase. No percentages, no compliance.
+//! health bar, its morale as one coloured square at the top
+//! right (green good, yellow shaky, red broken; Mitchell,
+//! 2026-12-31), and the order it follows in one short phrase.
+//! No percentages, no compliance, no morale word on the card.
 //! Clicking a card selects that squad, through the session's
 //! selection request (the panels hold no command UI to mutate).
 //! A wiped-out squad stays on show, greyed, and cannot be selected.
@@ -19,40 +21,40 @@ use super::PanelView;
 use super::layout::panel_layout;
 use crate::stage::Action;
 
-/// How close a squad is to breaking, in the words the card shows.
-/// Colour alone never carries it: every state is also a word.
+/// How close a squad is to breaking: the morale square's colour.
+/// The word lives in the hover text, not on the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NerveState {
-    Safe,
-    CloseToRouted,
-    Routed,
+pub(crate) enum MoraleState {
+    Good,
+    Shaky,
+    Broken,
     WipedOut,
 }
 
-impl NerveState {
+impl MoraleState {
     fn word(self) -> &'static str {
         match self {
-            NerveState::Safe => "Nerve safe",
-            NerveState::CloseToRouted => "Close to routed",
-            NerveState::Routed => "Routed",
-            NerveState::WipedOut => "Wiped out",
+            MoraleState::Good => "good",
+            MoraleState::Shaky => "shaky",
+            MoraleState::Broken => "broken",
+            MoraleState::WipedOut => "wiped out",
         }
     }
 
     fn colour(self) -> egui::Color32 {
         match self {
-            NerveState::Safe => egui::Color32::from_rgb(0x7d, 0xd8, 0x7d),
-            NerveState::CloseToRouted => egui::Color32::from_rgb(0xff, 0xb0, 0x40),
-            NerveState::Routed => egui::Color32::from_rgb(0xff, 0x50, 0x40),
-            NerveState::WipedOut => egui::Color32::from_rgb(0x8a, 0x8a, 0x8a),
+            MoraleState::Good => egui::Color32::from_rgb(0x5c, 0xc8, 0x5c),
+            MoraleState::Shaky => egui::Color32::from_rgb(0xff, 0xd2, 0x3c),
+            MoraleState::Broken => egui::Color32::from_rgb(0xff, 0x50, 0x40),
+            MoraleState::WipedOut => egui::Color32::from_rgb(0x8a, 0x8a, 0x8a),
         }
     }
 }
 
-/// Nerve under this share reads as close to breaking: the same
-/// line the ground warning uses (`squad_warning` in the view), so
-/// the card and the fight never disagree about a squad.
-const NERVE_CLOSE: f32 = 0.3;
+/// Morale under this share reads as shaky: the same line the
+/// ground warning uses (`squad_warning` in the view), so the
+/// card and the fight never disagree about a squad.
+const MORALE_SHAKY: f32 = 0.3;
 
 /// One friendly squad as its card reads it. Pure data, built from
 /// the snapshot, so the words and states are testable with no egui.
@@ -66,10 +68,10 @@ pub(crate) struct Card {
     pub(crate) total: usize,
     /// Health pool left, 0..1, fallen members' share gone.
     pub(crate) health: f32,
-    /// Mean nerve of those standing, 0..1.
-    pub(crate) nerve: f32,
+    /// Mean morale of those standing, 0..1.
+    pub(crate) morale: f32,
     pub(crate) routed: usize,
-    pub(crate) state: NerveState,
+    pub(crate) state: MoraleState,
     pub(crate) selected: bool,
     /// The order it is following, one short phrase ("Advance",
     /// "Hold · wedge"): the only top-banner info that moved here.
@@ -81,14 +83,6 @@ impl Card {
     /// nobody left to give an order to.
     pub(crate) fn selectable(&self) -> bool {
         self.standing > 0
-    }
-
-    /// The nerve line under the health bar: state word first, then
-    /// the number behind it.
-    fn nerve_line(&self) -> &'static str {
-        // The word only: percentages were more info than a glance
-        // can use.
-        self.state.word()
     }
 }
 
@@ -178,13 +172,13 @@ pub(crate) fn friendly_cards(
                 card_type(kind)
             };
             let state = if summary.standing == 0 {
-                NerveState::WipedOut
+                MoraleState::WipedOut
             } else if summary.routed >= summary.standing {
-                NerveState::Routed
-            } else if summary.routed > 0 || summary.nerve < NERVE_CLOSE {
-                NerveState::CloseToRouted
+                MoraleState::Broken
+            } else if summary.routed > 0 || summary.nerve < MORALE_SHAKY {
+                MoraleState::Shaky
             } else {
-                NerveState::Safe
+                MoraleState::Good
             };
             Some(Card {
                 id: squad.id,
@@ -192,7 +186,7 @@ pub(crate) fn friendly_cards(
                 standing: summary.standing,
                 total: summary.total,
                 health: summary.health,
-                nerve: summary.nerve,
+                morale: summary.nerve,
                 routed: summary.routed,
                 state,
                 // A dead squad keeps no highlight: it cannot be
@@ -374,7 +368,11 @@ fn card_widget(ui: &mut egui::Ui, card: &Card, width: f32, height: f32) -> bool 
     let response = if card.selectable() {
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(format!("Select {} (E cycles squads)", card.title))
+            .on_hover_text(format!(
+                "Select {} (E cycles squads) · morale {}",
+                card.title,
+                card.state.word()
+            ))
     } else {
         response.on_hover_text(format!("{} wiped out: cannot select", card.title))
     };
@@ -422,7 +420,7 @@ fn card_widget(ui: &mut egui::Ui, card: &Card, width: f32, height: f32) -> bool 
         title_colour,
     );
     painter.text(
-        egui::pos2(left, rect.top() + 27.0),
+        egui::pos2(left, rect.top() + 33.0),
         egui::Align2::LEFT_TOP,
         &card.order,
         egui::FontId::proportional(11.0),
@@ -430,8 +428,8 @@ fn card_widget(ui: &mut egui::Ui, card: &Card, width: f32, height: f32) -> bool 
     );
     // The health bar: a dark track, the pool left filled over it.
     let bar = egui::Rect::from_min_max(
-        egui::pos2(left, rect.bottom() - 34.0),
-        egui::pos2(right, rect.bottom() - 26.0),
+        egui::pos2(left, rect.bottom() - 19.0),
+        egui::pos2(right, rect.bottom() - 11.0),
     );
     painter.rect_filled(bar, 2.0, egui::Color32::from_rgb(0x10, 0x12, 0x16));
     if card.health > 0.0 {
@@ -441,18 +439,13 @@ fn card_widget(ui: &mut egui::Ui, card: &Card, width: f32, height: f32) -> bool 
         );
         painter.rect_filled(filled, 2.0, health_colour(card));
     }
-    // Nerve: a coloured square and the word, so neither has to be
-    // decoded from the other.
-    let nerve_y = rect.bottom() - 21.0;
-    let square = egui::Rect::from_min_size(egui::pos2(left, nerve_y + 3.0), egui::vec2(8.0, 8.0));
-    painter.rect_filled(square, 1.0, card.state.colour());
-    painter.text(
-        egui::pos2(left + 13.0, nerve_y),
-        egui::Align2::LEFT_TOP,
-        card.nerve_line(),
-        egui::FontId::proportional(12.0),
-        card.state.colour(),
+    // Morale: one coloured square at the top right, no word on
+    // the card (the hover text names it).
+    let square = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - 18.0, rect.top() + 9.0),
+        egui::vec2(10.0, 10.0),
     );
+    painter.rect_filled(square, 1.0, card.state.colour());
     response.clicked() && card.selectable()
 }
 
@@ -487,7 +480,7 @@ mod tests {
         let titles: Vec<&str> = cards.iter().map(|card| card.title.as_str()).collect();
         assert_eq!(titles, ["Shields", "Warriors", "Archers"]);
         assert!(cards.iter().all(|card| card.selectable()));
-        assert!(cards.iter().all(|card| card.state == NerveState::Safe));
+        assert!(cards.iter().all(|card| card.state == MoraleState::Good));
         assert!(cards.iter().all(|card| card.health > 0.99));
     }
 
@@ -512,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn nerve_reads_safe_close_routed_and_wiped_out() {
+    fn morale_reads_good_shaky_broken_and_wiped_out() {
         let mut fight = fight("company-practice");
         let blue: Vec<SquadId> = fight
             .squads()
@@ -530,7 +523,7 @@ mod tests {
                 .members
                 .clone()
         };
-        // Shields: nerve nearly gone, nobody routed yet.
+        // Shields: morale nearly gone, nobody routed yet.
         for member in members(&fight, blue[0]) {
             let fighter = fight
                 .fighters
@@ -560,18 +553,24 @@ mod tests {
             fighter.health = 0.0;
         }
         let cards = cards_of(&fight, Some(blue[2]));
-        assert_eq!(cards[0].state, NerveState::CloseToRouted);
-        assert!(cards[0].nerve_line().starts_with("Close to routed"));
-        assert_eq!(cards[1].state, NerveState::Routed);
-        assert!(cards[1].nerve_line().starts_with("Routed"));
-        assert_eq!(cards[2].state, NerveState::WipedOut);
+        assert_eq!(cards[0].state, MoraleState::Shaky);
+        assert_eq!(cards[0].state.word(), "shaky");
+        assert_eq!(cards[1].state, MoraleState::Broken);
+        assert_eq!(cards[1].state.word(), "broken");
+        assert_eq!(cards[2].state, MoraleState::WipedOut);
         assert!(!cards[2].selectable(), "a wiped-out squad was selectable");
         assert!(!cards[2].selected, "a wiped-out squad kept the highlight");
         assert_eq!(cards[2].health, 0.0);
+        assert_eq!(cards[2].state.word(), "wiped out");
+        assert_eq!(
+            cards[2].state.colour(),
+            egui::Color32::from_rgb(0x8a, 0x8a, 0x8a),
+            "a wiped-out squad's morale square is grey"
+        );
     }
 
     #[test]
-    fn one_routed_member_is_close_to_routed_not_routed() {
+    fn one_routed_member_is_shaky_not_broken() {
         let mut fight = fight("company-practice");
         let first_blue = fight
             .squads()
@@ -587,7 +586,7 @@ mod tests {
         fighter.routed = true;
         fighter.nerve = 0.0;
         let cards = cards_of(&fight, None);
-        assert_eq!(cards[0].state, NerveState::CloseToRouted);
+        assert_eq!(cards[0].state, MoraleState::Shaky);
         assert_eq!(cards[0].routed, 1);
     }
 
