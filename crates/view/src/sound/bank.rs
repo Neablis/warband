@@ -1,5 +1,6 @@
 //! The recordings of the fight's sounds, and how loud each is.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 
 use bevy::prelude::*;
@@ -25,12 +26,33 @@ struct Entry {
     files: Vec<String>,
     /// 0 to 1.
     volume: f32,
+    /// What is now and then heard under it.
+    #[serde(default)]
+    under: Option<Layer>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layer {
+    files: Vec<String>,
+    /// 0 to 1.
+    volume: f32,
+    /// How many of the sound go by for each one that has this under it.
+    one_in: NonZeroUsize,
 }
 
 pub(super) struct Recorded {
     sound: Sound,
     pub(super) volume: f32,
     pub(super) takes: Vec<AudioSource>,
+    pub(super) under: Option<Under<AudioSource>>,
+}
+
+/// A recording laid under one in so many of a sound.
+pub(super) struct Under<T> {
+    pub(super) volume: f32,
+    pub(super) one_in: NonZeroUsize,
+    pub(super) takes: Vec<T>,
 }
 
 /// The recordings there are. A sound with none is made from numbers instead, and
@@ -51,18 +73,32 @@ impl Bank {
                 sound,
                 files,
                 volume,
+                under,
             } = entry;
             if sounds.iter().any(|known| known.sound == sound) {
                 return Err(format!("{shown}: {sound:?} is given twice"));
             }
-            if !(0.0..=1.0).contains(&volume) {
+            let volumes = [Some(volume), under.as_ref().map(|u| u.volume)];
+            if !volumes.iter().flatten().all(|v| (0.0..=1.0).contains(v)) {
                 return Err(format!("{shown}: {sound:?}: volume is not from 0 to 1"));
             }
-            let takes = files.iter().map(|name| read_ogg(&folder.join(name)));
+            let read = |files: &[String]| -> Result<Vec<AudioSource>, String> {
+                files.iter().map(|f| read_ogg(&folder.join(f))).collect()
+            };
+            let under = under
+                .map(|layer| {
+                    Ok::<_, String>(Under {
+                        volume: layer.volume,
+                        one_in: layer.one_in,
+                        takes: read(&layer.files)?,
+                    })
+                })
+                .transpose()?;
             sounds.push(Recorded {
                 sound,
                 volume,
-                takes: takes.collect::<Result<_, _>>()?,
+                takes: read(&files)?,
+                under,
             });
         }
         Ok(Bank(sounds))
@@ -85,7 +121,8 @@ mod tests {
     fn every_shipped_recording_is_short_and_starts_at_once() -> Result<(), String> {
         let bank = Bank::load(Path::new(SHIPPED))?;
         for recorded in &bank.0 {
-            for take in &recorded.takes {
+            let under = recorded.under.iter().flat_map(|u| &u.takes);
+            for take in recorded.takes.iter().chain(under) {
                 let source = take.decoder();
                 // Samples of every channel in a second.
                 let second = usize::from(source.channels().get())

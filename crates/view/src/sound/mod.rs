@@ -4,8 +4,10 @@
 //! - `bank` is the data: the recordings of each sound. See `content/sounds/README.md`.
 //!
 //! A big fight asks for hundreds of sounds a second. The nearest few are played,
-//! the person's own before any, and the rest are only counted: they are the roar
+//! with room always left for the person's own, and the rest are only counted: they are the roar
 //! of battle that the ambience plays underneath.
+
+use std::num::NonZeroUsize;
 
 use bevy::audio::Volume;
 use bevy::prelude::*;
@@ -19,6 +21,7 @@ mod bank;
 mod synth;
 
 pub use bank::Bank;
+use bank::Under;
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 pub enum Sound {
@@ -94,6 +97,9 @@ struct Ready {
     sound: Sound,
     volume: f32,
     takes: Vec<Handle<AudioSource>>,
+    under: Option<Under<Handle<AudioSource>>>,
+    /// How many of it have played.
+    turn: usize,
 }
 
 /// Every sound, ready to play.
@@ -119,6 +125,8 @@ impl Sounds {
             sound,
             volume: 1.0,
             takes: vec![Handle::default()],
+            under: None,
+            turn: 0,
         };
         Sounds(Sound::ALL.map(silent).into())
     }
@@ -138,10 +146,17 @@ pub(crate) fn setup(
             let bytes = synth::synth(sound).into();
             sources.push(AudioSource { bytes });
         }
+        let under = recorded.and_then(|r| r.under.as_ref()).map(|u| Under {
+            volume: u.volume,
+            one_in: u.one_in,
+            takes: u.takes.iter().map(|s| assets.add(s.clone())).collect(),
+        });
         Ready {
             sound,
             volume,
             takes: sources.into_iter().map(|s| assets.add(s)).collect(),
+            under,
+            turn: 0,
         }
     });
     commands.insert_resource(Sounds(sounds.into()));
@@ -194,13 +209,19 @@ fn varied(turn: usize, takes: usize) -> (usize, f32) {
     (turn % takes.max(1), speed)
 }
 
+/// Which of `takes` recordings is laid under the `turn`th sound: none, but for the
+/// last of every `one_in`.
+fn laid_under(turn: usize, one_in: NonZeroUsize, takes: usize) -> Option<usize> {
+    let due = turn % one_in == one_in.get() - 1;
+    (turn / one_in).checked_rem(takes).filter(|_| due)
+}
+
 pub(crate) fn play(
     mut commands: Commands,
     (mut wanted, mut roar): (ResMut<Wanted>, ResMut<Roar>),
     (feel, ears): (Res<crate::feel::FeelSettings>, Res<Ears>),
-    sounds: Option<Res<Sounds>>,
+    sounds: Option<ResMut<Sounds>>,
     playing: Query<&Playing>,
-    mut turn: Local<usize>,
 ) {
     roar.0 *= DIES_DOWN.powf(1.0 / f32::from(STEPS_PER_SECOND));
     let asked: Vec<(Heard, f32)> = std::mem::take(&mut wanted.0)
@@ -220,29 +241,41 @@ pub(crate) fn play(
             roar.0 += heard.at.map_or(1.0, |at| ears.hear_far(at));
         }
     }
-    let Some(sounds) = sounds.filter(|_| feel.volume > 0.0) else {
+    let Some(mut sounds) = sounds.filter(|_| feel.volume > 0.0) else {
         return;
     };
     for (n, near) in started {
         let Some((heard, _)) = asked.get(n) else {
             continue;
         };
-        let Some(ready) = sounds.0.iter().find(|r| r.sound == heard.sound) else {
+        let Some(ready) = sounds.0.iter_mut().find(|r| r.sound == heard.sound) else {
             continue;
         };
-        let (take, speed) = varied(*turn, ready.takes.len());
-        *turn = turn.wrapping_add(1);
+        let turn = ready.turn;
+        ready.turn = turn.wrapping_add(1);
+        let (take, speed) = varied(turn, ready.takes.len());
         let Some(source) = ready.takes.get(take) else {
             continue;
         };
-        let volume = Volume::Linear(feel.volume * ready.volume * near);
+        let at = |volume: f32| {
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(feel.volume * volume * near))
+                .with_speed(speed)
+        };
         commands.spawn((
             Playing(heard.sound),
             AudioPlayer(source.clone()),
-            PlaybackSettings::DESPAWN
-                .with_volume(volume)
-                .with_speed(speed),
+            at(ready.volume),
         ));
+        let Some(under) = &ready.under else {
+            continue;
+        };
+        // Part of the same blow, so not one more of those that may play at once.
+        if let Some(source) =
+            laid_under(turn, under.one_in, under.takes.len()).and_then(|take| under.takes.get(take))
+        {
+            commands.spawn((AudioPlayer(source.clone()), at(under.volume)));
+        }
     }
 }
 
@@ -296,6 +329,17 @@ mod tests {
             let heard = allowed(&mine, &going);
             assert_eq!(heard, [(0, 1.0)], "drowned or turned down by {going:?}");
         }
+    }
+
+    #[test]
+    fn what_is_laid_under_a_sound_is_rare_and_takes_turns() {
+        let laid = |one_in, takes| {
+            let under = move |turn| laid_under(turn, one_in, takes).map(|take| (turn, take));
+            (0..12).filter_map(under).collect::<Vec<_>>()
+        };
+        let four = NonZeroUsize::MIN.saturating_add(3);
+        assert_eq!(laid(four, 2), [(3, 0), (7, 1), (11, 0)]);
+        assert_eq!(laid(four, 0), []);
     }
 
     #[test]
