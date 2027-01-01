@@ -115,6 +115,9 @@ impl Plugin for ViewPlugin {
             .init_resource::<bars::Hits>()
             .init_resource::<draw::Art>()
             .init_resource::<draw::Zoom>()
+            .init_resource::<draw::Seen>()
+            .init_resource::<draw::Marks>()
+            .init_resource::<draw::Layers>()
             .init_resource::<draw::terrain::ShownTerrain>()
             .init_resource::<overlay::Overlays>()
             .init_resource::<Blend>()
@@ -152,16 +155,19 @@ impl Plugin for ViewPlugin {
                 (
                     lend,
                     draw::terrain::sync,
-                    draw::spawn,
-                    draw::fighters,
-                    bars::draw,
+                    // First, since only what the camera sees is drawn.
                     draw::lens,
                     draw::camera,
-                    draw::marks,
+                    draw::spawn,
+                    draw::fighters,
+                    draw::arrow_marks,
+                    bars::draw,
+                    draw::lend_sprites,
                     draw::flying,
                     overlay::arcs,
                     overlay::aim_indicator,
                     overlay::intents,
+                    overlay::squad_labels,
                     give_back,
                 )
                     .chain(),

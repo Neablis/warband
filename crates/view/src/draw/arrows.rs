@@ -8,11 +8,11 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use sim::world::World;
 
-use super::sprites::{Art, Picture};
-use super::{AIM_HEIGHT, Zoom, fighter, show, snapped, to_pixels};
+use super::marks::{Mark, Marks, Seen};
+use super::sprites::Picture;
+use super::{AIM_HEIGHT, Zoom, fighter, snapped, to_pixels};
 use crate::SimState;
 use crate::figure::{self, PATCH_SIZE, PIXELS_PER_METRE};
 
@@ -32,16 +32,6 @@ const PATCH_Z: f32 = -600.0;
 const SPENT_Z: f32 = -390.0;
 /// Over the crowd and its bars.
 const LANDING_Z: f32 = 900.0;
-
-/// One picture to show in a frame.
-#[derive(Clone, Copy, PartialEq)]
-struct Shown {
-    picture: Picture,
-    /// Its middle, in art pixels.
-    at: Vec2,
-    z: f32,
-    alpha: f32,
-}
 
 /// The strength of glow for this many arrows, from 0.
 fn level(arrows: u16) -> u8 {
@@ -70,20 +60,18 @@ fn glow_at((x, y): (i32, i32)) -> Vec2 {
 }
 
 /// The marks of a fight's arrows that show in `view`, in art pixels.
-fn shown(world: &World, you: Option<Vec2>, view: Rect) -> Vec<Shown> {
+fn shown(world: &World, you: Option<Vec2>, view: Seen, zoom: Zoom) -> Vec<Mark> {
     // Half the widest picture, so that none goes while an edge of it still shows.
-    let view = view.inflate(PATCH_SIZE as f32 / 2.0);
-    let from = you.unwrap_or(view.center() / PIXELS_PER_METRE);
+    let margin = PATCH_SIZE as f32 / 2.0;
+    let mark = |picture: Picture, metres: Vec2, z: f32| {
+        Mark::picture(picture, snapped(to_pixels(metres), zoom), z)
+    };
+    let from = you.unwrap_or(view.0.center() / PIXELS_PER_METRE);
     let mut squares: BTreeMap<(i32, i32), u16> = BTreeMap::new();
     let mut all = Vec::new();
     for arrow in world.projectiles.iter().filter(|a| a.arcing) {
         if you.is_some_and(|you| you.distance(arrow.landing) < CLOSE) {
-            all.push(Shown {
-                picture: Picture::Landing,
-                at: to_pixels(arrow.landing),
-                z: LANDING_Z,
-                alpha: 1.0,
-            });
+            all.push(mark(Picture::Landing, arrow.landing, LANDING_Z));
             continue;
         }
         // A field is far smaller than an i32 counts, so the casts keep it.
@@ -95,79 +83,33 @@ fn shown(world: &World, you: Option<Vec2>, view: Rect) -> Vec<Shown> {
     }
     all.extend(squares.into_iter().map(|(square, arrows)| {
         let at = glow_at(square);
-        Shown {
-            picture: Picture::Patch(level(arrows)),
-            at: to_pixels(at),
-            z: PATCH_Z,
-            alpha: strength(at.distance(from)),
+        Mark {
+            colour: Color::WHITE.with_alpha(strength(at.distance(from))),
+            ..mark(Picture::Patch(level(arrows)), at, PATCH_Z)
         }
     }));
-    all.extend(world.field_arrows.iter().map(|at| Shown {
-        picture: Picture::SpentArrow,
-        at: to_pixels(*at),
-        z: SPENT_Z,
-        alpha: 1.0,
-    }));
-    all.retain(|mark| view.contains(mark.at));
+    let spent = world.field_arrows.iter();
+    all.extend(spent.map(|at| mark(Picture::SpentArrow, *at, SPENT_Z)));
+    all.retain(|mark| view.near(mark.at, margin));
     all
 }
 
-/// What the camera sees, in art pixels.
-fn view_of(camera: &Transform, window: &Window, zoom: Zoom) -> Rect {
-    Rect::from_center_size(camera.translation.truncate(), window.size() / zoom.scale())
-}
-
-/// A sprite lent to whichever mark needs one this frame.
-#[derive(Component)]
-pub(crate) struct Lent;
-
-/// Shows where arrows will land and where they lie.
-pub(crate) fn marks(
-    mut commands: Commands,
-    (sim, zoom): (Res<SimState>, Res<Zoom>),
-    (mut art, mut images): (ResMut<Art>, ResMut<Assets<Image>>),
-    window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<&Transform, (With<Camera2d>, Without<Lent>)>,
-    mut lent: Query<(&mut Sprite, &mut Transform, &mut Visibility), With<Lent>>,
+/// Marks where arrows will land and where they lie.
+pub(crate) fn arrow_marks(
+    (sim, zoom, seen): (Res<SimState>, Res<Zoom>, Res<Seen>),
+    mut marks: ResMut<Marks>,
 ) {
     let possessed = sim.driver.possessed;
     let you = possessed.and_then(|id| fighter(&sim.world, id));
-    let view = view_of(&camera, &window, *zoom);
-    let mut wanted = shown(&sim.world, you.map(|f| f.pos), view).into_iter();
-    for (mut sprite, mut transform, mut visibility) in &mut lent {
-        let Some(mark) = wanted.next() else {
-            visibility.set_if_neq(Visibility::Hidden);
-            continue;
-        };
-        show(&mut sprite, art.get(mark.picture, &mut images));
-        sprite
-            .reborrow()
-            .map_unchanged(|s| &mut s.color)
-            .set_if_neq(Color::WHITE.with_alpha(mark.alpha));
-        transform
-            .reborrow()
-            .map_unchanged(|t| &mut t.translation)
-            .set_if_neq(snapped(mark.at, *zoom).extend(mark.z));
-        visibility.set_if_neq(Visibility::Inherited);
-    }
-    for mark in wanted {
-        let mut sprite = Sprite::from_image(art.get(mark.picture, &mut images));
-        sprite.color = Color::WHITE.with_alpha(mark.alpha);
-        let at = snapped(mark.at, *zoom).extend(mark.z);
-        commands.spawn((Lent, sprite, Transform::from_translation(at)));
-    }
+    let arrows = shown(&sim.world, you.map(|f| f.pos), *seen, *zoom);
+    marks.0.extend(arrows);
 }
 
 /// Arrows in the air: a dark shadow on the ground and the shaft above it,
 /// higher the higher the arrow flies, so height can be read at a glance.
-pub(crate) fn flying(
-    (sim, zoom): (Res<SimState>, Res<Zoom>),
-    window: Single<&Window, With<PrimaryWindow>>,
-    camera: Single<&Transform, With<Camera2d>>,
-    mut gizmos: Gizmos,
-) {
+pub(crate) fn flying(sim: Res<SimState>, seen: Res<Seen>, mut gizmos: Gizmos) {
     // Longer than an arrow.
-    let view = view_of(&camera, &window, *zoom).inflate(16.0);
+    let margin = 16.0;
     for arrow in &sim.world.projectiles {
         let ground = to_pixels(arrow.pos);
         let way = if arrow.arcing {
@@ -180,7 +122,7 @@ pub(crate) fn flying(
                 0.0,
                 AIM_HEIGHT + arrow.height * figure::PIXELS_PER_METRE * 0.6,
             );
-        if !view.contains(ground) && !view.contains(at) {
+        if !seen.near(ground, margin) && !seen.near(at, margin) {
             continue;
         }
         // The shadow: small and tight for a flat shot, wide under an arc.
@@ -228,6 +170,8 @@ mod tests {
     use sim::tuning::Tuning;
 
     use super::*;
+    use crate::draw::marks::{Drawn, Lent, lend_sprites};
+    use crate::draw::sprites::Art;
 
     /// A fight with arrows about to land at `landings`, in metres.
     fn volley(landings: &[Vec2]) -> Result<World, String> {
@@ -257,20 +201,16 @@ mod tests {
         Ok(world)
     }
 
-    /// Wide enough for every landing in these tests.
-    fn wide() -> Rect {
-        Rect::from_center_size(Vec2::ZERO, Vec2::splat(2_000.0))
-    }
-
-    fn count(marks: &[Shown], picture: Picture) -> usize {
-        marks.iter().filter(|m| m.picture == picture).count()
+    fn count(marks: &[Mark], picture: Picture) -> usize {
+        let drawn = Drawn::Picture(picture);
+        marks.iter().filter(|m| m.drawn == drawn).count()
     }
 
     #[test]
     fn landings_close_together_share_a_glow_but_not_close_to_you() -> Result<(), String> {
         let (here, there) = (Vec2::new(0.5, 0.5), Vec2::new(20.5, 0.5));
         let world = volley(&[here, here, here, there, there, there])?;
-        let marks = shown(&world, Some(Vec2::ZERO), wide());
+        let marks = shown(&world, Some(Vec2::ZERO), Seen::default(), Zoom::default());
         assert_eq!(count(&marks, Picture::Landing), 3, "rings close to you");
         assert_eq!(count(&marks, Picture::Patch(level(3))), 1, "glows far off");
         assert_eq!(marks.len(), 4);
@@ -282,13 +222,12 @@ mod tests {
         let mut world = volley(&[Vec2::new(20.5, 0.5)])?;
         world.field_arrows = vec![Vec2::new(-20.5, 0.5)];
         let edge = to_pixels(glow_at((10, 0))).x;
-        let to = |x: f32| Rect::new(0.0, -100.0, x, 100.0);
-        assert_eq!(
-            shown(&world, None, to(edge - 20.0)).len(),
-            1,
-            "half in view"
-        );
-        assert_eq!(shown(&world, None, to(edge - 30.0)).len(), 0, "out of view");
+        let to = |x: f32| {
+            let view = Seen(Rect::new(0.0, -100.0, x, 100.0));
+            shown(&world, None, view, Zoom::default()).len()
+        };
+        assert_eq!(to(edge - 20.0), 1, "half in view");
+        assert_eq!(to(edge - 30.0), 0, "out of view");
         Ok(())
     }
 
@@ -305,10 +244,13 @@ mod tests {
             driver,
             events: Vec::new(),
         });
-        world.spawn((Window::default(), PrimaryWindow));
-        world.spawn((Camera2d, Transform::default()));
+        world.init_resource::<Seen>();
+        world.init_resource::<Marks>();
         let on_screen = |world: &mut bevy::prelude::World| {
-            world.run_system_once(marks).map_err(|e| e.to_string())?;
+            world
+                .run_system_once(arrow_marks)
+                .and_then(|()| world.run_system_once(lend_sprites))
+                .map_err(|e| e.to_string())?;
             let mut lent = world.query_filtered::<&Visibility, With<Lent>>();
             let seen = lent.iter(world).filter(|v| **v != Visibility::Hidden);
             Ok::<_, String>(seen.count())

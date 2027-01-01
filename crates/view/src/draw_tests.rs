@@ -9,17 +9,11 @@ use crate::feel::{FeelSettings, Impact, react};
 use crate::feel::{Flash, Flashes};
 use crate::sound::Wanted;
 
-/// How many fighters have sprites or bars, and how many of those there are.
+/// How many fighters have sprites, and how many of those there are.
 fn held(world: &mut bevy::prelude::World) -> (usize, usize) {
     let mut pieces = world.query::<&Piece>();
-    let mut bars = world.query::<&crate::bars::BarSprite>();
-    let owners: std::collections::HashSet<FighterId> = pieces
-        .iter(world)
-        .map(|p| p.who)
-        .chain(bars.iter(world).map(|b| b.who))
-        .collect();
-    let sprites = pieces.iter(world).count() + bars.iter(world).count();
-    (owners.len(), sprites)
+    let owners: std::collections::HashSet<FighterId> = pieces.iter(world).map(|p| p.who).collect();
+    (owners.len(), pieces.iter(world).count())
 }
 
 #[test]
@@ -56,21 +50,35 @@ fn nothing_of_the_old_fight_is_left_on_screen() -> Result<(), String> {
     Ok(())
 }
 
-/// Which of `who`'s ring and puff are on screen.
-fn marks(world: &mut bevy::prelude::World, who: FighterId) -> Result<(bool, bool), String> {
+/// Draws the fighters, and gives what is round them for a moment.
+fn around(world: &mut bevy::prelude::World) -> Result<Vec<Mark>, String> {
+    world.resource_mut::<Marks>().0.clear();
     world.run_system_once(fighters).map_err(|e| e.to_string())?;
-    let mut pieces = world.query::<(&Piece, &Visibility)>();
-    let shown = |part: Part,
-                 world: &bevy::prelude::World,
-                 pieces: &mut QueryState<(&Piece, &Visibility)>| {
-        pieces
-            .iter(world)
-            .any(|(p, v)| p.who == who && p.part == part && *v != Visibility::Hidden)
-    };
-    Ok((
-        shown(Part::Ring, world, &mut pieces),
-        shown(Part::Puff, world, &mut pieces),
-    ))
+    Ok(world.resource::<Marks>().0.clone())
+}
+
+fn the_mark(marks: &[Mark], wanted: impl Fn(Picture) -> bool) -> Option<Mark> {
+    let is = |m: &&Mark| matches!(m.drawn, Drawn::Picture(picture) if wanted(picture));
+    marks.iter().find(is).copied()
+}
+
+/// The first of the blocks at this depth: sparks and swings are at 400, and dust
+/// at -440.
+fn block(marks: &[Mark], z: f32) -> Option<Mark> {
+    let is = |m: &&Mark| matches!(m.drawn, Drawn::Block(_)) && (m.z - z).abs() < 0.5;
+    marks.iter().find(is).copied()
+}
+const DUST_Z: f32 = -440.0;
+
+/// Whether a ring and a puff are on screen.
+fn ring_and_puff(world: &mut bevy::prelude::World) -> Result<(bool, bool), String> {
+    let marks = around(world)?;
+    let shown = |picture| the_mark(&marks, |p| p == picture).is_some();
+    Ok((shown(Picture::Ring), shown(Picture::Puff)))
+}
+
+fn is_burst(picture: Picture) -> bool {
+    matches!(picture, Picture::Burst(_))
 }
 
 /// Where one piece of `who` was put, on the ground plane.
@@ -109,23 +117,24 @@ fn a_ring_while_pinned_and_a_puff_while_resisting() -> Result<(), String> {
     world.init_resource::<Time<Fixed>>();
     world.init_resource::<Flashes>();
     world.init_resource::<Zoom>();
+    world.init_resource::<Seen>();
+    world.init_resource::<Layers>();
+    world.init_resource::<Marks>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
     world.run_system_once(spawn).map_err(|e| e.to_string())?;
     let who = FighterId(1);
-    assert_eq!(marks(&mut world, who)?, (false, false), "marked already");
+    assert_eq!(ring_and_puff(&mut world)?, (false, false), "marked already");
     let (standing, _) = piece_of(&mut world, who, Part::Body).ok_or("no body")?;
     let mut sim = world.resource_mut::<SimState>();
     sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 1;
-    assert_eq!(marks(&mut world, who)?, (true, false), "pinned");
+    assert_eq!(ring_and_puff(&mut world)?, (true, false), "pinned");
     let (held, _) = piece_of(&mut world, who, Part::Body).ok_or("no body")?;
     assert_ne!(held, standing, "pinned, and drawn as before");
-    let (ring, _) = piece_of(&mut world, who, Part::Ring).ok_or("no ring")?;
-    assert_ne!(ring, Handle::default(), "the ring has no picture");
     let mut sim = world.resource_mut::<SimState>();
     sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 0;
     world.resource_mut::<Flashes>().start(Flash::Puff(who));
-    assert_eq!(marks(&mut world, who)?, (false, true), "resisting");
+    assert_eq!(ring_and_puff(&mut world)?, (false, true), "resisting");
     Ok(())
 }
 
@@ -133,7 +142,6 @@ fn a_ring_while_pinned_and_a_puff_while_resisting() -> Result<(), String> {
 fn a_landed_shove_bursts_and_raises_dust_for_a_moment() -> Result<(), String> {
     let mut world = drawn()?;
     let pin = world.resource::<SimState>().world.tuning.pin_steps;
-    let who = FighterId(1);
     // Burst and dust, this many steps after the shove.
     for (age, shown) in [
         (0, (true, true)),
@@ -144,9 +152,9 @@ fn a_landed_shove_bursts_and_raises_dust_for_a_moment() -> Result<(), String> {
         let f = sim.world.fighters.get_mut(1).ok_or("no enemy")?;
         f.pinned_left = pin - age;
         f.knock = Vec2::new(0.15, 0.0);
-        world.run_system_once(fighters).map_err(|e| e.to_string())?;
-        let (_, burst) = piece_of(&mut world, who, Part::Burst).ok_or("no burst")?;
-        let (_, dust) = piece_of(&mut world, who, Part::Spark(0)).ok_or("no dust")?;
+        let marks = around(&mut world)?;
+        let burst = the_mark(&marks, is_burst).is_some();
+        let dust = block(&marks, DUST_Z).is_some();
         assert_eq!((burst, dust), shown, "{age} steps after");
     }
     // Pinned by a shove that knocks nowhere, there is no ground to raise dust from.
@@ -154,9 +162,8 @@ fn a_landed_shove_bursts_and_raises_dust_for_a_moment() -> Result<(), String> {
     let f = sim.world.fighters.get_mut(1).ok_or("no enemy")?;
     f.pinned_left = pin;
     f.knock = Vec2::ZERO;
-    world.run_system_once(fighters).map_err(|e| e.to_string())?;
-    let (_, dust) = piece_of(&mut world, who, Part::Spark(0)).ok_or("no dust")?;
-    assert!(!dust, "dust with no knock");
+    let dust = block(&around(&mut world)?, DUST_Z);
+    assert!(dust.is_none(), "dust with no knock");
     Ok(())
 }
 
@@ -180,6 +187,9 @@ fn the_burst_and_dust_start_where_the_shove_landed() -> Result<(), String> {
     world.init_resource::<Shake>();
     world.init_resource::<Wanted>();
     world.init_resource::<Zoom>();
+    world.init_resource::<Seen>();
+    world.init_resource::<Layers>();
+    world.init_resource::<Marks>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
     world.run_system_once(spawn).map_err(|e| e.to_string())?;
@@ -197,12 +207,12 @@ fn the_burst_and_dust_start_where_the_shove_landed() -> Result<(), String> {
         f.prev_pos = f.pos;
         f.pinned_left = pin - age;
         f.knock = Vec2::new(0.15, 0.0);
-        world.run_system_once(fighters).map_err(|e| e.to_string())?;
-        let burst = placed(&mut world, who, Part::Burst).ok_or("no burst")?;
+        let marks = around(&mut world)?;
+        let burst = the_mark(&marks, is_burst).ok_or("no burst")?;
         let behind = to_pixels(hit - Vec2::new(radius, 0.0));
         let expected = snapped(behind + Vec2::new(0.0, AIM_HEIGHT), Zoom::default());
-        assert_eq!(burst, expected, "{age} steps after");
-        let clod = placed(&mut world, who, Part::Spark(0)).ok_or("no dust")?;
+        assert_eq!(burst.at, expected, "{age} steps after");
+        let clod = block(&marks, DUST_Z).ok_or("no dust")?.at;
         let (from, to) = (
             to_pixels(hit).x,
             to_pixels(hit).x + to_pixels(Vec2::X).x * 0.5,
@@ -211,10 +221,9 @@ fn the_burst_and_dust_start_where_the_shove_landed() -> Result<(), String> {
             (from..to).contains(&clod.x),
             "{clod} not from {from} to {to}"
         );
-        let (image, _) = piece_of(&mut world, who, Part::Burst).ok_or("no burst")?;
-        frames.push(image);
+        frames.push(burst.drawn);
     }
-    assert_ne!(frames.first(), frames.last(), "the burst never spreads");
+    assert!(frames.first() != frames.last(), "the burst never spreads");
     Ok(())
 }
 
@@ -256,15 +265,16 @@ fn a_shove_cuts_no_air() -> Result<(), String> {
     world.init_resource::<Time<Fixed>>();
     world.init_resource::<Flashes>();
     world.init_resource::<Zoom>();
+    world.init_resource::<Seen>();
+    world.init_resource::<Layers>();
+    world.init_resource::<Marks>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
     world.run_system_once(spawn).map_err(|e| e.to_string())?;
-    let who = FighterId(1);
     for (kind, cuts) in [(AttackKind::Quick, true), (AttackKind::Shove, false)] {
         let mut sim = world.resource_mut::<SimState>();
         sim.world.fighters.get_mut(1).ok_or("no enemy")?.stance = Stance::Active { kind, left: 1 };
-        world.run_system_once(fighters).map_err(|e| e.to_string())?;
-        let (_, shown) = piece_of(&mut world, who, Part::Swoosh(0)).ok_or("no swoosh")?;
+        let shown = block(&around(&mut world)?, 400.0).is_some();
         assert_eq!(shown, cuts, "{kind:?}");
     }
     Ok(())
@@ -308,6 +318,9 @@ fn drawn() -> Result<bevy::prelude::World, String> {
     world.init_resource::<Time<Real>>();
     world.init_resource::<Flashes>();
     world.init_resource::<Zoom>();
+    world.init_resource::<Seen>();
+    world.init_resource::<Layers>();
+    world.init_resource::<Marks>();
     world.init_resource::<Shake>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
@@ -317,23 +330,22 @@ fn drawn() -> Result<bevy::prelude::World, String> {
 
 /// Who has an arrow over them.
 fn arrows(world: &mut bevy::prelude::World) -> Result<Vec<u32>, String> {
-    world.run_system_once(fighters).map_err(|e| e.to_string())?;
-    let mut pieces = world.query::<(&Piece, &Visibility, &Transform)>();
-    let mut over = Vec::new();
-    for (piece, visibility, transform) in pieces.iter(world) {
-        if piece.part != Part::Arrow || *visibility == Visibility::Hidden {
-            continue;
-        }
-        let sim = world.resource::<SimState>();
-        let f = fighter(&sim.world, piece.who).ok_or("no one")?;
-        let above = transform.translation.truncate() - feet(f, 0.0);
-        assert!(
-            above.x.abs() < 0.5 && above.y > 18.0,
-            "the arrow is at {above}"
-        );
-        over.push(piece.who.0);
-    }
-    Ok(over)
+    let marks = around(world)?;
+    let sim = world.resource::<SimState>();
+    let over = |f: &&Fighter| {
+        let arrow = the_mark(&marks, |p| p == Picture::Arrow);
+        arrow.is_some_and(|m| {
+            let above = m.at - feet(f, 0.0);
+            above.x.abs() < 0.5 && above.y > 18.0 && above.y < 30.0
+        })
+    };
+    Ok(sim
+        .world
+        .fighters
+        .iter()
+        .filter(over)
+        .map(|f| f.id.0)
+        .collect())
 }
 
 #[test]
@@ -377,6 +389,9 @@ fn the_body_higher_up_is_drawn_behind() -> Result<(), String> {
 fn the_camera_is_brought_to_the_zoom() -> Result<(), String> {
     let mut world = bevy::prelude::World::new();
     world.init_resource::<Zoom>();
+    world.init_resource::<Seen>();
+    world.init_resource::<Layers>();
+    world.init_resource::<Marks>();
     let view = world
         .spawn((
             Camera2d,
@@ -517,6 +532,9 @@ fn one_who_gets_away_runs_out_of_sight_and_leaves_no_body() -> Result<(), String
     world.init_resource::<crate::feel::Shake>();
     world.init_resource::<Wanted>();
     world.init_resource::<Zoom>();
+    world.init_resource::<Seen>();
+    world.init_resource::<Layers>();
+    world.init_resource::<Marks>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
     world.init_resource::<Time<Fixed>>();
@@ -545,5 +563,51 @@ fn one_who_gets_away_runs_out_of_sight_and_leaves_no_body() -> Result<(), String
     let (seen, lies, _) = look(&mut world)?;
     assert!(!seen, "left a body behind");
     assert!(lies, "the killed one is gone too");
+    Ok(())
+}
+
+/// Which of the two in the duel have a body on screen.
+fn bodies(world: &mut bevy::prelude::World) -> Vec<bool> {
+    [0, 1]
+        .map(|who| piece_of(world, FighterId(who), Part::Body).is_some_and(|(_, seen)| seen))
+        .to_vec()
+}
+
+#[test]
+fn one_out_of_view_is_not_drawn_until_they_come_back() -> Result<(), String> {
+    let mut world = drawn()?;
+    let sim = world.resource_mut::<SimState>().into_inner();
+    sim.world.fighters.get_mut(1).ok_or("no enemy")?.pinned_left = 1;
+    let feet_of = |f: &Fighter| to_pixels(f.pos);
+    let (you, them) = (
+        feet_of(&sim.world.fighters[0]),
+        feet_of(&sim.world.fighters[1]),
+    );
+    let view = |at: Vec2| Seen(Rect::from_center_half_size(at, Vec2::splat(8.0)));
+    world.insert_resource(view(you));
+    let (ring, _) = ring_and_puff(&mut world)?;
+    assert_eq!(bodies(&mut world), [true, false], "looking at you");
+    assert!(!ring, "the ring of one out of view");
+    // Their feet are off the edge, and the tip of a heavy blow is not.
+    let reach = world.resource::<SimState>().world.tuning.heavy.reach;
+    let away = (them - you).normalize() * (8.0 + to_pixels(Vec2::X).x * reach);
+    world.insert_resource(view(them + away));
+    let (ring, _) = ring_and_puff(&mut world)?;
+    assert!(bodies(&mut world)[1], "gone with a weapon still in view");
+    assert!(ring, "no ring on one in view");
+    Ok(())
+}
+
+#[test]
+fn the_camera_says_what_is_in_view() -> Result<(), String> {
+    let mut world = drawn()?;
+    world.spawn((Window::default(), PrimaryWindow));
+    let at = world.spawn((Camera2d, Transform::default())).id();
+    world.run_system_once(camera).map_err(|e| e.to_string())?;
+    let middle = world.get::<Transform>(at).ok_or("no camera")?.translation;
+    let Seen(view) = *world.resource::<Seen>();
+    assert_eq!(view.center(), middle.truncate());
+    // A window of 1280 by 720, at four screen pixels to one of art.
+    assert_eq!(view.size(), Vec2::new(320.0, 180.0));
     Ok(())
 }

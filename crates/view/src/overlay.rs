@@ -1,6 +1,7 @@
 //! What the rules see, drawn over the fight: how far and how wide each attack
 //! reaches, what a guard covers, and what each AI means to do.
 
+use std::collections::HashSet;
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
@@ -259,24 +260,6 @@ pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
     }
 }
 
-/// The squad labels' system parameters, bundled as one.
-type SquadLabels<'w, 's> = (
-    Query<
-        'w,
-        's,
-        (
-            &'static SquadText,
-            &'static mut Text2d,
-            &'static mut Transform,
-            &'static mut Visibility,
-        ),
-        Without<IntentText>,
-    >,
-    Option<Res<'w, CommandUi>>,
-    Local<'s, usize>,
-    Local<'s, usize>,
-);
-
 /// The person's own warning, in words over their head, debug or
 /// not: their squad can rout around them, they cannot, and that
 /// difference must read at a glance instead of feeling like the
@@ -310,22 +293,39 @@ pub(crate) fn intents(
     sim: Res<SimState>,
     (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
     camera: Single<&Projection, With<Camera2d>>,
-    mut texts: Query<(&IntentText, &mut Text2d, &mut Transform, &mut Visibility)>,
-    (mut squad_texts, ui, mut written, mut written_squads): SquadLabels,
+    mut texts: Query<(
+        Entity,
+        &IntentText,
+        &mut Text2d,
+        &mut Transform,
+        &mut Visibility,
+    )>,
 ) {
-    for f in sim.world.fighters.iter().skip(*written) {
-        commands.spawn((
-            IntentText(f.id),
-            Text2d::default(),
-            TextFont::from_font_size(14.0),
-            Transform::default(),
-            Visibility::Hidden,
-        ));
-    }
-    *written = (*written).max(sim.world.fighters.len());
     let scale = screen_scale(&camera);
     let pc_warning = pc_routing_warning(&sim);
-    for (IntentText(who), mut text, mut transform, mut visibility) in &mut texts {
+    // Words cost something even when hidden, so only those with a use have any.
+    let has_use = |who: FighterId| {
+        let place = usize::try_from(who.0).unwrap_or(usize::MAX);
+        let warned = pc_warning.is_some() && sim.driver.possessed == Some(who);
+        place < sim.world.fighters.len() && (on.debug || warned)
+    };
+    let have: HashSet<FighterId> = texts.iter().map(|(_, text, ..)| text.0).collect();
+    for f in &sim.world.fighters {
+        if has_use(f.id) && !have.contains(&f.id) {
+            commands.spawn((
+                IntentText(f.id),
+                Text2d::default(),
+                TextFont::from_font_size(14.0),
+                Transform::default(),
+                Visibility::Hidden,
+            ));
+        }
+    }
+    for (entity, IntentText(who), mut text, mut transform, mut visibility) in &mut texts {
+        if !has_use(*who) {
+            commands.entity(entity).despawn();
+            continue;
+        }
         let index = usize::try_from(who.0).ok();
         let f = index.and_then(|i| sim.world.fighters.get(i));
         let mind = index.and_then(|i| sim.driver.minds.get(i));
@@ -375,9 +375,20 @@ pub(crate) fn intents(
         transform.translation = at.extend(600.0);
         transform.scale = Vec3::splat(scale);
     }
-    // Order labels over the focus squad's anchor (every squad's in
-    // debug): whose order stands is the command seat's whole picture,
-    // and while possessed it is your own squad's order only.
+}
+
+/// Order labels over the focus squad's anchor (every squad's in
+/// debug): whose order stands is the command seat's whole picture,
+/// and while possessed it is your own squad's order only.
+pub(crate) fn squad_labels(
+    mut commands: Commands,
+    (sim, on, zoom): (Res<SimState>, Res<Overlays>, Res<Zoom>),
+    camera: Single<&Projection, With<Camera2d>>,
+    mut squad_texts: Query<(&SquadText, &mut Text2d, &mut Transform, &mut Visibility)>,
+    ui: Option<Res<CommandUi>>,
+    mut written_squads: Local<usize>,
+) {
+    let scale = screen_scale(&camera);
     let snapshot = sim.world.company_snapshot();
     for squad in snapshot.squads.iter().skip(*written_squads) {
         commands.spawn((
@@ -507,6 +518,17 @@ mod tests {
         }
         schedule.run(&mut world);
         assert_eq!(visible(&world, &mut shown), 0, "a stale intent is shown");
+        Ok(())
+    }
+
+    #[test]
+    fn nobody_keeps_words_once_debug_is_off() -> Result<(), &'static str> {
+        let (mut world, mut schedule) = watched()?;
+        let mut texts = world.query::<&IntentText>();
+        assert_eq!(texts.iter(&world).count(), 2);
+        world.resource_mut::<Overlays>().debug = false;
+        schedule.run(&mut world);
+        assert_eq!(texts.iter(&world).count(), 0, "hidden words are kept");
         Ok(())
     }
 
