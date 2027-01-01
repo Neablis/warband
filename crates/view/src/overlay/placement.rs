@@ -240,11 +240,7 @@ pub fn slot_positions(anchor: Anchor, count: usize) -> Vec<Vec2> {
 pub(super) fn places(squad: &Squad, anchor: Anchor, fighters: &[Fighter]) -> Vec<Vec2> {
     let living = || {
         let members = squad.members.iter();
-        members.filter_map(|m| {
-            fighters
-                .iter()
-                .find(|f| f.id == *m && f.stance != Stance::Down)
-        })
+        members.filter_map(|m| fighter_of(fighters, *m).filter(|f| f.stance != Stance::Down))
     };
     living()
         .zip(slot_positions(anchor, living().count()))
@@ -484,12 +480,20 @@ pub fn standing(squad: &sim::company::Squad, fighters: &[Fighter]) -> usize {
     squad
         .members
         .iter()
-        .filter(|m| {
-            fighters
-                .iter()
-                .any(|f| f.id == **m && f.stance != Stance::Down)
-        })
+        .filter(|m| is_standing(fighters, **m))
         .count()
+}
+
+/// One fighter of a fight's whole list. Their id is their place in it, so a
+/// squad's members are found without reading everyone for each of them.
+pub fn fighter_of(fighters: &[Fighter], id: FighterId) -> Option<&Fighter> {
+    let place = usize::try_from(id.0).ok()?;
+    fighters.get(place).filter(|f| f.id == id)
+}
+
+/// Whether this fighter is there and not down.
+pub(crate) fn is_standing(fighters: &[Fighter], id: FighterId) -> bool {
+    fighter_of(fighters, id).is_some_and(|f| f.stance != Stance::Down)
 }
 
 /// Planned-placement ghost marks, appended by the caller that knows
@@ -560,11 +564,7 @@ pub fn place_pre_battle(
         .members
         .iter()
         .copied()
-        .filter(|m| {
-            fighters
-                .iter()
-                .any(|f| f.id == *m && f.stance != Stance::Down)
-        })
+        .filter(|m| is_standing(fighters, *m))
         .collect();
     let slots = slot_positions(anchor, living.len());
     let facing = anchor.facing.normalize_or_zero();

@@ -1,10 +1,20 @@
 //! The small marks round a fighter: the pinned ring, the shove
-//! burst and puff, and the arrow over the person's own soldier.
+//! burst and puff, and the arrow over the person's own soldier. Then those of
+//! arrows: where they are about to land, and where they lie.
 
 use super::{
     ARROW_HEIGHT, ARROW_WIDTH, BURST_FRAMES, BURST_SIZE, Canvas, GOLD, PUFF_HEIGHT, PUFF_WIDTH,
     RING_HEIGHT, RING_WIDTH, Rgb,
 };
+
+/// Width and height of the glow where arrows are about to land.
+pub const PATCH_SIZE: u32 = 52;
+/// How many strengths of glow there are.
+pub const PATCH_LEVELS: u8 = 4;
+/// Width and height of the ring where one arrow is about to land.
+pub const LANDING_SIZE: u32 = 19;
+pub const SPENT_WIDTH: u32 = 17;
+pub const SPENT_HEIGHT: u32 = 9;
 
 /// The thick yellow ring that lies round the feet of one who is pinned, wide enough
 /// to show either side of the bars under them.
@@ -73,4 +83,67 @@ pub fn arrow() -> Vec<u8> {
         canvas.rect(1 + row, 1 + row, 7 - 2 * row, 1, GOLD);
     }
     canvas.outlined()
+}
+
+/// Paints a see-through picture a pixel at a time, from its column and row.
+fn painted(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    (0..height)
+        .flat_map(|row| (0..width).map(move |column| (column, row)))
+        .flat_map(|(column, row)| pixel(column, row))
+        .collect()
+}
+
+/// The gold glow on ground where arrows are about to land, stronger with each
+/// `level`. It fades outwards in bands, chequered where one meets the next.
+pub fn patch(level: u8) -> Vec<u8> {
+    const BANDS: f32 = 4.0;
+    let level = level.min(PATCH_LEVELS - 1);
+    let strongest = 0.3 + 0.4 * f32::from(level) / f32::from(PATCH_LEVELS - 1);
+    let middle = (PATCH_SIZE - 1) as f32 / 2.0;
+    painted(PATCH_SIZE, PATCH_SIZE, |column, row| {
+        let out = (column as f32 - middle).hypot(row as f32 - middle) / middle;
+        let inward = (1.0 - out).max(0.0) * BANDS;
+        let odd = (column + row) % 2 == 1 && inward.fract() > 0.4;
+        let band = inward.floor() + f32::from(u8::from(odd));
+        // Blended as light, not as paint, a see-through gold shows up stronger
+        // than its share. The power takes that back off.
+        let strength = (strongest * band / (BANDS - 1.0)).min(0.95).powf(1.6);
+        // From 0 to 234, so the cast keeps it.
+        [255, 190, 50, (strength * 255.0) as u8]
+    })
+}
+
+/// The ring where one arrow is about to land, with a dot in the middle. Its dark
+/// rim shows it over a crowd.
+pub fn landing() -> Vec<u8> {
+    let middle = (LANDING_SIZE - 1) as f32 / 2.0;
+    painted(LANDING_SIZE, LANDING_SIZE, |column, row| {
+        let out = (column as f32 - middle).hypot(row as f32 - middle);
+        if out < 1.5 || (6.5..7.5).contains(&out) {
+            [255, 200, 60, 255]
+        } else if (7.5..8.5).contains(&out) {
+            [40, 20, 0, 190]
+        } else {
+            [0; 4]
+        }
+    })
+}
+
+/// An arrow lying on the ground to be picked up: a bright shaft over a dark one,
+/// and two ticks of fletching at the tail.
+pub fn spent_arrow() -> Vec<u8> {
+    const FLETCHING: [(u32, u32); 5] = [(1, 3), (2, 4), (0, 7), (1, 7), (2, 6)];
+    painted(SPENT_WIDTH, SPENT_HEIGHT, |column, row| {
+        // The shaft climbs a pixel in every three.
+        let shaft = 6_u32.saturating_sub(column.saturating_sub(2) / 3);
+        if FLETCHING.contains(&(column, row)) {
+            [255, 120, 80, 255]
+        } else if column >= 3 && row + 1 == shaft {
+            [255, 214, 90, 255]
+        } else if column >= 3 && row == shaft {
+            [20, 15, 10, 230]
+        } else {
+            [0; 4]
+        }
+    })
 }

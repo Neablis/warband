@@ -45,7 +45,10 @@ mod spear;
 
 pub use look::{Ancestry, Look, shadow, team_colour};
 use look::{Palette, palette};
-pub use marks::{arrow, burst, puff, ring};
+pub use marks::{
+    LANDING_SIZE, PATCH_LEVELS, PATCH_SIZE, SPENT_HEIGHT, SPENT_WIDTH, arrow, burst, landing,
+    patch, puff, ring, spent_arrow,
+};
 
 const OUTLINE: Rgb = [24, 16, 28];
 const DARK: Rgb = [32, 24, 32];

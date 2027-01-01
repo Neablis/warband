@@ -50,6 +50,59 @@ wins, same seeds before and after:
 `company-mixed` is at the edge of what chance alone would do. `terrain-mixed-500` gained little: its worst
 steps are routes, not bows. The M1 Max timing is still to be done.
 
+### D8, arrows as pictures
+
+Mitchell chose the look from a mockup on 2027-01-01. It was worse than the list said: each arcing arrow also
+marked its landing with two circles of 32 lines, so a volley of 429 in `mixed-500` drew 27,456 lines for its
+landings alone. Landings within the same 2 m now share one glow (89 of them for that volley, before leaving
+out those off screen), and only landings within 3 m of your fighter keep a ring each. Arrows on the ground
+are a picture each. Arrows in the air are still lines, but only those in view. Time in the frame was not
+measured: a cloud machine draws without a graphics card.
+
+### D2 and D3, drawing only what is there
+
+Nobody out of view is posed or placed. Each soldier keeps four sprites. Sparks, rings, puffs, bursts, swings,
+bars and arrow marks share one pool (`draw/marks.rs`), and the words over heads exist only while debug is on.
+The camera now moves before anything is drawn, so that it can say what is in view.
+
+Milliseconds to prepare a frame, without the fight or the graphics card, alone on the same VM, from step 200:
+
+| Fight | Before | After | Objects before | After |
+|---|---|---|---|---|
+| `mixed-500` | 3.8 to 4.6 | 2.7 to 2.9 | 16,096 | 2,700 |
+| `mixed-2000` | 12.6 to 13.4 | 7.8 | 62,600 | 8,543 |
+
+The picture is the same: every sprite in view, with its picture, place, depth, size and colour, was compared
+frame by frame with the old code over 1,518 frames of four fights with every bar on, and none differed.
+
+`mixed-2000` is new, 1,000 a side, for pressure testing. It is meant to be too much. Over
+its first minute (seed 1) a step takes 37.7 ms, 155 at the 99th and 207 at worst, against the 16.7 that real time
+allows, and 703 are still standing. So at 2,000 the fight, not the drawing, is the limit: B4 and B3 are the
+entries for that. Checking such a file for bodies that overlap took a quarter of a second each time the
+program started, and now takes a few milliseconds for all the scenarios together.
+
+### D10, marking the squads
+
+The entry blamed making the squad summary several times a frame. Timed by itself, that is almost free: 0.007 ms at
+500 and 0.025 at 2,000. The time went on marking the squads, twice a frame: each member was found by
+reading the whole list of soldiers, 0.86 ms a go at 2,000. Where there are auras the summary does cost (0.21 ms for
+`chain-3-the-army`, with 127 soldiers and 48 auras), for who each one reaches, which only debug shows.
+
+So a soldier is now looked up by their place in the list (`fighter_of`), a squad that is not drawn is skipped
+first, and the auras are left out unless debug is on (`squads_snapshot`). No summary is kept between uses, so
+none can be out of date after a restart or an order given while paused.
+
+Milliseconds to prepare a frame, measured as for D2 and D3, old and new in turn, three runs each:
+
+| Fight | Before | After |
+|---|---|---|
+| `mixed-500` | 1.9 to 2.4 | 1.8 to 1.9 |
+| `chain-3-the-army` (from step 5) | 2.4 to 2.8 | 1.4 to 1.5 |
+| `mixed-2000` | 5.6 | 3.2 to 3.6 |
+
+At 500 the gain is about 0.1 ms, within the noise. The picture is the same: 836,492 marks from 285
+moments of six fights, with and without debug, match the old code's exactly.
+
 **The rest of this file is the list as it was written before that.** "Today" below means `7e7cc8f`.
 
 ## The short version
@@ -137,15 +190,11 @@ step 400, so their worst moments are still to come. Read those rows as a compari
 | C4 | Volleys by the squad | most of the archer cost (estimate) | noticeable, maybe better | medium |
 | C5 | 30 steps a second | -50% of everything (estimate) | noticeable | large |
 | C6 | Shorter, more decisive battles | removes the slow tail (estimate) | big, by design | design |
-| D2 | Do not place who is off screen | 1.1 ms (measured) | none | small |
-| D3 | Do not keep 27 hidden objects a soldier | 1.2 ms (measured) | none | medium |
 | D4 | One picture sheet | 270 to 835 batches down to 10 to 30 (estimate) | none | medium |
 | D5 | One picture a soldier | half the sprites (estimate) | none to slight | medium |
 | D6 | Simpler animation far away | 10 to 30% of drawing (estimate) | slight | small |
 | D7 | The dead become part of the ground | grows with the dead (estimate) | none | medium |
-| D8 | Arrows as sprites, not lines | 0.1 to 1 ms (estimate) | none | small |
 | D9 | One ground picture | 0.05 to 0.2 ms now, more with terrain (estimate) | none | small |
-| D10 | Ask for the squad summary once a step | 0.1 to 0.5 ms (estimate) | none | small |
 | D11 | Paint every picture before the fight | removes stutters (estimate) | none, smoother | small |
 | D12 | Far crowds as one block | needed past 2,000 on screen (estimate) | noticeable | large |
 | E2 | Fight on its own thread | up to the whole step a frame (estimate) | none | medium |
@@ -217,7 +266,7 @@ No retuning and no playtest needed. Do these first.
 
 ### A10. Lists that only grow
 - **Slow because:** each time a bow changes target, `world.adoptions` gains a line that is never removed,
-  and every squad summary copies the whole list (D10). `friendly_hits` grows too.
+  and the debug picture copies the whole list for each squad summary. `friendly_hits` grows too.
 - **Fix:** keep the last few seconds, or only what the screen shows.
 - **Win, estimate:** nothing at first, more the longer a battle lasts. It matters for long battles.
 
@@ -377,23 +426,6 @@ battles of thousands, and some might make the game better as well as faster.
 Time on the main processor to prepare a frame, without the fight or the graphics card: 3.7 to 3.9 ms at 500,
 7.0 at 1,000 and **21.3 at 2,000**. With D2 and D3 it was 2.0, 2.7 and 5.2.
 
-### D2. Do not place who is off screen
-- **Slow because:** all 500 are fully posed, turned and placed, and their pictures looked up, every frame.
-- **Fix:** work out feet, facing and pose once a soldier, not once a sprite. Skip anyone outside the
-  view plus a margin. Also skip the seven swing dots unless someone is
-  swinging.
-- **Win, measured:** 3.7 to 2.5 ms of frame time.
-- **Player notices:** nothing, if the margin is wider than the longest weapon and shadow.
-
-### D3. Do not keep 27 hidden objects a soldier
-- **Slow because:** each soldier owns 31 objects (`draw/sprites.rs:168`, `bars.rs:109`, `overlay.rs:307`):
-  23 sprites, 7 bars and a debug label. Usually four are visible. Bevy tracks all 16,000 every frame, and
-  the dead keep theirs.
-- **Fix:** keep the four. Share a small pool of sparks, rings, puffs and swings, handed out when
-  something happens. One set of bars, for the soldier being played. Make labels only when debug is on,
-  and stop writing "hidden" to all 500 every frame.
-- **Win, measured:** 3.7 to 2.4 ms. With D2, 2.0. It also suits the wish to drop health bars.
-
 ### D4. One picture sheet
 - **Slow because:** each pose, weapon angle and colour is its own small picture (about 200 in one fight).
   The graphics card must stop and start for each change, and soldiers overlap in depth order, so the
@@ -426,24 +458,11 @@ Time on the main processor to prepare a frame, without the fight or the graphics
   burned unless they are still real. Keep named soldiers real.
 - **Win, estimate:** grows with the dead. It makes long battles cheaper as they go on.
 
-### D8. Arrows as sprites, not lines
-- **Slow because:** `draw/sprites.rs:226` draws each flying arrow with seven lines and each one on the
-  ground with four, on screen or not. 600 on the ground is 2,400 lines a frame.
-- **Fix:** sprites from the sheet (D4), only those in view, and fewer kept on the ground.
-- **Win, estimate:** 0.1 ms with few, near 1 ms in a heavy archer fight.
-
 ### D9. One ground picture
 - **Slow because:** the grass is 225 sprites, all moved every frame.
 - **Fix:** one rectangle with a repeating picture. For real terrain, large tiles of about 32 m, each
   painted once to a single picture, and only those in view.
 - **Win, estimate:** small now. It is what keeps the coming background nearly free, so build terrain on it.
-
-### D10. Ask for the squad summary once a step
-- **Slow because:** `company_snapshot` (`world/company.rs:111`) works out the auras of everyone and copies
-  every squad. The labels, the routing warning, the panel and the controls each ask for their own, several
-  times a frame.
-- **Fix:** make it once a step and let everyone read it. Overlay arcs, at 0.15 ms, could skip the far ones.
-- **Win, estimate:** 0.1 to 0.5 ms with the company view open.
 
 ### D11. Paint every picture before the fight
 - **Slow because:** a pose is painted the first time it is seen, so first contact paints dozens at once.
@@ -511,7 +530,7 @@ Costs that do not exist yet. Each is cheap to avoid now and dear to remove later
 
 ## Suggested order
 
-1. **Before backgrounds and the mage:** D2, D3, D4 and D9.
+1. **Before backgrounds and the mage:** D4 and D9.
 2. **For 1,000:** the rest of A5, B4 with archers treated separately, then B3.
 3. **For 2,000 and up:** design C1, with C2 and C3.
 

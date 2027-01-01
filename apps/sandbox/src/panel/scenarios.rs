@@ -85,7 +85,7 @@ pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 9] = [
     (
         "Stress / perf",
         false,
-        &["crowd-500", "mixed-500", "terrain-mixed-500"],
+        &["crowd-500", "mixed-500", "terrain-mixed-500", "mixed-2000"],
     ),
     (
         "Measures",
@@ -151,6 +151,7 @@ pub(crate) fn scenario_label(name: &str) -> String {
         "terrain-cavern" => "Cavern — mouths and chambers".to_owned(),
         "terrain-walled-field" => "Walled field — gaps and low walls".to_owned(),
         "terrain-old-bridge-town" => "Old bridge town — hold the bridge".to_owned(),
+        "mixed-2000" => "Mixed 2,000 (meant to be too much)".to_owned(),
         "terrain-mixed-500" => "Mixed 500 on a river bridge (terrain)".to_owned(),
         other => other.replace('-', " "),
     }

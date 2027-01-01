@@ -26,7 +26,7 @@ pub fn reach(tuning: &Tuning, troop: TroopKind, kind: AttackKind) -> f32 {
 }
 
 /// The furthest any class reaches with anything.
-pub(super) fn longest(tuning: &Tuning) -> f32 {
+pub fn longest(tuning: &Tuning) -> f32 {
     TroopKind::ALL
         .into_iter()
         .flat_map(|troop| [AttackKind::Quick, AttackKind::Heavy].map(|kind| (troop, kind)))

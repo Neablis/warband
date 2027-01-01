@@ -55,7 +55,7 @@ impl Driver {
     /// `step` with a stand-in choosing the possessed fighter's command, which is
     /// returned. With no stand-in nobody is possessed, and what is returned is what
     /// the AI of `watched` chose.
-    pub(crate) fn step_stood_in(
+    pub fn step_stood_in(
         &mut self,
         world: &mut World,
         stand_in: Option<Player>,
@@ -142,5 +142,44 @@ impl Driver {
         }
         world.step(&self.commands, events);
         chosen
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario_file::ScenarioFile;
+    use crate::tuning::Tuning;
+
+    /// A picture's fight hands the possessed fighter to an AI stand-in;
+    /// this is the guard that the centre of the frame fights instead of
+    /// standing still while everyone else does.
+    #[test]
+    fn an_ai_stand_in_fights_instead_of_standing_still() {
+        let scenario = ScenarioFile::from_ron(include_str!(
+            "../../../content/scenarios/champion-v-ten.ron"
+        ))
+        .expect("scenario")
+        .expand(1);
+        let mut world = World::new(&scenario, Tuning::default(), 1);
+        let mut driver = Driver::new(&world, 1);
+        let champion = FighterId(0);
+        driver.possessed = Some(champion);
+        let start = world.fighters[0].pos;
+        let mut events = Vec::new();
+        for _ in 0..600 {
+            driver.step_stood_in(
+                &mut world,
+                Some(Player::Ai(0.8)),
+                Some(champion),
+                &mut events,
+            );
+        }
+        let moved = world.fighters[0].pos.distance(start);
+        let hurt = world.fighters[1..]
+            .iter()
+            .any(|f| f.health < 100.0 || f.stance == Stance::Down);
+        assert!(moved > 1.0, "stand-in barely moved: {moved}");
+        assert!(hurt, "stand-in never hurt anyone");
     }
 }

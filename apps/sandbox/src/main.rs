@@ -8,7 +8,8 @@
 //! picking a scenario or generating a battle. `--panel
 //! controls|editor|run-many|tuning` picks the left window's tab
 //! (a fine-tuned tab implies `--debug`), and `--shot <png>
-//! --at-step <n>` takes a picture of that step and leaves.
+//! --at-step <n>` takes a picture of that step and leaves;
+//! `--shot-count` with `--shot-every` takes a numbered sequence.
 //!
 //! Every fight is written to `fight-logs/`; `cargo run -p sandbox -- log [file]`
 //! gives a readable account of one, by default the latest.
@@ -35,7 +36,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy_egui::{EguiContexts, EguiInput, egui};
 use sim::combat::Event;
-use sim::command::Command;
+use sim::policy::Player;
 use sim::scenario_file::ScenarioFile;
 use view::feel::Impact;
 use view::input::{InputLatch, PointerOverPanel};
@@ -421,20 +422,32 @@ fn step(
     }
     game.0.hold_still(std::mem::take(&mut impact.pause_frames));
     for _ in 0..game.0.steps_this_tick() {
-        if records.shot.as_ref().is_some_and(|s| world.tick >= s.step) {
+        if records
+            .shot
+            .as_ref()
+            .is_some_and(|s| s.due().is_some_and(|due| world.tick >= due))
+        {
             break;
         }
         // A held fight takes no command, so a press waits for the next step.
         let mut command = latch.take();
-        // In a picture's fight nobody is at the controls, whatever is touched.
-        if records.shot.is_some() {
-            command = Command::default();
-        }
         let playing = driver.possessed;
         impact.player = playing;
         events.clear();
-        game.0.commanders_decide(world, playing);
-        driver.step(world, command, events);
+        game.0
+            .commanders_decide(world, playing, records.shot.is_some());
+        if records.shot.is_some() {
+            // In a picture's fight nobody is at the controls, whatever is
+            // touched — so the AI stands in for the possessed fighter at
+            // their own skill, and the camera follows someone fighting,
+            // not someone standing still in the middle of the frame.
+            let skill = playing
+                .and_then(|you| world.fighters.iter().find(|f| f.id == you))
+                .map_or(0.5, |you| you.ai_skill);
+            command = driver.step_stood_in(world, Some(Player::Ai(skill)), playing, events);
+        } else {
+            driver.step(world, command, events);
+        }
         latch.settle(playing.and_then(|you| world.fighters.iter().find(|f| f.id == you)));
         records.logs.0.step(world, playing, command, events);
         if let Some(complaint) = records.logs.0.take_complaint() {

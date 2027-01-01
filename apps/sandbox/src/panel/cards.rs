@@ -15,7 +15,7 @@
 use bevy_egui::egui;
 use sim::company::{CompanySnapshot, Formation, Squad, SquadId, SquadOrder};
 use sim::fighter::{Fighter, Side};
-use view::overlay::squad_summary;
+use view::overlay::{fighter_of, squad_summary};
 
 use super::PanelView;
 use super::layout::panel_layout;
@@ -141,7 +141,7 @@ pub(crate) fn friendly_cards(
         squad
             .members
             .iter()
-            .filter_map(|member| fighters.iter().find(|f| f.id == *member))
+            .filter_map(|member| fighter_of(fighters, *member))
             .next()
             .map_or("squad", |f| sim::troops::troop(f.troop).name)
     };

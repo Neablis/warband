@@ -186,8 +186,15 @@ impl Session {
     /// fighter's own squad, so the person receives orders as an
     /// individual, leads one squad from inside, or (chain-3 and
     /// terrain) commands the whole army with no blue AI
-    /// overruling them.
-    pub fn commanders_decide(&mut self, world: &mut World, possessed: Option<FighterId>) {
+    /// overruling them. `unattended` is a picture's fight: nobody is
+    /// commanding blue either, so both commanders decide and the
+    /// stand-in's squad takes orders like any other.
+    pub fn commanders_decide(
+        &mut self,
+        world: &mut World,
+        possessed: Option<FighterId>,
+        unattended: bool,
+    ) {
         let chain = self.scenario.name.starts_with("chain-");
         let terrain = self.scenario.name.starts_with("terrain-");
         if (!chain && !terrain) || world.tick == 0 {
@@ -196,10 +203,12 @@ impl Session {
         let mut red = self.red_commander.decide(world);
         self.decision_log.append(&mut red.log);
         self.red_commander.apply(world, &red);
-        if terrain || self.scenario.name.starts_with("chain-3") {
+        if !unattended && (terrain || self.scenario.name.starts_with("chain-3")) {
             return;
         }
-        let own = possessed.and_then(|who| world.squad_of(who));
+        let own = (!unattended)
+            .then(|| possessed.and_then(|who| world.squad_of(who)))
+            .flatten();
         let mut blue = self.blue_commander.decide(world);
         blue.orders.retain(|o| Some(o.squad) != own);
         blue.log.retain(|e| Some(e.squad) != own);

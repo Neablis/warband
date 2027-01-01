@@ -1,0 +1,17 @@
+// 1,000 a side, mixed: the mixed-500 lines made wider and deeper, for
+// pressure testing. It is meant to be too much: use it to see what gives
+// way first. Keys 1/2/3 pick a type; Z hold, X advance, C fall back, G fire
+// anyway or hold fire, LB flat shot, RB arcing. You are a warrior in the
+// middle of the line.
+(
+    version: 1, line_fight: true,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 400, class: Shield, order: Some(Advance), at: (-14.5, 0.0), shape: Line(ranks: 8, spacing: 1.2)),
+        (id: "blue-warriors", side: Blue, count: 300, class: Warrior, order: Some(Advance), at: (-24.5, 0.0), shape: Line(ranks: 6, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 300, class: Archer, order: Some(Advance), at: (-33.0, 0.0), shape: Line(ranks: 6, spacing: 1.2)),
+        (id: "red-shields", side: Red, count: 400, class: Shield, order: Some(Advance), at: (14.5, 0.0), shape: Line(ranks: 8, spacing: 1.2)),
+        (id: "red-warriors", side: Red, count: 300, class: Warrior, order: Some(Advance), at: (24.5, 0.0), shape: Line(ranks: 6, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 300, class: Archer, order: Some(Advance), at: (33.0, 0.0), shape: Line(ranks: 6, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-warriors", slot: 25)),
+)

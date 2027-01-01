@@ -536,7 +536,7 @@ fn step_n(w: &mut World, n: u32) {
 
 #[test]
 fn squads_group_by_side_and_type_at_spawn_with_anchor() {
-    let w = company_world();
+    let mut w = company_world();
     assert_eq!(w.squads().len(), 3);
     let archers = w.squad_of(FighterId(0)).expect("archer squad");
     assert_eq!(w.squad(archers).expect("squad").members.len(), 3);
@@ -549,6 +549,14 @@ fn squads_group_by_side_and_type_at_spawn_with_anchor() {
     let snap = w.company_snapshot();
     assert_eq!(snap.squads.len(), 3);
     assert!(snap.adoptions.is_empty());
+    // The cheap one: the same squads, less any with nobody standing.
+    assert_eq!(w.squads_snapshot().squads, snap.squads);
+    for f in &mut w.fighters[0..3] {
+        f.stance = Stance::Down;
+    }
+    let left = w.squads_snapshot();
+    assert_eq!(left.squads.len(), 2, "a dead squad can be selected");
+    assert!(left.squads.iter().all(|s| s.id != archers));
 }
 
 #[test]

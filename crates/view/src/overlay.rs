@@ -1,11 +1,12 @@
 //! What the rules see, drawn over the fight: how far and how wide each attack
 //! reaches, what a guard covers, and what each AI means to do.
 
+use std::collections::HashSet;
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use sim::ai::Intent;
-use sim::company::SquadId;
+use sim::company::{CompanySnapshot, SquadId};
 use sim::fighter::{AttackKind, Fighter, FighterId, Stance};
 
 use crate::draw::{AIM_HEIGHT, Zoom, feet, snapped, to_pixels};
@@ -49,8 +50,9 @@ pub use company::{
     CommandTuning, CommandUi, MarkKind, MarkView, OverlayMark, Seat, company_marks, focus_squad,
 };
 pub(crate) use company::{company, company_marks_in_seat};
+pub(crate) use placement::is_standing;
 pub use placement::{
-    ClickPress, Drag, DragMode, OrderKey, Preset, PresetRow, click_press, order_label,
+    ClickPress, Drag, DragMode, OrderKey, Preset, PresetRow, click_press, fighter_of, order_label,
     place_pre_battle, planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions,
     standing, toggled_order,
 };
@@ -255,23 +257,15 @@ pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
     }
 }
 
-/// The squad labels' system parameters, bundled as one.
-type SquadLabels<'w, 's> = (
-    Query<
-        'w,
-        's,
-        (
-            &'static SquadText,
-            &'static mut Text2d,
-            &'static mut Transform,
-            &'static mut Visibility,
-        ),
-        Without<IntentText>,
-    >,
-    Option<Res<'w, CommandUi>>,
-    Local<'s, usize>,
-    Local<'s, usize>,
-);
+/// What the overlay needs of the company: auras and adoptions are shown by
+/// debug alone, and are not worked out without it.
+fn shown_company(sim: &SimState, overlays: Overlays) -> CompanySnapshot {
+    if overlays.debug {
+        sim.world.company_snapshot()
+    } else {
+        sim.world.squads_snapshot()
+    }
+}
 
 /// The person's own warning, in words over their head, debug or
 /// not: their squad can rout around them, they cannot, and that
@@ -279,13 +273,12 @@ type SquadLabels<'w, 's> = (
 /// controls stopped working (M7 playtest).
 fn pc_routing_warning(sim: &SimState) -> Option<String> {
     sim.driver.possessed.and_then(|me| {
-        let snapshot = sim.world.company_snapshot();
-        let squad = snapshot.squads.iter().find(|s| s.members.contains(&me))?;
+        let squad = sim.world.squad_of(me).and_then(|id| sim.world.squad(id))?;
         let routed = squad
             .members
             .iter()
             .filter(|m| **m != me)
-            .filter_map(|m| sim.world.fighters.iter().find(|f| f.id == *m))
+            .filter_map(|m| fighter_of(&sim.world.fighters, *m))
             .filter(|f| f.routed && f.stance != Stance::Down)
             .count();
         (routed > 0).then(|| format!("! your squad is routing ({routed}) - you stand"))
@@ -306,22 +299,39 @@ pub(crate) fn intents(
     sim: Res<SimState>,
     (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
     camera: Single<&Projection, With<Camera2d>>,
-    mut texts: Query<(&IntentText, &mut Text2d, &mut Transform, &mut Visibility)>,
-    (mut squad_texts, ui, mut written, mut written_squads): SquadLabels,
+    mut texts: Query<(
+        Entity,
+        &IntentText,
+        &mut Text2d,
+        &mut Transform,
+        &mut Visibility,
+    )>,
 ) {
-    for f in sim.world.fighters.iter().skip(*written) {
-        commands.spawn((
-            IntentText(f.id),
-            Text2d::default(),
-            TextFont::from_font_size(14.0),
-            Transform::default(),
-            Visibility::Hidden,
-        ));
-    }
-    *written = (*written).max(sim.world.fighters.len());
     let scale = screen_scale(&camera);
     let pc_warning = pc_routing_warning(&sim);
-    for (IntentText(who), mut text, mut transform, mut visibility) in &mut texts {
+    // Words cost something even when hidden, so only those with a use have any.
+    let has_use = |who: FighterId| {
+        let place = usize::try_from(who.0).unwrap_or(usize::MAX);
+        let warned = pc_warning.is_some() && sim.driver.possessed == Some(who);
+        place < sim.world.fighters.len() && (on.debug || warned)
+    };
+    let have: HashSet<FighterId> = texts.iter().map(|(_, text, ..)| text.0).collect();
+    for f in &sim.world.fighters {
+        if has_use(f.id) && !have.contains(&f.id) {
+            commands.spawn((
+                IntentText(f.id),
+                Text2d::default(),
+                TextFont::from_font_size(14.0),
+                Transform::default(),
+                Visibility::Hidden,
+            ));
+        }
+    }
+    for (entity, IntentText(who), mut text, mut transform, mut visibility) in &mut texts {
+        if !has_use(*who) {
+            commands.entity(entity).despawn();
+            continue;
+        }
         let index = usize::try_from(who.0).ok();
         let f = index.and_then(|i| sim.world.fighters.get(i));
         let mind = index.and_then(|i| sim.driver.minds.get(i));
@@ -371,10 +381,20 @@ pub(crate) fn intents(
         transform.translation = at.extend(600.0);
         transform.scale = Vec3::splat(scale);
     }
-    // Order labels over the focus squad's anchor (every squad's in
-    // debug): whose order stands is the command seat's whole picture,
-    // and while possessed it is your own squad's order only.
-    let snapshot = sim.world.company_snapshot();
+}
+
+/// Order labels over every squad's anchor, in debug (O) only: in play the
+/// squad cards say whose order stands.
+pub(crate) fn squad_labels(
+    mut commands: Commands,
+    (sim, on, zoom): (Res<SimState>, Res<Overlays>, Res<Zoom>),
+    camera: Single<&Projection, With<Camera2d>>,
+    mut squad_texts: Query<(&SquadText, &mut Text2d, &mut Transform, &mut Visibility)>,
+    ui: Option<Res<CommandUi>>,
+    mut written_squads: Local<usize>,
+) {
+    let scale = screen_scale(&camera);
+    let snapshot = shown_company(&sim, *on);
     for squad in snapshot.squads.iter().skip(*written_squads) {
         commands.spawn((
             SquadText(squad.id),
@@ -388,31 +408,32 @@ pub(crate) fn intents(
     let tuning = ui
         .as_ref()
         .map_or_else(CommandTuning::default, |ui| ui.tuning);
-    let marks = company_marks_in_seat(
-        &snapshot,
-        &sim.world.fighters,
-        sim.world.tick,
-        ui.as_ref().and_then(|ui| ui.selected),
-        ui.as_ref().and_then(|ui| ui.drag.as_ref()),
-        &tuning,
-        MarkView {
-            focus: focus_squad(&sim, ui.as_deref()),
-            debug: on.debug,
-            ground_arrows: on.ground_arrows,
-        },
-        sim.driver.possessed.is_none(),
-    );
-    let labels: Vec<(SquadId, Vec2, String)> = if sim.world.winner().is_some() {
-        Vec::new()
+    // Only debug writes any, so nothing is marked out to find none.
+    let marks = if on.debug && sim.world.winner().is_none() {
+        company_marks_in_seat(
+            &snapshot,
+            &sim.world.fighters,
+            sim.world.tick,
+            ui.as_ref().and_then(|ui| ui.selected),
+            ui.as_ref().and_then(|ui| ui.drag.as_ref()),
+            &tuning,
+            MarkView {
+                focus: focus_squad(&sim, ui.as_deref()),
+                debug: on.debug,
+                ground_arrows: on.ground_arrows,
+            },
+            sim.driver.possessed.is_none(),
+        )
     } else {
-        marks
-    }
-    .into_iter()
-    .filter_map(|m| match m {
-        OverlayMark::Label { squad, at, text } => Some((squad, at, text)),
-        _ => None,
-    })
-    .collect();
+        Vec::new()
+    };
+    let labels: Vec<(SquadId, Vec2, String)> = marks
+        .into_iter()
+        .filter_map(|m| match m {
+            OverlayMark::Label { squad, at, text } => Some((squad, at, text)),
+            _ => None,
+        })
+        .collect();
     for (SquadText(who), mut text, mut transform, mut visibility) in &mut squad_texts {
         let Some(squad) = snapshot.squads.iter().find(|s| s.id == *who) else {
             *visibility = Visibility::Hidden;
@@ -507,6 +528,17 @@ mod tests {
     }
 
     #[test]
+    fn nobody_keeps_words_once_debug_is_off() -> Result<(), &'static str> {
+        let (mut world, mut schedule) = watched()?;
+        let mut texts = world.query::<&IntentText>();
+        assert_eq!(texts.iter(&world).count(), 2);
+        world.resource_mut::<Overlays>().debug = false;
+        schedule.run(&mut world);
+        assert_eq!(texts.iter(&world).count(), 0, "hidden words are kept");
+        Ok(())
+    }
+
+    #[test]
     fn unchanged_words_are_not_written_again() -> Result<(), &'static str> {
         let (mut world, mut schedule) = watched()?;
         let mut texts = world.query_filtered::<Entity, With<IntentText>>();
@@ -547,6 +579,48 @@ mod tests {
                 "written at screen pixel {screen}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn debug_still_has_the_auras_and_play_does_not() -> Result<(), String> {
+        let path = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../content/scenarios/company-mixed.ron"
+        ));
+        let file = sim::scenario_file::ScenarioFile::load(path)?;
+        let fight = Fight::new(&file.expand(7), Tuning::default(), 7);
+        let driver = Driver::new(&fight, 7);
+        let sim = SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        };
+        let quiet = shown_company(&sim, Overlays::default());
+        let debug = shown_company(
+            &sim,
+            Overlays {
+                debug: true,
+                ..Overlays::default()
+            },
+        );
+        assert!(!debug.auras.is_empty() && !debug.affected.is_empty());
+        assert!(quiet.auras.is_empty() && quiet.affected.is_empty());
+        assert_eq!(quiet.squads, debug.squads, "play lost a squad");
+        Ok(())
+    }
+
+    #[test]
+    fn a_fighter_is_found_by_id_as_a_search_would() -> Result<(), &'static str> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let mut fight = Fight::new(&scenario, Tuning::default(), 7);
+        for f in &fight.fighters {
+            assert_eq!(fighter_of(&fight.fighters, f.id).map(|f| f.id), Some(f.id));
+        }
+        // Nobody by that id, and somebody else in that id's place.
+        assert!(fighter_of(&fight.fighters, FighterId(99)).is_none());
+        fight.fighters.reverse();
+        assert!(fighter_of(&fight.fighters, FighterId(0)).is_none());
         Ok(())
     }
 

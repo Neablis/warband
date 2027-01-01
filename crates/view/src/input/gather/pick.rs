@@ -7,13 +7,13 @@ use sim::fighter::{Fighter, Stance};
 use sim::troops::TroopKind;
 
 use crate::SimState;
-use crate::overlay::standing;
+use crate::overlay::{fighter_of, standing};
 
 /// The squad a command click picks: nearest anchor, or nearest member
 /// when the click is on a soldier rather than the line. Within the
 /// tuning's pick radius of either, or nothing.
 pub(super) fn pick_squad(sim: &SimState, at: Vec2, radius: f32) -> Option<SquadId> {
-    let snapshot = sim.world.company_snapshot();
+    let snapshot = sim.world.squads_snapshot();
     snapshot
         .squads
         .iter()
@@ -25,7 +25,7 @@ pub(super) fn pick_squad(sim: &SimState, at: Vec2, radius: f32) -> Option<SquadI
             let member = squad
                 .members
                 .iter()
-                .filter_map(|id| sim.world.fighters.iter().find(|f| f.id == *id))
+                .filter_map(|id| fighter_of(&sim.world.fighters, *id))
                 .filter(|f| f.stance != Stance::Down)
                 .map(|f| f.pos.distance(at))
                 .fold(f32::MAX, f32::min);
@@ -41,7 +41,7 @@ pub(super) fn kind_of(fighters: &[Fighter], squad: &sim::company::Squad) -> Opti
     squad
         .members
         .first()
-        .and_then(|id| fighters.iter().find(|f| f.id == *id).map(|f| f.troop))
+        .and_then(|id| fighter_of(fighters, *id).map(|f| f.troop))
 }
 
 /// Banner-button orders waiting for the command seat's next frame:

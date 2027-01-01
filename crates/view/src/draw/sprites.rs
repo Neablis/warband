@@ -11,13 +11,13 @@ use sim::fighter::{FighterId, Side};
 use sim::terrain::{OverlayKind, TerrainKind};
 use sim::troops::TroopKind;
 
-use super::{AIM_HEIGHT, SPARKS, SWOOSH_DOTS, TILE, TILES, Zoom, to_pixels};
+use super::{TILE, TILES, Zoom};
 use crate::SimState;
 use crate::figure::{self, BowState, Look, Pose, Rgb};
 use crate::terrain_art::{self, TileLook};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Picture {
+pub(crate) enum Picture {
     Body(Look, Pose, Option<Rgb>),
     Weapon(Look, u8, bool),
     Bow(Look, u8, BowState),
@@ -36,6 +36,12 @@ pub(super) enum Picture {
     Puff,
     Arrow,
     Burst(u8),
+    /// The glow where arrows are about to land, by how many.
+    Patch(u8),
+    /// The ring where one arrow is about to land.
+    Landing,
+    /// An arrow lying on the ground.
+    SpentArrow,
 }
 
 /// Every picture painted so far.
@@ -120,6 +126,17 @@ fn paint(picture: Picture) -> Image {
         Picture::Puff => (figure::PUFF_WIDTH, figure::PUFF_HEIGHT, figure::puff()),
         Picture::Arrow => (figure::ARROW_WIDTH, figure::ARROW_HEIGHT, figure::arrow()),
         Picture::Burst(frame) => (figure::BURST_SIZE, figure::BURST_SIZE, figure::burst(frame)),
+        Picture::Patch(level) => (figure::PATCH_SIZE, figure::PATCH_SIZE, figure::patch(level)),
+        Picture::Landing => (
+            figure::LANDING_SIZE,
+            figure::LANDING_SIZE,
+            figure::landing(),
+        ),
+        Picture::SpentArrow => (
+            figure::SPENT_WIDTH,
+            figure::SPENT_HEIGHT,
+            figure::spent_arrow(),
+        ),
     };
     Image::new(
         Extent3d {
@@ -159,21 +176,13 @@ fn grass() -> Vec<u8> {
 #[derive(Component)]
 pub(crate) struct Ground(pub(super) Vec2);
 
+/// What everyone has on screen for as long as they are in view.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part {
     Shadow,
     Body,
     Weapon,
     Shield,
-    Swoosh(u8),
-    Spark(u8),
-    /// The yellow ring at the feet of one who is pinned.
-    Ring,
-    Puff,
-    /// Over the head of the fighter a person controls.
-    Arrow,
-    /// The star where a shove has just landed.
-    Burst,
 }
 
 /// A sprite belonging to a fighter.
@@ -211,143 +220,27 @@ pub(crate) fn spawn(
     sim: Res<SimState>,
     mut drawn: Local<usize>,
     pieces: Query<(Entity, &Piece)>,
-    bars: Query<(Entity, &crate::bars::BarSprite)>,
 ) {
     let fighters = sim.world.fighters.len();
     // A fight with fewer in it has replaced the last one. An id is a place in
     // the list, so the sprites up to there serve whoever has it now.
     if fighters < *drawn {
-        let owned = pieces.iter().map(|(entity, p)| (entity, p.who));
-        for (entity, who) in owned.chain(bars.iter().map(|(entity, b)| (entity, b.who))) {
-            if usize::try_from(who.0).is_ok_and(|place| place >= fighters) {
+        for (entity, piece) in &pieces {
+            if usize::try_from(piece.who.0).is_ok_and(|place| place >= fighters) {
                 commands.entity(entity).despawn();
             }
         }
     }
     for f in sim.world.fighters.iter().skip(*drawn) {
-        let parts = [Part::Shadow, Part::Body, Part::Weapon, Part::Shield]
-            .into_iter()
-            .chain((0..SWOOSH_DOTS).map(Part::Swoosh))
-            .chain((0..SPARKS).map(Part::Spark))
-            .chain([Part::Ring, Part::Puff, Part::Arrow, Part::Burst]);
-        for part in parts {
-            // Plain shapes never change; the pictures are chosen every frame.
-            let sprite = match part {
-                Part::Swoosh(_) => {
-                    Sprite::from_color(Color::srgba(1.0, 1.0, 1.0, 0.6), Vec2::splat(2.0))
-                }
-                Part::Spark(_) => {
-                    Sprite::from_color(Color::srgb_u8(255, 240, 150), Vec2::splat(2.0))
-                }
-                Part::Shadow
-                | Part::Body
-                | Part::Weapon
-                | Part::Shield
-                | Part::Ring
-                | Part::Puff
-                | Part::Arrow
-                | Part::Burst => Sprite::default(),
-            };
+        for part in [Part::Shadow, Part::Body, Part::Weapon, Part::Shield] {
+            // The pictures are chosen every frame.
             commands.spawn((
                 Piece { who: f.id, part },
-                sprite,
+                Sprite::default(),
                 Transform::default(),
                 Visibility::Hidden,
             ));
         }
-        crate::bars::spawn(&mut commands, f.id);
     }
     *drawn = fighters;
-}
-
-/// Arrows in the air: a dark shadow on the ground and the shaft above it,
-/// higher the higher the arrow flies, so height can be read at a glance.
-pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
-    // Spent arrows on the ground are pickups, so they must read at a
-    // glance: a dark outline and a bright shaft with fletching. No
-    // pulsing glint circle around each one — a field of rings was
-    // clutter, and the bright shaft already says "pick me up". All
-    // field arrows are reusable by construction (broken ones never
-    // land here), so one bright treatment is honest.
-    for at in &sim.world.field_arrows {
-        let at = to_pixels(*at);
-        let tail = at + Vec2::new(-6.0, -2.0);
-        let head = at + Vec2::new(6.0, 2.0);
-        gizmos.line_2d(tail, head, Color::srgba(0.08, 0.06, 0.04, 0.9));
-        gizmos.line_2d(
-            tail + Vec2::new(0.0, 1.0),
-            head + Vec2::new(0.0, 1.0),
-            Color::srgb_u8(255, 214, 90),
-        );
-        // Fletching: two bright ticks at the tail.
-        gizmos.line_2d(
-            tail,
-            tail + Vec2::new(-2.0, 3.0),
-            Color::srgb_u8(255, 120, 80),
-        );
-        gizmos.line_2d(
-            tail,
-            tail + Vec2::new(-3.0, -1.0),
-            Color::srgb_u8(255, 120, 80),
-        );
-    }
-    for arrow in &sim.world.projectiles {
-        let ground = to_pixels(arrow.pos);
-        if arrow.arcing {
-            // An arcing shot is gold, high, and its landing is marked: a
-            // ring where it will come down, so standing there is a choice.
-            gizmos.circle_2d(
-                to_pixels(arrow.landing),
-                7.0,
-                Color::srgba(1.0, 0.72, 0.2, 0.85),
-            );
-            gizmos.circle_2d(
-                to_pixels(arrow.landing),
-                2.0,
-                Color::srgba(1.0, 0.72, 0.2, 0.85),
-            );
-        }
-        // The shadow: small and tight for a flat shot, wide under an arc.
-        let shadow = if arrow.arcing { 6.0 } else { 3.0 };
-        gizmos.line_2d(
-            ground + Vec2::new(-shadow, 0.0),
-            ground + Vec2::new(shadow, 0.0),
-            Color::srgba(0.0, 0.0, 0.0, 0.45),
-        );
-        let way = if arrow.arcing {
-            (arrow.landing - arrow.start).normalize_or_zero()
-        } else {
-            arrow.vel.normalize_or_zero()
-        };
-        let at = ground
-            + Vec2::new(
-                0.0,
-                AIM_HEIGHT + arrow.height * figure::PIXELS_PER_METRE * 0.6,
-            );
-        // Flat shafts are pale and level; arcing shafts are gold and tilted
-        // along their climb or fall.
-        let tilt = if arrow.arcing {
-            let part = 1.0 - f32::from(arrow.left) / f32::from(arrow.flight.max(1));
-            Vec2::new(0.0, (0.5 - part) * 8.0)
-        } else {
-            Vec2::ZERO
-        };
-        let colour = if arrow.arcing {
-            Color::srgb_u8(255, 196, 64)
-        } else {
-            Color::srgb_u8(240, 230, 200)
-        };
-        gizmos.line_2d(at - way * 5.0 - tilt, at + way * 5.0 + tilt, colour);
-        // Fletching, so the tail reads at speed.
-        gizmos.line_2d(
-            at - way * 5.0 - tilt,
-            at - way * 7.0 - tilt + Vec2::new(0.0, 2.0),
-            colour,
-        );
-        gizmos.line_2d(
-            at - way * 5.0 - tilt,
-            at - way * 7.0 - tilt - Vec2::new(0.0, 2.0),
-            colour,
-        );
-    }
 }
