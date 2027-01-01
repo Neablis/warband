@@ -1,7 +1,9 @@
 //! Runs fights with no graphics and prints who wins and how long it takes.
 
+mod attribute;
 mod format_json;
 mod format_text;
+mod long_perf;
 mod runner;
 mod terrain;
 
@@ -31,10 +33,10 @@ pub(crate) struct Args {
     pub(crate) list_scenarios: bool,
     /// How many to run.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..),
-          required_unless_present_any = ["timing", "list_scenarios", "alarms", "terrain"])]
+          required_unless_present_any = ["timing", "list_scenarios", "alarms", "terrain", "long_perf"])]
     pub(crate) fights: Option<u32>,
     /// The first fight's seed. Each later fight takes the next one. 1 with `--timing`.
-    #[arg(long, required_unless_present_any = ["timing", "list_scenarios", "alarms", "terrain"])]
+    #[arg(long, required_unless_present_any = ["timing", "list_scenarios", "alarms", "terrain", "long_perf"])]
     pub(crate) seed: Option<u64>,
     /// Threads to fight on, all the machine has if not given. Results do not change.
     #[arg(long, conflicts_with = "timing", value_parser = clap::value_parser!(u32).range(1..))]
@@ -85,6 +87,15 @@ pub(crate) struct Args {
         "swap_sides", "step_budget", "list_scenarios", "compare", "alarms",
     ])]
     pub(crate) terrain: bool,
+    /// Attribution: paired-seed ablations (skill, terrain, setup,
+    /// matchup, troop) saying whether to tune the troop or the scenario.
+    #[arg(long, conflicts_with_all = ["timing", "battle", "fun", "gate", "terrain", "alarms", "compare"])]
+    pub(crate) attribute: bool,
+    /// Long-battle perf: step cost in 30-second buckets over many
+    /// minutes, with entity counts, to catch gradual buildup leaks.
+    /// Value is minutes of sim time.
+    #[arg(long, conflicts_with_all = ["timing", "battle", "fun", "gate", "terrain", "alarms", "compare", "attribute", "fights"])]
+    pub(crate) long_perf: Option<u32>,
     /// The combat numbers.
     #[arg(long, default_value = "content/tuning.ron")]
     pub(crate) tuning: PathBuf,
@@ -182,6 +193,9 @@ fn main() -> ExitCode {
         }
     };
     let seed = args.seed.unwrap_or(1);
+    if args.attribute || args.long_perf.is_some() {
+        return attribute_or_long_perf(&args, &scenario, &tunings, seed);
+    }
     let Some(fights) = args.fights else {
         let start = if args.swap_sides {
             Swapped(&scenario).per_seed(seed).into_owned()
@@ -226,6 +240,53 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+/// `--attribute` / `--long-perf`: one tuning, one report.
+fn attribute_or_long_perf(
+    args: &Args,
+    scenario: &ScenarioFile,
+    tunings: &[(&Path, Tuning)],
+    seed: u64,
+) -> ExitCode {
+    let Some((_, tuning)) = tunings.first() else {
+        return ExitCode::FAILURE;
+    };
+    let jobs = args.jobs.map_or_else(
+        || std::thread::available_parallelism().map_or(1, usize::from),
+        |jobs| jobs as usize,
+    );
+    let report = if args.attribute {
+        attribute::attribute_report(
+            scenario,
+            tuning,
+            seed,
+            args.fights.unwrap_or(200),
+            jobs,
+            args.format,
+        )
+    } else {
+        long_perf::long_perf_report(
+            scenario,
+            tuning,
+            seed,
+            args.long_perf.unwrap_or(10),
+            args.format,
+        )
+    };
+    match report {
+        Ok(text) => {
+            print!("{text}");
+            if matches!(args.format, Format::Json) {
+                println!();
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Prints the name of every scenario in `folder`, and what is wrong with any

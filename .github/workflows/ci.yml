@@ -80,6 +80,14 @@ jobs:
       - run: cargo test -p sim --profile sim-test
       # The five alarms for a broken minute. batch builds no Bevy.
       - run: cargo run -p batch --profile sim-test -- --alarms content/fun-baselines.ron
+      # Gradual buildup leaks: a long battle's late steps must not cost
+      # grossly more per standing soldier than its early ones. Coarse on
+      # purpose (CI timing is noisy); local --release is the real measure.
+      - name: long-battle perf smoke
+        run: |
+          set -euo pipefail
+          cargo run -p batch --profile sim-test -- --scenario long-battle-500 --long-perf 6 --seed 1 | tee "$RUNNER_TEMP/long-perf"
+          ! grep -q "VERDICT: leak" "$RUNNER_TEMP/long-perf"
 
   workspace:
     needs: [changes, sim]
