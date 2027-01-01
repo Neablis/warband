@@ -1640,18 +1640,21 @@ fn walking_backwards_is_half_speed_and_sideways_is_not() {
         play(&mut w, 60, |_| (walk, IDLE));
         w.fighters[0].pos
     };
-    // Facing +x for a second: forward 3 m, back 1.5 m, sideways 3 m, and
-    // the back diagonal keeps its sideways part whole (smooth between).
-    assert!((moved(Vec2::X).x - 3.0).abs() < 0.01);
-    assert!((moved(Vec2::NEG_X).x + 1.5).abs() < 0.01);
-    assert!((moved(Vec2::Y).y - 3.0).abs() < 0.01);
+    // Facing +x for a second at warrior pace 4.0 (was 3.0): forward
+    // 4 m, back 2 m, sideways 4 m, and the back diagonal keeps its
+    // sideways part whole (smooth between).
+    assert!((moved(Vec2::X).x - 4.0).abs() < 0.01);
+    assert!((moved(Vec2::NEG_X).x + 2.0).abs() < 0.01);
+    assert!((moved(Vec2::Y).y - 4.0).abs() < 0.01);
     let diagonal = moved(vec2(-1.0, 1.0).normalize());
     assert!(
-        (diagonal.x + 1.5 / std::f32::consts::SQRT_2).abs() < 0.01
-            && (diagonal.y - 3.0 / std::f32::consts::SQRT_2).abs() < 0.01,
+        (diagonal.x + 2.0 / std::f32::consts::SQRT_2).abs() < 0.01
+            && (diagonal.y - 4.0 / std::f32::consts::SQRT_2).abs() < 0.01,
         "back diagonal {diagonal:?}"
     );
-    // With the guard up too: guard pace backwards is half of guard pace.
+    // With the guard up too: guard pace backwards is half of guard
+    // pace (1.5 scaled by warrior pace 4.0 over the 3.0 baseline is
+    // 2.0, half of that is 1.0).
     let mut w = breath_duel(10.0);
     let walk = Command {
         mv: Vec2::NEG_X,
@@ -1661,7 +1664,7 @@ fn walking_backwards_is_half_speed_and_sideways_is_not() {
     };
     play(&mut w, 60, |_| (walk, IDLE));
     assert!(
-        (w.fighters[0].pos.x + 0.75).abs() < 0.01,
+        (w.fighters[0].pos.x + 1.0).abs() < 0.01,
         "guarding backwards {}",
         w.fighters[0].pos.x
     );
@@ -1669,7 +1672,7 @@ fn walking_backwards_is_half_speed_and_sideways_is_not() {
 
 #[test]
 fn no_breath_comes_back_while_moving_fast() {
-    // Walking at full pace (3 m/s, over 70% of own walk speed): neither
+    // Walking at full pace (4 m/s, over 70% of own walk speed): neither
     // stamina nor guard returns, however long since they were spent.
     let mut w = breath_duel(30.0);
     w.fighters[0].stamina = 10.0;
@@ -2161,8 +2164,10 @@ fn verb_rows_are_data_a_tweak_moves_cost_and_distance() {
     for _ in 0..verbs.dash_steps {
         advance(&mut w, &mut st, &verbs, &mut events);
     }
+    // The dash row is scaled by the dasher's walk speed over the
+    // 3.0 baseline: a warrior at pace 4.0 travels 1.4 * 4/3.
     assert!(
-        (w.fighters[0].pos.x - 1.4).abs() < 0.001,
+        (w.fighters[0].pos.x - 1.4 * 4.0 / 3.0).abs() < 0.001,
         "{}",
         w.fighters[0].pos.x
     );

@@ -19,8 +19,10 @@ use crate::feel::Shake;
 use crate::overlay::CommandUi;
 
 mod command;
+mod pick;
 
 use command::command_seat;
+pub use command::queue_panel_order;
 
 /// Lets a controller's right trigger count from a light pull.
 pub(crate) fn light_trigger(mut pads: Query<&mut GamepadSettings, Added<GamepadSettings>>) {

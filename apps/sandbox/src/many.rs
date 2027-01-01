@@ -59,10 +59,11 @@ impl Many {
             self.error = Some(why);
             return;
         }
-        // One core is left to draw with.
+        // The battle is paused and locked while this runs, so the
+        // batch takes every core; drawing a still frame is cheap.
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let control = Arc::new(Control {
-            jobs: cores.saturating_sub(1).max(1),
+            jobs: cores.max(1),
             ..Control::default()
         });
         let (theirs, numbers, shared) = (file.clone(), tuning.clone(), Arc::clone(&control));
@@ -89,6 +90,17 @@ impl Many {
 
     pub fn running(&self) -> bool {
         self.job.is_some()
+    }
+
+    /// Seeds done of seeds asked, while a run is under way.
+    pub fn progress(&self) -> Option<(u32, u32)> {
+        self.job.as_ref().map(|job| {
+            // Each seed is two fights, one with the colours exchanged.
+            (
+                job.run.control.done.load(Ordering::Relaxed) / 2,
+                job.run.count,
+            )
+        })
     }
 
     /// No further fight is started; the ones under way are finished.
@@ -164,6 +176,7 @@ pub fn show(ui: &mut egui::Ui, many: &Many, file: &ScenarioFile, tuning: &Tuning
             .text(format!("{done} of {count}"));
         ui.add(bar);
     }
+    ui.label("Seeds, each fought as written and colours exchanged: Run 2000 is 4000 fights. The battle pauses and locks while it simulates; cancel to play.");
     ui.label("Uses the sliders and the editor as they are now, saved or not.");
     if let Some(why) = &many.error {
         ui.colored_label(egui::Color32::RED, why);

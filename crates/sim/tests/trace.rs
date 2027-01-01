@@ -25,7 +25,7 @@ fn watched_is_as_unwatched(source: &impl PerSeed, seed: u64) {
 
 #[test]
 fn a_watched_fight_ends_in_the_same_state_as_an_unwatched_one() {
-    for name in ["duel", "one-v-three", "champion-v-twenty"] {
+    for name in ["duel", "one-v-three", "champion-v-ten"] {
         let scenario = shipped(name);
         for seed in 1..=4 {
             watched_is_as_unwatched(&scenario, seed);
@@ -37,7 +37,7 @@ fn a_watched_fight_ends_in_the_same_state_as_an_unwatched_one() {
 /// What part 6 adds up: each blow's damage, to the last point of health.
 #[test]
 fn a_trace_adds_up_to_the_health_lost_and_the_fallen() {
-    let scenario = shipped("champion-v-twenty");
+    let scenario = shipped("champion-v-ten");
     let tuning = Tuning::default();
     let mut trace = Trace::default();
     let mut health = Vec::new();
@@ -90,7 +90,7 @@ fn a_trace_adds_up_to_the_health_lost_and_the_fallen() {
 
 #[test]
 fn contact_is_the_first_blow_either_way_and_none_for_one_never_reached() {
-    let scenario = shipped("champion-v-twenty");
+    let scenario = shipped("champion-v-ten");
     let (_, trace) = Trace::of(&scenario, &Tuning::default(), 1, fight::MAX_STEPS);
     let first = trace.damage().first().copied().expect_blow();
     for who in [first.by, first.who] {
@@ -172,7 +172,7 @@ fn with_no_stand_in_the_slot_is_still_followed() {
 /// with the higher id is not left with nothing.
 #[test]
 fn blows_that_overshoot_on_one_step_share_what_was_left() {
-    let (_, mut trace) = Trace::of(&shipped("champion-v-twenty"), &Tuning::default(), 1, 0);
+    let (_, mut trace) = Trace::of(&shipped("champion-v-ten"), &Tuning::default(), 1, 0);
     let (victim, first, second) = (FighterId(0), FighterId(1), FighterId(2));
     let hurt = |tick, by, amount| Timed {
         tick,
@@ -307,7 +307,7 @@ fn the_players_openings_warnings_and_nearest_enemy_are_the_worlds() {
 
 #[test]
 fn an_entrant_is_worth_its_levels_points() {
-    let (_, trace) = Trace::of(&shipped("champion-v-twenty"), &Tuning::default(), 1, 1);
+    let (_, trace) = Trace::of(&shipped("champion-v-ten"), &Tuning::default(), 1, 1);
     let points: Vec<f32> = trace.fighters.iter().map(Entrant::points).collect();
     let levels = trace.fighters.iter().map(|f| sim::power::points(f.level));
     assert_eq!(points, levels.collect::<Vec<_>>());

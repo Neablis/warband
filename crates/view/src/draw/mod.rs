@@ -223,6 +223,20 @@ pub(super) fn pose(
     }
 }
 
+/// End-of-battle celebration: standing victors hop in place,
+/// staggered by id so the army does not bounce as one. Art pixels
+/// above the feet; 0 for losers, the down, and undecided battles.
+/// Losers need no view trick: the sim routs them and they run.
+pub(super) fn cheer_hop(winner: Option<Side>, f: &Fighter, tick: u32) -> f32 {
+    if winner != Some(f.side) || f.stance == Stance::Down || f.routed {
+        return 0.0;
+    }
+    // One hop every 24 steps (0.4s), triangle wave, phase by id.
+    let phase = (tick.wrapping_add(f.id.0.wrapping_mul(7)) % 24) as f32 / 24.0;
+    let triangle = 1.0 - (2.0 * phase - 1.0).abs();
+    triangle * 3.0
+}
+
 /// How far the view leans from the fighter. With the cursor outside the window
 /// it stays where it was.
 fn lean(cursor: Option<Vec2>, window: Vec2, last: Vec2, zoom: Zoom) -> Vec2 {

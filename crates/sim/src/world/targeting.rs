@@ -59,6 +59,16 @@ impl World {
             .map_or_else(Vec::new, |at| self.squad_extra[at].claims.clone())
     }
 
+    /// The target `who`'s squad has claimed for them, if any.
+    pub fn claim_of(&self, who: FighterId) -> Option<FighterId> {
+        let at = self.squad_at(self.squad_of(who)?)?;
+        self.squad_extra[at]
+            .claims
+            .iter()
+            .find(|(claimer, _)| *claimer == who)
+            .map(|(_, target)| *target)
+    }
+
     /// Who a squad member fights under the squad's target policy,
     /// accounting for claimed targets. A routed member takes no
     /// policy at all until he rallies. Routed enemies are passed

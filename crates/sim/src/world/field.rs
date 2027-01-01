@@ -143,9 +143,13 @@ impl World {
                 continue;
             }
             if decided {
-                // A decided battle looses nothing more.
+                // A decided battle looses and swings nothing more:
+                // the losers run, the victors let them.
                 command.shoot_pressed = false;
                 command.shoot_held = false;
+                command.attack_pressed = false;
+                command.attack_held = false;
+                command.shove_pressed = false;
                 if matches!(command.verb, Some(Verb::PersonalShot { .. })) {
                     command.verb = None;
                 }
@@ -223,5 +227,31 @@ impl World {
                 claimer_stands && target_stands
             });
         }
+    }
+}
+
+impl World {
+    /// The side still standing once the other has no one. `None` while both
+    /// stand, and when neither does.
+    pub fn winner(&self) -> Option<Side> {
+        if let Some(w) = self.objective_winner.or(self.rout_winner) {
+            return Some(w);
+        }
+        match (self.stands(Side::Blue), self.stands(Side::Red)) {
+            (true, false) => Some(Side::Blue),
+            (false, true) => Some(Side::Red),
+            (true, true) | (false, false) => None,
+        }
+    }
+
+    /// True once either side, or both, has no one standing.
+    pub fn is_over(&self) -> bool {
+        self.winner().is_some() || !(self.stands(Side::Blue) && self.stands(Side::Red))
+    }
+
+    fn stands(&self, side: Side) -> bool {
+        self.fighters
+            .iter()
+            .any(|f| f.side == side && f.stance != Stance::Down)
     }
 }

@@ -1,5 +1,5 @@
 // Naive baseline arm: the company-mixed composition (4 level 5
-// shields, 4 level 5 flank warriors, 6 level 3 archers against 19
+// shields, 4 level 5 flank warriors, 6 level 3 archers against 26
 // level 1 warriors) with blue's shields standing and guarding and
 // no orders anywhere on blue. The gate compares the squad arm
 // against this on dead_share and casualty exchange; `batch --gate`
@@ -12,7 +12,7 @@
         (id: "blue-warriors-north", side: Blue, count: 2, class: Warrior, levels: [5], order: Some(Hold), at: (-3.8, 5.4), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-warriors-south", side: Blue, count: 2, class: Warrior, levels: [5], order: Some(Hold), at: (-3.8, -5.4), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
-        (id: "red-charge", side: Red, count: 19, class: Warrior, levels: [1], order: Some(Advance), at: (10.0, 0.0), shape: Line(ranks: 3, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 26, class: Warrior, levels: [1], order: Some(Advance), at: (10.0, 0.0), shape: Line(ranks: 3, spacing: 1.2)),
     ],
     player: Some((group: "blue-shields", slot: 0)),
 )

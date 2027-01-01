@@ -1,0 +1,22 @@
+// Chain 1 of 3 — hold the ring, as one soldier in a small squad.
+// You are the level 9 warrior; with you, 3 level 7 shields and 2
+// level 5 archers hold a ring (the HoldGround objective: uncontested
+// presence banks time, 40 seconds of it wins) against 11 level 1
+// warriors and 3 level 1 archers advancing — better than two to one. The ring
+// banks only while no red stands in it, so chasing the charge out of
+// the ring gives the ground away: the fight is to clear the ring and
+// stay in it, or break them trying. Starts paused; Alt+click or
+// Enter possesses, Q is the command seat. Measured by
+// scripts/chain-measure.mjs, not the five alarms.
+(
+    version: 1, line_fight: true,
+    objective: HoldGround(center: (-2.0, 0.0), radius: 6.0, hold_steps: 2400),
+    groups: [
+        (id: "blue-shields", side: Blue, count: 3, class: Shield, levels: [7], order: Some(Hold), at: (-1.0, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-champion", side: Blue, count: 1, class: Warrior, levels: [9], order: Some(Hold), at: (-2.6, 2.4), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 2, class: Archer, levels: [5], order: Some(Hold), at: (-4.4, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 11, class: Warrior, levels: [1], order: Some(Advance), at: (11.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 3, class: Archer, levels: [1], order: Some(Advance), at: (14.5, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-champion", slot: 0)),
+)

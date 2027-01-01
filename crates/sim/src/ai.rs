@@ -11,6 +11,7 @@ use std::f32::consts::PI;
 
 use glam::Vec2;
 
+use crate::bodies::Grid;
 use crate::combat;
 use crate::command::Command;
 use crate::company::Verb;
@@ -25,7 +26,7 @@ use crate::world::{STEPS_PER_SECOND, World};
 mod archer;
 mod broken;
 use archer::{archer_act, scavenge_command};
-use broken::{decided_command, nearest_enemy, routed_command, validity_pick};
+use broken::{decided_command, routed_command};
 
 const THINK_EVERY: u16 = 6; // steps between choices of intent
 /// Steps a blocked blow goes on looking like an opening, once it has been noticed.
@@ -197,10 +198,18 @@ struct Around {
     ally_flanks: bool,
 }
 
-/// What `me` does this step: execute its squad's order. `places`
-/// counts, for each fighter, those holding a place against it, and is
-/// kept up to date.
+/// What `me` does this step: execute its squad's order.
 pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) -> Command {
+    decide_on(world, me, mind, places, None)
+}
+
+pub(crate) fn decide_on(
+    world: &World,
+    me: FighterId,
+    mind: &mut Mind,
+    places: &mut [u8],
+    grid: Option<&Grid>,
+) -> Command {
     let Some(own) = usize::try_from(me.0)
         .ok()
         .and_then(|i| world.fighters.get(i))
@@ -225,20 +234,8 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
     let purpose = execution::purpose(order);
     let slot = execution::dressed_slot(world, own);
 
-    // Local target choice within policy on the think cadence;
-    // stale targets break it. Routed enemies chased only on charge.
-    let nearest = nearest_enemy(
-        world,
-        own,
-        delay,
-        places,
-        mind.engaging,
-        purpose == Purpose::Charge,
-    );
-    let validity_pick = validity_pick(world, own, mind, purpose, nearest.as_ref());
-    let spread = world.tick.wrapping_add(mind.think_phase);
-    let rethink =
-        validity_pick || !mind.has_thought || spread.is_multiple_of(u32::from(THINK_EVERY));
+    let (nearest, validity_pick, rethink) =
+        broken::nearest_if_needed(world, own, mind, places, purpose, delay);
     if rethink || mind.target.is_none() {
         mind.has_thought = true;
         let policy = if world.ablations.policy {
@@ -371,7 +368,7 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
                 let toward = (enemy.pos - own.pos).normalize_or_zero();
                 let mut command = Command {
                     face: enemy.pos - own.pos,
-                    mv: -toward + execution::spacing(world, own) * 0.5,
+                    mv: -toward + execution::spacing_on(world, own, grid) * 0.5,
                     // Falling back lets a draw down; it does not
                     // loose it over a shoulder at stale ground.
                     guard: enemy.distance <= execution::danger_range(world) + 1.0
@@ -406,7 +403,8 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
                 let toward = (enemy.pos - own.pos).normalize_or_zero();
                 let mut command = Command {
                     face: enemy.pos - own.pos,
-                    mv: toward - toward.perp() * around.step + execution::spacing(world, own) * 0.5,
+                    mv: toward - toward.perp() * around.step
+                        + execution::spacing_on(world, own, grid) * 0.5,
                     guard: troop(own.troop).guard_stops_arrows
                         && enemy.distance <= 20.0
                         && (world.projectiles.iter().any(|a| a.side != own.side)
@@ -426,7 +424,7 @@ pub fn decide(world: &World, me: FighterId, mind: &mut Mind, places: &mut [u8]) 
             }
         }
     }
-    if let Some(command) = shield_act(world, own, &enemy, purpose, slot) {
+    if let Some(command) = shield_act(world, own, &enemy, purpose, slot, grid) {
         release_place(world, own, mind, places);
         return command;
     }
@@ -952,6 +950,7 @@ fn shield_act(
     enemy: &Enemy,
     purpose: Purpose,
     slot: Vec2,
+    grid: Option<&Grid>,
 ) -> Option<Command> {
     if own.troop != TroopKind::Shield || feared(own, enemy) {
         return None;
@@ -1031,11 +1030,12 @@ fn shield_act(
         // Inside the leash the shield closes and fights; outside it
         // holds the slot it was placed on. No rescue beyond the leash.
         Purpose::Hold if execution::within_leash(world, own, slot, enemy.pos) => {
-            (enemy.pos - own.pos).normalize_or_zero() + execution::spacing(world, own) * 0.5
+            (enemy.pos - own.pos).normalize_or_zero()
+                + execution::spacing_on(world, own, grid) * 0.5
         }
         Purpose::Hold => execution::correction_mv(world, own, slot),
-        Purpose::Advance | Purpose::Charge => front + execution::spacing(world, own) * 0.5,
-        Purpose::FallBack => -front + execution::spacing(world, own) * 0.5,
+        Purpose::Advance | Purpose::Charge => front + execution::spacing_on(world, own, grid) * 0.5,
+        Purpose::FallBack => -front + execution::spacing_on(world, own, grid) * 0.5,
     };
     let mut command = Command {
         face,

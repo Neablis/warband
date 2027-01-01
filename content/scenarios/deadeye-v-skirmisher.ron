@@ -1,5 +1,5 @@
-// Level 7 focused paths: Deadeye one-hit patience vs Skirmisher rapid movement.
+// Level 7 focused paths: 2 Deadeyes (one-hit patience) vs 5 Skirmishers (rapid movement).
 (version: 1, groups: [
- (id: "blue", side: Blue, count: 5, class: Archer, levels: [7], skill: (0.6, 0.6), skills: ["SteadyHands", "PiercingShot", "Patience"], order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 1, spacing: 1.6)),
+ (id: "blue", side: Blue, count: 2, class: Archer, levels: [7], skill: (0.6, 0.6), skills: ["SteadyHands", "PiercingShot", "Patience"], order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 1, spacing: 1.6)),
  (id: "red", side: Red, count: 5, class: Archer, levels: [7], skill: (0.6, 0.6), skills: ["QuickFingers", "MovingDraw", "Rhythm"], order: Some(Advance), at: (12.5, 0.0), shape: Line(ranks: 1, spacing: 1.6)),
 ], player: Some((group: "blue", slot: 0)))

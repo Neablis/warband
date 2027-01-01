@@ -13,7 +13,7 @@ use sim::scenario_file::ScenarioFile;
 /// deadeye-v-skirmisher) are under Measures rather than mixed into
 /// the play list, and near-duplicates (mixed-40/100/500, the duel
 /// ladder) sit together instead of scattering the list.
-pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 7] = [
+pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 8] = [
     ("Practice", true, &["company-practice", "duel"]),
     (
         "Squads & command",
@@ -26,6 +26,15 @@ pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 7] = [
         ],
     ),
     (
+        "The chain",
+        false,
+        &[
+            "chain-1-hold-the-ring",
+            "chain-2-guard-the-archers",
+            "chain-3-the-army",
+        ],
+    ),
+    (
         "Duels & small fights",
         false,
         &[
@@ -33,7 +42,7 @@ pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 7] = [
             "duel-master",
             "champions",
             "one-v-three",
-            "champion-v-twenty",
+            "champion-v-ten",
             "archer-mirror",
         ],
     ),
@@ -112,6 +121,9 @@ pub(crate) fn scenario_label(name: &str) -> String {
         "company-guards-archers" => "Guards + archers vs the many".to_owned(),
         "company-naive-baseline" => "Naive baseline (gate measure)".to_owned(),
         "company-commander-synergy" => "Commander synergy (measure)".to_owned(),
+        "chain-1-hold-the-ring" => "Chain 1 — hold the ring".to_owned(),
+        "chain-2-guard-the-archers" => "Chain 2 — guard the archers".to_owned(),
+        "chain-3-the-army" => "Chain 3 — the army".to_owned(),
         other => other.replace('-', " "),
     }
 }

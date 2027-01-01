@@ -204,6 +204,7 @@ pub(super) fn hash_squad_order(order: SquadOrder, hasher: &mut DefaultHasher) {
             hash_vector(anchor.pos, hasher);
             hash_vector(anchor.facing, hasher);
             anchor.width.to_bits().hash(hasher);
+            anchor.shape.hash(hasher);
         }
         SquadOrder::ShieldWall(locked) => locked.hash(hasher),
         SquadOrder::HoldRank
@@ -238,5 +239,36 @@ pub(super) fn hash_verb_state(state: &VerbState, hasher: &mut DefaultHasher) {
     }
     if let Some(personal) = state.personal {
         (personal.target, personal.arcing).hash(hasher);
+    }
+}
+
+pub(super) fn hash_company(
+    squads: &[Squad],
+    squad_extra: &[SquadExtra],
+    adoptions: &[AdoptionEvent],
+    ablations: &Ablations,
+    hasher: &mut DefaultHasher,
+) {
+    for (squad, extra) in squads.iter().zip(squad_extra) {
+        squad.id.hash(hasher);
+        squad.side.hash(hasher);
+        squad.members.hash(hasher);
+        hash_vector(squad.anchor.pos, hasher);
+        hash_vector(squad.anchor.facing, hasher);
+        squad.anchor.width.to_bits().hash(hasher);
+        hash_squad_order(squad.order, hasher);
+        squad.target_policy.hash(hasher);
+        (squad.issued_tick, squad.commitment_until).hash(hasher);
+        hash_squad_order(extra.executing, hasher);
+        for (order, lands) in &extra.pending {
+            hash_squad_order(*order, hasher);
+            lands.hash(hasher);
+        }
+        (extra.hold_fire, extra.shield_wall, extra.executed_changes).hash(hasher);
+        extra.claims.hash(hasher);
+    }
+    adoptions.hash(hasher);
+    if *ablations != Ablations::default() {
+        ablations.hash(hasher);
     }
 }
