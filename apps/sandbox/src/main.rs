@@ -15,6 +15,7 @@ mod many;
 mod panel;
 mod session;
 mod shot;
+mod soundtrack;
 mod stage;
 
 use std::collections::VecDeque;
@@ -195,6 +196,7 @@ pub(crate) fn fight(app: &mut App) {
         .init_resource::<Typing>()
         .init_resource::<ExamineShown>()
         .init_resource::<Many>()
+        .init_resource::<soundtrack::Place>()
         .add_systems(
             PreUpdate,
             (
@@ -216,6 +218,7 @@ pub(crate) fn fight(app: &mut App) {
             (
                 (hotkeys, watch_the_file).run_if(not(resource_exists::<Shot>)),
                 take_up_a_run,
+                soundtrack::set_the_scene,
                 shot::take.run_if(resource_exists::<Shot>),
             ),
         )
@@ -527,6 +530,7 @@ fn panel_system(
         offered: &stage.scenarios.offered,
         watch_error: stage.watch.error.as_deref(),
         many: &stage.many,
+        music: &stage.music,
     };
     let told = frames.told();
     let actions = panel::draw(context, &view, &mut stage.draft, &mut tab, &told);

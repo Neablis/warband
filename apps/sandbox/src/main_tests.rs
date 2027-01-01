@@ -36,6 +36,8 @@ fn sandbox() -> Result<App, String> {
     .init_resource::<Flashes>()
     .init_resource::<Impact>()
     .init_resource::<FeelSettings>()
+    .init_resource::<view::music::Playlist>()
+    .init_resource::<view::music::Setting>()
     .init_resource::<Overlays>()
     .init_resource::<Blend>()
     .init_resource::<ButtonInput<KeyCode>>()
@@ -1579,5 +1581,20 @@ fn possess_then_release_leaves_the_squad_order_standing() -> Result<(), String> 
         after.commitment_until, before.commitment_until,
         "the commitment tick moved"
     );
+    Ok(())
+}
+
+#[test]
+fn the_music_is_told_where_the_fight_is_and_when_it_is_held() -> Result<(), String> {
+    let mut app = sandbox()?;
+    act(&mut app, Action::Place(Some("jungle".to_owned())))?;
+    app.world_mut().resource_mut::<Game>().0.paused = true;
+    app.update();
+    let told = app.world().resource::<view::music::Setting>();
+    assert_eq!(told.places, ["jungle"]);
+    assert!(!told.held, "planning is not a fight held");
+    app.world_mut().resource_mut::<SimState>().world.tick = 1;
+    app.update();
+    assert!(app.world().resource::<view::music::Setting>().held);
     Ok(())
 }

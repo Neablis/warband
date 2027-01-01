@@ -111,9 +111,6 @@ impl Plugin for ViewPlugin {
             .init_resource::<feel::Impact>()
             .init_resource::<feel::Shake>()
             .init_resource::<sound::Wanted>()
-            .init_resource::<music::Director>()
-            .init_resource::<music::Playlist>()
-            .init_resource::<music::Podium>()
             .init_resource::<bars::Hits>()
             .init_resource::<draw::Art>()
             .init_resource::<draw::Zoom>()
@@ -140,7 +137,7 @@ impl Plugin for ViewPlugin {
                         .run_if(stepped),
                 ),
             )
-            .add_systems(Update, (music::direct, music::cue, music::mix).chain())
+            .add_plugins(music::MusicPlugin)
             .add_systems(
                 Update,
                 (

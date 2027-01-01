@@ -17,8 +17,9 @@ use view::overlay::Overlays;
 use crate::editor::{self, Asked, Draft};
 use crate::many::{self, Many};
 use crate::session::{Gate, SPEEDS, Session};
+use crate::soundtrack::Soundtrack;
 use crate::stage::Action;
-use crate::{LEFT_WIDTH, TABS, Tab, controls};
+use crate::{LEFT_WIDTH, TABS, Tab, controls, soundtrack};
 
 mod cards;
 mod layout;
@@ -46,6 +47,7 @@ pub(crate) struct PanelView<'a> {
     pub(crate) offered: &'a [ScenarioFile],
     pub(crate) watch_error: Option<&'a str>,
     pub(crate) many: &'a Many,
+    pub(crate) music: &'a Soundtrack<'a>,
 }
 
 /// Draws both windows and the notices, returning what was asked for.
@@ -517,8 +519,8 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
         ui.checkbox(&mut feel.shake, "Shake");
         ui.checkbox(&mut feel.pause, "Hit pause");
         ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));
-        ui.add(egui::Slider::new(&mut feel.music, 0.0..=1.0).text("music"));
     });
+    soundtrack::controls(ui, view, &mut feel.music, actions);
     if feel != view.feel {
         actions.push(Action::Feel(feel));
     }
