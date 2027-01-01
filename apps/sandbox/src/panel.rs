@@ -21,6 +21,7 @@ use crate::stage::Action;
 use crate::{LEFT_WIDTH, TABS, Tab, controls};
 
 mod cards;
+mod examine;
 mod layout;
 mod notice;
 mod scenarios;
@@ -64,7 +65,7 @@ pub(crate) fn draw(
     // Run many lock overlay; the cards banner owns Start now.
     notice::run_many_lock(context, view, &mut actions);
     orders(context, view);
-    examine_window(context, view);
+    examine::examine_window(context, view);
     // Last, so the bottom strip (paused/running banner over the
     // squad cards) is the topmost thing along the bottom edge and
     // its cards take the click.
@@ -235,79 +236,6 @@ fn right_window(
                 .show(ui, |ui| tools(ui, view, actions));
         });
     context.data_mut(|d| d.insert_persisted(open_id, open));
-}
-
-/// The paused character examine panel: who you are holding, proxies with
-/// bars, and the derived numbers grouped with what they mean in play.
-/// Shown only while paused and toggled on; the words come from
-/// `sim::stats::examine`, this only draws them.
-fn examine_window(context: &egui::Context, view: &PanelView<'_>) {
-    if !view.session.paused || !view.examine {
-        return;
-    }
-    let sim = view.sim;
-    let Some(me) = sim
-        .driver
-        .possessed
-        .and_then(|id| sim.world.fighters.iter().find(|f| f.id == id))
-    else {
-        return;
-    };
-    let panel = sim::stats::examine(me, &sim.world.tuning);
-    let rect = context.content_rect();
-    let layout = panel_layout(rect.width(), rect.height());
-    egui::Window::new("Character")
-        .anchor(egui::Align2::RIGHT_CENTER, [-8.0, 0.0])
-        .max_height(layout.max_height)
-        .resizable(false)
-        .show(context, |ui| {
-            ui.set_width(layout.examine_width);
-            ui.strong(&panel.title);
-            ui.label(format!("Skills: {}", panel.skills));
-            ui.label(&panel.current);
-            ui.separator();
-            for proxy in &panel.proxies {
-                ui.horizontal(|ui| {
-                    ui.label(format!("{} {:>2}", proxy.name, proxy.score));
-                    ui.add(
-                        egui::ProgressBar::new(proxy.fill)
-                            .desired_width(120.0)
-                            .show_percentage(),
-                    );
-                    ui.weak(proxy.moves);
-                });
-            }
-            let most = layout.scroll_height - 160.0;
-            egui::ScrollArea::vertical()
-                .max_height(most.max(140.0))
-                .show(ui, |ui| {
-                    for (group, lines) in &panel.groups {
-                        ui.separator();
-                        ui.strong(*group);
-                        for line in lines {
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{}: {}", line.label, line.value));
-                            });
-                            ui.weak(format!("    {}", line.plain));
-                        }
-                    }
-                    ui.separator();
-                    ui.strong("Gear");
-                    if panel.modifiers.is_empty() {
-                        ui.weak("no modifiers: the class sheet as written");
-                    }
-                    for modifier in &panel.modifiers {
-                        ui.label(modifier);
-                    }
-                });
-            ui.separator();
-            // Hints for the device in hand.
-            if view.latch.on_pad() {
-                ui.weak("Paused. Keyboard: P go on · N one step · Tab next fighter · C hide");
-            } else {
-                ui.weak("P go on · N one step · Tab next fighter · C hide");
-            }
-        });
 }
 
 /// Whether the keys pressed now are being typed into a panel.

@@ -264,9 +264,12 @@ fn injury_and_death_blood_the_nearby_tiles_only_where_terrain_stands() {
         terrain.clear_overlays();
     }
     assert_ne!(cleared.state_hash(), before);
-    // Flat: no terrain, no blood state, exactly the old fight.
+    // Flat: no terrain, and so no blood state. Absence is all
+    // this shows; that the flat fight itself is unchanged from
+    // before M8 is the golden tests' claim (`tests/golden.rs`),
+    // not this one's.
     let flat = fight(None);
-    assert!(flat.terrain.is_none());
+    assert!(flat.terrain.is_none(), "a flat fight grew terrain state");
 }
 
 #[test]
