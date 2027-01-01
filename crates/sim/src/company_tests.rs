@@ -205,8 +205,48 @@ fn wedge_and_column_dress_differently_from_line() {
     assert!(wedge[3].x < wedge[1].x);
     assert!(wedge[3].y < wedge[4].y && wedge[4].y < wedge[5].y);
     let column = anchor(Formation::Column).dressed_slots(6);
-    assert!(column.iter().all(|slot| slot.y.abs() <= 0.6));
+    assert!(column.iter().all(|slot| slot.y.abs() <= 3.0));
     assert!(column[5].x < column[1].x);
     assert_eq!(Formation::Line.next(), Formation::Wedge);
     assert_eq!(Formation::Column.next(), Formation::Line);
+}
+
+#[test]
+fn dragging_wide_spreads_every_formation_to_fill_the_width() {
+    // A wide drag is a spacing order, not just a line order: the
+    // outermost troops land on the drag's ends whatever the shape,
+    // so two columns fill the space between start and end point.
+    for shape in [Formation::Line, Formation::Wedge, Formation::Column] {
+        let wide = Anchor {
+            pos: Vec2::ZERO,
+            facing: Vec2::X,
+            width: 12.0,
+            shape,
+        }
+        .dressed_slots(6);
+        let span = wide.iter().map(|slot| slot.y).fold(f32::MIN, f32::max)
+            - wide.iter().map(|slot| slot.y).fold(f32::MAX, f32::min);
+        assert!(
+            (span - 12.0).abs() < 0.001,
+            "{shape:?} span {span} does not fill the 12m drag"
+        );
+        // A narrow drag never squeezes troops closer than slot spacing.
+        let narrow = Anchor { width: 0.5, ..wide_anchor(shape) }.dressed_slots(6);
+        let span = narrow.iter().map(|slot| slot.y).fold(f32::MIN, f32::max)
+            - narrow.iter().map(|slot| slot.y).fold(f32::MAX, f32::min);
+        // Line dresses deep instead, one file wide; wedge and column
+        // keep at least slot spacing between their files.
+        if shape != Formation::Line {
+            assert!(span >= Anchor::SLOT_SPACING, "{shape:?} squeezed to {span}");
+        }
+    }
+}
+
+fn wide_anchor(shape: Formation) -> Anchor {
+    Anchor {
+        pos: Vec2::ZERO,
+        facing: Vec2::X,
+        width: 12.0,
+        shape,
+    }
 }

@@ -142,7 +142,10 @@ impl Anchor {
         };
         match self.shape {
             Formation::Wedge => {
-                // Ranks of 1, 2, 3... behind the point at `pos`.
+                // Ranks of 1, 2, 3... behind the point at `pos`. A
+                // wide drag spreads the files so the widest rank
+                // fills the dragged width, as a line does; a narrow
+                // one keeps slot spacing.
                 let mut rank = 0usize;
                 let mut before = 0usize;
                 while before + rank < index {
@@ -150,13 +153,19 @@ impl Anchor {
                     rank += 1;
                 }
                 let file = index - before;
-                let lateral = (file as f32 - rank as f32 / 2.0) * Self::SLOT_SPACING;
+                // Widest rank has `ranks` files; spread them over
+                // the dragged width, never under slot spacing.
+                let ranks = (((8 * count + 1) as f32).sqrt() - 1.0) / 2.0;
+                let spacing = (width / (ranks.ceil() - 1.0).max(1.0)).max(Self::SLOT_SPACING);
+                let lateral = (file as f32 - rank as f32 / 2.0) * spacing;
                 return self.pos + forward.perp() * lateral
                     - forward * (rank as f32 * Self::RANK_GAP);
             }
             Formation::Column => {
+                // Two files fill the dragged width between them,
+                // never closer than slot spacing.
                 let (rank, file) = (index / 2, index % 2);
-                let lateral = (file as f32 - 0.5) * Self::SLOT_SPACING;
+                let lateral = (file as f32 - 0.5) * width.max(Self::SLOT_SPACING);
                 return self.pos + forward.perp() * lateral
                     - forward * (rank as f32 * Self::RANK_GAP);
             }
