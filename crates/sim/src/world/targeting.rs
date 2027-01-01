@@ -4,6 +4,28 @@
 
 use super::*;
 
+/// Whether a policy takes `a` over `b`, for one standing at `from`. Ids break ties,
+/// so no two are equal.
+fn wanted_before(policy: TargetPolicy, from: Vec2, a: &Fighter, b: &Fighter) -> bool {
+    let key = |f: &Fighter| match policy {
+        TargetPolicy::Weakest => (0u8, f.health, from.distance(f.pos)),
+        TargetPolicy::RangedFirst => (
+            u8::from(!troop(f.troop).has_bow),
+            from.distance(f.pos),
+            f.health,
+        ),
+        TargetPolicy::Nearest | TargetPolicy::Focus(_) => (0u8, from.distance(f.pos), f.health),
+    };
+    let (a_key, b_key) = (key(a), key(b));
+    a_key
+        .0
+        .cmp(&b_key.0)
+        .then_with(|| a_key.1.total_cmp(&b_key.1))
+        .then_with(|| a_key.2.total_cmp(&b_key.2))
+        .then_with(|| a.id.cmp(&b.id))
+        .is_lt()
+}
+
 impl World {
     /// Adopts a soldier's chosen target as fact: the squad accounts for
     /// it through claimed-target accounting and does not copy it. One
@@ -25,9 +47,9 @@ impl World {
         // adopts nothing: the claim would keep bows on a man nobody
         // should still be shooting.
         if who_f.side == target_f.side
-            || who_f.stance == Stance::Down
+            || who_f.is_down()
             || who_f.routed
-            || target_f.stance == Stance::Down
+            || target_f.is_down()
             || self.is_over()
         {
             return false;
@@ -57,6 +79,12 @@ impl World {
     pub fn claimed_targets(&self, id: SquadId) -> Vec<(FighterId, FighterId)> {
         self.squad_at(id)
             .map_or_else(Vec::new, |at| self.squad_extra[at].claims.clone())
+    }
+
+    /// Whether any member of a squad has claimed a target.
+    pub(crate) fn has_claims(&self, id: SquadId) -> bool {
+        self.squad_at(id)
+            .is_some_and(|at| !self.squad_extra[at].claims.is_empty())
     }
 
     /// The target `who`'s squad has claimed for them, if any.
@@ -91,9 +119,9 @@ impl World {
         let me = self
             .fighters
             .get(usize::try_from(who.0).unwrap_or(usize::MAX))
-            .filter(|f| f.stance != Stance::Down && !f.routed)?;
+            .filter(|f| !f.is_down() && !f.routed)?;
         let chase_routed = self.squad_extra[at].executing == SquadOrder::Charge;
-        let any_enemy = |f: &Fighter| f.side != squad.side && f.stance != Stance::Down;
+        let any_enemy = |f: &Fighter| f.side != squad.side && !f.is_down();
         let standing_enemy = |f: &Fighter| any_enemy(f) && (chase_routed || !f.routed);
         let has_bow = troop(me.troop).has_bow;
         let shootable =
@@ -174,42 +202,46 @@ impl World {
                 claims_on(f) == 0
             }
         };
+        let before = |a: &Fighter, b: &Fighter| wanted_before(squad.target_policy, me.pos, a, b);
+        let beats = |f: &Fighter, best: Option<&Fighter>| best.is_none_or(|best| before(f, best));
+        // `accept` can be dear, so it is asked only of one who would win.
         let pick = |accept: &dyn Fn(&Fighter) -> bool| {
-            self.fighters
-                .iter()
-                .filter(|f| standing_enemy(f) && accept(f))
-                .min_by(|a, b| {
-                    let key = |f: &Fighter| match squad.target_policy {
-                        TargetPolicy::Weakest => (0u8, f.health, me.pos.distance(f.pos)),
-                        TargetPolicy::RangedFirst => (
-                            u8::from(!troop(f.troop).has_bow),
-                            me.pos.distance(f.pos),
-                            f.health,
-                        ),
-                        TargetPolicy::Nearest | TargetPolicy::Focus(_) => {
-                            (0u8, me.pos.distance(f.pos), f.health)
-                        }
-                    };
-                    key(a)
-                        .0
-                        .cmp(&key(b).0)
-                        .then_with(|| key(a).1.total_cmp(&key(b).1))
-                        .then_with(|| key(a).2.total_cmp(&key(b).2))
-                        .then_with(|| a.id.cmp(&b.id))
-                })
-                .map(|f| f.id)
+            let mut best: Option<&Fighter> = None;
+            for f in self.fighters.iter().filter(|f| standing_enemy(f)) {
+                if beats(f, best) && accept(f) {
+                    best = Some(f);
+                }
+            }
+            best.map(|f| f.id)
         };
-        if has_bow {
-            // Shootable and spread first, then shootable at all,
-            // then spread, then whoever stands: a far weakest man
-            // never beats a shootable one, and a lone enemy is
-            // still shot however many bows claim him.
-            pick(&|f| shootable(f) && under_cap(f))
-                .or_else(|| pick(&|f| shootable(f)))
-                .or_else(|| pick(&|f| under_cap(f)))
-                .or_else(|| pick(&|_| true))
-        } else {
-            pick(&|f| under_cap(f)).or_else(|| pick(&|_| true))
+        if !has_bow {
+            return pick(&|f| under_cap(f)).or_else(|| pick(&|_| true));
         }
+        // Shootable and spread first, then shootable at all, found in one
+        // pass so that no one is asked about twice. Then spread, then
+        // whoever stands: a far weakest man never beats a shootable one,
+        // and a lone enemy is still shot however many bows claim him.
+        let mut spread: Option<&Fighter> = None;
+        let mut any: Option<&Fighter> = None;
+        for f in self.fighters.iter().filter(|f| standing_enemy(f)) {
+            if !beats(f, spread) {
+                continue;
+            }
+            let free = under_cap(f);
+            // `any` is read only while nobody spread is found.
+            if (free || (spread.is_none() && beats(f, any))) && shootable(f) {
+                if free {
+                    spread = Some(f);
+                }
+                if beats(f, any) {
+                    any = Some(f);
+                }
+            }
+        }
+        spread
+            .or(any)
+            .map(|f| f.id)
+            .or_else(|| pick(&|f| under_cap(f)))
+            .or_else(|| pick(&|_| true))
     }
 }

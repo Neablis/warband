@@ -230,6 +230,7 @@ impl World {
             .retain(|(claimer, _)| !leaving.contains(claimer));
         self.squads.push(squad);
         self.squad_extra.push(extra);
+        self.index_squads();
         self.company_touched = true;
         Some(new_id)
     }
@@ -260,6 +261,7 @@ impl World {
         }
         self.squads.remove(from_at);
         self.squad_extra.remove(from_at);
+        self.index_squads();
         self.company_touched = true;
         true
     }

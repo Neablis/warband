@@ -31,7 +31,10 @@ use crate::terrain::Terrain;
 use crate::tuning::TerrainTuning;
 
 mod cache;
+mod ground;
 mod stuck;
+
+use ground::Ground;
 
 pub use cache::{FLOW_CACHE_FIELDS, FlowCache};
 
@@ -107,6 +110,9 @@ impl FlowField {
         let dims = terrain.dims();
         let target =
             nearest_passable_tile(terrain, rows, anchor).unwrap_or((dims.0 / 2, dims.1 / 2));
+        let ground = Ground::of(terrain, rows);
+        let metres =
+            WAYS.map(|(dx, dy)| Vec2::new(dx as f32, dy as f32).length() * terrain.tile_metres());
         let mut cost = vec![f32::INFINITY; dims.0 * dims.1];
         let at = |x: usize, y: usize| y * dims.0 + x;
         let mut heap: BinaryHeap<Reverse<(Cost, usize)>> = BinaryHeap::new();
@@ -116,38 +122,15 @@ impl FlowField {
             if here > cost[index] {
                 continue;
             }
-            let (x, y) = (index % dims.0, index / dims.0);
-            for (dx, dy) in WAYS {
-                let Some((nx, ny)) = neighbour(terrain, rows, x, y, dx, dy) else {
+            // Entering a tile costs its metres at its pace.
+            for (way, metres) in WAYS.into_iter().zip(metres) {
+                let Some(into) = ground.step(index, way) else {
                     continue;
                 };
-                // Entering the neighbour costs its metres at its
-                // pace. A pace share of 0 on passable ground is a
-                // slider saying "never": price it so, without
-                // dividing by it.
-                // Effective pace, overlay included: a placed
-                // bridge is priced as a bridge, churned ground
-                // as the slow going it now is.
-                let pace = terrain.move_mult_tile(nx, ny, rows).max(0.01);
-                let step = Vec2::new(dx as f32, dy as f32).length() * terrain.tile_metres();
-                // Clearance: ground beside blocking tiles costs
-                // extra, so routes keep off banks and walls instead
-                // of scraping them, where separation shoves a
-                // soldier back and forth along the edge. A bridge
-                // or gate tile is exempt: the crossing itself is
-                // beside blocking ground by construction.
-                let clearance = if terrain
-                    .at_tile(nx, ny)
-                    .is_some_and(|kind| rows.row(kind).move_mult > 1.0)
-                {
-                    1.0
-                } else {
-                    1.0 + CLEARANCE_PENALTY * blocking_neighbours(terrain, rows, nx, ny) as f32
-                };
-                let next = here + step / pace * clearance;
-                if next < cost[at(nx, ny)] {
-                    cost[at(nx, ny)] = next;
-                    heap.push(Reverse((Cost(next), at(nx, ny))));
+                let next = here + ground.price(into, metres);
+                if next < cost[into] {
+                    cost[into] = next;
+                    heap.push(Reverse((Cost(next), into)));
                 }
             }
         }
@@ -171,8 +154,9 @@ impl FlowField {
         // the cache dearer than the fields it saves.
         self.dims == terrain.dims()
             && self.routing_revision == terrain.routing_revision()
-            && self.rows == *rows
             && effective_tile(terrain, anchor) == effective_tile(terrain, self.anchor)
+            // Last: it is the dear one, and most fields are somewhere else.
+            && self.rows == *rows
     }
 
     /// Whether a passable route from `pos` to the anchor exists.
@@ -207,6 +191,7 @@ impl FlowField {
         pos: Vec2,
         slot: Vec2,
     ) -> Vec2 {
+        let passable = |x: usize, y: usize| terrain.passable_tile(x, y, rows);
         let straight = (slot - pos).normalize_or_zero();
         if straight == Vec2::ZERO || !segment_blocked(terrain, rows, pos, slot) {
             return straight;
@@ -234,7 +219,7 @@ impl FlowField {
             // no route and the soldier tries straight, to be counted
             // stuck rather than routed through a wall.
             for (dx, dy) in WAYS {
-                if let Some((nx, ny)) = neighbour(terrain, rows, x, y, dx, dy)
+                if let Some((nx, ny)) = neighbour(self.dims, passable, x, y, dx, dy)
                     && self.cost[ny * self.dims.0 + nx].is_finite()
                 {
                     return (terrain.tile_center(nx, ny) - pos).normalize_or_zero();
@@ -257,7 +242,7 @@ impl FlowField {
         let dearest = WAYS
             .iter()
             .filter_map(|(dx, dy)| {
-                neighbour(terrain, rows, x, y, *dx, *dy)
+                neighbour(self.dims, passable, x, y, *dx, *dy)
                     .map(|(nx, ny)| self.cost[ny * self.dims.0 + nx])
                     .filter(|cost| cost.is_finite())
             })
@@ -299,7 +284,7 @@ impl FlowField {
         if segment_blocked(terrain, rows, pos, pos + way * tile) {
             let mut best: Option<(f32, Vec2)> = None;
             for (dx, dy) in WAYS {
-                let Some((nx, ny)) = neighbour(terrain, rows, x, y, dx, dy) else {
+                let Some((nx, ny)) = neighbour(self.dims, passable, x, y, dx, dy) else {
                     continue;
                 };
                 let cost = self.cost[ny * self.dims.0 + nx];
@@ -320,42 +305,23 @@ impl FlowField {
     }
 }
 
-/// Blocking tiles beside `(x, y)`, the clearance price's input.
-fn blocking_neighbours(terrain: &Terrain, rows: &TerrainTuning, x: usize, y: usize) -> u32 {
-    WAYS.iter()
-        .filter(|(dx, dy)| {
-            let (Ok(nx), Ok(ny)) = (
-                usize::try_from(x as i64 + dx),
-                usize::try_from(y as i64 + dy),
-            ) else {
-                return false;
-            };
-            terrain.at_tile(nx, ny).is_some() && !terrain.passable_tile(nx, ny, rows)
-        })
-        .count() as u32
-}
-
 /// The tile at `(x + dx, y + dy)` where a soldier may step to it:
 /// inside the grid, passable, and for a diagonal both side tiles
 /// passable too, so a corner is never cut through blocking ground.
 fn neighbour(
-    terrain: &Terrain,
-    rows: &TerrainTuning,
+    (width, height): (usize, usize),
+    passable: impl Fn(usize, usize) -> bool,
     x: usize,
     y: usize,
     dx: i64,
     dy: i64,
 ) -> Option<(usize, usize)> {
-    let (width, height) = terrain.dims();
     let nx = usize::try_from(x as i64 + dx).ok()?;
     let ny = usize::try_from(y as i64 + dy).ok()?;
-    if nx >= width || ny >= height || !terrain.passable_tile(nx, ny, rows) {
+    if nx >= width || ny >= height || !passable(nx, ny) {
         return None;
     }
-    if dx != 0
-        && dy != 0
-        && (!terrain.passable_tile(nx, y, rows) || !terrain.passable_tile(x, ny, rows))
-    {
+    if dx != 0 && dy != 0 && (!passable(nx, y) || !passable(x, ny)) {
         return None;
     }
     Some((nx, ny))

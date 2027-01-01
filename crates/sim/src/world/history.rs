@@ -7,9 +7,15 @@ impl World {
     /// `who` as they were `steps_ago` steps ago, 0 being now. The oldest kept if
     /// that is further back than the fight or the memory goes.
     pub fn seen(&self, who: FighterId, steps_ago: u16) -> Option<&Seen> {
-        let back = usize::from(steps_ago).min(self.history.len().saturating_sub(1));
         let index = usize::try_from(who.0).ok()?;
-        self.history.get(back)?.get(index)
+        self.seen_all(steps_ago).get(index)
+    }
+
+    /// Everyone as they were `steps_ago` steps ago, in list order: what `seen` reads
+    /// one at a time. Empty where nothing is remembered.
+    pub(crate) fn seen_all(&self, steps_ago: u16) -> &[Seen] {
+        let back = usize::from(steps_ago).min(self.history.len().saturating_sub(1));
+        self.history.get(back).map_or(&[], Vec::as_slice)
     }
 
     /// `knocked` are those a knock carried on this step, in list order.

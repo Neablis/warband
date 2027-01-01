@@ -6,6 +6,13 @@ use crate::casualties::GivenOrder;
 use crate::fighter::Side;
 
 impl World {
+    /// One fighter by id, which is their place in the list.
+    pub(crate) fn fighter(&self, id: FighterId) -> Option<&Fighter> {
+        self.fighters
+            .get(usize::try_from(id.0).unwrap_or(usize::MAX))
+            .filter(|f| f.id == id)
+    }
+
     /// Every squad, in id order.
     pub fn squads(&self) -> &[Squad] {
         &self.squads
@@ -18,10 +25,26 @@ impl World {
 
     /// The squad a fighter belongs to, if any.
     pub fn squad_of(&self, who: FighterId) -> Option<SquadId> {
-        self.squads
-            .iter()
-            .find(|squad| squad.members.contains(&who))
-            .map(|squad| squad.id)
+        self.squad_ids
+            .get(usize::try_from(who.0).unwrap_or(usize::MAX))
+            .copied()
+            .flatten()
+    }
+
+    /// Notes who is in which squad. Everything that changes a squad's
+    /// members calls this, so that `squad_of` need not search.
+    pub(super) fn index_squads(&mut self) {
+        self.squad_ids.clear();
+        self.squad_ids.resize(self.fighters.len(), None);
+        // The first squad to name a fighter keeps them.
+        for squad in self.squads.iter().rev() {
+            for id in &squad.members {
+                let at = usize::try_from(id.0).unwrap_or(usize::MAX);
+                if let Some(slot) = self.squad_ids.get_mut(at) {
+                    *slot = Some(squad.id);
+                }
+            }
+        }
     }
 
     pub(super) fn squad_at(&self, id: SquadId) -> Option<usize> {
@@ -376,8 +399,12 @@ impl World {
     }
 
     pub fn fire_anyway(&self, side: Side, kind: TroopKind) -> bool {
-        self.squad_holding(side, kind)
-            .is_some_and(|at| self.squad_extra[at].fire_anyway)
+        // Hardly anyone is ever told to, and every bow asks of every target, so
+        // whose squad it would be is looked for only where some squad was.
+        self.squad_extra.iter().any(|extra| extra.fire_anyway)
+            && self
+                .squad_holding(side, kind)
+                .is_some_and(|at| self.squad_extra[at].fire_anyway)
     }
 
     pub fn set_fire_anyway(&mut self, side: Side, kind: TroopKind, anyway: bool) {

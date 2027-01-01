@@ -112,6 +112,9 @@ pub struct World {
     squads: Vec<Squad>,
     /// Parallel to `squads`, same index.
     squad_extra: Vec<SquadExtra>,
+    /// Each fighter's squad, at fighter ids: `squads` read the other way
+    /// round, and made again by `index_squads` whenever members move.
+    squad_ids: Vec<Option<SquadId>>,
     /// Every adoption so far, oldest first.
     adoptions: Vec<AdoptionEvent>,
     /// Measurement arms (M6 part 7); all on is the game.
@@ -272,6 +275,7 @@ impl World {
             friendly_hits: Vec::new(),
             squads,
             squad_extra,
+            squad_ids: Vec::new(),
             adoptions: Vec::new(),
             ablations: Ablations::default(),
             verb_states,
@@ -292,6 +296,7 @@ impl World {
             moving: bodies::Buffers::default(),
             striking: combat::Buffers::default(),
         };
+        world.index_squads();
         world.refresh_flow_fields();
         world.refresh_aura();
         world.refresh_order_states(&[]);
@@ -447,6 +452,8 @@ impl World {
             friendly_hits,
             squads,
             squad_extra,
+            // `squads` the other way round.
+            squad_ids: _,
             adoptions,
             ablations,
             verb_states,

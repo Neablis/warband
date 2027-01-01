@@ -189,6 +189,69 @@ fn a_lane_blocked_by_a_friend_retargets_to_a_clear_lane() {
     );
 }
 
+/// An archer with two enemies to shoot, a friend off to one side, and her mind
+/// made up, `extra` steps into the thinking rhythm. Her arc is on cooldown.
+fn aiming(extra: u32) -> (World, Mind) {
+    let mut world = world_of(vec![
+        spawn(Side::Blue, TroopKind::Archer, vec2(0.0, 0.0)),
+        spawn(Side::Blue, TroopKind::Warrior, vec2(-5.0, 0.0)),
+        spawn(Side::Red, TroopKind::Warrior, vec2(15.0, 0.0)),
+        spawn(Side::Red, TroopKind::Warrior, vec2(15.0, 8.0)),
+    ]);
+    world.fighters[0].arc_left = 300;
+    let mut mind = Mind::new(7, FighterId(0));
+    for _ in 0..12 + extra {
+        decide_one(&world, 0, &mut mind);
+        world.tick += 1;
+    }
+    (world, mind)
+}
+
+/// Stands the friend halfway to `who`.
+fn block(world: &mut World, who: FighterId) {
+    world.fighters[1].pos = world.fighters[who.0 as usize].pos * 0.5;
+}
+
+#[test]
+fn a_shot_just_blocked_is_moved_to_another_man_on_that_step() {
+    // Whichever step of the rhythm it falls on: a wait lets the draw down.
+    for extra in 0..6 {
+        let (mut world, mut mind) = aiming(extra);
+        let target = mind.target.expect("someone to shoot");
+        block(&mut world, target);
+        decide_one(&world, 0, &mut mind);
+        assert_ne!(mind.target, Some(target), "{extra} steps in");
+    }
+}
+
+#[test]
+fn a_bow_with_no_shot_looks_again_ten_times_a_second() {
+    let mut waits = Vec::new();
+    for extra in 0..6 {
+        let (mut world, mut mind) = aiming(extra);
+        let target = mind.target.expect("someone to shoot");
+        let other = FighterId(5 - target.0);
+        // Nobody to shoot, and she has looked and seen as much.
+        block(&mut world, target);
+        let away = world.fighters[other.0 as usize].pos;
+        world.fighters[other.0 as usize].pos = vec2(900.0, 0.0);
+        for _ in 0..6 {
+            decide_one(&world, 0, &mut mind);
+            world.tick += 1;
+        }
+        assert_eq!(mind.target, Some(target), "nobody better");
+        world.fighters[other.0 as usize].pos = away;
+        let waited = (0..6).find(|_| {
+            decide_one(&world, 0, &mut mind);
+            world.tick += 1;
+            mind.target == Some(other)
+        });
+        waits.push(waited.expect("found within a tenth of a second"));
+    }
+    waits.sort_unstable();
+    assert_eq!(waits, [0, 1, 2, 3, 4, 5]);
+}
+
 #[test]
 fn nobody_looses_once_the_battle_is_decided() {
     // Rout victory for blue, red still standing in bow range: the

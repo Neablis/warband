@@ -196,3 +196,12 @@ pub struct Fighter {
     /// Fled while routed: down for standing, alive for casualties.
     pub escaped: bool,
 }
+
+impl Fighter {
+    /// Out of the fight for good. Asked of everyone by everyone, so it looks only at
+    /// which stance this is and not at what the stance holds.
+    #[inline]
+    pub fn is_down(&self) -> bool {
+        matches!(self.stance, Stance::Down)
+    }
+}

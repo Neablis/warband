@@ -56,10 +56,8 @@ pub(super) fn archer_act(
     // is the same rule at the bow, so no caller can skip it.
     let target_gone = world.is_over()
         || world
-            .fighters
-            .iter()
-            .find(|f| f.id == enemy.id)
-            .is_none_or(|f| f.stance == Stance::Down || (f.routed && purpose != Purpose::Charge));
+            .fighter(enemy.id)
+            .is_none_or(|f| f.is_down() || (f.routed && purpose != Purpose::Charge));
     if target_gone {
         let slot = execution::dressed_slot(world, own);
         return Some(Command {
@@ -187,7 +185,7 @@ pub(super) fn scavenge_command(
 ) -> Option<Command> {
     let bow = world.tuning.bow(own.troop)?;
     let rows = world.tuning.archery;
-    if own.stance == Stance::Down
+    if own.is_down()
         || own.routed
         || own.engaged
         || own.stands
@@ -215,7 +213,7 @@ pub(super) fn scavenge_command(
         world
             .fighters
             .iter()
-            .filter(|f| f.side != own.side && f.stance != Stance::Down)
+            .filter(|f| f.side != own.side && !f.is_down())
             .map(|f| at.distance(f.pos))
             .fold(f32::MAX, f32::min)
     };
@@ -249,7 +247,7 @@ pub(super) fn scavenge_command(
         .unwrap_or(u16::MAX);
     }
     for f in &world.fighters {
-        if f.id == own.id || f.stance != Stance::Down || f.arrows_left == 0 {
+        if f.id == own.id || !f.is_down() || f.arrows_left == 0 {
             continue;
         }
         let distance = own.pos.distance(f.pos);
@@ -290,6 +288,48 @@ pub(super) fn scavenge_command(
     })
 }
 
+/// What stands around a shot.
+struct Shot {
+    /// Anyone at all between the bow and the target.
+    lane_blocked: bool,
+    friend_in_lane: bool,
+    /// A friend where an arcing volley may land.
+    friend_at_risk: bool,
+    /// Enemies standing close enough to the target to share an arcing volley.
+    cluster: u16,
+    /// Metres to the nearest standing enemy, `f32::MAX` with none.
+    nearest_enemy: f32,
+}
+
+/// Asks everyone once. `risk` is how far round the target a friend is in danger.
+fn survey(world: &World, own: &Fighter, target: FighterId, pos: Vec2, risk: f32) -> Shot {
+    let rows = world.tuning.archery;
+    let mut shot = Shot {
+        lane_blocked: false,
+        friend_in_lane: false,
+        friend_at_risk: false,
+        cluster: 0,
+        nearest_enemy: f32::MAX,
+    };
+    for f in &world.fighters {
+        if f.is_down() || f.id == own.id {
+            continue;
+        }
+        let in_lane = execution::in_lane_width(own.pos, pos, f.pos, rows.lane_width_metres);
+        shot.lane_blocked |= in_lane && f.id != target;
+        if f.side == own.side {
+            shot.friend_in_lane |= in_lane;
+            shot.friend_at_risk |= f.pos.distance(pos) <= risk;
+        } else {
+            if !f.routed && f.pos.distance(pos) <= rows.arc_cluster_radius {
+                shot.cluster = shot.cluster.saturating_add(1);
+            }
+            shot.nearest_enemy = shot.nearest_enemy.min(own.pos.distance(f.pos));
+        }
+    }
+    shot
+}
+
 /// The policy target, shot as execution: kind by lane and range, aim
 /// led by draw plus flight, kite while recovering, spacing kept. No
 /// post behind the shields is sought: placement is the commander's.
@@ -317,18 +357,6 @@ fn archer_shoot(
     // lane, friend or enemy. The arc's stamina and cooldown gate
     // it, so arcing is a choice with a price, not the default.
     let rows = world.tuning.archery;
-    let lane_blocked = world.fighters.iter().any(|f| {
-        f.id != own.id
-            && f.id != id
-            && f.stance != Stance::Down
-            && execution::in_lane_width(own.pos, pos, f.pos, rows.lane_width_metres)
-    });
-    let friend_in_lane = world.fighters.iter().any(|f| {
-        f.side == own.side
-            && f.id != own.id
-            && f.stance != Stance::Down
-            && execution::in_lane_width(own.pos, pos, f.pos, rows.lane_width_metres)
-    });
     let profile = crate::skills::profile(&own.skills, own.level);
     let scatter_mult = if own.order_buff {
         world.tuning.orders.archer_volley_scatter_mult
@@ -341,22 +369,19 @@ fn archer_shoot(
         own.stats.arc_scatter_mult * scatter_mult,
         0.012,
     );
-    let friend_at_risk = world.fighters.iter().any(|f| {
-        f.side == own.side
-            && f.id != own.id
-            && f.stance != Stance::Down
-            && f.pos.distance(pos) <= rows.friend_risk_scatter_share * scatter
-    });
-    let cluster = world
-        .fighters
-        .iter()
-        .filter(|f| {
-            f.side != own.side
-                && f.stance != Stance::Down
-                && !f.routed
-                && f.pos.distance(pos) <= rows.arc_cluster_radius
-        })
-        .count();
+    let Shot {
+        lane_blocked,
+        friend_in_lane,
+        friend_at_risk,
+        cluster,
+        nearest_enemy,
+    } = survey(
+        world,
+        own,
+        id,
+        pos,
+        rows.friend_risk_scatter_share * scatter,
+    );
     let (arc_arrows, arc_share) = if own.order_buff {
         (
             world.tuning.orders.archer_volley_arrows,
@@ -365,12 +390,7 @@ fn archer_shoot(
     } else {
         (rows.arc_multishot_count, rows.arc_arrow_damage_share)
     };
-    let arc_value = f32::from(
-        u16::try_from(cluster)
-            .unwrap_or(u16::MAX)
-            .min(arc_arrows.max(1)),
-    ) * arc_share
-        * rows.arc_hit_share;
+    let arc_value = f32::from(cluster.min(arc_arrows.max(1))) * arc_share * rows.arc_hit_share;
     // Terrain (M8 part 4): height stretches both ranges, a flat
     // shot needs sight past walls and buildings, and an arc needs
     // its apex over them. A wall-hidden man is an arc target, not
@@ -446,32 +466,16 @@ fn archer_shoot(
     // Shoot and scoot: a bow is planted while drawing, so the gap is
     // bought back while recovering. Drawing with a warrior inside
     // 5.5 m is how archers die mid-draw; keep giving ground instead.
-    let nearest_enemy = world
-        .fighters
-        .iter()
-        .filter(|f| f.side != own.side && f.stance != Stance::Down)
-        .map(|f| own.pos.distance(f.pos))
-        .fold(f32::MAX, f32::min);
     let scoot = ready && nearest_enemy < 5.5 && vel.length() > 0.5;
     let mv = if drawing {
         Vec2::ZERO
     } else if scoot || (!ready && nearest_enemy < 16.0) {
-        // Kite: straight back from the nearest threat, spacing kept.
-        let threat = world
-            .fighters
-            .iter()
-            .filter(|f| f.side != own.side && f.stance != Stance::Down)
-            .min_by(|a, b| own.pos.distance(a.pos).total_cmp(&own.pos.distance(b.pos)));
-        match threat {
-            Some(_th) => {
-                let slot = execution::dressed_slot(world, own);
-                if slot.distance(own.pos) > 0.4 {
-                    execution::correction_mv(world, own, slot)
-                } else {
-                    Vec2::ZERO
-                }
-            }
-            None => Vec2::ZERO,
+        // Give ground to the dressed slot, never past it.
+        let slot = execution::dressed_slot(world, own);
+        if slot.distance(own.pos) > 0.4 {
+            execution::correction_mv(world, own, slot)
+        } else {
+            Vec2::ZERO
         }
     } else {
         // Hold the dressed slot between shots; advancing is the

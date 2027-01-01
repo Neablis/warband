@@ -62,7 +62,9 @@ impl World {
                 }
                 (_, advance) => advance,
             };
-            if let Some(dest) = advance {
+            // The place it keeps to, not the one just found: with no field for
+            // it, everyone who meets a bank works out the whole map alone.
+            if let Some(dest) = self.squad_extra[at].advance_dest {
                 destinations.push(dest);
             }
         }
@@ -160,5 +162,41 @@ impl World {
     /// this tracks destinations, not soldiers.
     pub fn flow_field_builds(&self) -> u64 {
         self.flow_cache.builds()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::{OverlayKind, Terrain, TerrainKind};
+    use crate::tuning::Tuning;
+    use glam::vec2;
+
+    /// A squad's destination stays put while the enemy only shuffles, and the
+    /// ground changes under it all the time. Without a field for the place it
+    /// kept, every soldier who met a bank worked out the whole map for himself.
+    #[test]
+    fn the_place_a_squad_keeps_to_has_a_field_after_the_ground_changes() {
+        let duel = crate::scenario::by_name("duel").expect("built in");
+        let mut world = World::new(&duel, Tuning::default(), 1);
+        world.fighters[0].pos = vec2(-10.0, 0.0);
+        world.fighters[1].pos = vec2(9.5, 0.5);
+        world.terrain = Some(Terrain::new(2.0, 20, 12, TerrainKind::Grass));
+        world.refresh_flow_fields();
+        let squad = world.squad_of(FighterId(0)).expect("a squad");
+        let kept = world.advance_dest(squad).expect("an enemy to go to");
+
+        world.fighters[1].pos = vec2(10.5, 0.5);
+        let terrain = world.terrain.as_mut().expect("terrain");
+        assert_ne!(
+            terrain.tile_at(kept),
+            terrain.tile_at(vec2(10.5, 0.5)),
+            "the enemy has to have changed tile"
+        );
+        assert!(terrain.set_overlay(vec2(0.0, 0.0), OverlayKind::Churned, 200));
+        world.refresh_flow_fields();
+
+        assert_eq!(world.advance_dest(squad), Some(kept), "it kept to it");
+        assert!(world.advance_field(squad).is_some());
     }
 }

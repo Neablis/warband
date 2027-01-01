@@ -7,9 +7,18 @@ use super::*;
 /// the nearest enemy in the facing arc who is just past quick reach,
 /// by up to the tuning's lunge distance. `None` in reach already,
 /// out of lunge range, on cooldown, or without the buff: the unlock
-/// is closing, and disobeying only loses it.
-pub(super) fn lunge_step(fighters: &[Fighter], at: usize, tuning: &Tuning) -> Option<Vec2> {
+/// is closing, and disobeying only loses it. `None` too for one who
+/// cannot start a quick this step, before everyone is asked about.
+pub(super) fn lunge_step(
+    fighters: &[Fighter],
+    at: usize,
+    command: &Command,
+    tuning: &Tuning,
+) -> Option<Vec2> {
     let f = fighters.get(at)?;
+    if !command.attack_pressed && f.remembered.is_none_or(|r| r.press != Press::Attack) {
+        return None;
+    }
     let kit = troop(f.troop);
     if !f.order_buff || f.lunge_left > 0 || !kit.has_heavy || kit.guard_stops_arrows || kit.has_bow
     {

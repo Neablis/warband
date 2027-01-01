@@ -255,12 +255,23 @@ fn nerve_sample(
     let nerve = world.tuning.nerve;
     // Local counts only read fighters within the nerve radii, and
     // nearest_enemy only against the rally clear distance, so in a
-    // crowd a grid's candidates in id order give the scan's sums.
+    // crowd those out of reach are passed over without working them out.
+    // A plain list in id order gives the sums a grid did, and is faster:
+    // these radii take in so many that sorting what a grid finds costs
+    // more than asking everyone.
     let reach = nerve
         .odds_radius
         .max(nerve.cohesion_radius)
         .max(nerve.rally_enemy_clear_metres);
-    let grid = (world.fighters.len() > 80).then(|| Grid::build(&world.fighters, reach.max(1.0)));
+    let crowd = world.fighters.len() > 80;
+    let near: Vec<(usize, glam::Vec2)> = world
+        .fighters
+        .iter()
+        .enumerate()
+        // Who has escaped since the snapshot counts for nobody in a crowd.
+        .filter(|(j, f)| snapshot[*j].up && (!crowd || f.stance != Stance::Down))
+        .map(|(j, f)| (j, f.pos))
+        .collect();
     let counts: Vec<Local> = world
         .fighters
         .iter()
@@ -271,19 +282,12 @@ fn nerve_sample(
                 // The down have no nerve to steady; do not count for them.
                 return local;
             }
-            let candidates: Vec<usize> = match &grid {
-                Some(grid) => grid
-                    .near(f.pos, reach)
-                    .filter_map(|id| usize::try_from(id.0).ok())
-                    .collect(),
-                None => (0..snapshot.len()).collect(),
-            };
-            for j in candidates {
-                let seen = &snapshot[j];
-                if !seen.up || j == i {
+            for &(j, pos) in &near {
+                let distance = pos.distance(f.pos);
+                if j == i || (crowd && distance > reach) {
                     continue;
                 }
-                let distance = seen.pos.distance(f.pos);
+                let seen = &snapshot[j];
                 if seen.side != f.side {
                     local.nearest_enemy = local.nearest_enemy.min(distance);
                 }
@@ -478,7 +482,7 @@ fn engagement(world: &mut World) -> Vec<Seen> {
             continue;
         }
         f.engaged = match &grid {
-            Some(grid) => grid.near(f.pos, radius).any(|id| {
+            Some(grid) => grid.any_within(f.pos, radius, |id| {
                 usize::try_from(id.0)
                     .ok()
                     .is_some_and(|j| j != i && snapshot[j].up && snapshot[j].side != f.side)

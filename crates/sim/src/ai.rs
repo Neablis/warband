@@ -97,6 +97,8 @@ pub struct Mind {
     pub target: Option<FighterId>,
     dice: Dice,
     has_thought: bool,
+    /// Whether a bow could shoot its target a step ago.
+    had_shot: bool,
     /// Rises while the target is seen guarding and falls while it is not.
     guard_seen: u16,
     swing: Swing,
@@ -144,6 +146,7 @@ impl Mind {
             target: None,
             dice,
             has_thought: false,
+            had_shot: false,
             guard_seen: 0,
             swing: Swing::Quick,
             resting: false,
@@ -216,7 +219,7 @@ pub(crate) fn decide_on(
     else {
         return Command::default();
     };
-    if own.stance == Stance::Down {
+    if own.is_down() {
         return Command::default();
     }
     if let Some(command) = routed_command(world, own, mind, places) {
@@ -247,7 +250,7 @@ pub(crate) fn decide_on(
                     // Nearest keeps stickiness unless claimed targets
                     // must be accounted for (part 7).
                     Some(crate::company::TargetPolicy::Nearest) | None
-                        if world.ablations.adoption && !world.claimed_targets(squad).is_empty() =>
+                        if world.ablations.adoption && world.has_claims(squad) =>
                     {
                         world.policy_target(squad, me)
                     }
@@ -272,13 +275,8 @@ pub(crate) fn decide_on(
     }
     let enemy = mind
         .target
-        .and_then(|id| {
-            world
-                .fighters
-                .iter()
-                .find(|f| f.id == id)
-                .and_then(|f| seen_enemy(world, own, f, delay))
-        })
+        .and_then(|id| world.fighter(id))
+        .and_then(|f| seen_enemy(world, own, f, delay))
         .or(nearest);
     let Some(enemy) = enemy else {
         mind.target = None;
@@ -307,7 +305,6 @@ pub(crate) fn decide_on(
     if let Some(command) = archer::mirror_dodge(world, own, &enemy, mind, skill) {
         return command;
     }
-    let around = around(world, own, &enemy, delay, mind.turn);
     // Purpose gates: the duel brain only fights who the order reaches.
     match purpose {
         Purpose::Hold => {
@@ -375,14 +372,14 @@ pub(crate) fn decide_on(
                 return command;
             }
             if enemy.distance > execution::danger_range(world) + 0.5
-                && !feared(own, &enemy)
+                && !feared(own, enemy.level)
                 && let Some(command) = execution::sealed_hold(world, own, slot, enemy.pos)
             {
                 release_place(world, own, mind, places);
                 return command;
             }
             if enemy.distance > execution::danger_range(world) + 0.5
-                && !feared(own, &enemy)
+                && !feared(own, enemy.level)
                 && own.stamina >= EXHAUSTED * own.stats.max_stamina
             {
                 // Advance keeping the line, shields guarded.
@@ -393,7 +390,7 @@ pub(crate) fn decide_on(
                 let around_step = if execution::blocked_between(world, own.pos, enemy.pos) {
                     0.0
                 } else {
-                    around.step
+                    around(world, own, &enemy, delay, mind.turn).step
                 };
                 let mut command = Command {
                     face: enemy.pos - own.pos,
@@ -422,6 +419,9 @@ pub(crate) fn decide_on(
         release_place(world, own, mind, places);
         return command;
     }
+    // Looked for only here: it asks everyone, and those carrying out an
+    // order above never read it.
+    let around = around(world, own, &enemy, delay, mind.turn);
     note_block(world.tick, own, delay, mind);
     mind.guard_seen = if enemy.stance == Stance::Guarding {
         mind.guard_seen.saturating_add(1).min(2 * GUARD_IS_HABIT)
@@ -444,7 +444,7 @@ pub(crate) fn decide_on(
             mind.intent,
             Intent::Strike | Intent::Punish | Intent::Approach
         ) && purpose != Purpose::Hold
-            && !feared(own, &enemy);
+            && !feared(own, enemy.level);
         command.verb = execution::verb_for(
             world,
             own,
@@ -487,7 +487,7 @@ fn take_place(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind, plac
         mind.intent,
         Intent::HangBack | Intent::BackOff | Intent::Dodge
     );
-    let wanted = (feared(own, enemy) && !holds_off).then_some(enemy.id);
+    let wanted = (feared(own, enemy.level) && !holds_off).then_some(enemy.id);
     let count = |places: &mut [u8], who: FighterId, change: i8| {
         if let Some(n) = usize::try_from(who.0).ok().and_then(|i| places.get_mut(i)) {
             *n = n.saturating_add_signed(change);
@@ -561,14 +561,9 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     let mut flanked = false;
     let mut ally_flanks = false;
     let strike = execution::quick_range(world);
-    for f in &world.fighters {
-        if f.id == own.id || f.id == enemy.id {
-            continue;
-        }
-        let Some(seen) = world.seen(f.id, delay) else {
-            continue;
-        };
-        if seen.stance == Stance::Down {
+    let danger = execution::danger_range(world);
+    for (f, seen) in world.fighters.iter().zip(world.seen_all(delay)) {
+        if matches!(seen.stance, Stance::Down) || f.id == own.id || f.id == enemy.id {
             continue;
         }
         if f.side != own.side {
@@ -577,8 +572,7 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
                 round_foes += away_from(seen.pos - enemy.pos);
                 let away = (own.pos - seen.pos).normalize_or_zero();
                 apart_from_foes += away * (1.0 - distance / SHARED);
-                flanked |=
-                    distance <= execution::danger_range(world) && toward.dot(-away) < guarded;
+                flanked |= distance <= danger && toward.dot(-away) < guarded;
             }
             continue;
         }
@@ -622,8 +616,8 @@ fn shove_is_worth_it(world: &World, own: &Fighter, enemy: &Enemy, around: &Aroun
 }
 
 /// Whether the enemy is so much stronger that `own` keeps clear of it.
-fn feared(own: &Fighter, enemy: &Enemy) -> bool {
-    points(enemy.level) >= FEARED * points(own.level)
+fn feared(own: &Fighter, level: u8) -> bool {
+    points(level) >= FEARED * points(own.level)
 }
 
 /// Whether even a feared enemy can be gone at.
@@ -668,12 +662,8 @@ fn weigh_habits(skill: f32, seen: Stance, mind: &mut Mind) {
 /// off-policy temptation and the fallback; policy choice is
 /// `execution::choose_target`.
 fn seen_enemy(world: &World, own: &Fighter, f: &Fighter, delay: u16) -> Option<Enemy> {
-    let seconds = f32::from(delay) / f32::from(STEPS_PER_SECOND);
+    let pos = seen_at(world, f, delay)?;
     let seen = world.seen(f.id, delay)?;
-    if seen.stance == Stance::Down {
-        return None;
-    }
-    let pos = seen.pos + seen.vel * seconds;
     Some(Enemy {
         id: f.id,
         stance: seen.stance,
@@ -687,6 +677,14 @@ fn seen_enemy(world: &World, own: &Fighter, f: &Fighter, delay: u16) -> Option<E
         busy: busy_for(world, seen.stance).saturating_sub(delay),
         heavy_in: heavy_lands_in(world, seen.stance, delay),
     })
+}
+
+/// Where `f` is believed to be: where it was seen, carried forward at the speed it
+/// was seen moving. `None` once it was seen down.
+fn seen_at(world: &World, f: &Fighter, delay: u16) -> Option<Vec2> {
+    let seconds = f32::from(delay) / f32::from(STEPS_PER_SECOND);
+    let seen = world.seen(f.id, delay)?;
+    (seen.stance != Stance::Down).then(|| seen.pos + seen.vel * seconds)
 }
 
 /// Steps from the moment a stance was seen until its owner could act.
@@ -747,14 +745,14 @@ fn think(
         && enemy.facing.dot(own.pos - enemy.pos) > 0.0
     {
         Intent::Dodge
-    } else if feared(own, enemy) && !opening(world, own, enemy, around, mind) {
+    } else if feared(own, enemy.level) && !opening(world, own, enemy, around, mind) {
         // Fear is not a choice to get wrong.
         return Intent::HangBack;
     } else if enemy.busy > world.tuning.quick.windup {
         Intent::Punish
     } else if shove_is_worth_it(world, own, enemy, around) {
         Intent::Shove
-    } else if feared(own, enemy) {
+    } else if feared(own, enemy.level) {
         Intent::Strike
     } else if mind.blocked_at.is_some_and(|at| {
         let reaction = u32::from(own.stats.reaction_steps);
@@ -873,7 +871,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             &mut command,
             breath,
             enemy.distance,
-            execution::danger_range(world) + if feared(own, enemy) { 0.5 } else { 0.0 }, // feared ring wider
+            execution::danger_range(world) + if feared(own, enemy.level) { 0.5 } else { 0.0 }, // feared ring wider
             enemy.busy,
             mind.expects_blow,
             toward,
@@ -946,7 +944,7 @@ fn shield_act(
     slot: Vec2,
     grid: Option<&Grid>,
 ) -> Option<Command> {
-    if own.troop != TroopKind::Shield || feared(own, enemy) {
+    if own.troop != TroopKind::Shield || feared(own, enemy.level) {
         return None;
     }
     if enemy.distance <= execution::danger_range(world) + 0.3 {
@@ -960,7 +958,7 @@ fn shield_act(
     for f in world
         .fighters
         .iter()
-        .filter(|f| f.side != own.side && f.stance != Stance::Down)
+        .filter(|f| f.side != own.side && !f.is_down())
     {
         enemies += 1;
         enemy_centroid += f.pos;
