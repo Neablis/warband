@@ -26,6 +26,8 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
 - **Optimise large battles before expanding features** (2026-12-29)
   Mitchell, on lag at 500: "we might need to work on more optimizations on large battles before expanding
   the functionality to really hit the big battle goals".
+  What to do, how much each should win and what the player would notice:
+  `docs/specs/2027-01-01-performance-opportunities.md`.
 - **Morale and retreat** (2026-12-30)
   Mitchell: "at some point we will need moral system, because otherwise the player is always doomed to
   die in failed battles, retreating should not only be viable, but a real process to fight another day".

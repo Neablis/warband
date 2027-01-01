@@ -64,3 +64,26 @@ from M5 part 3's 11.7-13.0 on this VM, still over). `crowd-500` mean
 1.73-1.78 ms, p99 8.00-8.20 ms (inside budget, barely). The M6 perf
 gate box stays open on the measured number; the M1 Max run remains
 Mitchell's.
+
+## Much worse than recorded (2027-01-01, `7e7cc8f`, cloud VM, release, seed 1, timing alone)
+
+All built and timed on the same 4-core Xeon VM, first 60 seconds:
+
+| Commit | `mixed-500` mean | 99th percentile |
+|---|---|---|
+| `2c66a75` (M4) | 3.8 ms | 6.2 ms |
+| `aa3c098` (M5) | 4.8 ms | 6.5 ms |
+| `d44d2fa` (M6 as merged) | 11.4 ms | 39.5 ms |
+| `7e7cc8f` (now, three runs) | 11.0-11.1 ms | 37.1-38.4 ms |
+
+So this is a real slowdown that came in with M6, not the VM: at `2c66a75` this VM is within about 15% of
+the M1 Max runs above. It is not the 10.24 ms M6 part 7 recorded. 88% of a step is archers deciding, and
+over half is `bow_target_shootable` scanning everyone for a friend in the lane, for every enemy, on every
+step.
+
+In a throwaway copy, changing only the order of that function's checks took the 99th percentile to 18 ms
+with the same final state. Seven such fixes together took it to about 12 ms with the golden hashes
+unchanged, and two more that change fights slightly took it to 5 ms. None of it is built. The list, with
+numbers: `docs/specs/2027-01-01-performance-opportunities.md`.
+
+`crowd-500` now ends by rout after about 2 seconds (seeds 1 to 4), so its timing no longer says much.
