@@ -11,13 +11,13 @@ use sim::fighter::{FighterId, Side};
 use sim::terrain::{OverlayKind, TerrainKind};
 use sim::troops::TroopKind;
 
-use super::{SPARKS, SWOOSH_DOTS, TILE, TILES, Zoom};
+use super::{TILE, TILES, Zoom};
 use crate::SimState;
 use crate::figure::{self, BowState, Look, Pose, Rgb};
 use crate::terrain_art::{self, TileLook};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) enum Picture {
+pub(crate) enum Picture {
     Body(Look, Pose, Option<Rgb>),
     Weapon(Look, u8, bool),
     Bow(Look, u8, BowState),
@@ -176,21 +176,13 @@ fn grass() -> Vec<u8> {
 #[derive(Component)]
 pub(crate) struct Ground(pub(super) Vec2);
 
+/// What everyone has on screen for as long as they are in view.
 #[derive(Component, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part {
     Shadow,
     Body,
     Weapon,
     Shield,
-    Swoosh(u8),
-    Spark(u8),
-    /// The yellow ring at the feet of one who is pinned.
-    Ring,
-    Puff,
-    /// Over the head of the fighter a person controls.
-    Arrow,
-    /// The star where a shove has just landed.
-    Burst,
 }
 
 /// A sprite belonging to a fighter.
@@ -228,51 +220,27 @@ pub(crate) fn spawn(
     sim: Res<SimState>,
     mut drawn: Local<usize>,
     pieces: Query<(Entity, &Piece)>,
-    bars: Query<(Entity, &crate::bars::BarSprite)>,
 ) {
     let fighters = sim.world.fighters.len();
     // A fight with fewer in it has replaced the last one. An id is a place in
     // the list, so the sprites up to there serve whoever has it now.
     if fighters < *drawn {
-        let owned = pieces.iter().map(|(entity, p)| (entity, p.who));
-        for (entity, who) in owned.chain(bars.iter().map(|(entity, b)| (entity, b.who))) {
-            if usize::try_from(who.0).is_ok_and(|place| place >= fighters) {
+        for (entity, piece) in &pieces {
+            if usize::try_from(piece.who.0).is_ok_and(|place| place >= fighters) {
                 commands.entity(entity).despawn();
             }
         }
     }
     for f in sim.world.fighters.iter().skip(*drawn) {
-        let parts = [Part::Shadow, Part::Body, Part::Weapon, Part::Shield]
-            .into_iter()
-            .chain((0..SWOOSH_DOTS).map(Part::Swoosh))
-            .chain((0..SPARKS).map(Part::Spark))
-            .chain([Part::Ring, Part::Puff, Part::Arrow, Part::Burst]);
-        for part in parts {
-            // Plain shapes never change; the pictures are chosen every frame.
-            let sprite = match part {
-                Part::Swoosh(_) => {
-                    Sprite::from_color(Color::srgba(1.0, 1.0, 1.0, 0.6), Vec2::splat(2.0))
-                }
-                Part::Spark(_) => {
-                    Sprite::from_color(Color::srgb_u8(255, 240, 150), Vec2::splat(2.0))
-                }
-                Part::Shadow
-                | Part::Body
-                | Part::Weapon
-                | Part::Shield
-                | Part::Ring
-                | Part::Puff
-                | Part::Arrow
-                | Part::Burst => Sprite::default(),
-            };
+        for part in [Part::Shadow, Part::Body, Part::Weapon, Part::Shield] {
+            // The pictures are chosen every frame.
             commands.spawn((
                 Piece { who: f.id, part },
-                sprite,
+                Sprite::default(),
                 Transform::default(),
                 Visibility::Hidden,
             ));
         }
-        crate::bars::spawn(&mut commands, f.id);
     }
     *drawn = fighters;
 }

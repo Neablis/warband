@@ -34,8 +34,8 @@ const SLIDE: Duration = Duration::from_nanos(20 * (1_000_000_000 / 60));
 /// Art pixels from the feet to the middle of the arrow.
 pub(super) const ARROW_HEIGHT_OVER: f32 = 23.0;
 pub(super) const SWOOSH_DOTS: u8 = 7;
-/// Sparks thrown off a shield that blocks. The same sprites are the dust behind
-/// one who is shoved.
+/// Sparks thrown off a shield that blocks, and clods in the dust behind one who is
+/// shoved.
 pub(super) const SPARKS: u8 = 8;
 /// Steps after a shove lands that its burst, and its dust, are on screen.
 pub(super) const BURST_STEPS: u16 = 18;
@@ -93,13 +93,25 @@ pub(crate) fn layers(feet: impl Iterator<Item = f32>) -> Vec<f32> {
 }
 
 /// `layers` of everyone in the fight as they are drawn.
-pub(crate) fn layers_of(world: &World, alpha: f32, zoom: Zoom) -> Vec<f32> {
+fn layers_of(world: &World, alpha: f32, zoom: Zoom) -> Vec<f32> {
     layers(
         world
             .fighters
             .iter()
             .map(|f| snapped(feet(f, alpha), zoom).y),
     )
+}
+
+/// `layers_of` this frame, for whatever is drawn in the order of the bodies.
+#[derive(Resource, Default)]
+pub(crate) struct Layers(pub(super) Vec<f32>);
+
+impl Layers {
+    pub(crate) fn of(&self, who: FighterId) -> f32 {
+        let place = usize::try_from(who.0).ok();
+        let depth = place.and_then(|i| self.0.get(i));
+        depth.copied().unwrap_or_default()
+    }
 }
 
 /// The fighter with this id, which is also its place in the list.
@@ -115,16 +127,20 @@ pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
 }
 
 mod arrows;
+mod marks;
 mod place;
 mod sprites;
 pub(crate) mod terrain;
 
 pub(crate) use place::fighters;
 
-pub(crate) use arrows::{flying, marks};
+pub(crate) use arrows::{arrow_marks, flying};
+#[cfg(test)]
+pub(crate) use marks::Drawn;
+pub(crate) use marks::{Mark, Marks, Seen, lend_sprites};
 pub(crate) use sprites::{Art, Ground, setup, spawn};
 #[cfg(test)]
-pub(crate) use sprites::{Part, Piece};
+pub(crate) use sprites::{Part, Picture, Piece};
 
 /// Brings the camera to a zoom just asked for.
 pub(crate) fn lens(zoom: Res<Zoom>, mut camera: Single<&mut Projection, With<Camera2d>>) {
@@ -163,15 +179,6 @@ pub(super) fn show(sprite: &mut Mut<Sprite>, image: Handle<Image>) {
         .reborrow()
         .map_unchanged(|s| &mut s.image)
         .set_if_neq(image);
-}
-
-/// Colours and sizes a spark or a clod, likewise.
-pub(super) fn speck(sprite: &mut Mut<Sprite>, colour: Color, size: f32) {
-    let size = Some(Vec2::splat(size));
-    if sprite.color != colour || sprite.custom_size != size {
-        sprite.color = colour;
-        sprite.custom_size = size;
-    }
 }
 
 /// Where the shield is from the hand, in pixels.
@@ -270,7 +277,7 @@ pub(crate) fn camera(
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Ground>)>,
     mut grass: Query<(&Ground, &mut Transform)>,
-    shake: Res<Shake>,
+    (shake, mut view): (Res<Shake>, ResMut<Seen>),
     mut seen: Local<Watched>,
 ) {
     // A new fight is cut to, not slid to.
@@ -308,6 +315,7 @@ pub(crate) fn camera(
     seen.middle = Some(middle);
     let at = snapped(middle + seen.leaning + to_pixels(shake.offset()), zoom);
     camera.translation = at.extend(camera.translation.z);
+    view.0 = Rect::from_center_size(at, window.size() / zoom.scale());
     let under = (at / TILE).round() * TILE;
     for (Ground(offset), mut transform) in &mut grass {
         transform.translation = (under + *offset).extend(transform.translation.z);

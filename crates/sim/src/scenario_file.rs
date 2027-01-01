@@ -20,7 +20,7 @@ use crate::troops::Order;
 mod groups;
 
 pub use groups::{Class, Exception, Group, Shape, Slot, Terrain};
-use groups::{Place, check, too_near};
+use groups::{Place, check, room, too_near};
 
 /// The only version of the format there is.
 const VERSION: u32 = 1;
@@ -242,9 +242,10 @@ impl ScenarioFile {
             .filter(|&(other, _)| other != at)
             .flat_map(|(_, g)| (0..g.count).map(|i| g.place(i)))
             .collect();
+        let room = room();
         (0..group.count)
             .map(|i| group.place(i))
-            .any(|place| others.iter().any(|other| too_near(&place, other)))
+            .any(|place| others.iter().any(|other| too_near(&place, other, room)))
     }
 
     /// Refuses two bodies in one place, under any seed.
@@ -254,9 +255,10 @@ impl ScenarioFile {
             .iter()
             .flat_map(|g| (0..g.count).map(|i| (g.id.as_str(), g.place(i))))
             .collect();
+        let room = room();
         for (at, (id, place)) in places.iter().enumerate() {
             for (other_id, other) in places.iter().skip(at + 1) {
-                if too_near(place, other) {
+                if too_near(place, other, room) {
                     return Err(format!(
                         "scenario: bodies overlap, in groups `{id}` and `{other_id}` near {}",
                         place.pos
