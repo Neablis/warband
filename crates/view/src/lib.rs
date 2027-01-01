@@ -118,6 +118,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<draw::Seen>()
             .init_resource::<draw::Marks>()
             .init_resource::<draw::Layers>()
+            .init_resource::<draw::Fallen>()
             .init_resource::<draw::terrain::ShownTerrain>()
             .init_resource::<overlay::Overlays>()
             .init_resource::<Blend>()
@@ -159,6 +160,7 @@ impl Plugin for ViewPlugin {
                     draw::lens,
                     draw::camera,
                     draw::spawn,
+                    draw::note_fallen,
                     draw::fighters,
                     draw::arrow_marks,
                     bars::draw,
@@ -182,19 +184,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_camera_follows_the_zoom_in_the_program() -> Result<(), String> {
+    fn the_zoom_and_the_fallen_are_kept_up_with_in_the_program() -> Result<(), String> {
         let mut app = App::new();
         app.add_plugins(ViewPlugin);
         let lens = IntoSystem::into_system(draw::lens).system_type();
+        let fallen = IntoSystem::into_system(draw::note_fallen).system_type();
         let frame = app.get_schedule(Update).ok_or("no frame")?;
-        assert!(
-            frame
-                .graph()
-                .systems
-                .iter()
-                .any(|(_, system, _)| system.system_type() == lens),
-            "nothing brings the camera to the zoom"
-        );
+        let runs = |kind| {
+            let mut systems = frame.graph().systems.iter();
+            systems.any(|(_, system, _)| system.system_type() == kind)
+        };
+        assert!(runs(lens), "nothing brings the camera to the zoom");
+        assert!(runs(fallen), "no body would ever fade");
         Ok(())
     }
 

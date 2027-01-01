@@ -8,9 +8,9 @@ use sim::tuning::Tuning;
 use super::marks::{Mark, Marks, Seen};
 use super::sprites::{Art, Part, Picture, Piece};
 use super::{
-    AIM_HEIGHT, ARROW_HEIGHT_OVER, BURST_STEPS, CHAMPION, DUST_STEPS, Layers, RANK_DEPTH, SPARKS,
-    SWOOSH_DOTS, Zoom, cheer_hop, facing, feet, fighter, layers_of, pose, shield_from_hand, show,
-    snapped, to_pixels, turn_of,
+    AIM_HEIGHT, ARROW_HEIGHT_OVER, BURST_STEPS, CHAMPION, DUST_STEPS, Fallen, Layers, RANK_DEPTH,
+    SPARKS, SWOOSH_DOTS, Zoom, cheer_hop, facing, feet, fighter, layers_of, pose, shield_from_hand,
+    show, snapped, to_pixels, turn_of,
 };
 use crate::SimState;
 use crate::feel::{AWAY_STEPS, Flash, Flashes};
@@ -29,7 +29,7 @@ fn furthest(tuning: &Tuning) -> f32 {
 pub(crate) fn fighters(
     (sim, time): (Res<SimState>, Res<Time<Fixed>>),
     (flashes, zoom, seen): (Res<Flashes>, Res<Zoom>, Res<Seen>),
-    (mut layers, mut marks): (ResMut<Layers>, ResMut<Marks>),
+    (mut layers, mut marks, fallen): (ResMut<Layers>, ResMut<Marks>, Res<Fallen>),
     (mut art, mut images): (ResMut<Art>, ResMut<Assets<Image>>),
     mut pieces: Query<(&Piece, &mut Sprite, &mut Transform, &mut Visibility)>,
 ) {
@@ -44,6 +44,7 @@ pub(crate) fn fighters(
         seen: *seen,
         furthest: furthest(&sim.world.tuning),
         layers: &layers,
+        fallen: &fallen,
         // Asking looks for a survivor on each side, so once a frame and not
         // once for everyone.
         winner: sim.world.winner(),
@@ -84,6 +85,7 @@ struct Frame<'a> {
     seen: Seen,
     furthest: f32,
     layers: &'a Layers,
+    fallen: &'a Fallen,
     winner: Option<Side>,
 }
 
@@ -102,6 +104,8 @@ struct Spot {
     down: bool,
     /// For one who got away, the share of the way out of sight.
     leaving: Option<f32>,
+    /// How much of them shows, from 0 to 1: less as one gets away or a body fades.
+    left: f32,
 }
 
 impl Frame<'_> {
@@ -115,6 +119,10 @@ impl Frame<'_> {
         } else {
             None
         };
+        let left = (1.0 - leaving.unwrap_or(0.0)) * self.fallen.left(f.id);
+        if left <= 0.0 {
+            return None;
+        }
         // One on the way out is carried on past where the fight left them.
         let run = to_pixels(f.facing * AWAY_METRES * leaving.unwrap_or(0.0));
         let at = snapped(feet(f, self.alpha) + run, self.zoom);
@@ -138,6 +146,7 @@ impl Frame<'_> {
             up,
             down: f.stance == Stance::Down && !f.escaped,
             leaving,
+            left,
         })
     }
 
@@ -152,11 +161,10 @@ impl Frame<'_> {
         images: &mut Assets<Image>,
     ) -> Option<Vec3> {
         if matches!(part, Part::Shadow | Part::Body) {
-            let left = 1.0 - spot.leaving.unwrap_or(0.0);
             sprite
                 .reborrow()
                 .map_unchanged(|s| &mut s.color)
-                .set_if_neq(Color::WHITE.with_alpha(left));
+                .set_if_neq(Color::WHITE.with_alpha(spot.left));
         }
         match part {
             Part::Shadow => {

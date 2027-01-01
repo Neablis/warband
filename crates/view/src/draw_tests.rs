@@ -119,6 +119,7 @@ fn a_ring_while_pinned_and_a_puff_while_resisting() -> Result<(), String> {
     world.init_resource::<Zoom>();
     world.init_resource::<Seen>();
     world.init_resource::<Layers>();
+    world.init_resource::<Fallen>();
     world.init_resource::<Marks>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
@@ -189,6 +190,7 @@ fn the_burst_and_dust_start_where_the_shove_landed() -> Result<(), String> {
     world.init_resource::<Zoom>();
     world.init_resource::<Seen>();
     world.init_resource::<Layers>();
+    world.init_resource::<Fallen>();
     world.init_resource::<Marks>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
@@ -267,6 +269,7 @@ fn a_shove_cuts_no_air() -> Result<(), String> {
     world.init_resource::<Zoom>();
     world.init_resource::<Seen>();
     world.init_resource::<Layers>();
+    world.init_resource::<Fallen>();
     world.init_resource::<Marks>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
@@ -320,6 +323,7 @@ fn drawn() -> Result<bevy::prelude::World, String> {
     world.init_resource::<Zoom>();
     world.init_resource::<Seen>();
     world.init_resource::<Layers>();
+    world.init_resource::<Fallen>();
     world.init_resource::<Marks>();
     world.init_resource::<Shake>();
     world.init_resource::<Art>();
@@ -391,6 +395,7 @@ fn the_camera_is_brought_to_the_zoom() -> Result<(), String> {
     world.init_resource::<Zoom>();
     world.init_resource::<Seen>();
     world.init_resource::<Layers>();
+    world.init_resource::<Fallen>();
     world.init_resource::<Marks>();
     let view = world
         .spawn((
@@ -534,6 +539,7 @@ fn one_who_gets_away_runs_out_of_sight_and_leaves_no_body() -> Result<(), String
     world.init_resource::<Zoom>();
     world.init_resource::<Seen>();
     world.init_resource::<Layers>();
+    world.init_resource::<Fallen>();
     world.init_resource::<Marks>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
@@ -563,6 +569,36 @@ fn one_who_gets_away_runs_out_of_sight_and_leaves_no_body() -> Result<(), String
     let (seen, lies, _) = look(&mut world)?;
     assert!(!seen, "left a body behind");
     assert!(lies, "the killed one is gone too");
+    Ok(())
+}
+
+#[test]
+fn a_body_fades_once_there_are_too_many_and_then_is_gone() -> Result<(), String> {
+    let mut world = drawn()?;
+    let mut fight = crate::draw::crowd(1)?;
+    for f in &mut fight.fighters {
+        f.stance = Stance::Down;
+    }
+    world.resource_mut::<SimState>().world = fight;
+    world.run_system_once(spawn).map_err(|e| e.to_string())?;
+    let mut alphas = |steps: u32| -> Result<Vec<Option<f32>>, String> {
+        world.resource_mut::<SimState>().world.tick = steps;
+        let run = world.run_system_once(note_fallen);
+        run.and_then(|()| world.run_system_once(fighters))
+            .map_err(|e| e.to_string())?;
+        let mut pieces = world.query::<(&Piece, &Sprite, &Visibility)>();
+        let of = |who: u32| {
+            let body = pieces
+                .iter(&world)
+                .find(|(p, ..)| p.who == FighterId(who) && p.part == Part::Body);
+            body.filter(|(.., v)| **v != Visibility::Hidden)
+                .map(|(_, sprite, _)| sprite.color.alpha())
+        };
+        Ok([0, 1].map(of).to_vec())
+    };
+    assert_eq!(alphas(0)?, [Some(1.0), Some(1.0)]);
+    assert_eq!(alphas(60)?, [Some(0.5), Some(1.0)], "half way");
+    assert_eq!(alphas(120)?, [None, Some(1.0)], "the oldest still shows");
     Ok(())
 }
 

@@ -52,7 +52,7 @@ mod marks;
 
 pub use look::{Ancestry, Look, shadow, team_colour};
 use look::{Palette, palette};
-pub use marks::{arrow, burst, landing, patch, puff, ring, spent_arrow};
+pub use marks::{arrow, arrow_pile, burst, landing, patch, pile_size, puff, ring, spent_arrow};
 
 const OUTLINE: Rgb = [24, 16, 28];
 const DARK: Rgb = [32, 24, 32];

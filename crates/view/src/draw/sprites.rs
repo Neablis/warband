@@ -16,7 +16,7 @@ use crate::SimState;
 use crate::figure::{self, BowState, Look, Pose, Rgb};
 use crate::terrain_art::{self, TileLook};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Picture {
     Body(Look, Pose, Option<Rgb>),
     Weapon(Look, u8, bool),
@@ -42,6 +42,10 @@ pub(crate) enum Picture {
     Landing,
     /// An arrow lying on the ground.
     SpentArrow,
+    /// Several lying together, or more than that if `big`.
+    ArrowPile {
+        big: bool,
+    },
 }
 
 /// Every picture painted so far.
@@ -137,6 +141,10 @@ fn paint(picture: Picture) -> Image {
             figure::SPENT_HEIGHT,
             figure::spent_arrow(),
         ),
+        Picture::ArrowPile { big } => {
+            let (width, height) = figure::pile_size(big);
+            (width, height, figure::arrow_pile(big))
+        }
     };
     Image::new(
         Extent3d {

@@ -126,6 +126,15 @@ Milliseconds a step, `mixed-2000`, seed 1, averaged over the four seconds before
 After that it only falls, to 6 at 100 seconds. 126 fights, every scenario, run up to a minute each,
 end in the same state as with the old code. The worst moment left is the first clash, at about 12 seconds: B3 and B4.
 
+### Piles of arrows and fading bodies
+
+Asked for by Mitchell after the same battle, and chosen from a mockup. It tidies the field more than it speeds it
+up. Arrows on the ground in the same 2 m square are one picture: one, two to nine, or ten and more. Only
+the latest 300 bodies are kept, and the oldest fade over two seconds (`draw/fallen.rs`). Both are only drawn: in the
+fight every arrow and body is still there, and an archer's arrows show as a pile once the body fades.
+
+A minute into `mixed-2000`, 599 arrows are 153 pictures before the faded archers' are added, and 300 of 743 bodies show.
+
 **The rest of this file is the list as it was written before that.** "Today" below means `7e7cc8f`.
 
 ## The short version
