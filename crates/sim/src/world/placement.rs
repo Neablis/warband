@@ -106,6 +106,8 @@ impl World {
         if self.standing_at(at) == 0 {
             return false;
         }
+        let line = self.planned_line(id, anchor);
+        self.keep_wall(at, anchor);
         self.squads[at].anchor = anchor;
         self.squads[at].order = SquadOrder::MoveTo(anchor);
         self.squads[at].issued_tick = self.tick;
@@ -123,7 +125,7 @@ impl World {
         });
         self.dress_homes(at, anchor);
         let facing = anchor.facing.normalize_or_zero();
-        for (member, slot) in self.planned_line(id, anchor).places {
+        for (member, slot) in line.places {
             if let Some(f) = self
                 .fighters
                 .get_mut(usize::try_from(member.0).unwrap_or(usize::MAX))

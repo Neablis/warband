@@ -35,6 +35,36 @@ impl SquadExtra {
 }
 
 impl World {
+    /// Whether a squad sent to stand at `anchor` stands there as a wall: with
+    /// the shield wall on, or ordered on, and if it is a wall now by holding.
+    pub(super) fn walled_at(&self, at: usize, anchor: Anchor) -> bool {
+        let extra = &self.squad_extra[at];
+        let told = extra
+            .pending
+            .iter()
+            .rev()
+            .find_map(|(order, _)| match order {
+                SquadOrder::ShieldWall(locked) => Some(*locked),
+                _ => None,
+            });
+        told.unwrap_or_else(|| {
+            let id = self.squads[at].id;
+            let holds = extra.wall_ordered(self.squads[at].anchor.shape)
+                && anchor.shape == Formation::Line
+                && self.order_applies(id, SquadOrder::ShieldWall(true));
+            extra.shield_wall || holds
+        })
+    }
+
+    /// Turns the shield wall on for a wall about to be sent to `anchor`. It was
+    /// one by holding, and would come apart with the order to hold gone.
+    pub(super) fn keep_wall(&mut self, at: usize, anchor: Anchor) {
+        let told = |(order, _): &(SquadOrder, u32)| matches!(order, SquadOrder::ShieldWall(_));
+        if !self.squad_extra[at].pending.iter().any(told) {
+            self.squad_extra[at].shield_wall = self.walled_at(at, anchor);
+        }
+    }
+
     /// Gives every standing shield of a squad in shield wall its place.
     pub(super) fn form_walls(&mut self) {
         for f in &mut self.fighters {

@@ -189,7 +189,8 @@ Mitchell, 2027-01-01: a spear instead of a sword, and a shield wall that is a re
 - **Spear.** Half as long again as a sword and half as wide a sweep: it pokes straight ahead. A heavy
   that lands drives the man back 1.5 m, out of a sword's reach.
 - **When there is a wall.** Shields holding in a line are a wall. The shield wall order (H) keeps it
-  while they move. Any other shape or order is no wall.
+  while they move. Any other shape or order is no wall. A wall drawn a new line stays one: its shield
+  wall is turned on, and H turns it off.
 - **What it does.** They stand 0.9 m apart and nobody comes through from the front, walking or dashing.
   They thrust from behind their shields. Standing at his place, a shield also gets his guard and breath
   back with the shield up, blows and arrows cost him less, and his poke hurts 1.73 times as much, as
@@ -199,7 +200,7 @@ Mitchell, 2027-01-01: a spear instead of a sword, and a shield wall that is a re
   Shields who do not fit between the rocks stand in the rank behind.
 - **What the commander sees.** The line being drawn shows each soldier's real place, and with the shield
   wall on, a thick bar along the front as far as nobody gets through. It stops short where there is a
-  way round. With the wall off there is no bar, as a drawn line alone is not a wall.
+  way round. With the wall off there is no bar.
 
 ## 9. How it is built
 

@@ -234,7 +234,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                 ),
                 (
                     "H",
-                    "keep the shield wall while moving; shields holding in a line are one already",
+                    "shield wall on or off; shields holding in a line are one already, and stay one when you draw them a new line",
                 ),
                 (
                     "P + click/drag",

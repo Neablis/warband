@@ -740,11 +740,19 @@ mod summary_tests {
             "the drag in hand went invisible while running"
         );
         // Preview is circles with a facing tick each: one short
-        // line per circle, no line across, no label.
+        // line per circle, no label. The bar of a wall is its own kind.
         let ghost = ghost_marks(&planned, &fight, true);
         let lines = ghost
             .iter()
-            .filter(|m| matches!(m, OverlayMark::Line { .. }))
+            .filter(|m| {
+                matches!(
+                    m,
+                    OverlayMark::Line {
+                        kind: MarkKind::Drag,
+                        ..
+                    }
+                )
+            })
             .count();
         assert_eq!(lines, circles(&ghost), "preview lines: {ghost:?}");
         assert!(

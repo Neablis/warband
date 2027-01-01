@@ -323,6 +323,9 @@ impl World {
                 }
             }
         }
+        if let SquadOrder::MoveTo(anchor) = order {
+            self.keep_wall(at, anchor);
+        }
         let latency = self.order_latency(at);
         let lands = self.tick.saturating_add(latency);
         self.squads[at].order = order;

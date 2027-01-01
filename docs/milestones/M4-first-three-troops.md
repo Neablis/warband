@@ -572,6 +572,6 @@ What was tuned, and why:
 |---|---|---|---|
 | company-archers-hold | 18 to 20 | 16 | 35, archers fire anyway |
 | company-shield-archer | 17 to 21 | 10 | 31, archers fire anyway |
-| company-guards-archers | 31 to 32, 14 of them round the north | 15 | 29, shields slide north, warriors beside the archers |
+| company-guards-archers | 31 to 32, 14 of them round the north | 15 | 32, shields slide north, warriors beside the archers |
 | company-mixed | 26 to 28 | 12 | 32, shields and warriors advance |
 | chain-3-the-army | 81 to 97 | 9 | 35, warriors advance |

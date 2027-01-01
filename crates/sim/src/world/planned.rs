@@ -25,11 +25,10 @@ struct Stood {
 }
 
 impl World {
-    /// Where the squad would stand if it were sent to `anchor`. Sent there it
-    /// is a wall only if the shield wall is on, or ordered on.
+    /// Where the squad would stand if it were sent to `anchor`.
     pub fn planned_line(&self, id: SquadId, anchor: Anchor) -> PlannedLine {
         self.squad_at(id).map_or_else(PlannedLine::default, |at| {
-            self.line_along(at, anchor, self.ordered_shield_wall(id))
+            self.line_along(at, anchor, self.walled_at(at, anchor))
         })
     }
 
