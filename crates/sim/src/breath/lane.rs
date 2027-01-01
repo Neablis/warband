@@ -37,8 +37,11 @@ pub(crate) fn lane_shove(
         let target = &fighters[i];
         let braced =
             target.stance == Stance::Guarding && states.get(i).is_some_and(VerbState::braced);
-        let resisted =
-            braced || tuning.pin_steps == 0 || target.pinned_left > 0 || target.pin_immune_left > 0;
+        let resisted = braced
+            || wall_faces(target, pos)
+            || tuning.pin_steps == 0
+            || target.pinned_left > 0
+            || target.pin_immune_left > 0;
         let target_id = target.id;
         if resisted {
             events.push(Event::ShoveResisted {
@@ -49,7 +52,7 @@ pub(crate) fn lane_shove(
         }
         let target = &mut fighters[i];
         target.pinned_left = tuning.pin_steps;
-        lane_knock(target, dir, verbs.lane_distance, tuning);
+        knock_back(target, dir, verbs.lane_distance, tuning);
         if matches!(target.stance, Stance::Dodging { .. }) {
             target.stance = Stance::Ready;
         }

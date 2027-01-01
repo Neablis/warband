@@ -91,6 +91,22 @@ pub struct Remembered {
     pub left: u16,
 }
 
+/// A shield's place in a formed wall, worked out afresh each step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WallPlace {
+    /// Where it belongs, and which way the whole wall faces.
+    pub slot: Vec2,
+    pub facing: Vec2,
+    pub squad: crate::company::SquadId,
+    /// 0 is the front rank.
+    pub rank: usize,
+    /// Counted along the rank, so that neighbours differ by one.
+    pub file: usize,
+    /// Whether the wall stands its ground and does not march. Only then do
+    /// the locked shields bear a blow together and rest who is behind them.
+    pub planted: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fighter {
     pub id: FighterId,
@@ -185,6 +201,9 @@ pub struct Fighter {
     pub squad_coherence: f32,
     /// Shields locked, by toggle or by holding rank dressed.
     pub shield_wall_locked: bool,
+    /// Its place among the shields beside it, once there are any: see
+    /// `World::form_walls`. `None` out of a wall.
+    pub wall: Option<WallPlace>,
     /// The current swing is a warrior lunge step-in.
     pub lunge_swing: bool,
     /// Steps before this warrior may lunge-step again.
@@ -198,6 +217,12 @@ pub struct Fighter {
 }
 
 impl Fighter {
+    /// Whether it stands in a planted wall, whose locked shields bear
+    /// blows and arrows together.
+    pub(crate) fn in_planted_wall(&self) -> bool {
+        self.wall.is_some_and(|place| place.planted)
+    }
+
     /// Out of the fight for good. Asked of everyone by everyone, so it looks only at
     /// which stance this is and not at what the stance holds.
     #[inline]

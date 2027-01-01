@@ -53,8 +53,8 @@ pub(crate) use company::{company, company_marks_in_seat};
 pub(crate) use placement::is_standing;
 pub use placement::{
     ClickPress, Drag, DragMode, OrderKey, Preset, PresetRow, click_press, fighter_of, order_label,
-    place_pre_battle, planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions,
-    standing, toggled_order,
+    planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions, standing,
+    toggled_order,
 };
 pub use summary::{SquadSummary, squad_label, squad_summary};
 
@@ -156,18 +156,14 @@ pub(crate) fn arcs(
         // Around the body's middle on screen, where aim is taken from.
         let at = snapped(feet(f, time.overstep_fraction()), *zoom);
         let centre = at + Vec2::new(0.0, AIM_HEIGHT);
-        let numbers = match shown(f) {
-            AttackKind::Quick => &tuning.quick,
-            AttackKind::Heavy => &tuning.heavy,
-            AttackKind::Shove | AttackKind::Arrow => &tuning.shove,
-        };
+        let (reach, arc_deg) = sim::combat::weapon::shape(tuning, f.troop, shown(f));
         // A blow lands on a body whose edge is inside this.
-        let reach = to_pixels(Vec2::new(numbers.reach, 0.0)).x;
+        let reach = to_pixels(Vec2::new(reach, 0.0)).x;
         arc(
             &mut gizmos,
             centre,
             f.facing,
-            numbers.arc_deg,
+            arc_deg,
             reach,
             Color::srgb(1.0, 0.35, 0.25),
         );
@@ -416,7 +412,7 @@ pub(crate) fn squad_labels(
     let marks = if on.debug && sim.world.winner().is_none() {
         company_marks_in_seat(
             &snapshot,
-            &sim.world.fighters,
+            &sim.world,
             sim.world.tick,
             ui.as_ref().and_then(|ui| ui.selected),
             ui.as_ref().and_then(|ui| ui.drag.as_ref()),

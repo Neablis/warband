@@ -27,11 +27,12 @@ pub(super) fn lunge_step(
     if !matches!(f.stance, Stance::Ready | Stance::Guarding) || f.pinned_left > 0 {
         return None;
     }
-    let reach = tuning.quick.reach + tuning.body_radius;
+    let (reach, arc_deg) = weapon::shape(tuning, f.troop, AttackKind::Quick);
+    let reach = reach + tuning.body_radius;
     let target = fighters
         .iter()
         .filter(|t| t.side != f.side && t.stance != Stance::Down && !t.routed)
-        .filter(|t| within_arc(f.pos, f.facing, t.pos, tuning.quick.arc_deg))
+        .filter(|t| within_arc(f.pos, f.facing, t.pos, arc_deg))
         .min_by(|a, b| f.pos.distance(a.pos).total_cmp(&f.pos.distance(b.pos)))?;
     let distance = f.pos.distance(target.pos);
     if distance <= reach - 0.1 || distance > reach + tuning.orders.warrior_lunge_distance {

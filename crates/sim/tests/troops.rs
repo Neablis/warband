@@ -78,11 +78,17 @@ fn the_three_types_carry_the_design_numbers() {
     let row = tuning.classes.shield;
     assert_eq!((row.health, row.guard), (100.0, 150.0));
     assert_eq!(row.guard_arc_deg, 160.0);
-    assert_eq!(row.walk_speed, 2.4);
+    assert_eq!(row.walk_speed, 2.8);
     // Heavy front, exposed flank (M7 arrow armor).
     assert_eq!((row.arrow_mult_front, row.arrow_mult_flank), (0.35, 1.2));
-    assert_eq!((row.quick_health, row.quick_guard), (15.0, 20.0));
+    assert_eq!((row.quick_health, row.quick_guard), (11.0, 20.0));
     assert_eq!((row.heavy_health, row.heavy_guard), (25.0, 35.0));
+    // A spear: half as long again as a sword, half as wide a sweep.
+    let spear = row.weapon;
+    assert_eq!(
+        (spear.reach_mult, spear.arc_mult, spear.heavy_push),
+        (1.5, 0.5, 1.5)
+    );
 
     let warrior = troop(TroopKind::Warrior);
     assert!(!warrior.guard_stops_arrows && warrior.has_heavy && !warrior.has_bow);
@@ -1629,9 +1635,9 @@ fn class_stats_are_sweepable_data_with_todays_defaults() {
     let shield = &tuning.classes.shield;
     assert_eq!(
         (shield.health, shield.guard, shield.walk_speed),
-        (100.0, 150.0, 2.4)
+        (100.0, 150.0, 2.8)
     );
-    assert_eq!((shield.quick_health, shield.heavy_guard), (15.0, 35.0));
+    assert_eq!((shield.quick_health, shield.heavy_guard), (11.0, 35.0));
     let archer = &tuning.classes.archer;
     assert_eq!((archer.health, archer.guard), (80.0, 60.0));
     assert_eq!(archer.bow.arrows, 20);

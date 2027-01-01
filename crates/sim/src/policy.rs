@@ -156,7 +156,7 @@ fn scripted(player: Player, world: &World, me: FighterId) -> Command {
         return Command::default();
     };
     let face = enemy.pos - own.pos;
-    let reach = world.tuning.quick.reach + world.tuning.body_radius - 0.1;
+    let reach = crate::execution::quick_range(world, own);
     let in_reach = face.length() <= reach;
     // Never for a swing it cannot pay for. What the game remembers of a press is not
     // shown to a player, so it has no part in when the next one comes.

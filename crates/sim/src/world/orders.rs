@@ -82,8 +82,10 @@ impl World {
     /// stand, what their squad is executing, and what this step's
     /// commands ask of them. Runs before the step resolves, so the
     /// buff an action gets is the compliance its actor had when they
-    /// chose it.
+    /// chose it. The walls are formed first, as a place in one is where
+    /// its owner's order puts him.
     pub(super) fn refresh_order_states(&mut self, commands: &[Command]) {
+        self.form_walls();
         let rows = self.tuning.orders.clone();
         let centres = side_centres(&self.fighters);
         // First pass: scores and buffs, squad by squad.
@@ -128,7 +130,10 @@ impl World {
                 // The dressed slot, as execution dresses it: ranks
                 // behind the facing included, or a deep formation
                 // could never read as following its order.
-                let slot = squad.anchor.dressed_slot(index, standing.len());
+                let slot = match f.wall {
+                    Some(place) => place.slot,
+                    None => squad.anchor.dressed_slot(index, standing.len()),
+                };
                 let anchor_score = falloff(
                     f.pos.distance(slot),
                     rows.anchor_full_metres,
@@ -166,9 +171,7 @@ impl World {
                 f.order_role_score = role_score;
                 f.order_order_score = order_score;
                 f.order_buff = buff;
-                // Holding rank dressed is a wall; the ShieldWall
-                // toggle locks it under any other order too.
-                f.shield_wall_locked = extra.shield_wall || extra.executing == SquadOrder::HoldRank;
+                f.shield_wall_locked = extra.wall_ordered(squad.anchor.shape);
             }
             coherence[at] = if standing.is_empty() {
                 0.0

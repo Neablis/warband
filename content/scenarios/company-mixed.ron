@@ -1,9 +1,9 @@
 // Mixed company vs a charge: a few high-level troops (4 level 5
 // shields, 4 level 5 warriors on the flanks, 6 level 3 archers
-// behind) against 26 level 1 warriors charging. Starts paused in
+// behind) against 28 level 1 warriors charging. Starts paused in
 // the command seat: holding rank loses mostly, so order something -
-// advancing or committing the shields to meet the charge, warriors
-// in from the flanks, is the decision that wins. Q is the command
+// sending the shields and the warriors forward together to meet the
+// charge is the decision that wins. Q is the command
 // seat, E selects the next squad, Z hold, X advance, B charge,
 // G fire/hold fire, H shield wall; drag a squad to place it,
 // right-drag to face and widen it, Alt+click or Enter to possess a
@@ -15,7 +15,7 @@
         (id: "blue-warriors-north", side: Blue, count: 2, class: Warrior, levels: [5], order: Some(Hold), at: (-3.8, 5.4), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-warriors-south", side: Blue, count: 2, class: Warrior, levels: [5], order: Some(Hold), at: (-3.8, -5.4), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
-        (id: "red-charge", side: Red, count: 26, class: Warrior, levels: [1], order: Some(Advance), at: (10.0, 0.0), shape: Line(ranks: 3, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 28, class: Warrior, levels: [1], order: Some(Advance), at: (10.0, 0.0), shape: Line(ranks: 3, spacing: 1.2)),
     ],
     player: Some((group: "blue-shields", slot: 0)),
 )

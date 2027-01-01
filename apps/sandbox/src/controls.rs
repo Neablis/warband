@@ -218,7 +218,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                 ),
                 (
                     "Left-drag anywhere",
-                    "draw the formation line: press and release are its ends (place, width, facing)",
+                    "draw the formation line: press and release are its ends (place, width, facing). With the shield wall on, the thick bar is where nobody gets through",
                 ),
                 (
                     "X / C / B",
@@ -234,7 +234,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                 ),
                 (
                     "H",
-                    "shield wall on or off. The button only appears for squads it applies to (shields)",
+                    "shield wall on or off; shields holding in a line are one already, and stay one when you draw them a new line",
                 ),
                 (
                     "P + click/drag",

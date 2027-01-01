@@ -20,8 +20,8 @@ export const WARN_AT = 510;
 // Exact production counts on main 2c66a75 (2026-12-30). Lower or delete an
 // entry when its file shrinks; never raise one to get past a red check.
 export const GRANDFATHERED = {
-  "crates/sim/src/ai.rs": 1045,
-  "crates/sim/src/combat.rs": 824,
+  "crates/sim/src/ai.rs": 948,
+  "crates/sim/src/combat.rs": 766,
   "crates/sim/src/fun.rs": 730,
 };
 

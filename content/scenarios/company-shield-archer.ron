@@ -1,17 +1,17 @@
 // Shields and archers against a flank: 5 level 5 shields and 6
-// level 3 archers against 17 level 1 warriors coming in on the
+// level 3 archers against 21 level 1 warriors coming in on the
 // north flank. Starts paused in the command seat: holding the
-// starting line loses almost always - the flank walks round it.
-// Advance the shields to meet them (or drag the shield line to
-// face the flank) and keep the archers behind the shields. A drawn
-// line turns to face the flank itself; Z hold rank anchors it.
-// Alt+click or Enter possesses, Q returns to the command seat.
+// starting line loses mostly - the flank walks round it while the
+// archers wait for a clear shot. Possess a soldier (Alt+click or
+// Enter), pick the archers with 3 and press G to fire anyway, which
+// wins. Turning both lines to face the flank helps; sending the
+// shields out alone loses. Q returns to the command seat.
 (
     version: 1, line_fight: true,
     groups: [
         (id: "blue-shields", side: Blue, count: 5, class: Shield, levels: [5], order: Some(Hold), at: (-3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
-        (id: "red-flank", side: Red, count: 17, class: Warrior, levels: [1], order: Some(Advance), at: (13.0, 13.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-flank", side: Red, count: 21, class: Warrior, levels: [1], order: Some(Advance), at: (13.0, 13.0), shape: Line(ranks: 2, spacing: 1.2)),
     ],
     player: Some((group: "blue-shields", slot: 0)),
 )
