@@ -30,6 +30,14 @@ pub const PUFF_HEIGHT: u32 = 9;
 pub const ARROW_WIDTH: u32 = 9;
 pub const ARROW_HEIGHT: u32 = 7;
 pub const BURST_SIZE: u32 = 36;
+/// Width and height of the glow where arrows are about to land.
+pub const PATCH_SIZE: u32 = 52;
+/// How many strengths of glow there are.
+pub const PATCH_LEVELS: u8 = 4;
+/// Width and height of the ring where one arrow is about to land.
+pub const LANDING_SIZE: u32 = 19;
+pub const SPENT_WIDTH: u32 = 17;
+pub const SPENT_HEIGHT: u32 = 9;
 /// The ground mark under a fighter's feet: a soft shadow rimmed in
 /// the team colour, so the side reads on any ground.
 pub const SHADOW_WIDTH: u32 = 18;
@@ -44,7 +52,7 @@ mod marks;
 
 pub use look::{Ancestry, Look, shadow, team_colour};
 use look::{Palette, palette};
-pub use marks::{arrow, burst, puff, ring};
+pub use marks::{arrow, burst, landing, patch, puff, ring, spent_arrow};
 
 const OUTLINE: Rgb = [24, 16, 28];
 const DARK: Rgb = [32, 24, 32];
