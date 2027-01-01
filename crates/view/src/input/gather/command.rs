@@ -8,8 +8,8 @@ use sim::troops::TroopKind;
 
 use crate::SimState;
 use crate::overlay::{
-    ClickPress, CommandUi, Drag, OrderKey, Preset, Seat, click_press, preset_anchors, standing,
-    toggled_order,
+    ClickPress, CommandUi, Drag, OrderKey, Preset, Seat, click_press, is_standing, preset_anchors,
+    standing, toggled_order,
 };
 
 pub use super::pick::queue_panel_order;
@@ -116,7 +116,7 @@ pub(super) fn command_seat(
     // E changes the selected squad in either seat (Shift+E walks
     // back), so it can be picked before Q. Tab stays next-fighter.
     if keys.just_pressed(KeyCode::KeyE) || pad.next || pad.prev {
-        let snapshot = sim.world.company_snapshot();
+        let snapshot = sim.world.squads_snapshot();
         let side = sim
             .driver
             .possessed
@@ -132,7 +132,7 @@ pub(super) fn command_seat(
         ui.drag = None;
         return false;
     }
-    let snapshot = sim.world.company_snapshot();
+    let snapshot = sim.world.squads_snapshot();
     ui.planned.retain(|(id, anchor)| {
         snapshot
             .squads
@@ -373,12 +373,7 @@ fn command_keys(
                     s.members
                         .iter()
                         .copied()
-                        .filter(|id| {
-                            sim.world
-                                .fighters
-                                .iter()
-                                .any(|f| f.id == *id && f.stance != Stance::Down)
-                        })
+                        .filter(|id| is_standing(&sim.world.fighters, *id))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -426,17 +421,12 @@ fn swap_seat(
                 ui.returned_to_command(sim.world.adoption_events());
             }
             None => {
-                let standing = |id: &FighterId| {
-                    sim.world
-                        .fighters
-                        .iter()
-                        .any(|f| f.id == *id && f.stance != Stance::Down)
-                };
+                let standing = |id: &FighterId| is_standing(&sim.world.fighters, *id);
                 let who = ui
                     .last_possessed
                     .filter(standing)
                     .or_else(|| {
-                        let snapshot = sim.world.company_snapshot();
+                        let snapshot = sim.world.squads_snapshot();
                         snapshot
                             .squads
                             .iter()

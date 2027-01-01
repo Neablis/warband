@@ -406,7 +406,7 @@ pub(crate) fn order_strip(ui: &mut egui::Ui, view: &PanelView<'_>) {
     if battle_over(view) || view.sim.driver.possessed.is_some() {
         return;
     }
-    let snapshot = view.sim.world.company_snapshot();
+    let snapshot = view.sim.world.squads_snapshot();
     let Some(id) = view.selected else { return };
     let Some(shown) = orders_shown(view, &snapshot, id) else {
         return;

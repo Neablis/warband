@@ -81,6 +81,28 @@ allows, and 703 are still standing. So at 2,000 the fight, not the drawing, is t
 entries for that. Checking such a file for bodies that overlap took a quarter of a second each time the
 program started, and now takes a few milliseconds for all the scenarios together.
 
+### D10, marking the squads
+
+The entry blamed making the squad summary several times a frame. Timed by itself, that is almost free: 0.007 ms at
+500 and 0.025 at 2,000. The time went on marking the squads, twice a frame: each member was found by
+reading the whole list of soldiers, 0.86 ms a go at 2,000. Where there are auras the summary does cost (0.21 ms for
+`chain-3-the-army`, with 127 soldiers and 48 auras), for who each one reaches, which only debug shows.
+
+So a soldier is now looked up by their place in the list (`fighter_of`), a squad that is not drawn is skipped
+first, and the auras are left out unless debug is on (`squads_snapshot`). No summary is kept between uses, so
+none can be out of date after a restart or an order given while paused.
+
+Milliseconds to prepare a frame, measured as for D2 and D3, old and new in turn, three runs each:
+
+| Fight | Before | After |
+|---|---|---|
+| `mixed-500` | 1.9 to 2.4 | 1.8 to 1.9 |
+| `chain-3-the-army` (from step 5) | 2.4 to 2.8 | 1.4 to 1.5 |
+| `mixed-2000` | 5.6 | 3.2 to 3.6 |
+
+At 500 the gain is about 0.1 ms, within the noise. The picture is the same: 836,492 marks from 285
+moments of six fights, with and without debug, match the old code's exactly.
+
 **The rest of this file is the list as it was written before that.** "Today" below means `7e7cc8f`.
 
 ## The short version
@@ -173,7 +195,6 @@ step 400, so their worst moments are still to come. Read those rows as a compari
 | D6 | Simpler animation far away | 10 to 30% of drawing (estimate) | slight | small |
 | D7 | The dead become part of the ground | grows with the dead (estimate) | none | medium |
 | D9 | One ground picture | 0.05 to 0.2 ms now, more with terrain (estimate) | none | small |
-| D10 | Ask for the squad summary once a step | most of what is left of a frame (profiled) | none | small |
 | D11 | Paint every picture before the fight | removes stutters (estimate) | none, smoother | small |
 | D12 | Far crowds as one block | needed past 2,000 on screen (estimate) | noticeable | large |
 | E2 | Fight on its own thread | up to the whole step a frame (estimate) | none | medium |
@@ -245,7 +266,7 @@ No retuning and no playtest needed. Do these first.
 
 ### A10. Lists that only grow
 - **Slow because:** each time a bow changes target, `world.adoptions` gains a line that is never removed,
-  and every squad summary copies the whole list (D10). `friendly_hits` grows too.
+  and the debug picture copies the whole list for each squad summary. `friendly_hits` grows too.
 - **Fix:** keep the last few seconds, or only what the screen shows.
 - **Win, estimate:** nothing at first, more the longer a battle lasts. It matters for long battles.
 
@@ -443,15 +464,6 @@ Time on the main processor to prepare a frame, without the fight or the graphics
   painted once to a single picture, and only those in view.
 - **Win, estimate:** small now. It is what keeps the coming background nearly free, so build terrain on it.
 
-### D10. Ask for the squad summary once a step
-- **Slow because:** `company_snapshot` (`world/company.rs:111`) works out the auras of everyone and copies
-  every squad. The labels, the routing warning, the panel and the controls each ask for their own, several
-  times a frame.
-- **Fix:** make it once a step and let everyone read it. Overlay arcs, at 0.15 ms, could skip the far ones.
-- **Win:** more than first thought, and with no view open: after D2 and D3, making and marking the squads
-  (`overlay::arcs` and `overlay::squad_labels`) ran three times the instructions of placing every fighter in
-  the first 40 frames of `mixed-500`. Milliseconds not measured.
-
 ### D11. Paint every picture before the fight
 - **Slow because:** a pose is painted the first time it is seen, so first contact paints dozens at once.
 - **Fix:** paint them while loading. D4 needs this anyway.
@@ -518,7 +530,7 @@ Costs that do not exist yet. Each is cheap to avoid now and dear to remove later
 
 ## Suggested order
 
-1. **Before backgrounds and the mage:** D10, D4 and D9.
+1. **Before backgrounds and the mage:** D4 and D9.
 2. **For 1,000:** the rest of A5, B4 with archers treated separately, then B3.
 3. **For 2,000 and up:** design C1, with C2 and C3.
 

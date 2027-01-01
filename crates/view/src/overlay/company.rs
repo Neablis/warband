@@ -10,7 +10,7 @@ use sim::scenario::Objective;
 use crate::SimState;
 use crate::draw::to_pixels;
 
-use super::placement::{Drag, order_label, planned_marks, slot_positions, standing};
+use super::placement::{Drag, fighter_of, order_label, planned_marks, slot_positions, standing};
 use super::summary::{
     SUMMARY_MIN, mark_colour, objective_shares, squad_label, squad_summary, summary_marks,
 };
@@ -179,9 +179,14 @@ pub(crate) fn company_marks_in_seat(
     view: MarkView,
     _command_seat: bool,
 ) -> Vec<OverlayMark> {
-    let fighter = |id: FighterId| fighters.iter().find(|f| f.id == id);
+    let fighter = |id: FighterId| fighter_of(fighters, id);
     let mut marks = Vec::new();
     for squad in &snapshot.squads {
+        // Quiet: only the focus squad is drawn. Other squads get no
+        // ground lines at all; their cards carry their state.
+        if !view.debug && view.focus != Some(squad.id) {
+            continue;
+        }
         let living = standing(squad, fighters);
         if living == 0 && !view.debug {
             // A dead squad leaves no anchor, slots or selection ring
@@ -202,12 +207,6 @@ pub(crate) fn company_marks_in_seat(
         };
         let across = forward.perp();
         let half = across * (anchor.width / 2.0);
-        // Quiet: only the focus squad is drawn. Other squads get no
-        // ground lines at all; their cards carry their state.
-        let full = view.debug || view.focus == Some(squad.id);
-        if !full {
-            continue;
-        }
         // The aggregated summary is debug-only now (the squad cards
         // carry it in play): no floating HP/nerve/obey bars or text
         // over a squad in the quiet picture, dragged or not.
@@ -311,7 +310,7 @@ fn selected_outline(
     marks: &mut Vec<OverlayMark>,
 ) {
     for &member in &squad.members {
-        if let Some(f) = fighters.iter().find(|f| f.id == member)
+        if let Some(f) = fighter_of(fighters, member)
             && f.stance != sim::fighter::Stance::Down
         {
             marks.push(OverlayMark::Circle {
@@ -334,7 +333,7 @@ fn aura_and_adoption_marks(
     view: MarkView,
     marks: &mut Vec<OverlayMark>,
 ) {
-    let fighter = |id: FighterId| fighters.iter().find(|f| f.id == id);
+    let fighter = |id: FighterId| fighter_of(fighters, id);
     // No aura circles in play, not even faint ones: the ring and
     // its pip were clutter, and who is steadied is the cards' and
     // debug's to say. The debug drawing below is kept whole.
@@ -540,7 +539,7 @@ pub(crate) fn company(
             }
         }
     }
-    let snapshot = sim.world.company_snapshot();
+    let snapshot = super::shown_company(sim, overlays);
     if snapshot.is_empty() {
         return;
     }
