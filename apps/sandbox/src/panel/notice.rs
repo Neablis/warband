@@ -3,6 +3,7 @@
 //! Split from `panel.rs` for the code-size cap; same read-only view.
 
 use bevy_egui::egui;
+use sim::casualties::{Decision, Tally};
 use sim::company::{Anchor, CompanySnapshot, Formation, SquadId, SquadOrder};
 use sim::fighter::Side;
 use view::input::queue_panel_order;
@@ -33,52 +34,39 @@ fn outcome_headline(winner: Side, ours: Side) -> &'static str {
     if winner == ours { "Victory" } else { "Defeat" }
 }
 
-/// One army's end-of-battle tally, read off the final world:
-/// who stands, who fell, who ran, and how much health the
-/// standing have left. Kills are the other side's fallen.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct ArmyStats {
-    total: usize,
-    standing: usize,
-    fallen: usize,
-    fled: usize,
-    health_left: f32,
+/// Why, in one line, from the person's side.
+fn outcome_reason(decision: Decision, won: bool) -> &'static str {
+    match (decision, won) {
+        (Decision::HeldGround, true) => "Your army held the ring",
+        (Decision::HeldGround, false) => "The enemy held the ring",
+        (Decision::Broke, true) => "The enemy broke and ran",
+        (Decision::Broke, false) => "Your army broke and ran",
+        (Decision::LastStanding, true) => "The enemy has no one left on the field",
+        (Decision::LastStanding, false) => "You have no one left on the field",
+    }
 }
 
-impl ArmyStats {
-    fn of(world: &sim::world::World, side: Side) -> ArmyStats {
-        let mut stats = ArmyStats::default();
-        let mut health = 0.0;
-        let mut most = 0.0;
-        for f in world.fighters.iter().filter(|f| f.side == side) {
-            stats.total += 1;
-            if f.escaped {
-                stats.fled += 1;
-            } else if f.stance == sim::fighter::Stance::Down {
-                stats.fallen += 1;
-            } else {
-                stats.standing += 1;
-                if f.routed {
-                    stats.fled += 1;
-                }
-                health += f.health.max(0.0);
-                most += f.stats.max_health;
-            }
-        }
-        stats.health_left = if most > 0.0 { health / most } else { 0.0 };
-        stats
-    }
+/// What became of one army: killed, wounded, and run.
+fn army_line(name: &str, t: Tally) -> String {
+    let away = if t.escaped > 0 {
+        format!(" ({} got away)", t.escaped)
+    } else {
+        String::new()
+    };
+    format!(
+        "{name}: {} of {} standing · {} killed · {} wounded · {} ran{away}",
+        t.fighting, t.total, t.killed, t.wounded, t.ran,
+    )
+}
 
-    fn line(self, name: &str) -> String {
+/// Whose nerve went while it was still a fight. `None` when nobody's did.
+fn nerve_line(mine: Tally, enemy: Tally) -> Option<String> {
+    (mine.broke + enemy.broke > 0).then(|| {
         format!(
-            "{name}: {}/{} standing · {} fallen · {} fled · health {:.0}%",
-            self.standing,
-            self.total,
-            self.fallen,
-            self.fled,
-            self.health_left * 100.0
+            "Broke in the fight: yours {} ({} rallied) · enemy {} ({} rallied)",
+            mine.broke, mine.rallied, enemy.broke, enemy.rallied
         )
-    }
+    })
 }
 
 /// Who won, over the middle of the fight, with how each army did.
@@ -106,15 +94,23 @@ pub(crate) fn outcome(context: &egui::Context, view: &PanelView<'_>) {
                             Side::Blue => Side::Red,
                             Side::Red => Side::Blue,
                         };
-                        let mine = ArmyStats::of(&sim.world, ours);
-                        let enemy = ArmyStats::of(&sim.world, theirs);
-                        ui.label(egui::RichText::new(mine.line("Your army")).color(white));
-                        ui.label(egui::RichText::new(enemy.line("Enemy")).color(white));
+                        if let (Some(side), Some(decision)) = (winner, sim.world.decided_by()) {
+                            let why = outcome_reason(decision, side == ours);
+                            ui.label(egui::RichText::new(why).size(16.0).color(white));
+                        }
+                        let records = sim.world.soldier_records();
+                        let mine = Tally::of(&records, ours);
+                        let enemy = Tally::of(&records, theirs);
+                        ui.label(egui::RichText::new(army_line("Your army", mine)).color(white));
+                        ui.label(egui::RichText::new(army_line("Enemy", enemy)).color(white));
+                        if let Some(line) = nerve_line(mine, enemy) {
+                            ui.label(egui::RichText::new(line).color(white));
+                        }
                         ui.label(
                             egui::RichText::new(format!(
                                 "Kills {} · losses {} · battle {:.0}s",
-                                enemy.fallen,
-                                mine.fallen,
+                                enemy.killed,
+                                mine.killed,
                                 sim.world.tick as f32 / 60.0
                             ))
                             .color(white),
@@ -618,44 +614,33 @@ mod tests {
     }
 
     #[test]
-    fn army_stats_tally_standing_fallen_and_fled() {
-        use bevy::prelude::Vec2;
-        use sim::fighter::Stance;
-        use sim::scenario::{Objective, Scenario, Spawn};
-        use sim::troops::TroopKind;
-        let spawn = |x: f32| Spawn {
-            side: Side::Blue,
-            level: 1,
-            ai_skill: 0.5,
-            pos: Vec2::new(x, 0.0),
-            stands: false,
-            troop: TroopKind::Warrior,
-            order: None,
-            fire_anyway: false,
-            arrows: None,
-            skills: Vec::new(),
-            abilities: None,
-            modifiers: Vec::new(),
+    fn the_outcome_tells_the_dead_from_those_who_ran() {
+        let beaten = Tally {
+            total: 18,
+            ran: 17,
+            escaped: 12,
+            killed: 1,
+            wounded: 3,
+            ..Tally::default()
         };
-        let scenario = Scenario {
-            name: "stats".into(),
-            spawns: vec![spawn(0.0), spawn(1.0), spawn(2.0)],
-            player: None,
-            stalemate_draw: true,
-            line_fight: true,
-            objective: Objective::None,
-            battlefield: None,
-        };
-        let mut world = sim::world::World::new(&scenario, sim::tuning::Tuning::default(), 7);
-        world.fighters[1].stance = Stance::Down;
-        world.fighters[2].stance = Stance::Down;
-        world.fighters[2].escaped = true;
-        let stats = ArmyStats::of(&world, Side::Blue);
         assert_eq!(
-            (stats.total, stats.standing, stats.fallen, stats.fled),
-            (3, 1, 1, 1)
+            army_line("Your army", beaten),
+            "Your army: 0 of 18 standing · 1 killed · 3 wounded · 17 ran (12 got away)"
         );
-        assert!(stats.line("Your army").contains("1/3 standing"));
+        assert_eq!(nerve_line(beaten, Tally::default()), None);
+        let shaken = Tally {
+            broke: 4,
+            rallied: 1,
+            ..beaten
+        };
+        let line = nerve_line(shaken, Tally::default());
+        assert!(line.is_some_and(|l| l.contains("yours 4 (1 rallied)")));
+    }
+
+    #[test]
+    fn losing_the_ring_is_said_to_be_why() {
+        let lost = outcome_reason(Decision::HeldGround, false);
+        assert_eq!(lost, "The enemy held the ring");
     }
 
     #[test]

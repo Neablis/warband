@@ -1,6 +1,7 @@
 //! Running a recorded fight again, and accounting for its steps and the
 //! button changes between them.
 
+use sim::casualties::GivenOrder;
 use sim::combat::Event;
 use sim::command::Command;
 use sim::driver::Driver;
@@ -44,6 +45,15 @@ pub(super) fn replay(lines: &[Line]) -> Result<Replayed, String> {
     for line in lines {
         match line {
             Line::Tune { tuning, .. } => world.tuning = tuning.as_ref().clone(),
+            // One the recorded fight took and this one does not shows in the events.
+            Line::Order { given, .. } => match *given {
+                GivenOrder::Ordered { squad, order } => {
+                    world.issue_squad_order(squad, order);
+                }
+                GivenOrder::Placed { squad, anchor } => {
+                    world.place_squad_before_battle(squad, anchor);
+                }
+            },
             Line::Step {
                 possessed,
                 command,
@@ -244,6 +254,7 @@ pub(super) fn drops(event: &Event, you: Option<FighterId>) -> bool {
         | Event::ShoveResisted { .. }
         | Event::Shot { .. }
         | Event::Routed { .. }
+        | Event::Escaped { .. }
         | Event::Rallied { .. } => None,
     };
     whose.is_some() && whose == you

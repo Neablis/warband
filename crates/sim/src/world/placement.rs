@@ -4,6 +4,7 @@
 //! queue. A dead squad is not selectable and takes no orders.
 
 use super::*;
+use crate::casualties::GivenOrder;
 
 impl World {
     /// Takes `who` out before the first step, as though never there, but keeps its
@@ -145,6 +146,9 @@ impl World {
         self.refresh_aura();
         self.refresh_order_states(&[]);
         self.remember(&[]);
+        self.ledger
+            .given
+            .push(GivenOrder::Placed { squad: id, anchor });
         true
     }
 

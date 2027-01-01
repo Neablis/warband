@@ -4,6 +4,7 @@
 //! cadence. Same ownership as `ai.rs`.
 
 use super::*;
+use crate::fighter::Side;
 
 /// A swing under way: a press remembered, a stance mid-blow, or a
 /// dash travelling to its strike (the stance reads Ready through
@@ -43,7 +44,9 @@ pub(super) fn routed_command(
         .iter()
         .filter(|f| f.side != own.side && f.stance != Stance::Down)
         .min_by(|a, b| own.pos.distance(a.pos).total_cmp(&own.pos.distance(b.pos)));
-    let mv = if home.length() > 1.0 {
+    let mv = if world.winner().is_some_and(|side| side != own.side) {
+        off_the_field(own, nearest_enemy)
+    } else if home.length() > 1.0 {
         home.normalize_or_zero()
     } else if let Some(enemy) = nearest_enemy
         && own.pos.distance(enemy.pos) < world.tuning.nerve.rally_enemy_clear_metres
@@ -58,6 +61,23 @@ pub(super) fn routed_command(
         guard: matches!(own.stance, Stance::Drawing { .. }),
         ..Command::default()
     })
+}
+
+/// Metres from an enemy within which the beaten veer away from him.
+const SHY_OF: f32 = 8.0;
+
+/// The way out for a beaten soldier: toward his own side's edge, and
+/// around any victor close by. Home is no refuge once the battle is lost.
+fn off_the_field(own: &Fighter, nearest_enemy: Option<&Fighter>) -> Vec2 {
+    let edge = match own.side {
+        Side::Blue => Vec2::NEG_X,
+        Side::Red => Vec2::X,
+    };
+    let away = nearest_enemy
+        .map(|enemy| own.pos - enemy.pos)
+        .filter(|gap| gap.length() < SHY_OF)
+        .map_or(Vec2::ZERO, Vec2::normalize_or_zero);
+    (edge + away).try_normalize().unwrap_or(edge)
 }
 
 /// The battle is decided — rout, objective or one side down. The

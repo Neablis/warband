@@ -11,6 +11,7 @@ pub mod battle;
 pub mod battlefield;
 pub mod bodies;
 pub(crate) mod breath;
+pub mod casualties;
 pub mod chain;
 pub mod combat;
 pub mod command;

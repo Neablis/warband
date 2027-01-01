@@ -1,7 +1,6 @@
 //! Attacks, guard, dodge, stamina, and the verbs priced in `breath`.
 
 use glam::Vec2;
-use serde::{Deserialize, Serialize};
 
 use crate::bodies::Grid;
 pub use crate::bodies::advance_verbs;
@@ -12,90 +11,11 @@ use crate::maths;
 use crate::troops::troop;
 use crate::tuning::{AttackTuning, Tuning};
 
+mod events;
 mod start;
+pub use events::{Caught, Event};
 pub(crate) use start::{lower_guard, timed_intercept};
 use start::{lunge_step, pay, raise_guard, start_attack, start_dodge};
-
-/// What a target was doing when a blow landed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Caught {
-    Open,
-    FromBehind,
-    WindingUp(AttackKind),
-    Swinging,
-    Recovering,
-    Staggered,
-    DodgingLate,
-    GuardBroken,
-}
-
-/// Something that happened in a step.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum Event {
-    WindUpStarted {
-        who: FighterId,
-        kind: AttackKind,
-    },
-    Swung {
-        who: FighterId,
-        kind: AttackKind,
-    },
-    Hurt {
-        who: FighterId,
-        by: FighterId,
-        kind: AttackKind,
-        amount: f32,
-        caught: Caught,
-    },
-    Staggered {
-        who: FighterId,
-    },
-    Fell {
-        who: FighterId,
-        by: FighterId,
-        kind: AttackKind,
-        caught: Caught,
-    },
-    TooTired {
-        who: FighterId,
-    },
-    Blocked {
-        who: FighterId,
-        by: FighterId,
-        kind: AttackKind,
-        guard_lost: f32,
-        stamina_lost: f32,
-    },
-    GuardBroke {
-        who: FighterId,
-        by: FighterId,
-    },
-    Dodged {
-        who: FighterId,
-        by: FighterId,
-    },
-    Feinted {
-        who: FighterId,
-    },
-    Pinned {
-        who: FighterId,
-        by: FighterId,
-    },
-    ShoveResisted {
-        who: FighterId,
-        by: FighterId,
-    },
-    Shot {
-        who: FighterId,
-        arcing: bool,
-    },
-    Routed {
-        who: FighterId,
-    },
-    Rallied {
-        who: FighterId,
-    },
-}
 
 /// A blow on its way, worked out before any blow of the step has had an effect.
 struct Blow {

@@ -2,6 +2,7 @@
 //! `world.rs` for the code-size cap. Same ownership.
 
 use super::*;
+use crate::casualties::GivenOrder;
 use crate::fighter::Side;
 
 impl World {
@@ -225,7 +226,20 @@ impl World {
     /// squad takes no orders and queues nothing) or a non-finite
     /// anchor. Before the battle, `place_squad_before_battle` is the
     /// placement that just puts them there instead of queueing.
+    ///
+    /// For orders from outside the step; each one taken is kept in
+    /// `given_orders`. One that rides on a command is kept with the command.
     pub fn issue_squad_order(&mut self, id: SquadId, order: SquadOrder) -> bool {
+        let taken = self.take_squad_order(id, order);
+        if taken {
+            self.ledger
+                .given
+                .push(GivenOrder::Ordered { squad: id, order });
+        }
+        taken
+    }
+
+    pub(super) fn take_squad_order(&mut self, id: SquadId, order: SquadOrder) -> bool {
         let Some(at) = self.squad_at(id) else {
             return false;
         };
@@ -343,7 +357,7 @@ impl World {
             .map(|(_, squad)| squad.id)
             .collect();
         for id in squads {
-            if self.issue_squad_order(id, squad_order_of(order))
+            if self.take_squad_order(id, squad_order_of(order))
                 && let Some(at) = self.squad_at(id)
             {
                 // `Reserve` and the type default have no squad-order

@@ -20,6 +20,7 @@ use glam::Vec2;
 use crate::battlefield;
 use crate::bodies;
 use crate::breath::{VerbBook, VerbState, apply_verb};
+use crate::casualties::Ledger;
 use crate::combat::{self, Event};
 use crate::command::Command;
 use crate::company::{
@@ -158,6 +159,7 @@ pub struct World {
     /// the first step, or `start_battle`, ends the placement phase
     /// and orders queue through commitment as usual.
     battle_started: bool,
+    pub(crate) ledger: Ledger,
     pub seed: u64,
     /// Room for what a step works out on the way. Nothing in them outlives it.
     moving: bodies::Buffers,
@@ -275,6 +277,7 @@ impl World {
             commands_snapshot: Vec::new(),
             tick: 0,
             battle_started: false,
+            ledger: Ledger::default(),
             seed,
             moving: bodies::Buffers::default(),
             striking: combat::Buffers::default(),
@@ -348,7 +351,7 @@ impl World {
                 self.set_fire_anyway(f_side, kind, anyway);
             }
             if let Some((squad, order)) = command.squad_order {
-                self.issue_squad_order(squad, order);
+                self.take_squad_order(squad, order);
             }
             if let Some((squad, policy)) = command.squad_policy {
                 self.set_target_policy(squad, policy);
@@ -440,6 +443,8 @@ impl World {
         self.refresh_flow_fields();
         self.prune_claims();
         self.refresh_aura();
+        self.ledger
+            .note(&self.fighters, self.tick, &events[events_before..]);
         self.tick = self.tick.saturating_add(1);
         // Lent out, as `remember` needs the whole world, and put back.
         let knocked = std::mem::take(&mut self.moving.knocked);
@@ -472,6 +477,8 @@ impl World {
             shots,
             tick,
             battle_started,
+            // Told by the steps, and read by no rule.
+            ledger: _,
             seed: _,
             moving: _,
             striking: _,

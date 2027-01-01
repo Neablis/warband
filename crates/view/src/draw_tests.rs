@@ -492,3 +492,58 @@ fn level_fighters_have_their_own_depth() {
     let depths = layers([12.25, 12.25].into_iter());
     assert!(depths[0] < depths[1], "two bodies share a depth");
 }
+
+/// One who got away alive is not a body: they are seen to run on, fading, and
+/// then nothing of them is left. One who was killed still lies there.
+#[test]
+fn one_who_gets_away_runs_out_of_sight_and_leaves_no_body() -> Result<(), String> {
+    let scenario = by_name("duel").ok_or("no duel")?;
+    let mut fight = World::new(&scenario, Tuning::default(), 7);
+    let (away, dead) = (fight.fighters[0].id, fight.fighters[1].id);
+    for f in &mut fight.fighters {
+        f.stance = Stance::Down;
+    }
+    fight.fighters[0].escaped = true;
+    let driver = Driver::new(&fight, 7);
+    let mut world = bevy::prelude::World::new();
+    world.insert_resource(SimState {
+        world: fight,
+        driver,
+        events: vec![Event::Escaped { who: away }],
+    });
+    world.init_resource::<FeelSettings>();
+    world.init_resource::<Flashes>();
+    world.init_resource::<Impact>();
+    world.init_resource::<crate::feel::Shake>();
+    world.init_resource::<Wanted>();
+    world.init_resource::<Zoom>();
+    world.init_resource::<Art>();
+    world.init_resource::<Assets<Image>>();
+    world.init_resource::<Time<Fixed>>();
+    world.run_system_once(spawn).map_err(|e| e.to_string())?;
+    let look = |world: &mut bevy::prelude::World| -> Result<_, String> {
+        world.run_system_once(react).map_err(|e| e.to_string())?;
+        world.resource_mut::<SimState>().events.clear();
+        world.run_system_once(fighters).map_err(|e| e.to_string())?;
+        let (_, seen) = piece_of(world, away, Part::Body).ok_or("no body")?;
+        let (_, lies) = piece_of(world, dead, Part::Body).ok_or("no body")?;
+        let at = placed(world, away, Part::Body).ok_or("nowhere")?;
+        Ok((seen, lies, at))
+    };
+    let (seen, _, start) = look(&mut world)?;
+    assert!(seen, "gone at once");
+    let mut later = start;
+    for _ in 0..30 {
+        let (seen, _, at) = look(&mut world)?;
+        assert!(seen, "gone too soon");
+        later = at;
+    }
+    assert!(later.distance(start) > 16.0, "stood still: {start} {later}");
+    for _ in 0..40 {
+        look(&mut world)?;
+    }
+    let (seen, lies, _) = look(&mut world)?;
+    assert!(!seen, "left a body behind");
+    assert!(lies, "the killed one is gone too");
+    Ok(())
+}

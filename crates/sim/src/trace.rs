@@ -346,6 +346,7 @@ impl Trace {
                 | Event::Feinted { .. }
                 | Event::Shot { .. }
                 | Event::Routed { .. }
+                | Event::Escaped { .. }
                 | Event::Rallied { .. } => false,
             })
             .map(|timed| timed.tick)
