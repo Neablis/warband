@@ -6,7 +6,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use sim::ai::Intent;
-use sim::company::SquadId;
+use sim::company::{CompanySnapshot, SquadId};
 use sim::fighter::{AttackKind, Fighter, FighterId, Stance};
 
 use crate::draw::{AIM_HEIGHT, Zoom, feet, snapped, to_pixels};
@@ -50,8 +50,9 @@ pub use company::{
     CommandTuning, CommandUi, MarkKind, MarkView, OverlayMark, Seat, company_marks, focus_squad,
 };
 pub(crate) use company::{company, company_marks_in_seat};
+pub(crate) use placement::is_standing;
 pub use placement::{
-    ClickPress, Drag, DragMode, OrderKey, Preset, PresetRow, click_press, order_label,
+    ClickPress, Drag, DragMode, OrderKey, Preset, PresetRow, click_press, fighter_of, order_label,
     place_pre_battle, planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions,
     standing, toggled_order,
 };
@@ -260,19 +261,28 @@ pub(crate) fn aim_indicator(sim: Res<SimState>, mut gizmos: Gizmos) {
     }
 }
 
+/// What the overlay needs of the company: auras and adoptions are shown by
+/// debug alone, and are not worked out without it.
+fn shown_company(sim: &SimState, overlays: Overlays) -> CompanySnapshot {
+    if overlays.debug {
+        sim.world.company_snapshot()
+    } else {
+        sim.world.squads_snapshot()
+    }
+}
+
 /// The person's own warning, in words over their head, debug or
 /// not: their squad can rout around them, they cannot, and that
 /// difference must read at a glance instead of feeling like the
 /// controls stopped working (M7 playtest).
 fn pc_routing_warning(sim: &SimState) -> Option<String> {
     sim.driver.possessed.and_then(|me| {
-        let snapshot = sim.world.company_snapshot();
-        let squad = snapshot.squads.iter().find(|s| s.members.contains(&me))?;
+        let squad = sim.world.squad_of(me).and_then(|id| sim.world.squad(id))?;
         let routed = squad
             .members
             .iter()
             .filter(|m| **m != me)
-            .filter_map(|m| sim.world.fighters.iter().find(|f| f.id == *m))
+            .filter_map(|m| fighter_of(&sim.world.fighters, *m))
             .filter(|f| f.routed && f.stance != Stance::Down)
             .count();
         (routed > 0).then(|| format!("! your squad is routing ({routed}) - you stand"))
@@ -377,9 +387,8 @@ pub(crate) fn intents(
     }
 }
 
-/// Order labels over the focus squad's anchor (every squad's in
-/// debug): whose order stands is the command seat's whole picture,
-/// and while possessed it is your own squad's order only.
+/// Order labels over every squad's anchor, in debug (O) only: in play the
+/// squad cards say whose order stands.
 pub(crate) fn squad_labels(
     mut commands: Commands,
     (sim, on, zoom): (Res<SimState>, Res<Overlays>, Res<Zoom>),
@@ -389,7 +398,7 @@ pub(crate) fn squad_labels(
     mut written_squads: Local<usize>,
 ) {
     let scale = screen_scale(&camera);
-    let snapshot = sim.world.company_snapshot();
+    let snapshot = shown_company(&sim, *on);
     for squad in snapshot.squads.iter().skip(*written_squads) {
         commands.spawn((
             SquadText(squad.id),
@@ -403,31 +412,32 @@ pub(crate) fn squad_labels(
     let tuning = ui
         .as_ref()
         .map_or_else(CommandTuning::default, |ui| ui.tuning);
-    let marks = company_marks_in_seat(
-        &snapshot,
-        &sim.world.fighters,
-        sim.world.tick,
-        ui.as_ref().and_then(|ui| ui.selected),
-        ui.as_ref().and_then(|ui| ui.drag.as_ref()),
-        &tuning,
-        MarkView {
-            focus: focus_squad(&sim, ui.as_deref()),
-            debug: on.debug,
-            ground_arrows: on.ground_arrows,
-        },
-        sim.driver.possessed.is_none(),
-    );
-    let labels: Vec<(SquadId, Vec2, String)> = if sim.world.winner().is_some() {
-        Vec::new()
+    // Only debug writes any, so nothing is marked out to find none.
+    let marks = if on.debug && sim.world.winner().is_none() {
+        company_marks_in_seat(
+            &snapshot,
+            &sim.world.fighters,
+            sim.world.tick,
+            ui.as_ref().and_then(|ui| ui.selected),
+            ui.as_ref().and_then(|ui| ui.drag.as_ref()),
+            &tuning,
+            MarkView {
+                focus: focus_squad(&sim, ui.as_deref()),
+                debug: on.debug,
+                ground_arrows: on.ground_arrows,
+            },
+            sim.driver.possessed.is_none(),
+        )
     } else {
-        marks
-    }
-    .into_iter()
-    .filter_map(|m| match m {
-        OverlayMark::Label { squad, at, text } => Some((squad, at, text)),
-        _ => None,
-    })
-    .collect();
+        Vec::new()
+    };
+    let labels: Vec<(SquadId, Vec2, String)> = marks
+        .into_iter()
+        .filter_map(|m| match m {
+            OverlayMark::Label { squad, at, text } => Some((squad, at, text)),
+            _ => None,
+        })
+        .collect();
     for (SquadText(who), mut text, mut transform, mut visibility) in &mut squad_texts {
         let Some(squad) = snapshot.squads.iter().find(|s| s.id == *who) else {
             *visibility = Visibility::Hidden;
@@ -573,6 +583,48 @@ mod tests {
                 "written at screen pixel {screen}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn debug_still_has_the_auras_and_play_does_not() -> Result<(), String> {
+        let path = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../content/scenarios/company-mixed.ron"
+        ));
+        let file = sim::scenario_file::ScenarioFile::load(path)?;
+        let fight = Fight::new(&file.expand(7), Tuning::default(), 7);
+        let driver = Driver::new(&fight, 7);
+        let sim = SimState {
+            world: fight,
+            driver,
+            events: Vec::new(),
+        };
+        let quiet = shown_company(&sim, Overlays::default());
+        let debug = shown_company(
+            &sim,
+            Overlays {
+                debug: true,
+                ..Overlays::default()
+            },
+        );
+        assert!(!debug.auras.is_empty() && !debug.affected.is_empty());
+        assert!(quiet.auras.is_empty() && quiet.affected.is_empty());
+        assert_eq!(quiet.squads, debug.squads, "play lost a squad");
+        Ok(())
+    }
+
+    #[test]
+    fn a_fighter_is_found_by_id_as_a_search_would() -> Result<(), &'static str> {
+        let scenario = by_name("duel").ok_or("no duel")?;
+        let mut fight = Fight::new(&scenario, Tuning::default(), 7);
+        for f in &fight.fighters {
+            assert_eq!(fighter_of(&fight.fighters, f.id).map(|f| f.id), Some(f.id));
+        }
+        // Nobody by that id, and somebody else in that id's place.
+        assert!(fighter_of(&fight.fighters, FighterId(99)).is_none());
+        fight.fighters.reverse();
+        assert!(fighter_of(&fight.fighters, FighterId(0)).is_none());
         Ok(())
     }
 

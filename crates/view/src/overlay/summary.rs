@@ -8,7 +8,7 @@ use sim::company::{CompanySnapshot, SquadId};
 use sim::fighter::{Fighter, Side, Stance};
 
 use super::company::{MarkKind, OverlayMark};
-use super::placement::order_label;
+use super::placement::{fighter_of, order_label};
 
 /// One squad aggregated for the command seat: what is left of it,
 /// whether it is about to break, and whether it is doing what it was
@@ -52,7 +52,7 @@ pub fn squad_summary(
     let members: Vec<&Fighter> = squad
         .members
         .iter()
-        .filter_map(|m| fighters.iter().find(|f| f.id == *m))
+        .filter_map(|m| fighter_of(fighters, *m))
         .collect();
     let standing: Vec<&Fighter> = members
         .iter()
@@ -238,7 +238,7 @@ pub fn squad_label(
     let kind = squad
         .members
         .iter()
-        .filter_map(|m| fighters.iter().find(|f| f.id == *m))
+        .filter_map(|m| fighter_of(fighters, *m))
         .next()
         .map_or("squad", |f| sim::troops::troop(f.troop).name);
     let summary = squad_summary(snapshot, fighters, id)?;

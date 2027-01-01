@@ -154,6 +154,19 @@ impl World {
             (Vec::new(), Vec::new())
         };
         CompanySnapshot {
+            adoptions: self.adoptions.clone(),
+            auras,
+            affected,
+            ..self.squads_snapshot()
+        }
+    }
+
+    /// `company_snapshot` with the living squads alone: no adoptions and no
+    /// auras. Working out who each aura reaches is most of the cost, and only
+    /// the debug picture shows it, so the controls and the quiet picture ask
+    /// for this.
+    pub fn squads_snapshot(&self) -> CompanySnapshot {
+        CompanySnapshot {
             squads: self
                 .squads
                 .iter()
@@ -161,9 +174,7 @@ impl World {
                 .filter(|(at, _)| self.standing_at(*at) > 0)
                 .map(|(_, squad)| squad.clone())
                 .collect(),
-            adoptions: self.adoptions.clone(),
-            auras,
-            affected,
+            ..CompanySnapshot::empty()
         }
     }
 
