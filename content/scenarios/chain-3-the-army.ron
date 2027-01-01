@@ -1,6 +1,6 @@
 // Chain 3 of 3 — the army, from the command seat. 46 blue in nine
 // placed groups (shield centre and wings, warrior wings and a level
-// 7 reserve, archer centre and wings) against 90 red advancing on
+// 7 reserve, archer centre and wings) against 81 red advancing on
 // three axes, with a reserve of their own. The objective ring is the
 // blue centre (90 uncontested seconds wins); losing the ring or
 // being flanked into it stops the clock. Honest limit of the current
@@ -24,9 +24,9 @@
         (id: "blue-archers-north", side: Blue, count: 4, class: Archer, levels: [3], order: Some(Hold), at: (-9.5, 8.0), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-archers-south", side: Blue, count: 4, class: Archer, levels: [3], order: Some(Hold), at: (-9.5, -8.0), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "red-shields-center", side: Red, count: 10, class: Shield, levels: [5], order: Some(Advance), at: (8.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
-        (id: "red-warriors-center", side: Red, count: 16, class: Warrior, levels: [3], order: Some(Advance), at: (11.5, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
-        (id: "red-warriors-north", side: Red, count: 16, class: Warrior, levels: [1], order: Some(Advance), at: (8.0, 14.0), shape: Line(ranks: 2, spacing: 1.2)),
-        (id: "red-warriors-south", side: Red, count: 16, class: Warrior, levels: [1], order: Some(Advance), at: (8.0, -14.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-warriors-center", side: Red, count: 13, class: Warrior, levels: [3], order: Some(Advance), at: (11.5, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-warriors-north", side: Red, count: 13, class: Warrior, levels: [1], order: Some(Advance), at: (8.0, 14.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-warriors-south", side: Red, count: 13, class: Warrior, levels: [1], order: Some(Advance), at: (8.0, -14.0), shape: Line(ranks: 2, spacing: 1.2)),
         (id: "red-archers-center", side: Red, count: 12, class: Archer, levels: [3], order: Some(Advance), at: (15.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
         (id: "red-archers-north", side: Red, count: 6, class: Archer, levels: [1], order: Some(Advance), at: (13.0, 10.0), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "red-archers-south", side: Red, count: 6, class: Archer, levels: [1], order: Some(Advance), at: (13.0, -10.0), shape: Line(ranks: 1, spacing: 1.2)),
