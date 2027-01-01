@@ -171,13 +171,6 @@ impl World {
                 // lower it again for want of a guard press beside it.
                 command.guard = true;
             }
-            if self.squad_extra[at].shield_wall
-                && troop(f.troop).guard_stops_arrows
-                && !command.attack_pressed
-                && !command.dodge_pressed
-            {
-                command.guard = true;
-            }
         }
         for f in &mut self.fighters {
             f.prev_pos = f.pos;

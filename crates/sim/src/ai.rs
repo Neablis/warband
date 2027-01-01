@@ -25,8 +25,12 @@ use crate::world::{STEPS_PER_SECOND, World};
 
 mod archer;
 mod broken;
+mod shield;
+mod wall;
 use archer::{archer_act, scavenge_command};
 use broken::{decided_command, routed_command};
+use shield::shield_act;
+use wall::wall_act;
 
 const THINK_EVERY: u16 = 6; // steps between choices of intent
 /// Steps a blocked blow goes on looking like an opening, once it has been noticed.
@@ -177,6 +181,7 @@ struct Enemy {
     pinned: bool,
     pinnable: bool,
     level: u8,
+    troop: TroopKind,
     distance: f32,
     /// Steps it expects them to be unable to act.
     busy: u16,
@@ -305,6 +310,10 @@ pub(crate) fn decide_on(
     if let Some(command) = archer::mirror_dodge(world, own, &enemy, mind, skill) {
         return command;
     }
+    if let Some(command) = wall_act(world, own, &enemy, purpose, mind, rethink) {
+        release_place(world, own, mind, places);
+        return command;
+    }
     // Purpose gates: the duel brain only fights who the order reaches.
     match purpose {
         Purpose::Hold => {
@@ -314,7 +323,7 @@ pub(crate) fn decide_on(
             }
             if (!execution::within_leash(world, own, slot, enemy.pos)
                 || execution::blocked_between(world, own.pos, enemy.pos))
-                && enemy.distance > execution::danger_range(world)
+                && enemy.distance > execution::danger_range(world, own, enemy.troop)
             {
                 // Hold the anchor: dress, face the threat, guard
                 // against arrows. No advance, no chase.
@@ -342,7 +351,7 @@ pub(crate) fn decide_on(
             }
         }
         Purpose::FallBack => {
-            if enemy.distance > execution::quick_range(world) {
+            if enemy.distance > execution::quick_range(world, own) {
                 release_place(world, own, mind, places);
                 let away = execution::fallback_mv(world, own, slot, enemy.pos);
                 let mut command = Command {
@@ -350,7 +359,7 @@ pub(crate) fn decide_on(
                     mv: away + execution::spacing_on(world, own, grid) * 0.5,
                     // Falling back lets a draw down; it does not
                     // loose it over a shoulder at stale ground.
-                    guard: enemy.distance <= execution::danger_range(world) + 1.0
+                    guard: enemy.distance <= execution::danger_range(world, own, enemy.troop) + 1.0
                         || matches!(own.stance, Stance::Drawing { .. }),
                     ..Command::default()
                 };
@@ -371,14 +380,14 @@ pub(crate) fn decide_on(
                 release_place(world, own, mind, places);
                 return command;
             }
-            if enemy.distance > execution::danger_range(world) + 0.5
+            if enemy.distance > execution::danger_range(world, own, enemy.troop) + 0.5
                 && !feared(own, enemy.level)
                 && let Some(command) = execution::sealed_hold(world, own, slot, enemy.pos)
             {
                 release_place(world, own, mind, places);
                 return command;
             }
-            if enemy.distance > execution::danger_range(world) + 0.5
+            if enemy.distance > execution::danger_range(world, own, enemy.troop) + 0.5
                 && !feared(own, enemy.level)
                 && own.stamina >= EXHAUSTED * own.stats.max_stamina
             {
@@ -560,8 +569,6 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
     let mut apart_from_foes = Vec2::ZERO;
     let mut flanked = false;
     let mut ally_flanks = false;
-    let strike = execution::quick_range(world);
-    let danger = execution::danger_range(world);
     for (f, seen) in world.fighters.iter().zip(world.seen_all(delay)) {
         if matches!(seen.stance, Stance::Down) || f.id == own.id || f.id == enemy.id {
             continue;
@@ -572,7 +579,8 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
                 round_foes += away_from(seen.pos - enemy.pos);
                 let away = (own.pos - seen.pos).normalize_or_zero();
                 apart_from_foes += away * (1.0 - distance / SHARED);
-                flanked |= distance <= danger && toward.dot(-away) < guarded;
+                flanked |= distance <= execution::danger_range(world, own, f.troop)
+                    && toward.dot(-away) < guarded;
             }
             continue;
         }
@@ -582,6 +590,7 @@ fn around(world: &World, own: &Fighter, enemy: &Enemy, delay: u16, turn: f32) ->
         }
         shared = true;
         allies += u32::from(apart <= CROWD * CROWD);
+        let strike = execution::quick_range(world, f);
         ally_flanks |= apart <= strike * strike && !guards(world, enemy, seen.pos);
         step += away_from(seen.pos - enemy.pos);
     }
@@ -611,7 +620,7 @@ fn shove_is_worth_it(world: &World, own: &Fighter, enemy: &Enemy, around: &Aroun
         && enemy.pinnable
         && around.ally_flanks
         && guards(world, enemy, own.pos)
-        && enemy.distance <= execution::danger_range(world)
+        && enemy.distance <= execution::danger_range(world, own, enemy.troop)
         && own.stamina >= world.tuning.shove.stamina
 }
 
@@ -673,6 +682,7 @@ fn seen_enemy(world: &World, own: &Fighter, f: &Fighter, delay: u16) -> Option<E
         pinned: seen.pinned,
         pinnable: seen.pinnable,
         level: f.level,
+        troop: f.troop,
         distance: own.pos.distance(pos),
         busy: busy_for(world, seen.stance).saturating_sub(delay),
         heavy_in: heavy_lands_in(world, seen.stance, delay),
@@ -741,7 +751,7 @@ fn think(
     let choice = if mind.resting {
         Intent::BackOff
     } else if enemy.heavy_in.is_some()
-        && enemy.distance <= execution::danger_range(world) + 0.3
+        && enemy.distance <= execution::danger_range(world, own, enemy.troop) + 0.3
         && enemy.facing.dot(own.pos - enemy.pos) > 0.0
     {
         Intent::Dodge
@@ -764,9 +774,9 @@ fn think(
         Intent::Strike
     } else if mind.guard_seen >= GUARD_IS_HABIT {
         Intent::Strike
-    } else if enemy.distance > execution::danger_range(world) + 1.0 {
+    } else if enemy.distance > execution::danger_range(world, own, enemy.troop) + 1.0 {
         Intent::Approach
-    } else if around.flanked && enemy.distance <= execution::danger_range(world) {
+    } else if around.flanked && enemy.distance <= execution::danger_range(world, own, enemy.troop) {
         // Waiting behind a guard is for a duel: here it is struck from the side or back.
         Intent::Strike
     } else if mind
@@ -774,7 +784,7 @@ fn think(
         .chance(RASH_AT_NO_SKILL + (RASH_AT_FULL_SKILL - RASH_AT_NO_SKILL) * skill)
     {
         Intent::Strike
-    } else if enemy.distance <= execution::danger_range(world) {
+    } else if enemy.distance <= execution::danger_range(world, own, enemy.troop) {
         Intent::Block
     } else {
         Intent::Approach
@@ -816,7 +826,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
     };
     // Counter-clockwise round the enemy, toward the open side.
     let round = -toward.perp() * around.step;
-    let close_in = if enemy.distance > execution::quick_range(world) {
+    let close_in = if enemy.distance > execution::quick_range(world, own) {
         toward + round
     } else {
         round
@@ -842,7 +852,8 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
     match mind.intent {
         Intent::Approach => command.mv = toward + round,
         Intent::Circle => {
-            let drift = (enemy.distance - execution::danger_range(world)).clamp(-1.0, 1.0);
+            let drift = (enemy.distance - execution::danger_range(world, own, enemy.troop))
+                .clamp(-1.0, 1.0);
             command.mv = crate::breath::circle(toward.perp() * mind.turn + toward * drift, breath);
         }
         Intent::BackOff => crate::breath::back_off(
@@ -851,7 +862,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             enemy.distance,
             enemy.busy,
             enemy.stance,
-            execution::danger_range(world),
+            execution::danger_range(world, own, enemy.troop),
             toward,
             face,
         ),
@@ -871,7 +882,8 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             &mut command,
             breath,
             enemy.distance,
-            execution::danger_range(world) + if feared(own, enemy.level) { 0.5 } else { 0.0 }, // feared ring wider
+            execution::danger_range(world, own, enemy.troop)
+                + if feared(own, enemy.level) { 0.5 } else { 0.0 }, // feared ring wider
             enemy.busy,
             mind.expects_blow,
             toward,
@@ -891,9 +903,15 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             let heavy =
                 feint || (mind.intent == Intent::Strike && mind.guard_seen >= GUARD_IS_HABIT);
             let (range, cost) = if heavy {
-                (execution::heavy_range(world), world.tuning.heavy.stamina)
+                (
+                    execution::heavy_range(world, own),
+                    world.tuning.heavy.stamina,
+                )
             } else {
-                (execution::quick_range(world), world.tuning.quick.stamina)
+                (
+                    execution::quick_range(world, own),
+                    world.tuning.quick.stamina,
+                )
             };
             if enemy.distance > range {
                 command.mv = toward + round;
@@ -927,119 +945,4 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
         command.mv += clear;
     }
     command
-}
-
-/// A shield executing its order outside hand-to-hand range: dress at
-/// its slot or advance with the line, face the threat, spend the
-/// guard only when it stops something, brace or lane-shove on time.
-/// It does not leave the line to protect anyone: where the shield
-/// stands is the commander's placement, and composition emerges from
-/// that or not at all. `None` hand to hand, where the duel brain and
-/// its shove take over.
-fn shield_act(
-    world: &World,
-    own: &Fighter,
-    enemy: &Enemy,
-    purpose: Purpose,
-    slot: Vec2,
-    grid: Option<&Grid>,
-) -> Option<Command> {
-    if own.troop != TroopKind::Shield || feared(own, enemy.level) {
-        return None;
-    }
-    if enemy.distance <= execution::danger_range(world) + 0.3 {
-        return None;
-    }
-    // Threat facing: enemy archers drawing and melee closing, weighted
-    // by nearness; arrows already flying pull the face to their source.
-    let mut threat = Vec2::ZERO;
-    let mut enemy_centroid = Vec2::ZERO;
-    let mut enemies = 0u32;
-    for f in world
-        .fighters
-        .iter()
-        .filter(|f| f.side != own.side && !f.is_down())
-    {
-        enemies += 1;
-        enemy_centroid += f.pos;
-        let d = own.pos.distance(f.pos).max(1.0);
-        let weight = match (f.troop, f.stance) {
-            (TroopKind::Archer, Stance::Drawing { .. }) => 30.0 / d,
-            (TroopKind::Archer, _) if d <= 25.0 => 10.0 / d,
-            (_, Stance::WindUp { .. }) if d <= 6.0 => 20.0 / d,
-            _ if d <= 8.0 => 8.0 / d,
-            _ => 0.0,
-        };
-        threat += (f.pos - own.pos).normalize_or_zero() * weight;
-    }
-    if enemies == 0 {
-        return None;
-    }
-    enemy_centroid /= enemies as f32;
-    let mut arrows_near = false;
-    let mut arrow_imminent = false;
-    for a in world.projectiles.iter().filter(|a| a.side != own.side) {
-        threat += (a.start - own.pos).normalize_or_zero() * 2.0;
-        if a.arcing {
-            if a.left <= 24 && a.landing.distance(own.pos) <= 4.0 {
-                arrows_near = true;
-            }
-            if a.left <= 14 && a.landing.distance(own.pos) <= 3.0 {
-                arrow_imminent = true;
-            }
-        } else {
-            let speed = a.vel.length().max(1.0);
-            let eta = (own.pos - a.pos).dot(a.vel.normalize_or_zero()) / speed;
-            let miss = (own.pos - a.pos).perp_dot(a.vel.normalize_or_zero()).abs();
-            if eta > 0.0 && eta <= 0.45 && miss <= 2.5 {
-                arrows_near = true;
-            }
-            if eta > 0.0 && eta <= 0.25 && miss <= 1.5 {
-                arrow_imminent = true;
-            }
-        }
-    }
-    let face = if threat == Vec2::ZERO {
-        enemy_centroid - own.pos
-    } else {
-        threat
-    };
-    let front = (enemy_centroid - own.pos).normalize_or_zero();
-    // Guard discipline: up against arrows in flight or a drawing bow;
-    // down between volleys. A worn guard rests unless an arrow lands.
-    let guard_frac = own.guard / own.stats.max_guard.max(1.0);
-    let bows_drawing = world.fighters.iter().any(|f| {
-        f.side != own.side
-            && matches!(f.stance, Stance::Drawing { left, .. } if left <= 12)
-            && own.pos.distance(f.pos) <= 25.0
-    });
-    let guard = if guard_frac < 0.3 {
-        arrow_imminent
-    } else {
-        arrows_near || bows_drawing
-    };
-    let mv = execution::shield_mv(
-        world,
-        own,
-        purpose,
-        slot,
-        (enemy.pos, enemy_centroid, front),
-        grid,
-    );
-    let mut command = Command {
-        face,
-        mv,
-        guard,
-        ..Command::default()
-    };
-    command.verb = execution::verb_for(
-        world,
-        own,
-        enemy.pos,
-        enemy.distance,
-        enemy.stance,
-        purpose,
-        matches!(purpose, Purpose::Advance | Purpose::Charge),
-    );
-    Some(command)
 }

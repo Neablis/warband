@@ -170,7 +170,7 @@ impl PieceFrame<'_> {
         // body and held gear ride the hop (`hand`, body below).
         let hop = cheer_hop(self.winner, f, sim.world.tick);
         let hand = at + Vec2::new(0.0, AIM_HEIGHT + hop);
-        let hold = figure::hold(&f.stance, tuning);
+        let hold = figure::hold(&f.stance, f.troop, tuning);
         let (angle, up) = facing(f);
         // Held things go behind a body that faces away.
         let behind = if f.facing.y > 0.5 { -1.0 } else { 1.0 };
@@ -402,16 +402,21 @@ impl PieceFrame<'_> {
                         ..
                     }
                 );
-                let across = dot as f32 / f32::from(SWOOSH_DOTS - 1) - 0.5;
-                let arc = match f.stance {
-                    Stance::Active {
-                        kind: AttackKind::Heavy,
-                        ..
-                    } => tuning.heavy.arc_deg,
-                    _ => tuning.quick.arc_deg,
+                let part = dot as f32 / f32::from(SWOOSH_DOTS - 1);
+                let reach = hold.weapon_reach * figure::PIXELS_PER_METRE;
+                // A spear leaves a streak along its thrust, and a blade a
+                // sweep across the arc it covers.
+                let (turned, out) = if f.troop == TroopKind::Shield {
+                    (0.0, reach * (0.55 + 0.45 * part))
+                } else {
+                    let kind = match f.stance {
+                        Stance::Active { kind, .. } => kind,
+                        _ => AttackKind::Quick,
+                    };
+                    let (_, arc) = sim::combat::weapon::shape(tuning, f.troop, kind);
+                    ((part - 0.5) * arc.to_radians(), reach)
                 };
-                let direction = Vec2::from_angle(angle + across * arc.to_radians());
-                let out = hold.weapon_reach * figure::PIXELS_PER_METRE;
+                let direction = Vec2::from_angle(angle + turned);
                 // A heavy's sweep is gold and fat; a quick's is thin white.
                 let heavy = matches!(
                     f.stance,

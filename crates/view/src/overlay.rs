@@ -154,18 +154,14 @@ pub(crate) fn arcs(
         // Around the body's middle on screen, where aim is taken from.
         let at = snapped(feet(f, time.overstep_fraction()), *zoom);
         let centre = at + Vec2::new(0.0, AIM_HEIGHT);
-        let numbers = match shown(f) {
-            AttackKind::Quick => &tuning.quick,
-            AttackKind::Heavy => &tuning.heavy,
-            AttackKind::Shove | AttackKind::Arrow => &tuning.shove,
-        };
+        let (reach, arc_deg) = sim::combat::weapon::shape(tuning, f.troop, shown(f));
         // A blow lands on a body whose edge is inside this.
-        let reach = to_pixels(Vec2::new(numbers.reach, 0.0)).x;
+        let reach = to_pixels(Vec2::new(reach, 0.0)).x;
         arc(
             &mut gizmos,
             centre,
             f.facing,
-            numbers.arc_deg,
+            arc_deg,
             reach,
             Color::srgb(1.0, 0.35, 0.25),
         );

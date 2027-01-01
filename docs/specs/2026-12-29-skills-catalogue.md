@@ -18,7 +18,7 @@ is a menu to try, priced so sandbox trials start near sane, not a commitment.
 | Stamina | 100 | **Never** | The hero brake; regen 18/s after 0.5s |
 | Guard regen | 20/s after 1s, not while raised | Flat (flag: proportionally huge for recruits, negligible for champions; consider ×sqrt(stat_mult)) | |
 | Nerve | 0-100, base by training/personality (recruit ~40, veteran ~70) | Base +2/level cap +16, mostly deeds/traits | Gates tactics ladder, rout |
-| Walk speed | 3.0 m/s (shield 2.4) | No (gear/skills ±10% max) | Speed breaks counters if it scales |
+| Walk speed | 3.0 m/s (shield 2.8) | No (gear/skills ±10% max) | Speed breaks counters if it scales |
 | Guard speed | 1.5 m/s | No | Fast-and-hurt vs slow-and-safer choice |
 | Turn rate | 720°/s | No; engagement tax halves it vs outside threats | Flanking must stay possible |
 | Body radius / mass | 0.35m / mass class light-med-heavy | Gear | Shove/charge resistance vs speed/stamina |

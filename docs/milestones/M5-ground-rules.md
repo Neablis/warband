@@ -82,7 +82,7 @@ last. Part 1 branches from `main`; each later part from the one below.
   moving the neutral point would change nothing in a fight. The derived
   numbers they box are the data.
 - **The 70% is of the fighter's own walk speed** (the guard design's
-  proposal): a shield at its full 2.4 m/s is moving fast; guarding
+  proposal): a shield at its full walk is moving fast; guarding
   (1.5 m/s for a warrior, half pace) and stepping straight backwards
   (half speed under rule 2) are slow enough to breathe.
 - **Backwards is decomposed, not scaled**: the backward component of a walk

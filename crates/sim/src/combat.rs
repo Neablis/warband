@@ -2,8 +2,8 @@
 
 use glam::Vec2;
 
-use crate::bodies::Grid;
 pub use crate::bodies::advance_verbs;
+use crate::bodies::{Grid, shielded};
 pub use crate::breath::{VerbBook, VerbRefusal, VerbState, VerbTuning, apply_verb};
 use crate::command::{self, Command};
 use crate::fighter::{AttackKind, Fighter, FighterId, Press, Remembered, Stance};
@@ -12,8 +12,12 @@ use crate::troops::troop;
 use crate::tuning::{AttackTuning, Tuning};
 
 mod events;
+mod pins;
 mod start;
+pub mod weapon;
 pub use events::{Caught, Event};
+pub(crate) use pins::advance_pins;
+use pins::apply_pins;
 pub(crate) use start::{lower_guard, timed_intercept};
 use start::{lunge_step, pay, raise_guard, start_attack, start_dodge};
 
@@ -232,65 +236,6 @@ pub(crate) fn resolve_verbs(
     }
 }
 
-/// Pins and knocks back one target for the first shove to reach them.
-fn apply_pins(
-    fighters: &mut [Fighter],
-    book: VerbBook<'_>,
-    blows: &[Blow],
-    tuning: &Tuning,
-    events: &mut Vec<Event>,
-) {
-    if tuning.pin_steps == 0 {
-        return;
-    }
-    for blow in blows {
-        if !matches!(blow.force, Force::Shove) {
-            continue;
-        }
-        let Some((by, from, ahead)) = fighters.get(blow.by).map(|f| (f.id, f.pos, f.facing)) else {
-            continue;
-        };
-        let braced = book.braced(fighters, blow.on);
-        let Some(target) = fighters.get_mut(blow.on) else {
-            continue;
-        };
-        let who = target.id;
-        if target.stance == Stance::Down {
-            continue;
-        }
-        if braced || target.pinned_left > 0 || target.pin_immune_left > 0 {
-            events.push(Event::ShoveResisted { who, by });
-            continue;
-        }
-        target.pinned_left = tuning.pin_steps;
-        // Straight away from the shover.
-        let away = (target.pos - from).try_normalize().unwrap_or(ahead);
-        let steps = tuning.knock_steps();
-        target.knock = away * (tuning.knockback_distance / f32::from(steps));
-        target.knock_left = steps;
-        // A dodge under way stops.
-        if matches!(target.stance, Stance::Dodging { .. }) {
-            target.stance = Stance::Ready;
-        }
-        target.remembered = target.remembered.filter(|r| r.press != Press::Dodge);
-        events.push(Event::Pinned { who, by });
-    }
-}
-
-/// Moves every pin, and the rest that follows it, on by a step.
-pub(crate) fn advance_pins(fighters: &mut [Fighter], tuning: &Tuning) {
-    for f in fighters {
-        if f.pinned_left > 0 {
-            f.pinned_left -= 1;
-            if f.pinned_left == 0 {
-                f.pin_immune_left = tuning.pin_immune_steps;
-            }
-        } else {
-            f.pin_immune_left = f.pin_immune_left.saturating_sub(1);
-        }
-    }
-}
-
 /// Lists blows fill afresh each step, allocated once a fight.
 #[derive(Default)]
 pub(crate) struct Buffers {
@@ -325,8 +270,7 @@ fn collect_blows(
     {
         return;
     }
-    let reach = tuning.quick.reach.max(tuning.heavy.reach);
-    let longest = reach.max(tuning.shove.reach) + tuning.body_radius;
+    let longest = weapon::longest(tuning) + tuning.body_radius;
     grid.rebuild(fighters, longest);
     for by in 0..fighters.len() {
         let Some(attacker) = fighters.get(by) else {
@@ -335,7 +279,7 @@ fn collect_blows(
         let Stance::Active { kind, .. } = attacker.stance else {
             continue;
         };
-        let numbers = attack(tuning, kind);
+        let (reach, arc_deg) = weapon::shape(tuning, attacker.troop, kind);
         let (splash_share, splash_radius, splash_max) = splash(attacker, tuning, kind);
         let mut room = usize::from(splash_max).saturating_sub(attacker.struck.len());
         // Splash is measured from the primary already struck.
@@ -343,7 +287,7 @@ fn collect_blows(
             .swing_primary
             .and_then(|id| fighters.get(usize::try_from(id.0).ok()?))
             .map(|f| f.pos);
-        grid.within(attacker.pos, numbers.reach + tuning.body_radius, near);
+        grid.within(attacker.pos, reach + tuning.body_radius, near);
         targets.clear();
         targets.extend(near.iter().filter_map(|&(id, _)| {
             let on = usize::try_from(id.0).ok()?;
@@ -351,7 +295,7 @@ fn collect_blows(
             let fresh = !attacker.struck.contains(&id) && !attacker.slipped.contains(&id);
             // No blow crosses a high wall or building; a low wall is fought over.
             let reached = target.side != attacker.side
-                && within_arc(attacker.pos, attacker.facing, target.pos, numbers.arc_deg)
+                && within_arc(attacker.pos, attacker.facing, target.pos, arc_deg)
                 && terrain
                     .is_none_or(|t| !t.melee_blocked(attacker.pos, target.pos, &tuning.terrain));
             (fresh && reached).then(|| (attacker.pos.distance(target.pos), on))
@@ -428,7 +372,7 @@ fn force(
     // The derived sheet carries class, level, tuning, abilities, gear.
     let (health, guard) = match kind {
         AttackKind::Quick => (
-            attacker.stats.quick_health_damage,
+            attacker.stats.quick_health_damage * weapon::braced(attacker, tuning),
             attacker.stats.quick_guard_damage,
         ),
         AttackKind::Heavy => (
@@ -455,7 +399,7 @@ fn force(
             .orders
             .guard_damage_mult(attacker.order_buff, attacker.squad_coherence)
         * lunge;
-    if target.stance == Stance::Guarding && in_front {
+    if shielded(target) && in_front {
         return Force::Guard(guard * share);
     }
     let caught = match target.stance {
@@ -507,10 +451,7 @@ fn apply_to_guard(
     // window is still the better share; they do not multiply.
     let wall = blows.first().is_some_and(|b| {
         fighters.get(b.on).is_some_and(|t| {
-            t.order_buff
-                && t.shield_wall_locked
-                && troop(t.troop).guard_stops_arrows
-                && t.stance == Stance::Guarding
+            t.in_planted_wall() && troop(t.troop).guard_stops_arrows && shielded(t)
         })
     });
     let guard_share = if braced {
@@ -628,7 +569,8 @@ fn apply_to_body(
             Force::Guard(lost) => {
                 broke |= target.guard <= 0.0 || target.breath_broke;
                 let stagger = attack(tuning, blow.kind).block_stagger;
-                let braced = book.braced(fighters, on);
+                // Locked shields hold each other up, as a brace does one.
+                let braced = book.braced(fighters, on) || target.wall.is_some();
                 if !braced && stagger > 0 && lost >= heavy_block {
                     knocked = knocked.max(stagger.max(committed));
                 }

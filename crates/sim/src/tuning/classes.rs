@@ -55,7 +55,38 @@ pub struct ClassTuning {
     pub arrow_mult_front: f32,
     #[serde(default = "default_arrow_mult")]
     pub arrow_mult_flank: f32,
+    /// How the class's melee weapon differs from the shared attack rows.
+    /// Absent in old files: a sword, which is those rows as they stand.
+    #[serde(default)]
+    pub weapon: WeaponTuning,
     pub bow: BowTuning,
+}
+
+/// A melee weapon's shape against the shared quick and heavy rows. A spear
+/// is long, narrow, and drives back whoever its heavy lands on.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponTuning {
+    /// Times the attack's reach, and times its arc.
+    pub reach_mult: f32,
+    pub arc_mult: f32,
+    /// Metres a landed heavy drives its target back, guard or no guard.
+    pub heavy_push: f32,
+}
+
+impl WeaponTuning {
+    /// The shared attack rows, unchanged.
+    pub(super) const SWORD: WeaponTuning = WeaponTuning {
+        reach_mult: 1.0,
+        arc_mult: 1.0,
+        heavy_push: 0.0,
+    };
+}
+
+impl Default for WeaponTuning {
+    fn default() -> Self {
+        WeaponTuning::SWORD
+    }
 }
 
 /// The three basic types' numbers. Identity (name, guard stops arrows,
@@ -67,6 +98,24 @@ pub struct ClassesTuning {
     pub shield: ClassTuning,
     pub warrior: ClassTuning,
     pub archer: ClassTuning,
+}
+
+impl super::Tuning {
+    /// One class's numbers.
+    pub fn class(&self, kind: crate::troops::TroopKind) -> &ClassTuning {
+        match kind {
+            crate::troops::TroopKind::Shield => &self.classes.shield,
+            crate::troops::TroopKind::Warrior => &self.classes.warrior,
+            crate::troops::TroopKind::Archer => &self.classes.archer,
+        }
+    }
+
+    /// The bow a type carries, if it carries one.
+    pub fn bow(&self, kind: crate::troops::TroopKind) -> Option<BowTuning> {
+        crate::troops::troop(kind)
+            .has_bow
+            .then(|| self.class(kind).bow)
+    }
 }
 
 /// Nerve in a line fight: shocks, odds, recovery, rout and rally. The
@@ -230,8 +279,12 @@ pub(super) fn default_classes() -> ClassesTuning {
             health: 100.0,
             guard: 150.0,
             guard_arc_deg: 160.0,
-            walk_speed: 2.4,
-            quick_health: 15.0,
+            walk_speed: 2.8,
+            // Soft on the move, so that a mixed band can beat shields; the
+            // braced thrust of a planted wall is `shield_wall_thrust_mult`.
+            // Even that stays under a fifth of an equal's health, which
+            // would knock him out of step (`stagger_threshold`).
+            quick_health: 11.0,
             quick_guard: 20.0,
             heavy_health: 25.0,
             heavy_guard: 35.0,
@@ -239,6 +292,11 @@ pub(super) fn default_classes() -> ClassesTuning {
             // are not guard-stopped; flank and rear take a real 30.
             arrow_mult_front: 0.35,
             arrow_mult_flank: 1.2,
+            weapon: WeaponTuning {
+                reach_mult: 1.5,
+                arc_mult: 0.5,
+                heavy_push: 1.5,
+            },
             bow: default_bow(),
         },
         warrior: ClassTuning {
@@ -255,6 +313,7 @@ pub(super) fn default_classes() -> ClassesTuning {
             // Light armor: one close arrow kills: 100 of 100 health (matrix sweep 2026-12-31: 3.0 left archer v warrior 10v10 at 8%, 4.0 puts the counter at 64%).
             arrow_mult_front: 4.0,
             arrow_mult_flank: 4.0,
+            weapon: WeaponTuning::SWORD,
             bow: default_bow(),
         },
         archer: ClassTuning {
@@ -269,6 +328,7 @@ pub(super) fn default_classes() -> ClassesTuning {
             // Light armor: one close arrow takes 60 of 80 health.
             arrow_mult_front: 2.4,
             arrow_mult_flank: 2.4,
+            weapon: WeaponTuning::SWORD,
             bow: default_bow(),
         },
     }

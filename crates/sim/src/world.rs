@@ -48,6 +48,7 @@ mod orders;
 mod overlay;
 mod placement;
 mod targeting;
+mod wall;
 use field::spawn_arrows;
 pub use orders::Seen;
 use orders::company_sized;
@@ -72,6 +73,8 @@ struct SquadExtra {
     pending: Vec<(SquadOrder, u32)>,
     hold_fire: bool,
     shield_wall: bool,
+    /// Which way its wall faces on the move; it turns only so fast.
+    wall_facing: Option<Vec2>,
     fire_anyway: bool,
     /// The legacy order this squad's type reads as, where it differs
     /// from a plain translation (`None` default, `Reserve`).
@@ -203,11 +206,7 @@ impl World {
                     stands: spawn.stands,
                     pos: spawn.pos,
                     prev_pos: spawn.pos,
-                    facing: if spawn.side == Side::Blue {
-                        Vec2::X
-                    } else {
-                        Vec2::NEG_X
-                    },
+                    facing: grouping::facing_at_start(spawn.side),
                     troop: spawn.troop,
                     home: spawn.pos,
                     arrows_left: spawn_arrows(spawn, &tuning),
@@ -250,6 +249,7 @@ impl World {
                     order_buff: false,
                     squad_coherence: 0.0,
                     shield_wall_locked: false,
+                    wall: None,
                     lunge_swing: false,
                     lunge_left: 0,
                     arc_left: 0,
@@ -370,6 +370,7 @@ impl World {
         self.land_orders();
         self.refresh_order_states(commands);
         let effective = self.effective_commands(commands, events);
+        self.moving.note_starts(&self.fighters);
         combat::advance_stances(&mut self.fighters, &effective, &self.tuning, events);
         combat::apply_commands(
             &mut self.fighters,
@@ -386,12 +387,10 @@ impl World {
             self.terrain.as_ref(),
             knocked,
         );
-        bodies::separate(
+        bodies::settle(
             &mut self.fighters,
-            self.tuning.body_radius,
-            self.terrain
-                .as_ref()
-                .map(|terrain| (terrain, &self.tuning.terrain)),
+            &self.tuning,
+            self.terrain.as_ref(),
             &mut self.moving,
         );
         // Before the blows, so that a new pin holds for its full count of steps.

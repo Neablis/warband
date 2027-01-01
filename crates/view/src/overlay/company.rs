@@ -10,7 +10,7 @@ use sim::scenario::Objective;
 use crate::SimState;
 use crate::draw::to_pixels;
 
-use super::placement::{Drag, order_label, planned_marks, slot_positions, standing};
+use super::placement::{Drag, order_label, places, planned_marks, standing};
 use super::summary::{
     SUMMARY_MIN, mark_colour, objective_shares, squad_label, squad_summary, summary_marks,
 };
@@ -254,7 +254,7 @@ pub(crate) fn company_marks_in_seat(
         }
         // Formation preview: a circle per slot with a short tick
         // the way they will face off it. No lines joining them.
-        for slot in slot_positions(anchor, living) {
+        for slot in places(squad, anchor, fighters) {
             marks.push(OverlayMark::Circle {
                 at: slot,
                 radius: 0.35,

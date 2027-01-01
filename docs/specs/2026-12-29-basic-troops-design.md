@@ -158,8 +158,8 @@ M1. Level scales offense, health and guard as it does now.
 | Guard | 150 | 100 | 60 |
 | Guard angle | 160 degrees | 120 degrees | 120 degrees |
 | Guard stops arrows | Yes | No | No |
-| Walking speed | 2.4 m/s | 3.0 m/s | 3.0 m/s |
-| Quick attack, health / guard | 15 / 20 | 25 / 25 | 15 / 15 |
+| Walking speed | 2.8 m/s | 3.0 m/s | 3.0 m/s |
+| Quick attack, health / guard | 11 / 20 | 25 / 25 | 15 / 15 |
 | Heavy attack, health / guard | 25 / 35 | 50 / 60 | None |
 
 | Bow | Value |
@@ -181,6 +181,21 @@ What M1's rules mean here:
   gets no free hit back. That is the third counter.
 - A clean hit worth a fifth of the target's maximum health knocks them out of step. An enemy arrow does
   that to an equal. A friendly arrow, at half damage, does not, and nor does a shield's quick attack.
+
+### The spear and the shield wall
+
+Mitchell, 2027-01-01: a spear instead of a sword, and a shield wall that is a real thing.
+
+- **Spear.** Half as long again as a sword and half as wide a sweep: it pokes straight ahead. A heavy
+  that lands drives the man back 1.5 m, out of a sword's reach.
+- **When there is a wall.** Shields holding in a line are a wall. The shield wall order (H) keeps it
+  while they move. Any other shape or order is no wall.
+- **What it does.** They stand 0.9 m apart and nobody comes through from the front, walking or dashing.
+  They thrust from behind their shields. Standing at his place, a shield also gets his guard and breath
+  back with the shield up, blows and arrows cost him less, and his poke hurts 1.73 times as much, as
+  the spear is braced. On the march he gets none of these, so a mixed band can beat shields in the field.
+- **How it is beaten.** Go round an open end, or break a man's guard: he is then a gap. Rock beside the
+  end man closes that end, so a wall that fills a pass has no way round.
 
 ## 9. How it is built
 

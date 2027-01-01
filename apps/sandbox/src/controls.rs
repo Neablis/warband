@@ -234,7 +234,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                 ),
                 (
                     "H",
-                    "shield wall on or off. The button only appears for squads it applies to (shields)",
+                    "keep the shield wall while moving; shields holding in a line are one already",
                 ),
                 (
                     "P + click/drag",

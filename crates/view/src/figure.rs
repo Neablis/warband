@@ -41,6 +41,7 @@ pub type Rgb = [u8; 3];
 
 mod look;
 mod marks;
+mod spear;
 
 pub use look::{Ancestry, Look, shadow, team_colour};
 use look::{Palette, palette};
@@ -313,24 +314,12 @@ fn lying(standing: &Canvas) -> Canvas {
 /// right. It is painted turned, so that its pixels stay square.
 pub fn weapon(look: Look, turn: u8, tip_flash: bool) -> Vec<u8> {
     let angle = f32::from(turn) / f32::from(WEAPON_TURNS) * std::f32::consts::TAU;
-    let (sin, cos) = angle.sin_cos();
+    if look.troop == TroopKind::Shield {
+        return spear::picture(look, angle, tip_flash);
+    }
     let mut canvas = Canvas::new(WEAPON_SIZE, WEAPON_SIZE);
-    let middle = canvas.width / 2;
-    // Half pixels along and across the weapon, finely enough to leave no holes.
     let mut stroke = |from: f32, to: f32, low: f32, high: f32, colour: Rgb| {
-        let mut along = from;
-        while along <= to {
-            let mut across = low;
-            while across <= high {
-                let x = along * cos - across * sin;
-                let y = along * sin + across * cos;
-                // Within 32 of zero, so the casts cannot wrap.
-                let (column, row) = (x.floor() as i32, (-y).floor() as i32);
-                canvas.put(middle + column, middle + row, colour);
-                across += 0.25;
-            }
-            along += 0.25;
-        }
+        stroke(&mut canvas, angle, (from, to), (low, high), colour);
     };
     let tip = WEAPON_TIP - 0.25;
     let metal = if tip_flash { WHITE } else { STEEL };
@@ -351,6 +340,28 @@ pub fn weapon(look: Look, turn: u8, tip_flash: bool) -> Vec<u8> {
         stroke(tip - 2.5, tip - 1.5, -4.0, 4.0, WHITE);
     }
     canvas.outlined()
+}
+
+/// A stroke of a weapon turned to `angle`, `along` and `across` it in pixels
+/// from the middle: in quarter pixels, finely enough to leave no holes.
+fn stroke(canvas: &mut Canvas, angle: f32, along: (f32, f32), across: (f32, f32), colour: Rgb) {
+    let (sin, cos) = angle.sin_cos();
+    let middle = canvas.width / 2;
+    let mut a = along.0;
+    while a <= along.1 {
+        let mut b = across.0;
+        while b <= across.1 {
+            let (x, y) = (a * cos - b * sin, a * sin + b * cos);
+            // Within 32 of zero, so the casts cannot wrap.
+            canvas.put(
+                middle + x.floor() as i32,
+                middle + (-y).floor() as i32,
+                colour,
+            );
+            b += 0.25;
+        }
+        a += 0.25;
+    }
 }
 
 pub fn shield(look: Look) -> Vec<u8> {
@@ -461,13 +472,18 @@ const HEAVY_BACK: f32 = 2.7;
 const HEAVY_PULL: f32 = 8.0;
 const BLINK: u16 = 4;
 
-pub fn hold(stance: &Stance, tuning: &Tuning) -> Hold {
+pub fn hold(stance: &Stance, troop: TroopKind, tuning: &Tuning) -> Hold {
     let rest = Hold {
         weapon_angle: REST_ANGLE,
         weapon_reach: REST_REACH,
         shield_out: 0.3,
         tip_flash: false,
     };
+    if troop == TroopKind::Shield
+        && let Some(held) = spear::hold(stance, tuning, rest)
+    {
+        return held;
+    }
     match *stance {
         Stance::Ready | Stance::Dodging { .. } | Stance::Down => rest,
         // Drawing a bow: levelled at the target for a flat shot, raised
@@ -669,6 +685,7 @@ mod tests {
                 drawn: 40,
                 held: 0,
             },
+            TroopKind::Warrior,
             &tuning,
         );
         let arc_hold = hold(
@@ -679,6 +696,7 @@ mod tests {
                 drawn: 40,
                 held: 0,
             },
+            TroopKind::Warrior,
             &tuning,
         );
         assert!(
@@ -704,8 +722,8 @@ mod tests {
             kind: AttackKind::Shove,
             left: 1,
         };
-        let driven = hold(&shove, &tuning).shield_out;
-        let resting = hold(&Stance::Ready, &tuning).shield_out;
+        let driven = hold(&shove, TroopKind::Warrior, &tuning).shield_out;
+        let resting = hold(&Stance::Ready, TroopKind::Warrior, &tuning).shield_out;
         assert!(driven > resting, "driven {driven}, resting {resting}");
     }
 
@@ -718,6 +736,7 @@ mod tests {
                 kind: AttackKind::Quick,
                 elapsed: 13,
             },
+            TroopKind::Warrior,
             &tuning,
         );
         let told = hold(
@@ -725,6 +744,7 @@ mod tests {
                 kind: AttackKind::Heavy,
                 elapsed: 14,
             },
+            TroopKind::Warrior,
             &tuning,
         );
         assert!(!before.tip_flash, "the tip flashes before the tell");
@@ -747,7 +767,8 @@ mod tests {
             (AttackKind::Heavy, &tuning.heavy),
         ] {
             for left in 1..=numbers.active {
-                let reach = hold(&Stance::Active { kind, left }, &tuning).weapon_reach;
+                let reach =
+                    hold(&Stance::Active { kind, left }, TroopKind::Warrior, &tuning).weapon_reach;
                 assert!(
                     (reach - numbers.reach).abs() < 1e-6,
                     "{kind:?} is drawn reaching {reach} m and hits at {} m",

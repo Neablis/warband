@@ -3,7 +3,7 @@
 //! rows; the sim decides what an order does.
 
 use bevy::prelude::*;
-use sim::company::{Anchor, CompanySnapshot, SquadId, SquadOrder};
+use sim::company::{Anchor, CompanySnapshot, Squad, SquadId, SquadOrder};
 use sim::fighter::{Fighter, FighterId, Side, Stance};
 use sim::troops::TroopKind;
 
@@ -233,6 +233,23 @@ pub fn preset_anchors(
 /// no second geometry here to drift from it.
 pub fn slot_positions(anchor: Anchor, count: usize) -> Vec<Vec2> {
     anchor.dressed_slots(count)
+}
+
+/// Where a squad's living members belong now: each shield of a formed wall
+/// at its place in that, and everyone else dressed along the anchor.
+pub(super) fn places(squad: &Squad, anchor: Anchor, fighters: &[Fighter]) -> Vec<Vec2> {
+    let living = || {
+        let members = squad.members.iter();
+        members.filter_map(|m| {
+            fighters
+                .iter()
+                .find(|f| f.id == *m && f.stance != Stance::Down)
+        })
+    };
+    living()
+        .zip(slot_positions(anchor, living().count()))
+        .map(|(f, dressed)| f.wall.map_or(dressed, |place| place.slot))
+        .collect()
 }
 
 /// How a drag edits an anchor. Left-drag places it; right-drag faces

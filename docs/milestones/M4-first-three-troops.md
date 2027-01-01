@@ -529,3 +529,49 @@ matrix. Mitchell's archer playtest the same day: "Being a archer is definitely a
 lot more Interactive and fun" (flat sniper shot vs arcing skill shot). Remaining
 open boxes are his: predict, flip, glance, expert-vs-plain, mirror splits,
 M1 Max perf, CI, and the per-type fun verdict.
+
+## Spears and the shield wall (Mitchell, 2027-01-01)
+
+Mitchell asked for a spear in place of the shield's sword, and a shield wall nobody can push through
+from the front, with warriors still beating shields in the open and losing to them in a choke pass, and
+then for the fights this unbalanced to be tuned. The rules are in the troops design, section 8.
+`measure_the_triangle`, 400 seeds, wins of the first named of the two, then the second:
+
+| Fight | Before | After |
+|---|---|---|
+| Shield v Archer, 1 / 10 / 40 a side | 240-0 / 400-0 / 105-294 | 400-0 / 400-0 / 335-65 |
+| Archer v Warrior, 1 / 10 / 40 | 400-0 / 298-102 / 374-26 | unchanged |
+| Warrior v Shield, 1 / 10 / 40 | 391-9 / 400-0 / 400-0 | 399-1 / 400-0 / 400-0 |
+| Mixed v Shield, 12 a side | 144-244 | 232-167 |
+| Mixed v Warrior, 12 | 1-399 | 0-400 |
+| Mixed v Archer, 12 | 312-80 | 346-52 |
+| Firing anyway v holding fire's side | 154-215 | 149-237 |
+
+`measure_the_wall`, 200 seeds, shields holding against the same number of warriors. Before, they won
+none of these:
+
+| Shields hold | 10 a side | 20 | 40 |
+|---|---|---|---|
+| In the open | 10% | 4% | 6% |
+| In a pass they fill (6 m, and 12 m for 40) | 69% | 80% | 62% |
+
+A wall that advances loses to warriors every time. Against archers it is safe but cannot catch them: they
+circle it, and at 10 a side all 100 fights ran out the two-minute clock. Shields advancing with the wall
+off beat archers every time.
+
+What was tuned, and why:
+
+- **The shield's poke is 11, and 1.73 times that from a planted wall.** A poke strong enough to hold a
+  pass, used everywhere, left a mixed band winning 0 of 400 against shields. Braced it is 19: 20 is a
+  fifth of an equal's health, which knocks him out of step.
+- **Shields walk at 2.8 m/s, not 2.4.** That is what turned 40 a side against archers the right way up.
+- **Five company scenarios have more attackers,** as a wall held them as placed. `company_lessons.rs`
+  checks each has an order a player can give that beats holding. Wins of 40, held and then ordered:
+
+| Scenario | Attackers | Held | Ordered |
+|---|---|---|---|
+| company-archers-hold | 18 to 20 | 16 | 35, archers fire anyway |
+| company-shield-archer | 17 to 21 | 10 | 31, archers fire anyway |
+| company-guards-archers | 31 to 32, 14 of them round the north | 15 | 29, shields slide north, warriors beside the archers |
+| company-mixed | 26 to 28 | 12 | 32, shields and warriors advance |
+| chain-3-the-army | 81 to 97 | 9 | 35, warriors advance |

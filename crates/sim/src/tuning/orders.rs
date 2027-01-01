@@ -50,10 +50,28 @@ pub struct OrdersTuning {
     /// multiplier and stamina-share reduction, compliant members only.
     pub synergy_damage_bonus: f32,
     pub synergy_stamina_bonus: f32,
-    /// Shield-wall unlock: guard-damage and block-stamina shares for
-    /// a compliant shield guarding in a locked wall.
+    /// The shares of guard damage and blocking breath that a shield in a
+    /// planted wall pays.
     pub shield_wall_guard_share: f32,
     pub shield_wall_stamina_share: f32,
+    /// Metres between shields side by side in a wall, and how far out in
+    /// front of the line between two of them an enemy is stopped.
+    #[serde(default = "default_wall_spacing")]
+    pub shield_wall_spacing: f32,
+    #[serde(default = "default_wall_standoff")]
+    pub shield_wall_standoff: f32,
+    /// Share of guard and breath recovery a shield in a planted wall keeps while his
+    /// guard is up, where one on his own gets none.
+    #[serde(default = "default_wall_recovery")]
+    pub shield_wall_recovery_share: f32,
+    /// How much more a quick thrust hurts from a planted wall, where the
+    /// spear is braced. A shield on the move has only its class's own.
+    #[serde(default = "default_wall_thrust")]
+    pub shield_wall_thrust_mult: f32,
+    /// Degrees a second a wall on the move wheels to face the enemy. Slow,
+    /// so that whoever runs round its end gets behind it.
+    #[serde(default = "default_wall_turn")]
+    pub shield_wall_turn_rate: f32,
     /// Volley unlock: arrows in a compliant archer's arc, each at
     /// this damage share, scatter multiplier, arc-cooldown share.
     pub archer_volley_arrows: u16,
@@ -105,8 +123,13 @@ impl Default for OrdersTuning {
             basic_recovery_mult: 1.08,
             synergy_damage_bonus: 0.06,
             synergy_stamina_bonus: 0.03,
-            shield_wall_guard_share: 0.65,
-            shield_wall_stamina_share: 0.6,
+            shield_wall_guard_share: 0.4,
+            shield_wall_stamina_share: 0.4,
+            shield_wall_spacing: default_wall_spacing(),
+            shield_wall_standoff: default_wall_standoff(),
+            shield_wall_recovery_share: default_wall_recovery(),
+            shield_wall_thrust_mult: default_wall_thrust(),
+            shield_wall_turn_rate: default_wall_turn(),
             archer_volley_arrows: 4,
             archer_volley_damage_share: 0.45,
             archer_volley_scatter_mult: 0.75,
@@ -121,6 +144,26 @@ impl Default for OrdersTuning {
             auto_face_range_metres: 45.0,
         }
     }
+}
+
+fn default_wall_spacing() -> f32 {
+    0.9
+}
+
+fn default_wall_turn() -> f32 {
+    20.0
+}
+
+fn default_wall_recovery() -> f32 {
+    1.0
+}
+
+fn default_wall_thrust() -> f32 {
+    1.73
+}
+
+fn default_wall_standoff() -> f32 {
+    0.8
 }
 
 impl OrdersTuning {

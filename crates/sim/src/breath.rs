@@ -4,7 +4,7 @@
 
 use glam::Vec2;
 
-use crate::bodies::{lane_knock, personal_shot};
+use crate::bodies::{knock_back, personal_shot, wall_faces};
 use crate::combat::{Event, lower_guard, max_guard};
 use crate::command::Command;
 use crate::company::Verb;
@@ -154,6 +154,12 @@ pub(crate) fn regenerate(
             (0.0, 0.0)
         } else {
             match f.stance {
+                // Locked shields carry each other's weight, so a man rests
+                // behind his.
+                Stance::Guarding if f.in_planted_wall() => {
+                    let share = tuning.orders.shield_wall_recovery_share;
+                    (share, share)
+                }
                 Stance::Guarding => (
                     0.0,
                     if troop(f.troop).guard_stops_arrows {

@@ -3,6 +3,14 @@
 
 use super::*;
 
+/// The way a side looks before anyone moves: across the field.
+pub(super) fn facing_at_start(side: Side) -> Vec2 {
+    match side {
+        Side::Blue => Vec2::X,
+        Side::Red => Vec2::NEG_X,
+    }
+}
+
 /// Squads at spawn: one grouping per side and type present, in spawn
 /// order, with scripted spawn orders translated into the squad
 /// language and anchors dressed where the squad actually stands.
@@ -32,10 +40,7 @@ pub(super) fn group_squads(
                 let id = SquadId(u16::try_from(squads.len()).unwrap_or(u16::MAX));
                 let anchor = Anchor {
                     pos: spawn.pos,
-                    facing: match spawn.side {
-                        Side::Blue => Vec2::X,
-                        Side::Red => Vec2::NEG_X,
-                    },
+                    facing: facing_at_start(spawn.side),
                     width: 0.0,
                     shape: Default::default(),
                 };
