@@ -5,6 +5,7 @@
 use super::Tuning;
 
 /// One number in `Tuning`: its name, its allowed range, and how to read and write it.
+#[derive(Clone, Copy)]
 pub struct Field {
     /// As in the file, such as `quick.windup`.
     pub name: &'static str,
@@ -41,6 +42,8 @@ macro_rules! whole {
     };
 }
 
+pub(super) use real;
+
 pub(super) fn to_count(v: f32) -> u16 {
     // No `From` exists for this. A float-to-integer `as` stops at the ends of
     // the integer's range and turns NaN into 0, so nothing wraps.
@@ -48,7 +51,7 @@ pub(super) fn to_count(v: f32) -> u16 {
 }
 
 // The ranges are what the sliders offer and what a file may hold.
-pub(super) static FIELDS: &[Field] = &[
+static BASE_FIELDS: [Field; 329] = [
     real!(1.0, 1000.0, max_health),
     real!(1.0, 1000.0, max_guard),
     real!(1.0, 1000.0, max_stamina),
@@ -577,3 +580,20 @@ pub(super) static FIELDS: &[Field] = &[
         set: |t, v| t.gate.decision_debounce_ticks = v.round() as u32,
     },
 ];
+
+/// Base and terrain rows as one table; counts are the arrays' own.
+const fn joined(a: [Field; 329], b: [Field; 43]) -> [Field; 372] {
+    let mut out = [a[0]; 372];
+    let mut i = 0;
+    while i < 329 {
+        out[i] = a[i];
+        i += 1;
+    }
+    while i < 372 {
+        out[i] = b[i - 329];
+        i += 1;
+    }
+    out
+}
+
+pub(super) static FIELDS: [Field; 372] = joined(BASE_FIELDS, super::terrain::TERRAIN_FIELDS);

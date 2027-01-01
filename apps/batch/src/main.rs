@@ -3,6 +3,7 @@
 mod format_json;
 mod format_text;
 mod runner;
+mod terrain;
 
 use format_json::json;
 use format_text::text;
@@ -20,7 +21,7 @@ use sim::tuning::Tuning;
 #[derive(Parser)]
 pub(crate) struct Args {
     /// Which fight: the name of a file in `--scenarios`, or a path to a `.ron` file.
-    #[arg(long, required_unless_present_any = ["list_scenarios", "alarms"])]
+    #[arg(long, required_unless_present_any = ["list_scenarios", "alarms", "terrain"])]
     pub(crate) scenario: Option<String>,
     /// Where the scenario files are.
     #[arg(long, default_value = "content/scenarios")]
@@ -30,10 +31,10 @@ pub(crate) struct Args {
     pub(crate) list_scenarios: bool,
     /// How many to run.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..),
-          required_unless_present_any = ["timing", "list_scenarios", "alarms"])]
+          required_unless_present_any = ["timing", "list_scenarios", "alarms", "terrain"])]
     pub(crate) fights: Option<u32>,
     /// The first fight's seed. Each later fight takes the next one. 1 with `--timing`.
-    #[arg(long, required_unless_present_any = ["timing", "list_scenarios", "alarms"])]
+    #[arg(long, required_unless_present_any = ["timing", "list_scenarios", "alarms", "terrain"])]
     pub(crate) seed: Option<u64>,
     /// Threads to fight on, all the machine has if not given. Results do not change.
     #[arg(long, conflicts_with = "timing", value_parser = clap::value_parser!(u32).range(1..))]
@@ -76,6 +77,14 @@ pub(crate) struct Args {
     /// Times each step of one fight's first 60 seconds instead of running many.
     #[arg(long, conflicts_with_all = ["fights", "compare"])]
     pub(crate) timing: bool,
+    /// M8 terrain measurement: validity sample, archetype win
+    /// rates commanded and naive, 500-soldier step cost. Fights
+    /// and seed default to 20 and 1.
+    #[arg(long, conflicts_with_all = [
+        "scenario", "timing", "battle", "fun", "gate", "player_policy",
+        "swap_sides", "step_budget", "list_scenarios", "compare", "alarms",
+    ])]
+    pub(crate) terrain: bool,
     /// The combat numbers.
     #[arg(long, default_value = "content/tuning.ron")]
     pub(crate) tuning: PathBuf,
@@ -117,6 +126,28 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         };
+    }
+    if args.terrain {
+        let tuning = match load(&args.tuning) {
+            Ok(tuning) => tuning,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        print!(
+            "{}",
+            terrain::terrain_report(
+                &tuning,
+                args.fights.unwrap_or(20),
+                args.seed.unwrap_or(1),
+                args.format,
+            )
+        );
+        if matches!(args.format, Format::Json) {
+            println!();
+        }
+        return ExitCode::SUCCESS;
     }
     // Clap asks for it whenever the list is not wanted.
     let wanted = args.scenario.as_deref().unwrap_or_default();

@@ -45,6 +45,7 @@ fn world_of(spawns: Vec<Spawn>) -> World {
         stalemate_draw: true,
         line_fight: true,
         objective: Default::default(),
+        battlefield: None,
     };
     World::new(&scenario, Tuning::default(), 7)
 }

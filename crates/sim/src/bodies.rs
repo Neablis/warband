@@ -10,6 +10,8 @@ use crate::combat::{self, Caught, Event};
 use crate::command::{self, Command};
 use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
 use crate::maths;
+use crate::pathing;
+use crate::terrain::Terrain;
 use crate::tuning::Tuning;
 use crate::world::STEPS_PER_SECOND;
 
@@ -113,6 +115,7 @@ pub(crate) fn move_fighters(
     fighters: &mut [Fighter],
     commands: &[Command],
     tuning: &Tuning,
+    terrain: Option<&Terrain>,
     knocked: &mut Vec<FighterId>,
 ) {
     knocked.clear();
@@ -185,11 +188,37 @@ pub(crate) fn move_fighters(
                 }
             }
         }
+        // The tile underfoot sets the pace (M8 part 2): mud and
+        // shallow water slow, a road speeds, by the kind's row.
+        // This is the one place voluntary speed is made, so a
+        // possessed soldier and an AI soldier pay the same ground
+        // (invariant 3). Flat ground reads no row and moves exactly
+        // as it always did.
+        if let Some(terrain) = terrain {
+            velocity *= pathing::pace(terrain, &tuning.terrain, f.pos);
+        }
         f.move_speed = velocity.length();
-        f.pos += velocity * seconds;
+        let step = velocity * seconds;
+        // Blocking ground refuses the step and the soldier slides
+        // along it; a knock is refused the same way, so nobody is
+        // shoved into deep water either.
+        let step = match terrain {
+            Some(terrain) => pathing::slide(terrain, &tuning.terrain, f.pos, step),
+            None => step,
+        };
+        if terrain.is_some() {
+            // Voluntary speed actually made, for breath: pushing
+            // against a bank is not walking at full pace.
+            f.move_speed = step.length() / seconds;
+        }
+        f.pos += step;
         // Whatever they are doing, unless a blow has felled them on the way.
         if f.knock_left > 0 && f.stance != Stance::Down {
-            f.pos += f.knock;
+            let knock = match terrain {
+                Some(terrain) => pathing::slide(terrain, &tuning.terrain, f.pos, f.knock),
+                None => f.knock,
+            };
+            f.pos += knock;
             f.knock_left -= 1;
             knocked.push(f.id);
         }
@@ -221,9 +250,30 @@ pub(crate) use separate::separate;
 
 /// One step of a dash-strike: carried `distance` metres along `dir`.
 /// The speed is voluntary movement, so no breath comes back mid-dash.
-pub(crate) fn dash_step(f: &mut Fighter, dir: Vec2, distance: f32) {
-    f.pos += dir * distance;
-    f.move_speed = distance * f32::from(STEPS_PER_SECOND);
+pub(crate) fn dash_step(
+    f: &mut Fighter,
+    dir: Vec2,
+    distance: f32,
+    terrain: Option<&Terrain>,
+    tuning: &Tuning,
+) {
+    // A dash pays the ground like a walk and is refused by blocking
+    // ground like one: no dashing across deep water.
+    let distance = match terrain {
+        Some(terrain) => distance * pathing::pace(terrain, &tuning.terrain, f.pos),
+        None => distance,
+    };
+    let step = dir * distance;
+    let step = match terrain {
+        Some(terrain) => pathing::slide(terrain, &tuning.terrain, f.pos, step),
+        None => step,
+    };
+    f.pos += step;
+    f.move_speed = match terrain {
+        // Speed actually made, where the ground refused some of it.
+        Some(_) => step.length() * f32::from(STEPS_PER_SECOND),
+        None => distance * f32::from(STEPS_PER_SECOND),
+    };
 }
 
 /// Sets a lane-shove's knock: `distance` metres along `dir`, spread
@@ -291,6 +341,7 @@ pub fn advance_verbs(
     states: &mut [VerbState],
     tuning: &Tuning,
     verbs: &VerbTuning,
+    terrain: Option<&Terrain>,
     events: &mut Vec<Event>,
 ) {
     for at in 0..fighters.len() {
@@ -308,7 +359,13 @@ pub fn advance_verbs(
             if interrupted {
                 states[at].dash = None;
             } else {
-                dash_step(&mut fighters[at], dash.dir, dash.step_distance);
+                dash_step(
+                    &mut fighters[at],
+                    dash.dir,
+                    dash.step_distance,
+                    terrain,
+                    tuning,
+                );
                 dash.left = dash.left.saturating_sub(1);
                 let arrived = dash_target(fighters, at, dash.dir, tuning);
                 if arrived.is_some() || dash.left == 0 {

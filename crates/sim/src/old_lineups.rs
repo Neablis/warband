@@ -51,6 +51,7 @@ fn duel(name: &str, level: u8, blue_skill: f32, red_skill: f32) -> Scenario {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     }
 }
 
@@ -79,6 +80,7 @@ fn against_three(name: &str, stands: bool) -> Scenario {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     }
 }
 
@@ -109,6 +111,7 @@ fn champion_against(name: &str, recruits: u16) -> Scenario {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     }
 }
 
@@ -150,6 +153,7 @@ fn crowd(name: &str) -> Scenario {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     }
 }
 

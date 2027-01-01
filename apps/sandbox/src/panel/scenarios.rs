@@ -13,7 +13,7 @@ use sim::scenario_file::ScenarioFile;
 /// deadeye-v-skirmisher) are under Measures rather than mixed into
 /// the play list, and near-duplicates (mixed-40/100/500, the duel
 /// ladder) sit together instead of scattering the list.
-pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 8] = [
+pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 9] = [
     ("Practice", true, &["company-practice", "duel"]),
     (
         "Squads & command",
@@ -23,6 +23,19 @@ pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 8] = [
             "company-shield-archer",
             "company-archers-hold",
             "company-guards-archers",
+        ],
+    ),
+    (
+        "Terrain",
+        true,
+        &[
+            "terrain-river-bridge",
+            "terrain-river-ford",
+            "terrain-forest",
+            "terrain-town",
+            "terrain-mountain-pass",
+            "terrain-cavern",
+            "terrain-walled-field",
         ],
     ),
     (
@@ -67,7 +80,11 @@ pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 8] = [
             "mixed-100",
         ],
     ),
-    ("Stress / perf", false, &["crowd-500", "mixed-500"]),
+    (
+        "Stress / perf",
+        false,
+        &["crowd-500", "mixed-500", "terrain-mixed-500"],
+    ),
     (
         "Measures",
         false,
@@ -124,6 +141,14 @@ pub(crate) fn scenario_label(name: &str) -> String {
         "chain-1-hold-the-ring" => "Chain 1 — hold the ring".to_owned(),
         "chain-2-guard-the-archers" => "Chain 2 — guard the archers".to_owned(),
         "chain-3-the-army" => "Chain 3 — the army".to_owned(),
+        "terrain-river-bridge" => "River bridge — hold the crossing".to_owned(),
+        "terrain-river-ford" => "River ford — wade or wait".to_owned(),
+        "terrain-forest" => "Forest — cover is the line".to_owned(),
+        "terrain-town" => "Town — streets and walls".to_owned(),
+        "terrain-mountain-pass" => "Mountain pass — the high road".to_owned(),
+        "terrain-cavern" => "Cavern — mouths and chambers".to_owned(),
+        "terrain-walled-field" => "Walled field — gaps and low walls".to_owned(),
+        "terrain-mixed-500" => "Mixed 500 on a river bridge (terrain)".to_owned(),
         other => other.replace('-', " "),
     }
 }
@@ -161,9 +186,11 @@ mod tests {
         assert_eq!(first, "Practice");
         assert!(open, "practice starts collapsed");
         assert_eq!(names[0], "company-practice");
+        // Practice, Squads & command, and Terrain (the current
+        // milestone) start open.
         assert_eq!(
             SCENARIO_GROUPS.iter().filter(|(_, open, _)| *open).count(),
-            2
+            3
         );
     }
 }

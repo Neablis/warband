@@ -41,6 +41,41 @@ impl World {
             .count()
     }
 
+    /// The flow field draining to this squad's anchor, where the
+    /// battle has terrain (M8 part 2). Members share it; execution
+    /// bends correction steering down it around blocking ground.
+    pub(crate) fn flow_field(&self, id: SquadId) -> Option<&FlowField> {
+        self.squad_at(id)
+            .and_then(|at| self.squad_extra[at].flow.as_ref())
+    }
+
+    /// Rebuilds each squad's flow field where the anchor has changed
+    /// tile or the terrain rows have moved, and clears them all on
+    /// flat ground. Called when a world is made and at each step's
+    /// end, so the next step's decisions read a current field; an
+    /// anchor moved between steps (placement) is caught by
+    /// execution's own check and routed on the spot.
+    pub(super) fn refresh_flow_fields(&mut self) {
+        let Some(terrain) = &self.terrain else {
+            for extra in &mut self.squad_extra {
+                extra.flow = None;
+            }
+            return;
+        };
+        for (squad, extra) in self.squads.iter().zip(&mut self.squad_extra) {
+            let current = extra.flow.as_ref().is_some_and(|field| {
+                field.answers_for(terrain, &self.tuning.terrain, squad.anchor.pos)
+            });
+            if !current {
+                extra.flow = Some(FlowField::build(
+                    terrain,
+                    &self.tuning.terrain,
+                    squad.anchor.pos,
+                ));
+            }
+        }
+    }
+
     /// The order a squad is executing now, which is the order it already
     /// had until a newer one's commitment tick arrives.
     pub fn executed_order(&self, id: SquadId) -> Option<SquadOrder> {
@@ -441,7 +476,17 @@ impl World {
                     .is_some_and(|f| f.stance != Stance::Down && !f.routed)
             })
             .collect();
-        let slots = anchor.dressed_slots(members.len());
+        let slots: Vec<Vec2> = anchor
+            .dressed_slots(members.len())
+            .into_iter()
+            .map(|slot| match &self.terrain {
+                // A home in blocking ground is a rally point nobody
+                // may stand on: dress on the nearest passable
+                // ground, as execution's slot does (M8 part 2).
+                Some(terrain) => crate::pathing::passable_slot(terrain, &self.tuning.terrain, slot),
+                None => slot,
+            })
+            .collect();
         for (member, slot) in members.into_iter().zip(slots) {
             if let Some(f) = self
                 .fighters

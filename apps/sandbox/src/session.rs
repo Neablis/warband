@@ -57,8 +57,9 @@ pub struct Session {
     seat: Seat,
     /// Adoptions already seen when the current possession began.
     adoptions_at_possess: usize,
-    /// M7 chain battles only: AI army commanders, red always, blue for
-    /// squads the person is not standing in (individual/squad seats).
+    /// AI army commanders: chain battles (M7) and terrain battles
+    /// (M8). Red always in those; blue only in chain-1/2, for
+    /// squads the person is not standing in.
     red_commander: AiCommander,
     blue_commander: AiCommander,
     pub decision_log: DecisionLog,
@@ -173,19 +174,25 @@ impl Session {
         u32::try_from(index).ok().map(FighterId)
     }
 
-    /// M7: in chain battles the AI commander(s) decide before the step.
-    /// Red always; blue only in chain-1/2 and never for the possessed
+    /// In chain and terrain battles the AI commander(s) decide
+    /// before the step. Red always — on terrain it crosses at the
+    /// bridge, seeks cover and avoids mud (M8 part 5), so the
+    /// person plays against a commander who reads the ground.
+    /// Blue only in chain-1/2 and never for the possessed
     /// fighter's own squad, so the person receives orders as an
-    /// individual, leads one squad from inside, or (chain-3) commands
-    /// the whole army with no blue AI overruling them.
+    /// individual, leads one squad from inside, or (chain-3 and
+    /// terrain) commands the whole army with no blue AI
+    /// overruling them.
     pub fn commanders_decide(&mut self, world: &mut World, possessed: Option<FighterId>) {
-        if !self.scenario.name.starts_with("chain-") || world.tick == 0 {
+        let chain = self.scenario.name.starts_with("chain-");
+        let terrain = self.scenario.name.starts_with("terrain-");
+        if (!chain && !terrain) || world.tick == 0 {
             return;
         }
         let mut red = self.red_commander.decide(world);
         self.decision_log.append(&mut red.log);
         self.red_commander.apply(world, &red);
-        if self.scenario.name.starts_with("chain-3") {
+        if terrain || self.scenario.name.starts_with("chain-3") {
             return;
         }
         let own = possessed.and_then(|who| world.squad_of(who));

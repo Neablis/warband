@@ -1,0 +1,298 @@
+//! Validity of a generated roll (M8 part 3): the checks a roll must
+//! pass before `generate` returns it, each failure a named,
+//! countable `RejectionReason`. Reachability is a flood fill over
+//! passable tiles — the same ground troops will path over — so a
+//! sealed deployment, objective, street or chamber is caught here,
+//! not discovered at the gate.
+
+use std::collections::VecDeque;
+
+use glam::Vec2;
+
+use super::{BattlefieldSpec, Biome, DeployZone, RejectionReason};
+use crate::terrain::{Terrain, TerrainKind};
+use crate::tuning::TerrainTuning;
+
+/// Every reason `terrain` fails the spec it was rolled for. Empty is
+/// a valid battlefield.
+pub(super) fn rejections(
+    spec: &BattlefieldSpec,
+    terrain: &Terrain,
+    deploy_a: DeployZone,
+    deploy_b: DeployZone,
+    objective: Vec2,
+    rows: &TerrainTuning,
+) -> Vec<RejectionReason> {
+    let mut reasons: Vec<RejectionReason> = Vec::new();
+    let mut push = |reason: RejectionReason| {
+        if !reasons.contains(&reason) {
+            reasons.push(reason);
+        }
+    };
+    let (width, height) = terrain.dims();
+    let passable = |x: usize, y: usize| terrain.passable_tile(x, y, rows);
+
+    // Legal spawns: the centre and its inner disc stand on passable
+    // ground, and most of the zone is ground a squad can form on.
+    for zone in [deploy_a, deploy_b] {
+        let legal = terrain.tile_at(zone.center).is_some_and(|(cx, cy)| {
+            let disc = (cy.saturating_sub(2)..=(cy + 2).min(height - 1))
+                .all(|y| (cx.saturating_sub(2)..=(cx + 2).min(width - 1)).all(|x| passable(x, y)));
+            let (mut inside, mut open) = (0usize, 0usize);
+            for y in 0..height {
+                for x in 0..width {
+                    if terrain.tile_center(x, y).distance(zone.center) <= zone.radius {
+                        inside += 1;
+                        open += usize::from(passable(x, y));
+                    }
+                }
+            }
+            disc && inside > 0 && open * 2 >= inside
+        });
+        if !legal {
+            push(RejectionReason::SpawnBlocked);
+        }
+    }
+
+    if !terrain.passable(objective, rows) {
+        push(RejectionReason::SealedObjective);
+    }
+
+    // Reachability: one flood from deploy_a must cover deploy_b, the
+    // objective, and every passable tile — no sealed pocket of
+    // street, chamber or field anywhere.
+    let reached = flood(terrain, terrain.tile_at(deploy_a.center), rows);
+    let covers = |pos: Vec2| {
+        terrain
+            .tile_at(pos)
+            .is_some_and(|(x, y)| reached[y * width + x])
+    };
+    let walled = spec.walls || spec.town > 0.0;
+    if !covers(deploy_b.center) {
+        push(RejectionReason::SealedDeployment);
+        if walled {
+            push(RejectionReason::WallSealed);
+        }
+    }
+    if !covers(objective) {
+        push(RejectionReason::SealedObjective);
+        if walled {
+            push(RejectionReason::WallSealed);
+        }
+    }
+    let sealed_pocket =
+        (0..height).any(|y| (0..width).any(|x| passable(x, y) && !reached[y * width + x]));
+    if sealed_pocket {
+        if spec.interior || spec.biome == Biome::Cavern {
+            push(RejectionReason::MouthTooNarrow);
+        } else if walled {
+            push(RejectionReason::WallSealed);
+        } else {
+            push(RejectionReason::SealedDeployment);
+        }
+    }
+
+    // Crossings: asked for, present, and at least two tiles wide, so
+    // a squad crossing is a decision and not a traffic jam of one.
+    if let Some(river) = &spec.river {
+        if !river.bridge && !river.ford {
+            push(RejectionReason::NoCrossing);
+        }
+        if !terrain.tiles().contains(&TerrainKind::Deep) {
+            push(RejectionReason::NoCrossing);
+        }
+        for (asked, kind) in [
+            (river.bridge, TerrainKind::Bridge),
+            (river.ford, TerrainKind::Shallow),
+        ] {
+            if asked {
+                let rows_used = (0..height)
+                    .filter(|&y| (0..width).any(|x| terrain.at_tile(x, y) == Some(kind)))
+                    .count();
+                if rows_used == 0 {
+                    push(RejectionReason::NoCrossing);
+                } else if rows_used < 2 {
+                    push(RejectionReason::CrossingTooNarrow);
+                }
+            }
+        }
+    }
+
+    // Road connectivity: the road network (road and bridge tiles)
+    // enters at the west edge and reaches the east edge or the
+    // objective it was routed to.
+    if spec.road {
+        let on_road = |x: usize, y: usize| {
+            matches!(
+                terrain.at_tile(x, y),
+                Some(TerrainKind::Road | TerrainKind::Bridge)
+            )
+        };
+        let mut seen = vec![false; width * height];
+        let mut queue = VecDeque::new();
+        for y in 0..height {
+            if on_road(0, y) {
+                seen[y * width] = true;
+                queue.push_back((0, y));
+            }
+        }
+        while let Some((x, y)) = queue.pop_front() {
+            for (nx, ny) in neighbours(x, y, width, height) {
+                if !seen[ny * width + nx] && on_road(nx, ny) {
+                    seen[ny * width + nx] = true;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+        let exits = (0..height).any(|y| seen[y * width + (width - 1)]);
+        let at_objective = terrain
+            .tile_at(objective)
+            .is_some_and(|(x, y)| seen[y * width + x]);
+        if !exits && !at_objective {
+            push(RejectionReason::RoadDisconnected);
+        }
+    }
+
+    // A cavern with no floor, or chambers the flood cannot join, is
+    // a mouth problem by name.
+    if (spec.interior || spec.biome == Biome::Cavern)
+        && !terrain.tiles().contains(&TerrainKind::CavernFloor)
+    {
+        push(RejectionReason::MouthTooNarrow);
+    }
+
+    reasons
+}
+
+/// Passable tiles reachable from `start` (all false without one).
+fn flood(terrain: &Terrain, start: Option<(usize, usize)>, rows: &TerrainTuning) -> Vec<bool> {
+    let (width, height) = terrain.dims();
+    let mut seen = vec![false; width * height];
+    let mut queue = VecDeque::new();
+    if let Some((x, y)) = start
+        && terrain.passable_tile(x, y, rows)
+    {
+        seen[y * width + x] = true;
+        queue.push_back((x, y));
+    }
+    while let Some((x, y)) = queue.pop_front() {
+        for (nx, ny) in neighbours(x, y, width, height) {
+            if !seen[ny * width + nx] && terrain.passable_tile(nx, ny, rows) {
+                seen[ny * width + nx] = true;
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+    seen
+}
+
+fn neighbours(x: usize, y: usize, width: usize, height: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::with_capacity(4);
+    if x > 0 {
+        out.push((x - 1, y));
+    }
+    if x + 1 < width {
+        out.push((x + 1, y));
+    }
+    if y > 0 {
+        out.push((x, y - 1));
+    }
+    if y + 1 < height {
+        out.push((x, y + 1));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::battlefield::RiverSpec;
+
+    fn field(walls: &[(usize, usize, TerrainKind)]) -> (Terrain, DeployZone, DeployZone, Vec2) {
+        let mut terrain = Terrain::new(2.0, 12, 12, TerrainKind::Grass);
+        for &(x, y, kind) in walls {
+            assert!(terrain.set_tile(x, y, kind));
+        }
+        let zone = |x: usize| DeployZone {
+            center: terrain.tile_center(x, 6),
+            radius: 6.0,
+        };
+        let objective = terrain.tile_center(6, 6);
+        let (a, b) = (zone(2), zone(9));
+        (terrain, a, b, objective)
+    }
+
+    #[test]
+    fn a_sealed_wall_line_is_named() {
+        let line: Vec<_> = (0..12).map(|y| (6, y, TerrainKind::HighWall)).collect();
+        let (terrain, a, b, objective) = field(&line);
+        let spec = BattlefieldSpec {
+            walls: true,
+            ..BattlefieldSpec::default()
+        };
+        let reasons = rejections(&spec, &terrain, a, b, objective, &TerrainTuning::default());
+        assert!(
+            reasons.contains(&RejectionReason::WallSealed),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons.contains(&RejectionReason::SealedDeployment),
+            "{reasons:?}"
+        );
+    }
+
+    #[test]
+    fn a_wall_with_a_gap_is_valid() {
+        let line: Vec<_> = (0..12)
+            .filter(|y| !(5..=7).contains(y))
+            .map(|y| (6, y, TerrainKind::LowWall))
+            .collect();
+        let (terrain, a, b, objective) = field(&line);
+        let spec = BattlefieldSpec {
+            walls: true,
+            ..BattlefieldSpec::default()
+        };
+        assert!(rejections(&spec, &terrain, a, b, objective, &TerrainTuning::default()).is_empty());
+    }
+
+    #[test]
+    fn an_uncrossable_river_and_a_broken_road_are_named() {
+        let river: Vec<_> = (0..12).map(|y| (6, y, TerrainKind::Deep)).collect();
+        let (terrain, a, b, objective) = field(&river);
+        let spec = BattlefieldSpec {
+            river: Some(RiverSpec {
+                bridge: false,
+                ford: false,
+                width_metres: 2.0,
+            }),
+            road: true,
+            ..BattlefieldSpec::default()
+        };
+        let reasons = rejections(&spec, &terrain, a, b, objective, &TerrainTuning::default());
+        assert!(
+            reasons.contains(&RejectionReason::NoCrossing),
+            "{reasons:?}"
+        );
+        assert!(
+            reasons.contains(&RejectionReason::RoadDisconnected),
+            "{reasons:?}"
+        );
+    }
+
+    #[test]
+    fn spawn_ground_in_a_building_is_named() {
+        let (terrain, a, b, objective) = field(&[(2, 6, TerrainKind::Building)]);
+        let reasons = rejections(
+            &BattlefieldSpec::default(),
+            &terrain,
+            a,
+            b,
+            objective,
+            &TerrainTuning::default(),
+        );
+        assert!(
+            reasons.contains(&RejectionReason::SpawnBlocked),
+            "{reasons:?}"
+        );
+    }
+}

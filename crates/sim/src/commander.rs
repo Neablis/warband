@@ -16,9 +16,12 @@
 //! falls back; otherwise melee close and archers hold in range.
 //! Only changed orders are emitted, each with a [`DecisionReason`]
 //! and a readable log line. Deterministic: id order throughout.
-
-use glam::Vec2;
-use serde::{Deserialize, Serialize};
+//!
+//! On terrain (M8 part 5) the same orders read the ground first:
+//! crossings at bridge/ford/pass/gap instead of advancing into
+//! deep water, archers into cover, routes around mud where a road
+//! is faster — each logged with its terrain reason. See
+//! `terrain` in this module. Flat ground is the M7 commander.
 
 use crate::company::{Anchor, SquadId, SquadOrder};
 use crate::fighter::{Side, Stance};
@@ -27,6 +30,14 @@ use crate::troops::TroopKind;
 use crate::world::World;
 use DecisionReason as Reason;
 use SquadOrder::*;
+use glam::Vec2;
+
+mod decision;
+mod terrain;
+
+pub use decision::{
+    CommanderDecision, CommanderOrder, DecisionLog, DecisionLogEntry, DecisionReason,
+};
 
 pub const DEFAULT_CADENCE_TICKS: u32 = 60;
 
@@ -39,56 +50,6 @@ const LOCAL_RADIUS: f32 = 14.0; // enemies this close count toward local odds
 const CHARGE_RANGE: f32 = 18.0; // superiority charges inside this, advances beyond
 const ARCHER_HOLD_RANGE: f32 = 28.0; // archers hold and shoot inside this
 const SAME_ANCHOR_METRES: f32 = 2.0; // MoveTos this close are the same order
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum DecisionReason {
-    FlankThreat,
-    ArchersExposed,
-    LossesOrNerve,
-    Objective,
-    ReserveCommit,
-    Advance,
-    Hold,
-    FallBack,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CommanderOrder {
-    pub squad: SquadId,
-    pub order: SquadOrder,
-    pub reason: DecisionReason,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DecisionLogEntry {
-    pub tick: u32,
-    pub squad: SquadId,
-    pub order: SquadOrder,
-    pub reason: DecisionReason,
-    /// What the commander saw, in words with the numbers in them.
-    pub detail: String,
-}
-
-pub type DecisionLog = Vec<DecisionLogEntry>;
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct CommanderDecision {
-    pub tick: u32,
-    pub orders: Vec<CommanderOrder>,
-    pub log: DecisionLog,
-}
-
-impl CommanderDecision {
-    pub fn is_empty(&self) -> bool {
-        self.orders.is_empty()
-    }
-    fn empty(tick: u32) -> Self {
-        Self {
-            tick,
-            ..Self::default()
-        }
-    }
-}
 
 /// An AI commander for one side; state is only cadence, reserve and
 /// the toggles last issued (for the no-spam rule).
@@ -174,7 +135,7 @@ impl AiCommander {
         issued
     }
 
-    fn designate_reserve(&mut self, field: &Field) {
+    fn designate_reserve(&mut self, field: &Field<'_>) {
         if self.reserve.is_some() || self.reserve_committed {
             return;
         }
@@ -210,7 +171,7 @@ impl AiCommander {
                 .any(|(id, last)| *id == squad && same_order(*last, order))
     }
 
-    fn desired_orders(&mut self, field: &Field, threat: Option<&Threat>) -> Vec<Desired> {
+    fn desired_orders(&mut self, field: &Field<'_>, threat: Option<&Threat>) -> Vec<Desired> {
         let was_committed = self.reserve_committed;
         let mut desired = Vec::new();
         for view in &field.own {
@@ -260,11 +221,24 @@ impl AiCommander {
                 desired.push(field.standing_order(view));
             }
         }
+        // The ground gets its say over every order but an
+        // emergency: crossings, cover, avoiding slow going.
+        if let Some(ground) = &field.ground {
+            desired = desired
+                .into_iter()
+                .map(
+                    |order| match field.own.iter().find(|view| view.id == order.0) {
+                        Some(view) => ground.adjust(field, view, order),
+                        None => order,
+                    },
+                )
+                .collect();
+        }
         desired
     }
 
     /// The held reserve: commit, or hold.
-    fn reserve_order(&mut self, field: &Field, view: &SquadView) -> Desired {
+    fn reserve_order(&mut self, field: &Field<'_>, view: &SquadView) -> Desired {
         let anchor = |pos| Anchor::toward(pos, field.enemy_centroid, view.width.max(2.4));
         if let Some(breaking) = field
             .own
@@ -368,7 +342,7 @@ struct Threat {
     responder: Option<SquadId>,
 }
 
-struct Field {
+struct Field<'a> {
     own: Vec<SquadView>,
     enemies: Vec<Vec2>,
     enemy_centroid: Vec2,
@@ -377,10 +351,12 @@ struct Field {
     own_health: f32,
     enemy_health: f32,
     objective: Option<(Vec2, f32)>,
+    /// The ground, where the battle has terrain (M8 part 5).
+    ground: Option<terrain::Ground<'a>>,
 }
 
-impl Field {
-    fn read(world: &World, side: Side) -> Self {
+impl<'a> Field<'a> {
+    fn read(world: &'a World, side: Side) -> Field<'a> {
         let mut own = Vec::new();
         for squad in world.squads().iter().filter(|squad| squad.side == side) {
             let standing: Vec<_> = squad
@@ -455,6 +431,7 @@ impl Field {
             enemy_centroid,
             own_health,
             enemy_health,
+            ground: terrain::Ground::of(world),
         }
     }
 
@@ -627,6 +604,7 @@ mod tests {
             stalemate_draw: true,
             line_fight: true,
             objective,
+            battlefield: None,
         };
         World::new(&scenario, Tuning::default(), 7)
     }

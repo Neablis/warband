@@ -55,7 +55,7 @@ M7 was revised by Mitchell 2026-12-31 to three command levels proven by
 chained battles at overwhelming odds (muster/report/persistence dropped),
 built, and closed/merged 2026-12-31 on his verdict ("way more fun, and
 enjoyable commanding armys now"). Open carried items are in the milestone
-file. Next: M8 Terrain planning. Stop rule 2 passed 2026-12-31 (below).
+file. Next: M8 Terrain (built on PR #69, draft; playtest gate open). Stop rule 2 passed 2026-12-31 (below).
 
 **Stop rule 2 (passed 2026-12-31):** Mitchell played First command, called commanding armies
 "way more fun", and said keep going. The force is worth taking into the next battle; milestones
@@ -71,7 +71,10 @@ nothing below is approved to build until it is planned.
   height (mud, grass, water, forest, road), sprites/textures so ground reads at a glance, and
   battlefield generation from overworld-style attributes (river with bridge/ford, mountain,
   town, forest) with validity checks. The overworld itself is M11; M8 defines the attribute
-  shape it will feed. Plan drafted 2026-12-31, building not yet approved
+  shape it will feed. Built 2026-12-31 on PR #69 (draft): parts 1–7 plus
+  deforming ground (blood, churned earth, movable bridge decks as a sparse
+  overlay); awaiting Mitchell's both-seats playtest, screenshot verdict
+  and merge call — gate boxes open in the milestone file
   → `docs/milestones/M8-terrain.md`, plan `docs/plans/2026-12-31-m8-terrain.md`
 - [ ] **M9 Abilities, stats and leveling:** abilities as data (the archer's skills moved over
   first, then live reload, one relic; no new class skills in Rust before this), plus a deeper

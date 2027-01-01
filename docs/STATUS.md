@@ -29,8 +29,10 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
    `docs/milestones/M7-first-command.md`. Stop rule 2 passed
    2026-12-31 on Mitchell's word ("we can keep"). M8 Terrain expanded by Mitchell 2026-12-31 (sprites/textures, tile movement speeds,
    battlefield generation from overworld attributes); plan drafted in
-   `docs/milestones/M8-terrain.md` + `docs/plans/2026-12-31-m8-terrain.md`, building
-   awaits his decisions there. Races (elves/dwarves/demons, look + stat progression)
+   `docs/milestones/M8-terrain.md` + `docs/plans/2026-12-31-m8-terrain.md`; built
+   2026-12-31 on PR #69 (draft, parts 1–7 + deforming ground: blood,
+   churned earth, movable bridges), awaiting his both-seats playtest,
+   screenshot verdict and merge call. Races (elves/dwarves/demons, look + stat progression)
    recorded into M9, gear fit M10, hiring pools M11. Roadmap revised 2026-12-31: M9 abilities/stats/leveling
    (XP, archetype auto-level or manual), new M10 gear before mage/cleric,
    M11 career and overworld (travel, hiring, squads), M12 the lines,

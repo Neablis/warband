@@ -108,11 +108,7 @@ impl PieceFrame<'_> {
             visibility.set_if_neq(Visibility::Hidden);
             return;
         }
-        let look = Look {
-            side: f.side,
-            champion: f.level >= CHAMPION,
-            troop: f.troop,
-        };
+        let look = Look::new(f.side, f.level >= CHAMPION, f.troop);
         let at = snapped(feet(f, alpha), zoom);
         // Victors hop; shadow and ring stay on the ground (`at`),
         // body and held gear ride the hop (`hand`, body below).
@@ -133,7 +129,19 @@ impl PieceFrame<'_> {
         };
         let mut shown = true;
         let (position, z) = match piece.part {
-            Part::Shadow => (at, -500.0),
+            Part::Shadow => {
+                show(sprite, art.get(Picture::Shadow(f.side), images));
+                // A fallen fighter's mark spreads with the body.
+                let size = if down {
+                    Vec2::new(22.0, 8.0)
+                } else {
+                    Vec2::new(figure::SHADOW_WIDTH as f32, figure::SHADOW_HEIGHT as f32)
+                };
+                if sprite.custom_size != Some(size) {
+                    sprite.custom_size = Some(size);
+                }
+                (at, -500.0)
+            }
             // On the ground, over the shadow and under every body.
             Part::Ring => {
                 show(sprite, art.get(Picture::Ring, images));

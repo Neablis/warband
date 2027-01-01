@@ -187,6 +187,7 @@ impl World {
             &mut self.verb_states,
             &self.tuning,
             &self.tuning.verbs,
+            self.terrain.as_ref(),
             events,
         );
         for (index, command) in effective.iter().enumerate() {

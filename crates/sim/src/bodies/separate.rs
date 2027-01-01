@@ -5,15 +5,31 @@ use glam::Vec2;
 
 use super::Buffers;
 use crate::fighter::{Fighter, FighterId, Stance};
+use crate::pathing;
+use crate::terrain::Terrain;
 use crate::troops::troop;
+use crate::tuning::TerrainTuning;
 
 /// Times a step that bodies are pushed apart. Once leaves a press of bodies deeply overlapped.
 const PASSES: u8 = 4;
 
 /// Pushes overlapping bodies apart.
-pub(crate) fn separate(fighters: &mut [Fighter], radius: f32, buffers: &mut Buffers) {
+pub(crate) fn separate(
+    fighters: &mut [Fighter],
+    radius: f32,
+    terrain: Option<(&Terrain, &TerrainTuning)>,
+    buffers: &mut Buffers,
+) {
     for _ in 0..PASSES {
-        push_apart(fighters, radius, buffers);
+        push_apart(fighters, radius, terrain, buffers);
+    }
+    if let Some((terrain, rows)) = terrain {
+        // The backstop: whatever else moved a soldier this step —
+        // a lunge step-in is the known one — nobody ends it in
+        // blocking ground he did not start it in.
+        for f in fighters {
+            f.pos = pathing::refuse(terrain, rows, f.prev_pos, f.pos);
+        }
     }
 }
 
@@ -48,7 +64,12 @@ fn anchored(f: &Fighter) -> bool {
 /// two anchored shields meeting still share the push, or neither
 /// would ever give. A locked wall also stands wider against enemies
 /// (`WALL_EXTRA_RADIUS` a shield), closing the gaps in the line.
-fn push_apart(fighters: &mut [Fighter], radius: f32, buffers: &mut Buffers) {
+fn push_apart(
+    fighters: &mut [Fighter],
+    radius: f32,
+    terrain: Option<(&Terrain, &TerrainTuning)>,
+    buffers: &mut Buffers,
+) {
     let apart = 2.0 * radius;
     let Buffers {
         grid,
@@ -122,7 +143,12 @@ fn push_apart(fighters: &mut [Fighter], radius: f32, buffers: &mut Buffers) {
         if count > 0.0 { sum / count } else { sum }
     }));
     for (f, &push) in fighters.iter_mut().zip(pushes.iter()) {
-        f.pos += push;
+        // A crowd on a bridge shuffles along it, never off it into
+        // deep water (M8 part 2).
+        f.pos += match terrain {
+            Some((terrain, rows)) => pathing::slide(terrain, rows, f.pos, push),
+            None => push,
+        };
     }
 }
 
@@ -181,6 +207,7 @@ mod tests {
             stalemate_draw: true,
             line_fight: false,
             objective: Objective::None,
+            battlefield: None,
         };
         let tuning = Tuning::default();
         let mut fighters = World::new(&scenario, tuning.clone(), 1).fighters;
@@ -188,7 +215,12 @@ mod tests {
         // under test is the one `set` names, and no other.
         fighters[0].shield_wall_locked = false;
         set(&mut fighters[0]);
-        separate(&mut fighters, tuning.body_radius, &mut Buffers::default());
+        separate(
+            &mut fighters,
+            tuning.body_radius,
+            None,
+            &mut Buffers::default(),
+        );
         (fighters[0].pos, fighters[1].pos)
     }
 

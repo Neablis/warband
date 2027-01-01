@@ -16,6 +16,7 @@ pub mod input;
 pub mod overlay;
 pub mod report;
 pub mod sound;
+pub mod terrain_art;
 
 /// The fight being shown. The program over this crate inserts and steps it.
 #[derive(Resource)]
@@ -102,6 +103,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<bars::Hits>()
             .init_resource::<draw::Art>()
             .init_resource::<draw::Zoom>()
+            .init_resource::<draw::terrain::ShownTerrain>()
             .init_resource::<overlay::Overlays>()
             .init_resource::<Blend>()
             .init_resource::<Kept>()
@@ -129,6 +131,7 @@ impl Plugin for ViewPlugin {
                 Update,
                 (
                     lend,
+                    draw::terrain::sync,
                     draw::spawn,
                     draw::fighters,
                     draw::projectiles,

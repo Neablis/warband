@@ -326,15 +326,15 @@ pub(crate) fn decide_on(
         };
     }
     let around = around(world, own, &enemy, delay, mind.turn);
-    // Purpose gates: the order decides where execution happens. The
-    // duel brain below only fights who the order brings into reach.
+    // Purpose gates: the duel brain only fights who the order reaches.
     match purpose {
         Purpose::Hold => {
             if let Some(command) = archer_act(world, own, &enemy, mind, skill, purpose) {
                 release_place(world, own, mind, places);
                 return command;
             }
-            if !execution::within_leash(world, own, slot, enemy.pos)
+            if (!execution::within_leash(world, own, slot, enemy.pos)
+                || execution::blocked_between(world, own.pos, enemy.pos))
                 && enemy.distance > execution::danger_range(world)
             {
                 // Hold the anchor: dress, face the threat, guard

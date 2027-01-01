@@ -35,6 +35,7 @@ fn world(spawns: Vec<Spawn>, tuning: Tuning) -> World {
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
     };
     World::new(&scenario, tuning, 7)
 }
@@ -438,6 +439,7 @@ fn line_world(leader_level: u8) -> World {
         stalemate_draw: true,
         line_fight: true,
         objective: Default::default(),
+        battlefield: None,
     };
     World::new(&scenario, Tuning::default(), 7)
 }

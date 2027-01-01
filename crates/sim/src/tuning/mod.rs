@@ -8,8 +8,11 @@ use serde::{Deserialize, Serialize};
 mod classes;
 mod fields;
 mod orders;
+mod terrain;
 
 pub use orders::{ArcheryTuning, OrdersTuning};
+use terrain::default_terrain;
+pub use terrain::{TerrainKindRow, TerrainTuning};
 
 pub use classes::{BowTuning, ClassTuning, ClassesTuning, EngagementTuning, NerveTuning};
 use classes::{default_classes, default_engagement, default_nerve};
@@ -189,6 +192,10 @@ pub struct Tuning {
     /// no fight, only what the gate table calls passing.
     #[serde(default)]
     pub gate: GateTuning,
+    /// Terrain kind rows (M8 part 1): what each kind of ground does,
+    /// as data. Flat scenarios never read them.
+    #[serde(default)]
+    pub terrain: TerrainTuning,
 }
 
 /// The M6 gate's bars and scripted arms, as tweakable data.
@@ -497,6 +504,7 @@ impl Default for Tuning {
             orders: OrdersTuning::default(),
             archery: ArcheryTuning::default(),
             gate: GateTuning::default(),
+            terrain: default_terrain(),
         }
     }
 }
@@ -526,7 +534,7 @@ impl Tuning {
     /// Refuses a value outside its field's range, a heavy no slower or cheaper than a quick,
     /// or an action costing more stamina than anyone has.
     pub fn validate(&self) -> Result<(), String> {
-        for field in FIELDS {
+        for field in &FIELDS {
             let value = (field.get)(self);
             // NaN is inside no range, so this refuses it too.
             if !(field.min..=field.max).contains(&value) {
@@ -555,6 +563,7 @@ impl Tuning {
         self.orders.validate()?;
         self.archery.validate()?;
         self.gate.validate()?;
+        self.terrain.validate()?;
         for (name, cost) in [
             ("quick.stamina", self.quick.stamina),
             ("verbs.dash_stamina", self.verbs.dash_stamina),
@@ -583,7 +592,7 @@ impl Tuning {
 
     /// Every number, in the order of the file.
     pub fn fields() -> &'static [Field] {
-        FIELDS
+        &FIELDS
     }
 }
 

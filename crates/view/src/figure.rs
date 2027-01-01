@@ -30,10 +30,21 @@ pub const PUFF_HEIGHT: u32 = 9;
 pub const ARROW_WIDTH: u32 = 9;
 pub const ARROW_HEIGHT: u32 = 7;
 pub const BURST_SIZE: u32 = 36;
+/// The ground mark under a fighter's feet: a soft shadow rimmed in
+/// the team colour, so the side reads on any ground.
+pub const SHADOW_WIDTH: u32 = 18;
+pub const SHADOW_HEIGHT: u32 = 7;
 /// The pictures a shove's burst goes through as it spreads.
 pub const BURST_FRAMES: u8 = 3;
 
 pub type Rgb = [u8; 3];
+
+mod look;
+mod marks;
+
+pub use look::{Ancestry, Look, shadow, team_colour};
+use look::{Palette, palette};
+pub use marks::{arrow, burst, puff, ring};
 
 const OUTLINE: Rgb = [24, 16, 28];
 const DARK: Rgb = [32, 24, 32];
@@ -61,13 +72,6 @@ pub enum Pose {
     DrawArc,
     /// A heavy pulled right back past its tell: crouched under it.
     HeavyWindup,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Look {
-    pub side: Side,
-    pub champion: bool,
-    pub troop: TroopKind,
 }
 
 /// What a bow is doing, as drawn. Flat and arcing draws must not look alike:
@@ -193,10 +197,13 @@ fn parts(pose: Pose) -> Parts {
 
 /// One figure, 24 by 24, upright and facing right. Facing left, it is mirrored.
 pub fn body(look: Look, pose: Pose) -> Vec<u8> {
-    let (skin, cloth): (Rgb, Rgb) = match look.side {
-        Side::Blue => ([232, 176, 136], [56, 104, 192]),
-        Side::Red => ([96, 152, 64], [168, 48, 40]),
-    };
+    let Palette {
+        skin,
+        cloth,
+        hair,
+        trim,
+        hood,
+    } = palette(look);
     let parts = parts(pose);
     // The figure is drawn in a 16-pixel box, 4 in from the image's edges.
     let mut canvas = Canvas::new(BODY_SIZE, BODY_SIZE);
@@ -209,6 +216,9 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
     let (tx, ty) = parts.torso;
     // A broken or ducking torso hides the tops of the legs.
     paint(4 + tx, 8 + ty, 8, 6 - ty.clamp(0, 2), cloth);
+    // A bright team stripe across the chest: the side reads even
+    // where the cloth would sink into water or forest floor.
+    paint(4 + tx, 9 + ty, 8, 1, trim);
     paint(4 + tx, 11 + ty.min(2), 8, 1, BELT);
     let (back, front) = parts.arms;
     paint(3 + tx, 9 + ty - back, 1, 3, skin);
@@ -226,8 +236,9 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
         TroopKind::Shield => {
             // Broad steel pauldrons and a wider, armoured torso.
             paint(2 + tx, 8 + ty, 12, 3, STEEL);
+            paint(2 + tx, 9 + ty, 12, 1, trim);
             paint(3 + tx, 11 + ty.min(2), 10, 3, STEEL);
-            paint(7 + tx, 11 + ty.min(2), 2, 3, cloth);
+            paint(7 + tx, 11 + ty.min(2), 2, 3, trim);
         }
         TroopKind::Archer => {
             // A quiver of arrows slanting up behind the back shoulder, and a
@@ -235,8 +246,8 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
             paint(1 + tx, 4 + ty, 2, 7, WOOD);
             paint(1 + tx, 3 + ty, 1, 2, WHITE);
             paint(2 + tx, 3 + ty, 1, 1, WHITE);
-            paint(4 + tx, 9 + ty, 8, 1, [96, 128, 64]);
-            paint(6 + tx, 10 + ty, 2, 3, [96, 128, 64]);
+            paint(4 + tx, 9 + ty, 8, 1, trim);
+            paint(6 + tx, 10 + ty, 2, 3, trim);
         }
         TroopKind::Warrior => {}
     }
@@ -248,12 +259,11 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
     paint(5 + hx, 2 + hy, 6, 6, skin);
     match look.side {
         Side::Blue => {
-            let hair = [176, 72, 32];
             paint(5 + hx, 1 + hy, 6, 2, hair);
             paint(5 + hx, 3 + hy, 1, 3, hair);
         }
         Side::Red => {
-            paint(5 + hx, 1 + hy, 6, 3, [88, 80, 72]);
+            paint(5 + hx, 1 + hy, 6, 3, hair);
             paint(4 + hx, 3 + hy, 8, 1, [60, 56, 50]);
             paint(8 + hx, 7 + hy, 1, 1, [248, 248, 232]);
             paint(10 + hx, 7 + hy, 1, 1, [248, 248, 232]);
@@ -263,13 +273,15 @@ pub fn body(look: Look, pose: Pose) -> Vec<u8> {
         TroopKind::Shield => {
             // A steel helm with a crest along the top, front to back.
             paint(5 + hx, 1 + hy, 6, 2, STEEL);
-            paint(4 + hx, hy, 8, 1, cloth);
+            paint(4 + hx, hy, 8, 1, trim);
             paint(5 + hx, 3 + hy, 1, 4, STEEL);
         }
         TroopKind::Archer => {
-            // A hood: cloth over the hair and down the back of the head.
-            paint(4 + hx, hy, 7, 2, [72, 104, 56]);
-            paint(4 + hx, 2 + hy, 2, 5, [72, 104, 56]);
+            // A hood in the team's dark shade, trimmed bright: the
+            // old green hood vanished into a forest floor.
+            paint(4 + hx, hy, 7, 2, hood);
+            paint(4 + hx, 2 + hy, 2, 5, hood);
+            paint(4 + hx, hy, 7, 1, trim);
         }
         TroopKind::Warrior => {}
     }
@@ -423,75 +435,6 @@ pub fn bow(look: Look, turn: u8, state: BowState) -> Vec<u8> {
         put(pull, -1.5, WHITE);
         put(pull + 1.0, 1.5, WHITE);
         put(pull + 1.0, -1.5, WHITE);
-    }
-    canvas.outlined()
-}
-
-/// The thick yellow ring that lies round the feet of one who is pinned, wide enough
-/// to show either side of the bars under them.
-pub fn ring() -> Vec<u8> {
-    let mut canvas = Canvas::new(RING_WIDTH, RING_HEIGHT);
-    let (across, down) = (
-        RING_WIDTH as f32 / 2.0 - 2.0,
-        RING_HEIGHT as f32 / 2.0 - 2.0,
-    );
-    for step in 0..128u8 {
-        let (sin, cos) = (f32::from(step) / 128.0 * std::f32::consts::TAU).sin_cos();
-        // Two pixels thick.
-        for inward in [0.0, 1.0] {
-            // Inside the image, so the casts cannot wrap.
-            let column = (RING_WIDTH as f32 / 2.0 + cos * (across - inward)).floor() as i32;
-            let row = (RING_HEIGHT as f32 / 2.0 + sin * (down - inward)).floor() as i32;
-            canvas.put(column, row, [248, 216, 64]);
-        }
-    }
-    canvas.outlined()
-}
-
-/// The star where a shove lands, wider and emptier with each `frame`.
-pub fn burst(frame: u8) -> Vec<u8> {
-    let mut canvas = Canvas::new(BURST_SIZE, BURST_SIZE);
-    let middle = BURST_SIZE as f32 / 2.0;
-    let frame = f32::from(frame.min(BURST_FRAMES - 1));
-    let (from, to) = (frame * 5.0, 8.0 + frame * 4.0);
-    for spoke in 0..12u8 {
-        let (sin, cos) = (f32::from(spoke) / 12.0 * std::f32::consts::TAU).sin_cos();
-        // Every other spoke is short, which makes it a star.
-        let end = if spoke % 2 == 0 { to } else { to - 3.0 };
-        let mut out = from;
-        while out <= end {
-            // Inside the image, so the casts cannot wrap.
-            let column = (middle + cos * out).floor() as i32;
-            let row = (middle + sin * out).floor() as i32;
-            let colour = if out < from + 3.0 {
-                [255, 255, 255]
-            } else {
-                [255, 208, 64]
-            };
-            canvas.put(column, row, colour);
-            canvas.put(column + 1, row, colour);
-            canvas.put(column, row + 1, colour);
-            out += 0.5;
-        }
-    }
-    canvas.outlined()
-}
-
-/// The grey puff of a shove that found no hold.
-pub fn puff() -> Vec<u8> {
-    const GREY: Rgb = [176, 176, 184];
-    let mut canvas = Canvas::new(PUFF_WIDTH, PUFF_HEIGHT);
-    canvas.rect(1, 4, 5, 4, GREY);
-    canvas.rect(5, 1, 5, 5, GREY);
-    canvas.rect(9, 4, 4, 4, GREY);
-    canvas.outlined()
-}
-
-/// The gold arrow that points down at the person's own soldier.
-pub fn arrow() -> Vec<u8> {
-    let mut canvas = Canvas::new(ARROW_WIDTH, ARROW_HEIGHT);
-    for row in 0..5 {
-        canvas.rect(1 + row, 1 + row, 7 - 2 * row, 1, GOLD);
     }
     canvas.outlined()
 }
@@ -656,11 +599,7 @@ mod tests {
     #[test]
     fn poses_are_distinct() {
         for side in [Side::Blue, Side::Red] {
-            let look = Look {
-                side,
-                champion: false,
-                troop: TroopKind::Warrior,
-            };
+            let look = Look::new(side, false, TroopKind::Warrior);
             let painted: Vec<(Pose, Vec<u8>)> = POSES.iter().map(|&p| (p, body(look, p))).collect();
             for (i, (a, first)) in painted.iter().enumerate() {
                 for (b, second) in painted.iter().skip(i + 1) {
@@ -686,16 +625,7 @@ mod tests {
         // differ by silhouette, not just by what they carry.
         let bodies: Vec<Vec<u8>> = [TroopKind::Shield, TroopKind::Warrior, TroopKind::Archer]
             .iter()
-            .map(|&troop| {
-                body(
-                    Look {
-                        side: Side::Blue,
-                        champion: false,
-                        troop,
-                    },
-                    Pose::Stand,
-                )
-            })
+            .map(|&troop| body(Look::new(Side::Blue, false, troop), Pose::Stand))
             .collect();
         for (i, first) in bodies.iter().enumerate() {
             for second in bodies.iter().skip(i + 1) {
@@ -710,26 +640,14 @@ mod tests {
             }
         }
         // A shield troop's tower shield is a bigger picture than a warrior's.
-        let tower = shield(Look {
-            side: Side::Blue,
-            champion: false,
-            troop: TroopKind::Shield,
-        });
-        let plain = shield(Look {
-            side: Side::Blue,
-            champion: false,
-            troop: TroopKind::Warrior,
-        });
+        let tower = shield(Look::new(Side::Blue, false, TroopKind::Shield));
+        let plain = shield(Look::new(Side::Blue, false, TroopKind::Warrior));
         assert!(tower.len() > plain.len() * 2, "tower shield not bigger");
     }
 
     #[test]
     fn a_bow_reads_and_its_draws_differ() {
-        let look = Look {
-            side: Side::Red,
-            champion: false,
-            troop: TroopKind::Archer,
-        };
+        let look = Look::new(Side::Red, false, TroopKind::Archer);
         let resting = bow(look, 0, BowState::Resting);
         let flat = bow(look, 0, BowState::DrawingFlat);
         let arcing = bow(look, 0, BowState::DrawingArcing);
@@ -817,11 +735,7 @@ mod tests {
             before.weapon_angle,
             told.weapon_angle
         );
-        let look = Look {
-            side: Side::Red,
-            champion: false,
-            troop: TroopKind::Warrior,
-        };
+        let look = Look::new(Side::Red, false, TroopKind::Warrior);
         assert_ne!(weapon(look, 0, false), weapon(look, 0, true));
     }
 
@@ -843,11 +757,7 @@ mod tests {
         }
         // The picture's tip is where `WEAPON_TIP` says, which the drawing relies on.
         for side in [Side::Blue, Side::Red] {
-            let look = Look {
-                side,
-                champion: false,
-                troop: TroopKind::Warrior,
-            };
+            let look = Look::new(side, false, TroopKind::Warrior);
             let painted = weapon(look, 0, false);
             let width = WEAPON_SIZE as usize;
             let furthest = painted
@@ -865,5 +775,47 @@ mod tests {
                 "{side:?} tip is painted {tip} px out, not {WEAPON_TIP}"
             );
         }
+    }
+
+    #[test]
+    fn the_team_colour_reads_against_every_ground() {
+        // M8's ground kinds are the backdrop now: the trim and the
+        // shadow rim must not sink into any of them.
+        for side in [Side::Blue, Side::Red] {
+            let trim = team_colour(side);
+            for kind in sim::terrain::TerrainKind::ALL {
+                let ground = crate::terrain_art::base_colour(kind);
+                let distance: f32 = trim
+                    .iter()
+                    .zip(ground)
+                    .map(|(a, b)| (f32::from(*a) - f32::from(b)).powi(2))
+                    .sum::<f32>()
+                    .sqrt();
+                assert!(
+                    distance > 75.0,
+                    "{side:?} trim is {distance:.0} from {kind:?} ground"
+                );
+            }
+            // Every troop wears the trim, and the shadow carries it.
+            for troop in [TroopKind::Shield, TroopKind::Warrior, TroopKind::Archer] {
+                let body = body(Look::new(side, false, troop), Pose::Stand);
+                assert!(
+                    body.chunks(4)
+                        .any(|p| p == [trim[0], trim[1], trim[2], 255]),
+                    "{side:?} {troop:?} wears no team trim"
+                );
+            }
+            let mark = shadow(side);
+            assert_eq!(mark.len(), (SHADOW_WIDTH * SHADOW_HEIGHT * 4) as usize);
+            assert!(
+                mark.chunks(4).any(|p| p[..3] == trim && p[3] > 0),
+                "{side:?} shadow has no team rim"
+            );
+            assert!(
+                mark.chunks(4).any(|p| p[3] > 0 && p[0] < 32),
+                "{side:?} shadow has no dark middle"
+            );
+        }
+        assert_ne!(shadow(Side::Blue), shadow(Side::Red));
     }
 }

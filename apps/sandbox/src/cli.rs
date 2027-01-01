@@ -175,6 +175,7 @@ pub(crate) fn editing(
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
+        battlefield: None,
         player_policy: Default::default(),
     });
     (Draft::of(file, path), watch)

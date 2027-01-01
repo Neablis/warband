@@ -7,12 +7,14 @@ use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use sim::fighter::FighterId;
+use sim::fighter::{FighterId, Side};
+use sim::terrain::{OverlayKind, TerrainKind};
 use sim::troops::TroopKind;
 
 use super::{AIM_HEIGHT, SPARKS, SWOOSH_DOTS, TILE, TILES, Zoom, to_pixels};
 use crate::SimState;
 use crate::figure::{self, BowState, Look, Pose, Rgb};
+use crate::terrain_art::{self, TileLook};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Picture {
@@ -21,6 +23,15 @@ pub(super) enum Picture {
     Bow(Look, u8, BowState),
     Shield(Look, Option<Rgb>),
     Grass,
+    /// One terrain tile: its look, and the pixel size painted at.
+    Tile(TileLook, u16),
+    /// One prop: kind, variant, same-kind neighbour mask, pixel size.
+    Prop(TerrainKind, u8, u8, u16),
+    /// One dynamic overlay tile: kind, strength bucket, variant,
+    /// pixel size (blood, churned ground, a placed deck).
+    Overlay(OverlayKind, u8, u8, u16),
+    /// A fighter's ground mark, rimmed in the team colour.
+    Shadow(Side),
     Ring,
     Puff,
     Arrow,
@@ -30,6 +41,16 @@ pub(super) enum Picture {
 /// Every picture painted so far.
 #[derive(Resource, Default)]
 pub(crate) struct Art(HashMap<Picture, Handle<Image>>);
+
+impl Picture {
+    /// A prop picture's painted size, for sizing its sprite.
+    pub(super) fn prop_size(self) -> (u32, u32) {
+        match self {
+            Picture::Prop(kind, _, _, px) => terrain_art::prop_size(kind, u32::from(px)),
+            _ => (0, 0),
+        }
+    }
+}
 
 impl Art {
     pub(super) fn get(&mut self, picture: Picture, images: &mut Assets<Image>) -> Handle<Image> {
@@ -75,6 +96,22 @@ fn paint(picture: Picture) -> Image {
             }
         }
         Picture::Grass => (TILE as u32, TILE as u32, grass()),
+        Picture::Tile(look, px) => {
+            let px = u32::from(px);
+            (px, px, terrain_art::tile(look, px))
+        }
+        Picture::Prop(kind, variant, same, px) => {
+            terrain_art::prop(kind, variant, same, u32::from(px))
+        }
+        Picture::Overlay(kind, bucket, variant, px) => {
+            let px = u32::from(px);
+            (px, px, terrain_art::overlay(kind, bucket, variant, px))
+        }
+        Picture::Shadow(side) => (
+            figure::SHADOW_WIDTH,
+            figure::SHADOW_HEIGHT,
+            figure::shadow(side),
+        ),
         Picture::Ring => (figure::RING_WIDTH, figure::RING_HEIGHT, figure::ring()),
         Picture::Puff => (figure::PUFF_WIDTH, figure::PUFF_HEIGHT, figure::puff()),
         Picture::Arrow => (figure::ARROW_WIDTH, figure::ARROW_HEIGHT, figure::arrow()),
@@ -192,16 +229,14 @@ pub(crate) fn spawn(
         for part in parts {
             // Plain shapes never change; the pictures are chosen every frame.
             let sprite = match part {
-                Part::Shadow => {
-                    Sprite::from_color(Color::srgba(0.06, 0.05, 0.11, 0.3), Vec2::new(12.0, 3.0))
-                }
                 Part::Swoosh(_) => {
                     Sprite::from_color(Color::srgba(1.0, 1.0, 1.0, 0.6), Vec2::splat(2.0))
                 }
                 Part::Spark(_) => {
                     Sprite::from_color(Color::srgb_u8(255, 240, 150), Vec2::splat(2.0))
                 }
-                Part::Body
+                Part::Shadow
+                | Part::Body
                 | Part::Weapon
                 | Part::Shield
                 | Part::Ring

@@ -17,6 +17,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use glam::Vec2;
 
+use crate::battlefield;
 use crate::bodies;
 use crate::breath::{VerbBook, VerbState, apply_verb};
 use crate::combat::{self, Event};
@@ -26,10 +27,12 @@ use crate::company::{
     Squad, SquadId, SquadOrder, TargetPolicy, Verb,
 };
 use crate::fighter::{Fighter, FighterId, Side, Stance};
+use crate::pathing::FlowField;
 use crate::scenario::{Objective, Scenario};
 use crate::skills;
 use crate::stats::aura::{self, AuraEngine, ResolvedAura};
 use crate::stats::{self, aura_source_for, class_base};
+use crate::terrain::Terrain;
 use crate::troops::{Order, TroopKind, troop};
 use crate::tuning::Tuning;
 
@@ -39,6 +42,7 @@ mod field;
 mod grouping;
 mod hash;
 mod orders;
+mod overlay;
 mod placement;
 mod targeting;
 pub use orders::Seen;
@@ -73,6 +77,12 @@ struct SquadExtra {
     /// Facing the commander ordered for the current anchor: the
     /// centre of the arc autonomy may rotate within.
     ordered_facing: Vec2,
+    /// The flow field draining to this squad's anchor (M8 part 2),
+    /// shared by its members and rebuilt when the anchor changes
+    /// tile or the terrain rows move. `None` on flat ground, where
+    /// nothing reads it. Derived from anchor and terrain, so the
+    /// hash leaves it out with the terrain itself.
+    flow: Option<FlowField>,
 }
 
 pub struct World {
@@ -121,6 +131,12 @@ pub struct World {
     /// deliberate, named exception to invariant 3.
     pub possessed: Option<FighterId>,
     pub objective: Objective,
+    /// The ground under the battle (M8). `None` is flat and exactly
+    /// the battle there has always been. Movement reads it (part 2:
+    /// pace by tile, blocking ground refused, flow fields around
+    /// it); cover, sight, projectile blocking and height range read
+    /// it too (part 4).
+    pub terrain: Option<Terrain>,
     pub hold_ticks: [u32; 2],
     pub objective_winner: Option<Side>,
     pub rout_winner: Option<Side>,
@@ -224,16 +240,15 @@ impl World {
             .collect();
         let (squads, squad_extra) = grouping::group_squads(&fighters, &scenario.spawns);
         let verb_states = vec![VerbState::default(); fighters.len()];
-        let aura_engine = AuraEngine::new(tuning.aura.clone());
-        // Company and mixed battles rout and rally whether or not the
-        // scenario calls itself a line fight (M6 playtest: nerve was
-        // never visible there). Both sides must field a company: a
-        // lone champion against twenty is not a line fight, and the
-        // champion does not rout. Duels stay inert.
-        let line_fight = scenario.line_fight || company_sized(scenario, &tuning);
+        // Company battles rout and rally whether or not the scenario
+        // calls itself a line fight (M6 playtest); both sides must
+        // field a company, so duels and lone champions stay inert.
         let mut world = World {
             history: VecDeque::with_capacity(HISTORY),
             stats_tuning: tuning.clone(),
+            line_fight: scenario.line_fight || company_sized(scenario, &tuning),
+            terrain: battlefield::terrain_of(scenario.battlefield.as_ref(), &tuning.terrain),
+            aura_engine: AuraEngine::new(tuning.aura.clone()),
             tuning,
             fighters,
             projectiles: Vec::new(),
@@ -246,10 +261,8 @@ impl World {
             verb_states,
             aura_sources: Vec::new(),
             aura_fields: Vec::new(),
-            aura_engine,
             company_touched: false,
             shots: 0,
-            line_fight,
             possessed: None,
             objective: scenario.objective,
             hold_ticks: [0; 2],
@@ -262,6 +275,7 @@ impl World {
             moving: bodies::Buffers::default(),
             striking: combat::Buffers::default(),
         };
+        world.refresh_flow_fields();
         world.refresh_aura();
         world.refresh_order_states(&[]);
         world.remember(&[]);
@@ -309,6 +323,9 @@ impl World {
     /// `command::orders`); a fighter past its end does nothing. What happens is
     /// added to `events`, which is not emptied first.
     pub fn step(&mut self, commands: &[Command], events: &mut Vec<Event>) {
+        // Only this step's blows deform the ground; `events` is
+        // not emptied first, so remember where they start.
+        let events_before = events.len();
         // Stepping is fighting: the placement phase ends here even
         // when nobody called `start_battle` first.
         self.battle_started = true;
@@ -371,10 +388,19 @@ impl World {
         combat::advance_stances(&mut self.fighters, &effective, &self.tuning, events);
         combat::apply_commands(&mut self.fighters, &effective, &self.tuning, events);
         let knocked = &mut self.moving.knocked;
-        bodies::move_fighters(&mut self.fighters, &effective, &self.tuning, knocked);
+        bodies::move_fighters(
+            &mut self.fighters,
+            &effective,
+            &self.tuning,
+            self.terrain.as_ref(),
+            knocked,
+        );
         bodies::separate(
             &mut self.fighters,
             self.tuning.body_radius,
+            self.terrain
+                .as_ref()
+                .map(|terrain| (terrain, &self.tuning.terrain)),
             &mut self.moving,
         );
         // Before the blows, so that a new pin holds for its full count of steps.
@@ -401,8 +427,13 @@ impl World {
         crate::arrows::loose_and_fly_verbs(self, book, events);
         self.verb_states = verb_states;
         crate::line::update(self, events);
+        // Blood and churned ground from this step's blows, before
+        // flow fields refresh: a churn bucket crossed reroutes
+        // from the next step, blood never reroutes at all.
+        self.deform_from_events(&events[events_before..]);
         crate::breath::regenerate(&mut self.fighters, &self.tuning, &self.aura_fields, events);
         self.follow_anchors();
+        self.refresh_flow_fields();
         self.prune_claims();
         self.refresh_aura();
         self.tick = self.tick.saturating_add(1);
@@ -466,6 +497,12 @@ impl World {
             striking: _,
             line_fight,
             objective: _,
+            // Given, like tuning and seed: the spec determines the
+            // painted grid, so that is not state. Its sparse
+            // overlay is state — blood, churn, placed bridges —
+            // hashed below only where present, so flat and
+            // untouched-terrain fights hash as they always did.
+            terrain,
             hold_ticks,
             objective_winner,
             rout_winner,
@@ -548,6 +585,13 @@ impl World {
         }
         if *line_fight {
             (hold_ticks, objective_winner, rout_winner).hash(&mut hasher);
+        }
+        if let Some(terrain) = terrain
+            && !terrain.overlays().is_empty()
+        {
+            for entry in terrain.overlays() {
+                (entry.tile, entry.kind, entry.strength).hash(&mut hasher);
+            }
         }
         hasher.finish()
     }

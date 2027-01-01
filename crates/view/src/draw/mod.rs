@@ -116,6 +116,7 @@ pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
 
 mod place;
 mod sprites;
+pub(crate) mod terrain;
 
 pub(crate) use place::fighters;
 

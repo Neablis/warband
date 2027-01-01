@@ -7,8 +7,10 @@ ways a commander can read at a glance and plan around — and the troops
 and AI cope with it without breaking M1–M7.
 
 Plan: `docs/plans/2026-12-31-m8-terrain.md` (decomposition map there).
-**Status: plan drafted for Mitchell's review; building not authorized
-until he settles the decisions at the end. Merging stays his call.**
+**Status: built on PR #69 (draft, `sunny/roadmap-m9-m11`), parts
+1–7 plus Mitchell's deforming-ground addition; awaiting his
+both-seats playtest and screenshot verdict. Merging stays his
+call; no gate box below is ticked by the builder.**
 
 Mitchell's expansion 2026-12-31: not just terrain rules — sprites and
 textures to improve looks, movement speed through tiles (mud, grass,
@@ -67,7 +69,26 @@ attributes in, a good battlefield out.
    charging through deep water/mud when a road exists. Same
    `SquadOrder` language; terrain awareness lives in execution and
    commander choice, not new order verbs.
-7. **Measurement.** Generated-battlefield validity rate, attacker/
+7. **Deforming ground (Mitchell, 2026-12-31).** The ground changes
+   under the fight: a sparse dynamic overlay on the tile grid —
+   blood where men are hurt and fall (centre tile full, neighbours
+   half/quarter, saturating), churned earth where blows land
+   (slows the tile, scaled by strength), and placed bridge decks
+   that make deep water passable and can be moved (never lifted
+   from under a standing soldier). Overlay kinds are data rows
+   (pace factor/override, makes-passable, cover, affects-routing);
+   entries are sorted `(tile, kind)`, binary-searched, hashed into
+   state only when non-empty. Routing revision bumps only when
+   pace/passability actually moves (churned strength buckets,
+   deck placed/lifted) — blood never reroutes anyone, and flow
+   fields check the revision they were built against. Blood is
+   sim state only where terrain stands: a flat battle has no
+   terrain, so no blood, and flat fights stay bit-identical.
+   Bridge placement is a sim door (`World::place_bridge` /
+   `move_bridge` / `remove_bridge`, same rules whoever calls);
+   no sandbox verb for it yet — that is a controls decision for
+   Mitchell, recorded here rather than invented.
+8. **Measurement.** Generated-battlefield validity rate, attacker/
    defender win rates per archetype (river-bridge, ford, forest,
    town, mountain pass, cavern, walled field), crossing times, pathing failure count,
    500-soldier perf with terrain on. A battlefield that is
@@ -155,3 +176,70 @@ attributes in, a good battlefield out.
 7. Low-wall cover strength and whether troops can vault low walls
    slowly vs must route around gaps (recommendation: vault slow,
    shields slowest; measured, not assumed).
+
+## Builder evidence (PR #69, 2026-12-31)
+
+Parts integrated in order: 1 contracts, 2 movement/flow-field,
+3 generation/validity, 4 cover/height/archery, 6 view
+textures/props, dynamic overlay (deforming ground), 5 AI
+commander terrain, 7 scenarios/measurement. Terrain scenarios
+ship grouped in the picker (Terrain, starts open): one per
+archetype on its seed-7 field, symmetric companies, HoldGround
+on the generated feature, red under its AI commander; plus
+terrain-mixed-500. The commander crosses at bridge/ford, moves
+archers into cover or onto height, and routes around slow
+ground by road when the detour pays; the decision log names
+`TerrainCrossing` / `TerrainCover` / `TerrainAvoidSlow` with
+the ground in the detail. Blood/churned/deck render as sparse
+overlay sprites respawned on the overlay revision alone.
+
+Measurement (`node scripts/terrain-measure.mjs --fights 20
+--seed 1`, release, run alone on the shared 1.5-CPU VM — step
+times are this machine's, not a laptop's; orientation
+alternates by seed parity, KI-20261231-b):
+
+```
+validity: 1000/1000 sampled specs valid, 2 re-rolls (max 1 a spec)
+  refused rolls: sealed_deployment x2
+
+archetype      commanded blue/red/draw   naive blue   median  stuck/fight  terrain orders (cross/cover/avoid)
+river_bridge    40% /  60% /   0%          0%           63s    3.15       154/70/19
+river_ford      50% /  50% /   0%          0%           67s    3.00       173/138/37
+forest          25% /  70% /   5%          0%           64s    2.50       0/108/5
+town            45% /  50% /   5%          0%           51s    1.95       80/18/0
+mountain_pass   40% /  50% /  10%          0%           57s    3.20       188/127/13
+cavern          15% /  80% /   5%          0%           54s    2.00       0/0/0
+walled_field    45% /  55% /   0%          0%           54s    2.85       80/68/6
+
+perf 500 (600 steps, commanders both sides): flat mean 30.493ms
+p50 27.672 p99 56.321 max 62.928; river_bridge terrain mean
+39.674ms p50 40.405 p99 77.084 max 95.452 (1.30x flat);
+overlay entries at end 34
+```
+
+No side under 15% commanded; commanded beats naive 40–50%
+to 0% on both river archetypes. Red still leads on forest
+and cavern at this sample size — the mirror asymmetry of
+KI-20261231-b is averaged, not eliminated, and cavern blue
+sits exactly on the 15% line. Stuck counts (2–3.2 a fight)
+are crossing queues and cover-slot crowding, reported as
+measured.
+
+Screenshots of the seven generated archetypes, whole field
+(`terrain_sheet` archetype mode, seed 7) plus an in-game
+sandbox `--shot` under lavapipe, in
+`~/workspace/warband-m8-screenshots/`: `river_bridge.png`,
+`river_ford.png`, `forest.png`, `town.png`,
+`mountain_pass.png`, `cavern.png`, `walled_field.png`,
+`sandbox-river-bridge.png`. All inspected: ground kind,
+crossings and cover read at a glance, companies legible.
+Mitchell's approval is the gate, not this note.
+
+Known limits, stated plainly: bridge placement has no sandbox
+verb yet (sim door + proof tests only); blood exists only in
+terrain battles, by design, so flat golden hashes cannot move;
+500-soldier step cost remains the carried open gate, re-measured
+with terrain above, not fixed here; stuck-soldier counts in the
+measurement are crossing/cover-slot crowding, reported not
+hidden. Mitchell's gate boxes — both-seats verdict, screenshot
+approval, CI green, merge — stay open.

@@ -1,0 +1,144 @@
+//! The stuck-soldier measure (M8 measurement): watches whether
+//! routing works, counting soldiers ordered to move who make no
+//! progress toward their slot. Read-only; see `StuckMeasure`.
+
+use glam::Vec2;
+
+use crate::company::SquadOrder;
+use crate::execution;
+use crate::fighter::{FighterId, Stance};
+use crate::world::{STEPS_PER_SECOND, World};
+
+/// Seconds without progress, while ordered to move and still far
+/// from the slot, before a soldier counts as stuck. Five seconds is
+/// long enough for a bridge queue to shuffle forward and short
+/// enough that a sealed order shows in a battle report.
+pub const STUCK_SECONDS: u32 = 5;
+
+/// Metres closer to the slot that counts as progress, resetting the
+/// stuck clock. A shuffle in a queue is progress; jitter is not.
+const PROGRESS_METRES: f32 = 0.25;
+
+/// How far from the slot a soldier must be for standing still to be
+/// stuck rather than dressed.
+const DRESSED_METRES: f32 = 1.0;
+
+#[derive(Clone, Copy, Debug)]
+struct Watched {
+    /// The anchor being dressed at; a new anchor resets the clock.
+    anchor: Vec2,
+    /// Least route cost (or distance, on flat ground) seen since
+    /// the clock started.
+    best: f32,
+    /// Steps since progress of `PROGRESS_METRES` was last made.
+    since_progress: u32,
+    /// Ever counted stuck under this order.
+    stuck: bool,
+}
+
+/// The stuck-soldier count (M8 measurement): fed the world once a
+/// step, it counts soldiers who are ordered to dress at an anchor,
+/// are still far from their slot, and have made no progress toward
+/// it for `STUCK_SECONDS`. It only reads the world, so a fight is
+/// the same watched or not. Part 7's archetype runs report it per
+/// battle; a crossing that works counts nobody.
+#[derive(Clone, Debug, Default)]
+pub struct StuckMeasure {
+    watched: Vec<Option<Watched>>,
+}
+
+impl StuckMeasure {
+    pub fn new() -> StuckMeasure {
+        StuckMeasure::default()
+    }
+
+    /// Watches one step of `world`, before it steps.
+    pub fn observe(&mut self, world: &World) {
+        if self.watched.len() < world.fighters.len() {
+            self.watched.resize(world.fighters.len(), None);
+        }
+        for f in &world.fighters {
+            let at = usize::try_from(f.id.0).unwrap_or(usize::MAX);
+            let Some(slot) = self.watched.get_mut(at) else {
+                continue;
+            };
+            let squad = world.squad_of(f.id);
+            let ordered = f.stance != Stance::Down
+                && !f.routed
+                && squad
+                    .and_then(|squad| world.executed_order(squad))
+                    .is_some_and(|order| {
+                        matches!(order, SquadOrder::MoveTo(_) | SquadOrder::HoldRank)
+                    });
+            if !ordered {
+                *slot = None;
+                continue;
+            }
+            let anchor = squad
+                .and_then(|squad| world.squad(squad))
+                .map_or(f.pos, |squad| squad.anchor.pos);
+            if slot.is_some_and(|watched| watched.anchor != anchor) {
+                *slot = None;
+            }
+            let dressed = execution::dressed_slot(world, f);
+            let distance = f.pos.distance(dressed);
+            // Progress is route cost where terrain routes him, plain
+            // distance where it does not: the detour to a bridge is
+            // progress, though the slot is no nearer.
+            let progress = match (&world.terrain, squad.and_then(|s| world.flow_field(s))) {
+                (Some(terrain), Some(field)) => field
+                    .cost_at(terrain, f.pos)
+                    .map_or(distance, |cost| cost + distance.min(terrain.tile_metres())),
+                _ => distance,
+            };
+            if distance <= DRESSED_METRES {
+                // Dressed: the clock resets, but a soldier counted
+                // stuck on the way stays counted for the battle.
+                if let Some(watched) = slot {
+                    watched.best = progress;
+                    watched.since_progress = 0;
+                }
+                continue;
+            }
+            match slot {
+                None => {
+                    *slot = Some(Watched {
+                        anchor,
+                        best: progress,
+                        since_progress: 0,
+                        stuck: false,
+                    });
+                }
+                Some(watched) => {
+                    if progress < watched.best - PROGRESS_METRES {
+                        watched.best = progress;
+                        watched.since_progress = 0;
+                    } else {
+                        watched.since_progress = watched.since_progress.saturating_add(1);
+                        if watched.since_progress >= STUCK_SECONDS * u32::from(STEPS_PER_SECOND) {
+                            watched.stuck = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Soldiers counted stuck so far, in id order.
+    pub fn stuck(&self) -> Vec<FighterId> {
+        self.watched
+            .iter()
+            .enumerate()
+            .filter_map(|(at, watched)| {
+                watched
+                    .filter(|w| w.stuck)
+                    .map(|_| FighterId(u32::try_from(at).unwrap_or(u32::MAX)))
+            })
+            .collect()
+    }
+
+    /// How many soldiers have counted as stuck so far.
+    pub fn stuck_count(&self) -> usize {
+        self.stuck().len()
+    }
+}
