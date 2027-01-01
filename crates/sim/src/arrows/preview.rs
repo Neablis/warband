@@ -120,12 +120,16 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
             fraction,
         })
     } else {
-        // A flat shot from a hill flies further, as the loose
-        // flies it; no terrain is the sheet's own range.
-        let range = f.stats.arrow_range
-            * world.terrain.as_ref().map_or(1.0, |terrain| {
-                crate::terrain::height_range_mult(f32::from(terrain.height(f.pos)))
-            });
+        // A flat shot flies by height above the aimed ground, as
+        // the loose flies it: the one `flat_range` rule targeting,
+        // flight and this preview all read.
+        let range = flat_range(
+            world.terrain.as_ref(),
+            f.pos,
+            f.facing,
+            aim,
+            f.stats.arrow_range,
+        );
         Some(ShotPreview {
             arcing: false,
             start: f.pos,

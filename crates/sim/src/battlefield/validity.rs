@@ -279,6 +279,25 @@ mod tests {
         );
     }
 
+    /// The objective clearing preserves deep water, so an objective
+    /// standing in it must be refused here by name, not passed.
+    #[test]
+    fn an_objective_in_deep_water_is_named() {
+        let (terrain, a, b, objective) = field(&[(6, 6, TerrainKind::Deep)]);
+        let reasons = rejections(
+            &BattlefieldSpec::default(),
+            &terrain,
+            a,
+            b,
+            objective,
+            &TerrainTuning::default(),
+        );
+        assert!(
+            reasons.contains(&RejectionReason::SealedObjective),
+            "{reasons:?}"
+        );
+    }
+
     #[test]
     fn spawn_ground_in_a_building_is_named() {
         let (terrain, a, b, objective) = field(&[(2, 6, TerrainKind::Building)]);

@@ -217,11 +217,17 @@ fn absent_battlefield_is_flat_and_present_battlefield_rides_along() {
     let world = World::new(&scenario, Tuning::default(), 1);
     assert!(world.terrain.is_none());
 
-    let text = DUEL.replacen(
-        "version: 1,",
-        "version: 1, battlefield: Some((seed: 7, river: Some((bridge: true, ford: false)))),",
-        1,
-    );
+    // The duel's own spots are in the river on this field; the
+    // battlefield duel deploys in the generated zones instead, as
+    // startup now refuses a spawn standing in deep water.
+    let text = DUEL
+        .replacen(
+            "version: 1,",
+            "version: 1, battlefield: Some((seed: 7, river: Some((bridge: true, ford: false)))),",
+            1,
+        )
+        .replace("at: (-3.0, 0.0)", "at: (-23.0, 1.0)")
+        .replace("at: (3.0, 0.0)", "at: (23.0, 1.0)");
     let file = ScenarioFile::from_ron(&text).expect("a battlefield spec loads");
     let spec = file.battlefield.clone().expect("the spec is there");
     assert_eq!(spec.seed, 7);

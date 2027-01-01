@@ -159,6 +159,12 @@ pub(super) fn clear_spawn(canvas: &mut Canvas, at: (i32, i32), ask: &Ask) {
     }
 }
 
+/// Clearing the objective's 3x3 must not convert deep water: on a
+/// two-row bridge the tiles beside the deck are the river, and
+/// grassing them would paint a second, wider crossing nobody asked
+/// for. Other blocking kinds still clear; an objective standing in
+/// deep water itself is left for validity to refuse by name
+/// (`sealed_objective`), not rescued into a ford.
 pub(super) fn clear_objective(canvas: &mut Canvas, at: (i32, i32), ask: &Ask) {
     for y in at.1 - 1..=at.1 + 1 {
         for x in at.0 - 1..=at.0 + 1 {
@@ -170,7 +176,6 @@ pub(super) fn clear_objective(canvas: &mut Canvas, at: (i32, i32), ask: &Ask) {
                         | TerrainKind::LowWall
                         | TerrainKind::HighWall
                         | TerrainKind::CavernWall
-                        | TerrainKind::Deep
                 )
             ) {
                 canvas.set(
@@ -185,5 +190,59 @@ pub(super) fn clear_objective(canvas: &mut Canvas, at: (i32, i32), ask: &Ask) {
                 canvas.set_height(x, y, 0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::battlefield::paint::Canvas;
+
+    fn ask() -> Ask {
+        Ask {
+            interior: false,
+            forest: 0.0,
+            mountain: 0.0,
+            town: 0.0,
+        }
+    }
+
+    /// A valid two-row bridge over a three-wide river, objective on
+    /// the deck: clearing must keep the deep water beside the deck
+    /// deep, or the 3x3 paints an extra crossing next to the bridge.
+    #[test]
+    fn clearing_the_objective_keeps_the_river_beside_the_bridge() {
+        let mut canvas = Canvas::new(9, 9, TerrainKind::Grass);
+        for y in 0..9 {
+            for x in 3..=5 {
+                canvas.set(x, y, TerrainKind::Deep);
+            }
+        }
+        for y in 4..=5 {
+            for x in 3..=5 {
+                canvas.set(x, y, TerrainKind::Bridge);
+            }
+        }
+        canvas.set(5, 5, TerrainKind::Building);
+        clear_objective(&mut canvas, (4, 4), &ask());
+        for x in 3..=5 {
+            assert_eq!(
+                canvas.get(x, 3),
+                Some(TerrainKind::Deep),
+                "deep water beside the bridge at ({x}, 3) was cleared"
+            );
+        }
+        assert_eq!(canvas.get(4, 4), Some(TerrainKind::Bridge));
+        // Other blocking kinds in the 3x3 still clear.
+        assert_eq!(canvas.get(5, 5), Some(TerrainKind::Grass));
+    }
+
+    /// An objective in deep water stays deep: validity refuses the
+    /// roll (`sealed_objective`) instead of the clearing rescuing it.
+    #[test]
+    fn clearing_the_objective_does_not_rescue_one_in_deep_water() {
+        let mut canvas = Canvas::new(9, 9, TerrainKind::Deep);
+        clear_objective(&mut canvas, (4, 4), &ask());
+        assert_eq!(canvas.get(4, 4), Some(TerrainKind::Deep));
     }
 }

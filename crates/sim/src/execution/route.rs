@@ -28,18 +28,49 @@ pub fn route_toward(world: &World, own: &Fighter, dest: Vec2) -> Vec2 {
     if !pathing::segment_blocked(terrain, rows, own.pos, dest) {
         return straight;
     }
+    if let Some(field) = world.cached_field(dest) {
+        return field.direction(terrain, rows, own.pos, dest);
+    }
     if let Some(squad_id) = world.squad_of(own.id)
         && let Some(field) = world.advance_field(squad_id)
     {
-        return field.direction(terrain, rows, own.pos, dest);
-    }
-    if let Some(field) = world.cached_field(dest) {
         return field.direction(terrain, rows, own.pos, dest);
     }
     // No standing field answers (terrain swapped under a live
     // battle, a destination nobody refreshed): route on the spot.
     // Rarer than the shared path and never wrong.
     FlowField::build(terrain, rows, dest).direction(terrain, rows, own.pos, dest)
+}
+
+/// The way back to a dressed slot across blocking ground: the
+/// squad's shared anchor field, never the advance field — that
+/// drains to the enemy, and a fallback routed by it walks into
+/// the fight it is giving ground from. A standing field for the
+/// slot itself, then a field built on the spot, are the fallbacks
+/// where the squad field does not answer.
+pub fn route_to_slot(world: &World, own: &Fighter, slot: Vec2) -> Vec2 {
+    let straight = (slot - own.pos).normalize_or_zero();
+    let Some(terrain) = &world.terrain else {
+        return straight;
+    };
+    let rows = &world.tuning.terrain;
+    if !pathing::segment_blocked(terrain, rows, own.pos, slot) {
+        return straight;
+    }
+    if !own.routed
+        && own.stance != crate::fighter::Stance::Down
+        && let Some(squad_id) = world.squad_of(own.id)
+        && let Some(squad) = world.squad(squad_id)
+        && squad.members.contains(&own.id)
+        && let Some(field) = world.flow_field(squad_id)
+        && field.answers_for(terrain, rows, squad.anchor.pos)
+    {
+        return field.direction(terrain, rows, own.pos, slot);
+    }
+    if let Some(field) = world.cached_field(slot) {
+        return field.direction(terrain, rows, own.pos, slot);
+    }
+    FlowField::build(terrain, rows, slot).direction(terrain, rows, own.pos, slot)
 }
 
 /// Whether a passable route from `own` to `dest` exists: the
@@ -52,12 +83,12 @@ pub fn route_reachable(world: &World, own: &Fighter, dest: Vec2) -> bool {
     if !blocked_between(world, own.pos, dest) {
         return true;
     }
+    if let Some(field) = world.cached_field(dest) {
+        return field.reachable(terrain, own.pos);
+    }
     if let Some(squad_id) = world.squad_of(own.id)
         && let Some(field) = world.advance_field(squad_id)
     {
-        return field.reachable(terrain, own.pos);
-    }
-    if let Some(field) = world.cached_field(dest) {
         return field.reachable(terrain, own.pos);
     }
     FlowField::build(terrain, &world.tuning.terrain, dest).reachable(terrain, own.pos)
@@ -99,7 +130,7 @@ pub fn shield_mv(
         Purpose::Advance | Purpose::Charge => route_toward(world, own, enemy_centroid),
         Purpose::FallBack => {
             if blocked_between(world, own.pos, slot) {
-                route_toward(world, own, slot)
+                route_to_slot(world, own, slot)
             } else {
                 -front
             }
@@ -112,7 +143,7 @@ pub fn shield_mv(
 /// where the straight way home is barred, else straight away.
 pub fn fallback_mv(world: &World, own: &Fighter, slot: Vec2, enemy_pos: Vec2) -> Vec2 {
     if blocked_between(world, own.pos, slot) {
-        route_toward(world, own, slot)
+        route_to_slot(world, own, slot)
     } else {
         -(enemy_pos - own.pos).normalize_or_zero()
     }

@@ -11,6 +11,7 @@ use sim::driver::Driver;
 use sim::fighter::{FighterId, Side, Stance};
 use sim::pathing::{FlowField, StuckMeasure};
 use sim::scenario::{Scenario, Spawn};
+use sim::scenario_file::ScenarioFile;
 use sim::terrain::{Terrain, TerrainKind};
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
@@ -414,16 +415,28 @@ fn the_stuck_measure_counts_no_progress_under_orders() {
             stuck.observe(&w);
             driver.step(&mut w, Command::default(), &mut Vec::new());
         }
-        stuck
+        (stuck, w)
     };
-    let sealed_run = run(sealed);
+    let (mut sealed_run, mut sealed_world) = run(sealed);
     assert_eq!(
         sealed_run.stuck_count(),
         2,
         "both soldiers are sealed out: {:?}",
         sealed_run.stuck()
     );
-    let open_run = run(ground(TerrainKind::Grass));
+    // Death and rout clear a soldier's watcher; the battle's
+    // stuck record must not lose them with it, or a batch count
+    // only ever sees failures still standing at the end.
+    sealed_world.fighters[0].stance = Stance::Down;
+    sealed_world.fighters[1].routed = true;
+    sealed_run.observe(&sealed_world);
+    assert_eq!(
+        sealed_run.stuck_count(),
+        2,
+        "stuck record lost with the watchers: {:?}",
+        sealed_run.stuck()
+    );
+    let (open_run, _) = run(ground(TerrainKind::Grass));
     assert_eq!(open_run.stuck_count(), 0, "{:?}", open_run.stuck());
 }
 
@@ -511,5 +524,121 @@ fn troops_stay_on_the_field_and_only_a_rout_leaves() {
         w.fighters[0].pos.x > hi.x,
         "routed soldier was dragged back: {:?}",
         w.fighters[0].pos
+    );
+}
+
+#[test]
+fn a_lunge_into_blocking_ground_is_refused_before_it_applies() {
+    // A compliant warrior a step west of a deep column, his enemy
+    // just east of it at lunge range: the step-in would land in
+    // deep water, so it is refused and he swings from the bank.
+    // The backstop in separation cannot catch this alone, because
+    // the lunge moves `prev_pos` with it.
+    let mut terrain = ground(TerrainKind::Grass);
+    for y in 0..12 {
+        assert!(terrain.set_tile(10, y, TerrainKind::Deep));
+    }
+    let rows = Tuning::default().terrain;
+    let mut spawns: Vec<Spawn> = [-1.8, -0.6, 0.6, 1.8]
+        .iter()
+        .map(|y| spawn(Side::Blue, TroopKind::Warrior, vec2(-0.1, *y)))
+        .collect();
+    spawns.push(spawn(Side::Red, TroopKind::Warrior, vec2(2.1, 0.0)));
+    let mut w = world(spawns, Some(terrain.clone()));
+    w.fighters[4].stands = true;
+    let attack = Command {
+        face: Vec2::X,
+        attack_pressed: true,
+        ..Command::default()
+    };
+    w.step(&orders([(FighterId(1), attack)]), &mut Vec::new());
+    let pos = w.fighters[1].pos;
+    assert!(
+        terrain.passable(pos, &rows) && pos.x < 0.0,
+        "lunged into blocking ground at {pos:?}"
+    );
+}
+
+#[test]
+fn advancing_warriors_route_over_the_bridge() {
+    // Advance is a movement goal, not only slot correction: a
+    // warrior squad ordered to advance on an archer across the
+    // river routes over the bridge instead of stopping at the
+    // bank, on shared fields (builds track destinations and
+    // anchor tiles crossed, not soldiers times steps).
+    let terrain = river_with_bridge();
+    let mut spawns: Vec<Spawn> = (0..8)
+        .map(|i| {
+            spawn(
+                Side::Blue,
+                TroopKind::Warrior,
+                vec2(-10.0, -4.2 + 1.2 * i as f32),
+            )
+        })
+        .collect();
+    spawns.push(spawn(Side::Red, TroopKind::Archer, vec2(10.0, 0.0)));
+    let mut w = world(spawns, Some(terrain.clone()));
+    w.fighters[8].stands = true;
+    let squad = w.squad_of(FighterId(0)).expect("a squad");
+    assert!(w.issue_squad_order(squad, SquadOrder::Advance));
+    let mut driver = Driver::new(&w, 7);
+    let mut stuck = StuckMeasure::new();
+    let mut crossed = false;
+    for _ in 0..5400 {
+        stuck.observe(&w);
+        driver.step(&mut w, Command::default(), &mut Vec::new());
+        if w.fighters[..8]
+            .iter()
+            .any(|f| terrain.at(f.pos) == TerrainKind::Bridge)
+        {
+            crossed = true;
+        }
+        if w.fighters[..8].iter().all(|f| f.pos.x > 4.0) {
+            break;
+        }
+    }
+    assert!(crossed, "no warrior ever stood on the bridge");
+    for f in &w.fighters[..8] {
+        assert!(f.pos.x > 4.0, "warrior never crossed: {:?}", f.pos);
+    }
+    assert_eq!(stuck.stuck_count(), 0, "stuck: {:?}", stuck.stuck());
+    assert!(
+        w.flow_field_builds() < 200,
+        "field builds track soldiers, not destinations: {}",
+        w.flow_field_builds()
+    );
+}
+
+#[test]
+fn terrain_mixed_500_blue_advance_reaches_the_bridge() {
+    // The shipped 500 on a river-bridge field, blue under its
+    // initial Advance orders: the companies route to the crossing
+    // instead of piling along the west bank. Ends the step a blue
+    // soldier stands on the bridge; half a minute at army scale is
+    // already the expensive way to prove it.
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+    let file = ScenarioFile::find(std::path::Path::new(folder), "terrain-mixed-500")
+        .expect("terrain-mixed-500 loads");
+    let scenario = file.expand(1);
+    let mut w = World::new(&scenario, Tuning::default(), 1);
+    let terrain = w.terrain.clone().expect("terrain stands");
+    let mut driver = Driver::new(&w, 1);
+    let mut stuck = StuckMeasure::new();
+    let mut blue_on_bridge = false;
+    for _ in 0..1800 {
+        stuck.observe(&w);
+        driver.step(&mut w, Command::default(), &mut Vec::new());
+        if w.fighters
+            .iter()
+            .any(|f| f.side == Side::Blue && terrain.at(f.pos) == TerrainKind::Bridge)
+        {
+            blue_on_bridge = true;
+            break;
+        }
+    }
+    assert!(
+        blue_on_bridge,
+        "no blue soldier stood on the bridge in half a minute; stuck {:?}",
+        stuck.stuck()
     );
 }

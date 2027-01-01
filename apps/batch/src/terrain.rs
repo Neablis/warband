@@ -1,7 +1,7 @@
 //! M8 part 7 measurement: generated-battlefield validity,
 //! archetype win rates under command, and 500-soldier step cost
 //! with terrain against flat. `batch --terrain [--fights N]
-//! [--seed S] [--format json]`, wrapped by
+//! [--seed S] [--jobs J] [--format json]`, wrapped by
 //! `scripts/terrain-measure.mjs`.
 //!
 //! Win rates are fought on freshly generated fields per seed —
@@ -11,12 +11,11 @@
 //! (holding as deployed, no commander) against a commanded red,
 //! which is the commanded-beats-naive read on the river.
 
-use std::time::Instant;
-
 use glam::Vec2;
 use sim::battlefield::{ARCHETYPES, BattlefieldArchetype, RejectionReason, generate};
 use sim::command::Command;
 use sim::commander::{AiCommander, DecisionReason};
+use sim::company::Anchor;
 use sim::driver::Driver;
 use sim::fighter::Side;
 use sim::pathing::StuckMeasure;
@@ -27,23 +26,45 @@ use sim::world::World;
 
 use crate::Format;
 
+#[path = "terrain_perf.rs"]
+mod perf;
+
+use perf::{Perf, StepTimes, perf_500};
+
 /// Steps a measured fight may take: two minutes, as `run_many`.
 const MAX_STEPS: u32 = 120 * 60;
 /// Steps without a blow before a measured fight is a stalemate.
 const QUIET_STEPS: u32 = 20 * 60;
 
-pub(crate) fn terrain_report(tuning: &Tuning, fights: u32, seed: u64, format: Format) -> String {
+/// Arms in flight at once: the `--jobs` the caller asked for, or
+/// every core the machine has when they did not ask.
+fn arm_jobs(requested: Option<u32>) -> usize {
+    requested
+        .map_or_else(
+            || std::thread::available_parallelism().map_or(1, usize::from),
+            |jobs| jobs as usize,
+        )
+        .max(1)
+}
+
+pub(crate) fn terrain_report(
+    tuning: &Tuning,
+    fights: u32,
+    seed: u64,
+    requested_jobs: Option<u32>,
+    format: Format,
+) -> Result<String, String> {
     let validity = validity_sample(tuning);
     // Arms are independent and deterministic per seed, so they
     // fight in parallel; results are gathered in archetype order
     // whatever order threads finish in.
-    let jobs = std::thread::available_parallelism().map_or(1, usize::from);
+    let jobs = arm_jobs(requested_jobs);
     let mut rows: Vec<(&str, Arm, Arm)> = Vec::new();
     let mut pending: Vec<(&BattlefieldArchetype, bool)> = ARCHETYPES
         .iter()
         .flat_map(|archetype| [(archetype, true), (archetype, false)])
         .collect();
-    let mut done: Vec<(&str, bool, Arm)> = Vec::new();
+    let mut done: Vec<(&str, bool, Result<Arm, String>)> = Vec::new();
     while !pending.is_empty() {
         let batch: Vec<_> = pending.drain(..jobs.min(pending.len())).collect();
         let results: Vec<_> = std::thread::scope(|scope| {
@@ -78,22 +99,32 @@ pub(crate) fn terrain_report(tuning: &Tuning, fights: u32, seed: u64, format: Fo
         done.extend(results);
     }
     for archetype in ARCHETYPES {
-        let take = |done: &mut Vec<(&str, bool, Arm)>, commanded: bool| {
+        let mut take = |commanded: bool| {
             done.iter()
                 .position(|(name, arm_commanded, _)| {
                     *name == archetype.name && *arm_commanded == commanded
                 })
-                .map_or_else(Arm::default, |at| done.remove(at).2)
+                .map(|at| done.remove(at).2)
+                .unwrap_or_else(|| {
+                    Err(format!(
+                        "terrain measure: {} {} arm never reported",
+                        archetype.name,
+                        if commanded { "commanded" } else { "naive" }
+                    ))
+                })
         };
-        let commanded = take(&mut done, true);
-        let naive = take(&mut done, false);
+        // A failed arm fails the measurement in archetype order,
+        // whichever thread finished first: its rates would read
+        // ground nobody generated.
+        let commanded = take(true)?;
+        let naive = take(false)?;
         rows.push((archetype.name, commanded, naive));
     }
     let perf = perf_500(tuning);
-    match format {
+    Ok(match format {
         Format::Json => json(&validity, &rows, &perf, fights, seed),
         Format::Text => text(&validity, &rows, &perf, fights, seed),
-    }
+    })
 }
 
 struct Validity {
@@ -185,13 +216,13 @@ fn arm(
     seed: u64,
     fights: u32,
     blue_commanded: bool,
-) -> Arm {
+) -> Result<Arm, String> {
     let mut arm = Arm::default();
     let mut seconds = Vec::new();
     let mut stuck = 0usize;
     for i in 0..fights {
         let fight_seed = seed + u64::from(i);
-        let scenario = archetype_scenario(archetype, tuning, fight_seed);
+        let scenario = archetype_scenario(archetype, tuning, fight_seed)?;
         let result = fight(&scenario, tuning, fight_seed, blue_commanded, true);
         match result.winner {
             Some(Side::Blue) => arm.blue_wins += 1,
@@ -207,31 +238,27 @@ fn arm(
     seconds.sort_by(f32::total_cmp);
     arm.median_seconds = seconds.get(seconds.len() / 2).copied().unwrap_or(0.0);
     arm.stuck_per_fight = stuck as f32 / fights.max(1) as f32;
-    arm
+    Ok(arm)
 }
 
 /// Symmetric companies in the generator's deploy zones on a fresh
 /// field of this archetype and seed.
-fn archetype_scenario(archetype: &BattlefieldArchetype, tuning: &Tuning, seed: u64) -> Scenario {
+fn archetype_scenario(
+    archetype: &BattlefieldArchetype,
+    tuning: &Tuning,
+    seed: u64,
+) -> Result<Scenario, String> {
     let spec = archetype.spec(seed);
-    // A refused archetype spec is a generator bug the validity
-    // sample reports; the arm still fights, on flat ground at
-    // the standard deployments, rather than ending the report.
-    let field = generate(&spec, &tuning.terrain).ok();
-    let (deploy_a, deploy_b, objective) = match &field {
-        Some(field) => (field.deploy_a, field.deploy_b, field.objective),
-        None => (
-            sim::battlefield::DeployZone {
-                center: Vec2::new(-23.0, 1.0),
-                radius: 6.0,
-            },
-            sim::battlefield::DeployZone {
-                center: Vec2::new(23.0, 1.0),
-                radius: 6.0,
-            },
-            Vec2::ZERO,
-        ),
-    };
+    // A refused archetype spec is a generator bug: fail the
+    // measurement naming it, rather than fight on flat ground
+    // and count the result in this archetype's rates.
+    let field = generate(&spec, &tuning.terrain).map_err(|why| {
+        format!(
+            "terrain measure: {} seed {seed}: generation failed: {why}",
+            archetype.name
+        )
+    })?;
+    let (deploy_a, deploy_b, objective) = (field.deploy_a, field.deploy_b, field.objective);
     let mut spawns = Vec::new();
     // Orientation alternates by seed parity: flat mirror fights
     // favour the east / later-spawned side (KI-20261231-b), so
@@ -273,7 +300,7 @@ fn archetype_scenario(archetype: &BattlefieldArchetype, tuning: &Tuning, seed: u
     if mirror {
         spawns.reverse();
     }
-    Scenario {
+    Ok(Scenario {
         name: format!("terrain-{}", archetype.name),
         spawns,
         player: None,
@@ -286,8 +313,8 @@ fn archetype_scenario(archetype: &BattlefieldArchetype, tuning: &Tuning, seed: u
             radius: 6.0,
             hold_steps: 1800,
         },
-        battlefield: field.map(|_| spec),
-    }
+        battlefield: Some(spec),
+    })
 }
 
 struct FightResult {
@@ -299,6 +326,54 @@ struct FightResult {
     avoid_orders: u32,
 }
 
+/// `World` starts blue facing east and red west whatever bank
+/// each deployed on, so a swapped (odd-seed) deployment would
+/// start with both backs to the enemy. Where a squad's anchor
+/// faces away from the opposing deployment, re-place it before
+/// the battle at the same anchor turned toward that deployment:
+/// fighter facings, anchor and homes turn together. Placement
+/// leaves the squad executing a move to its anchor, so commands
+/// are cleared back to the holding rank it spawned under.
+/// Unswapped squads are untouched, positions included.
+fn face_opposing_deployment(world: &mut World) {
+    let centroid = |side: Side| {
+        let (mut sum, mut count) = (Vec2::ZERO, 0.0f32);
+        for fighter in world.fighters.iter().filter(|f| f.side == side) {
+            sum += fighter.pos;
+            count += 1.0;
+        }
+        (count > 0.0).then(|| sum / count)
+    };
+    let (Some(blue), Some(red)) = (centroid(Side::Blue), centroid(Side::Red)) else {
+        return;
+    };
+    let squads: Vec<_> = world
+        .squads()
+        .iter()
+        .map(|squad| (squad.id, squad.side, squad.anchor))
+        .collect();
+    let mut placed = false;
+    for (id, side, anchor) in squads {
+        let toward = match side {
+            Side::Blue => red - blue,
+            Side::Red => blue - red,
+        };
+        let facing = if toward.x > 0.0 {
+            Vec2::X
+        } else if toward.x < 0.0 {
+            Vec2::NEG_X
+        } else {
+            continue;
+        };
+        if anchor.facing.dot(facing) < 0.0 {
+            placed |= world.place_squad_before_battle(id, Anchor { facing, ..anchor });
+        }
+    }
+    if placed {
+        world.clear_squad_commands();
+    }
+}
+
 fn fight(
     scenario: &Scenario,
     tuning: &Tuning,
@@ -307,6 +382,7 @@ fn fight(
     red_commanded: bool,
 ) -> FightResult {
     let mut world = World::new(scenario, tuning.clone(), seed);
+    face_opposing_deployment(&mut world);
     let mut driver = Driver::new(&world, seed);
     let mut blue = AiCommander::new(Side::Blue);
     let mut red = AiCommander::new(Side::Red);
@@ -348,7 +424,11 @@ fn fight(
         }) {
             last_blow = world.tick;
         }
-        if world.tick - last_blow >= QUIET_STEPS {
+        // No quiet cutoff where there is ground to hold: an
+        // uncontested capture banks its 30 seconds with no blow
+        // struck, past the 20 quiet ones. The overall limit
+        // still ends a battle nobody captures.
+        if scenario.objective == Objective::None && world.tick - last_blow >= QUIET_STEPS {
             break;
         }
     }
@@ -360,117 +440,6 @@ fn fight(
         cover_orders,
         avoid_orders,
     }
-}
-
-struct Perf {
-    flat: StepTimes,
-    terrain: StepTimes,
-    overlay_entries: usize,
-}
-
-#[derive(Default)]
-struct StepTimes {
-    steps: u32,
-    mean_ms: f64,
-    p50_ms: f64,
-    p99_ms: f64,
-    max_ms: f64,
-}
-
-/// 500 soldiers, commanders on both sides, river-bridge terrain
-/// against the same spawns flat, first 600 steps (10 seconds:
-/// the armies meet and the overlay starts filling). Step cost includes commander
-/// cadence decisions, flow fields, blood overlay and the step.
-fn perf_500(tuning: &Tuning) -> Perf {
-    let mut spawns = Vec::new();
-    for (side, sign) in [(Side::Blue, -1.0f32), (Side::Red, 1.0)] {
-        for (troop, count, ahead) in [
-            (TroopKind::Shield, 100, 12.5),
-            (TroopKind::Warrior, 75, 19.5),
-            (TroopKind::Archer, 75, 26.5),
-        ] {
-            for i in 0..count {
-                let rank = (i / 20) as f32;
-                let file = (i % 20) as f32;
-                spawns.push(Spawn {
-                    side,
-                    level: 1,
-                    ai_skill: 0.5,
-                    pos: Vec2::new(sign * (ahead + rank * 1.2), (file - 9.5) * 1.2),
-                    stands: false,
-                    troop,
-                    order: Some(Order::Advance),
-                    fire_anyway: false,
-                    arrows: None,
-                    skills: Vec::new(),
-                    abilities: None,
-                    modifiers: Vec::new(),
-                });
-            }
-        }
-    }
-    let base = Scenario {
-        name: "terrain-perf-500".to_owned(),
-        spawns,
-        player: None,
-        stalemate_draw: false,
-        line_fight: true,
-        objective: Objective::None,
-        battlefield: None,
-    };
-    let mut with_terrain = base.clone();
-    let mut spec = ARCHETYPES[0].spec(7);
-    spec.size = (120.0, 80.0);
-    with_terrain.battlefield = Some(spec);
-    let (flat, _) = timed(&base, tuning);
-    let (terrain, overlay_entries) = timed(&with_terrain, tuning);
-    Perf {
-        flat,
-        terrain,
-        overlay_entries,
-    }
-}
-
-fn timed(scenario: &Scenario, tuning: &Tuning) -> (StepTimes, usize) {
-    let mut world = World::new(scenario, tuning.clone(), 7);
-    let mut driver = Driver::new(&world, 7);
-    let mut blue = AiCommander::new(Side::Blue);
-    let mut red = AiCommander::new(Side::Red);
-    let mut events = Vec::new();
-    let mut times = Vec::new();
-    while !world.is_over() && world.tick < 600 {
-        let start = Instant::now();
-        let blue_decision = blue.decide(&world);
-        let red_decision = red.decide(&world);
-        blue.apply(&mut world, &blue_decision);
-        red.apply(&mut world, &red_decision);
-        events.clear();
-        driver.step(&mut world, Command::default(), &mut events);
-        times.push(start.elapsed().as_secs_f64() * 1000.0);
-    }
-    let overlay_entries = world
-        .terrain
-        .as_ref()
-        .map_or(0, |terrain| terrain.overlays().len());
-    let steps = times.len() as u32;
-    let mean_ms = times.iter().sum::<f64>() / times.len().max(1) as f64;
-    times.sort_by(f64::total_cmp);
-    let at = |share: f64| {
-        times
-            .get(((times.len() as f64 * share) as usize).min(times.len().saturating_sub(1)))
-            .copied()
-            .unwrap_or(0.0)
-    };
-    (
-        StepTimes {
-            steps,
-            mean_ms,
-            p50_ms: at(0.50),
-            p99_ms: at(0.99),
-            max_ms: times.last().copied().unwrap_or(0.0),
-        },
-        overlay_entries,
-    )
 }
 
 fn text(
@@ -595,3 +564,7 @@ fn json(
         perf.overlay_entries,
     )
 }
+
+#[cfg(test)]
+#[path = "terrain_tests.rs"]
+mod tests;

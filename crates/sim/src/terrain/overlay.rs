@@ -21,7 +21,7 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-use super::{Terrain, TerrainKind};
+use super::{ARROW_HEIGHT_METRES, Terrain, TerrainKind};
 use crate::tuning::TerrainTuning;
 
 /// One kind of dynamic change to a tile. Identity only; the row
@@ -93,7 +93,10 @@ pub struct OverlayRow {
     /// Pace taken from this terrain kind's tuning row instead of
     /// the painted tile's, blended in by strength.
     pub pace_override: Option<TerrainKind>,
-    /// The tile may be stood and pathed on whatever was painted.
+    /// The tile may be stood and pathed on despite a painted
+    /// movement block (deep water, a low wall). It never overrides
+    /// a solid obstacle — a base that blocks sight or projectiles
+    /// stays unstandable, deck or no deck.
     pub makes_passable: bool,
     /// Cover added at full strength, scaled by strength.
     pub cover_add: f32,
@@ -278,6 +281,10 @@ impl Terrain {
     /// no deck already there, and the deck buys something — the
     /// painted tile blocks movement or walks slower than a bridge.
     /// A road refuses a bridge; deep water and a ford accept one.
+    /// A solid obstacle refuses one too: a deck over a building,
+    /// high wall, rock or cavern wall would leave a soldier
+    /// standing inside it, walkable while sight and arrows still
+    /// stop there. A low wall, which stops neither, takes a deck.
     pub fn can_place_bridge(&self, pos: Vec2, rows: &TerrainTuning) -> bool {
         let Some((x, y)) = self.tile_at(pos) else {
             return false;
@@ -286,7 +293,9 @@ impl Terrain {
             return false;
         }
         let base = rows.row(self.at(pos));
-        base.blocks_move || base.move_mult < rows.bridge.move_mult
+        !base.blocks_sight
+            && !base.blocks_projectiles
+            && (base.blocks_move || base.move_mult < rows.bridge.move_mult)
     }
 
     /// Places one bridge tile at full strength. The crossing a
@@ -317,9 +326,13 @@ impl Terrain {
         self.set_overlay(to, OverlayKind::Bridge, strength)
     }
 
-    /// Effective walk pace on one tile: painted row, bridge
-    /// override blended by strength, churned factor scaled in.
-    /// Blood's row is factor 1 and is not read here at all.
+    /// Effective walk pace on one tile: the painted row, then each
+    /// present overlay's row as `cover_tile` reads them — pace
+    /// overrides blended in by strength first, pace factors scaled
+    /// in after, so a churned bridge walks at bridge pace slowed
+    /// by churn rather than the override wiping the factor out.
+    /// A new overlay kind supplies its behaviour through its row
+    /// alone; no kind is named here.
     pub(crate) fn pace_tile(&self, x: usize, y: usize, rows: &TerrainTuning) -> f32 {
         let Some(kind) = self.at_tile(x, y) else {
             return 1.0;
@@ -328,26 +341,43 @@ impl Terrain {
         if self.overlays.is_empty() {
             return pace;
         }
-        let bridge = self.overlay_at_tile(x, y, OverlayKind::Bridge);
-        if bridge > 0 {
-            let share = f32::from(bridge) / 255.0;
-            pace += (rows.bridge.move_mult - pace) * share;
+        for overlay in OverlayKind::ALL {
+            let strength = self.overlay_at_tile(x, y, overlay);
+            if strength > 0
+                && let Some(override_kind) = overlay.row().pace_override
+            {
+                let share = f32::from(strength) / 255.0;
+                pace += (rows.row(override_kind).move_mult - pace) * share;
+            }
         }
-        let churned = self.overlay_at_tile(x, y, OverlayKind::Churned);
-        if churned > 0 {
-            let row = OverlayKind::Churned.row();
-            let share = f32::from(churned) / 255.0;
-            pace *= 1.0 + (row.pace_factor - 1.0) * share;
+        for overlay in OverlayKind::ALL {
+            let strength = self.overlay_at_tile(x, y, overlay);
+            if strength > 0 {
+                let share = f32::from(strength) / 255.0;
+                pace *= 1.0 + (overlay.row().pace_factor - 1.0) * share;
+            }
         }
         pace
     }
 
-    /// Effective passability: painted row, or a bridge deck.
+    /// Effective passability: the painted row, or any present
+    /// overlay whose row makes the tile passable — over a movement
+    /// block only, never inside a solid obstacle (one that blocks
+    /// sight or projectiles), whatever overlay state was written.
     pub(crate) fn passable_overlay_tile(&self, x: usize, y: usize, rows: &TerrainTuning) -> bool {
         let Some(kind) = self.at_tile(x, y) else {
             return false;
         };
-        !rows.row(kind).blocks_move || self.overlay_at_tile(x, y, OverlayKind::Bridge) > 0
+        let base = rows.row(kind);
+        if !base.blocks_move {
+            return true;
+        }
+        if base.blocks_sight || base.blocks_projectiles || self.overlays.is_empty() {
+            return false;
+        }
+        OverlayKind::ALL
+            .into_iter()
+            .any(|overlay| overlay.row().makes_passable && self.overlay_at_tile(x, y, overlay) > 0)
     }
 
     /// Effective cover: painted row plus overlay rows' cover.
@@ -365,6 +395,36 @@ impl Terrain {
             }
         }
         cover.clamp(0.0, 1.0)
+    }
+
+    /// Whether a melee blow from `from` to `to` crosses a solid
+    /// obstacle: a crossed tile whose row blocks sight or
+    /// projectiles and whose top rises above the blow's line
+    /// between the two ground levels (at arrow height, as a flat
+    /// shot is judged), so a high wall or building stops a swing
+    /// and height strikes over one. A low wall blocks neither and
+    /// is fought over. Endpoint tiles count: a man inside a solid
+    /// tile is not struck through its wall either.
+    pub(crate) fn melee_blocked(&self, from: Vec2, to: Vec2, rows: &TerrainTuning) -> bool {
+        let line = |pos: Vec2| self.ground_metres(pos) + ARROW_HEIGHT_METRES;
+        let (line_from, line_to) = (line(from), line(to));
+        let mut blocked = false;
+        self.crossed(from, to, |tile, entered, leaves| {
+            if let Some((x, y)) = tile
+                && self.at_tile(x, y).is_some_and(|kind| {
+                    let row = rows.row(kind);
+                    row.blocks_sight || row.blocks_projectiles
+                })
+            {
+                let mid = (entered + leaves.min(1.0)) / 2.0;
+                if self.top_at_tile(x, y, rows) > line_from + (line_to - line_from) * mid {
+                    blocked = true;
+                    return false;
+                }
+            }
+            true
+        });
+        blocked
     }
 
     /// Share of walk speed kept at a place, overlay included:
