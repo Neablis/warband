@@ -235,10 +235,15 @@ impl Group {
     }
 }
 
+/// How far apart two bodies must be: touching is allowed, give or take the last
+/// digit. Worked out once for a whole file: asking means
+/// making every number of the tuning, and a battle has millions of pairs.
+pub(crate) fn room() -> f32 {
+    diameter() - 1e-4
+}
+
 /// Whether two could stand in one place.
-pub(crate) fn too_near(one: &Place, other: &Place) -> bool {
-    // Touching is allowed, give or take the last digit.
-    let room = diameter() - 1e-4;
+pub(crate) fn too_near(one: &Place, other: &Place, room: f32) -> bool {
     // The nearest the two could come, scattered towards each other.
     let jitter = Vec2::splat(one.jitter + other.jitter);
     let gap = ((one.pos - other.pos).abs() - jitter).max(Vec2::ZERO);
