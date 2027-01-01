@@ -215,71 +215,9 @@ fn turn(facing: Vec2, face: Vec2, max: f32) -> Vec2 {
     }
 }
 
-/// Times a step that bodies are pushed apart. Once leaves a press of bodies deeply overlapped.
-const PASSES: u8 = 4;
+mod separate;
 
-/// Pushes overlapping bodies apart.
-pub(crate) fn separate(fighters: &mut [Fighter], radius: f32, buffers: &mut Buffers) {
-    for _ in 0..PASSES {
-        push_apart(fighters, radius, buffers);
-    }
-}
-
-/// Moves everyone by the mean of what each neighbour asks, half the
-/// overlap each. The sum overshoots in a crowd and never dies down.
-fn push_apart(fighters: &mut [Fighter], radius: f32, buffers: &mut Buffers) {
-    let apart = 2.0 * radius;
-    let Buffers {
-        grid,
-        found,
-        pushes,
-        ..
-    } = buffers;
-    grid.rebuild(fighters, apart);
-    // Every push is worked out before any is made, so list order favours no one.
-    pushes.clear();
-    pushes.extend(fighters.iter().map(|f| {
-        if f.stance == Stance::Down {
-            return Vec2::ZERO;
-        }
-        grid.within(f.pos, apart, found);
-        let (sum, count) = found
-            .iter()
-            .copied()
-            // Those only touching ask nothing, and would water down the mean.
-            .filter(|&(other, pos)| other != f.id && f.pos.distance(pos) < apart)
-            .map(|(other, pos)| {
-                let gap = f.pos - pos;
-                let distance = gap.length();
-                let away = if distance > 1e-6 {
-                    gap / distance
-                } else {
-                    out_of_one_spot(f.id, other)
-                };
-                away * (apart - distance) * 0.5
-            })
-            .fold((Vec2::ZERO, 0.0), |(sum, count), push| {
-                (sum + push, count + 1.0)
-            });
-        if count > 0.0 { sum / count } else { sum }
-    }));
-    for (f, &push) in fighters.iter_mut().zip(pushes.iter()) {
-        f.pos += push;
-    }
-}
-
-/// Which way `me` leaves a spot shared exactly with `other`. `other` goes the opposite way.
-fn out_of_one_spot(me: FighterId, other: FighterId) -> Vec2 {
-    let (low, high) = (me.min(other), me.max(other));
-    let degrees = low.0.wrapping_mul(137).wrapping_add(high.0) % 360;
-    let angle = u16::try_from(degrees).map_or(0.0, f32::from).to_radians();
-    let toward_high = Vec2::from_angle(angle);
-    if me == high {
-        toward_high
-    } else {
-        -toward_high
-    }
-}
+pub(crate) use separate::separate;
 
 /// One step of a dash-strike: carried `distance` metres along `dir`.
 /// The speed is voluntary movement, so no breath comes back mid-dash.

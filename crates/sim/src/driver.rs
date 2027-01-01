@@ -2,6 +2,7 @@
 //! possesses.
 
 use crate::ai::{self, Mind};
+use crate::bodies::Grid;
 use crate::combat::Event;
 use crate::command::{self, Command};
 use crate::fighter::{FighterId, Stance};
@@ -15,6 +16,8 @@ pub struct Driver {
     /// Filled afresh each step, and kept so that a step allocates neither.
     places: Vec<u8>,
     commands: Vec<Command>,
+    /// This step's positions, for local spacing sums in a crowd.
+    grid: Grid,
 }
 
 impl Driver {
@@ -28,6 +31,7 @@ impl Driver {
                 .collect(),
             places: Vec::new(),
             commands: Vec::new(),
+            grid: Grid::default(),
         }
     }
 
@@ -97,6 +101,13 @@ impl Driver {
                 *n = n.saturating_add(1);
             }
         }
+        // A grid only pays in a crowd; small fights scan as before.
+        let grid = if world.fighters.len() > 80 {
+            self.grid.rebuild(&world.fighters, 2.0);
+            Some(&self.grid)
+        } else {
+            None
+        };
         self.commands.clear();
         for (f, mind) in world.fighters.iter().zip(&mut self.minds) {
             let command = if self.possessed == Some(f.id) {
@@ -105,7 +116,7 @@ impl Driver {
                 }
                 chosen
             } else {
-                let command = ai::decide(world, f.id, mind, places);
+                let command = ai::decide_on(world, f.id, mind, places, grid);
                 if watched == Some(f.id) {
                     chosen = command;
                 }
@@ -117,6 +128,17 @@ impl Driver {
         for (f, mind) in world.fighters.iter_mut().zip(&self.minds) {
             let keeps = sticky && f.stance != Stance::Down && held_by_hand != Some(f.id);
             f.target = mind.target.filter(|_| keeps);
+        }
+        // Only a hand-held fighter is exempt from routing; an AI
+        // stand-in routs like anyone (measurement stays honest).
+        world.possessed = held_by_hand;
+        if let Some(me) = held_by_hand
+            && let Some(f) = world.fighters.iter_mut().find(|f| f.id == me)
+            && f.routed
+        {
+            // Taken over while routed: the person stands at once.
+            f.routed = false;
+            f.routed_steps = 0;
         }
         world.step(&self.commands, events);
         chosen

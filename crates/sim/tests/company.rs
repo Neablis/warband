@@ -16,6 +16,7 @@ fn a_move_to_order_round_trips_through_serde_with_its_anchor_intact() {
         pos: Vec2::new(-4.5, 12.25),
         facing: Vec2::new(0.0, -1.0),
         width: 9.5,
+        shape: Default::default(),
     });
     let text = ron::to_string(&order).unwrap();
     let read: SquadOrder = ron::from_str(&text).unwrap();
@@ -167,6 +168,7 @@ fn a_squad_and_an_empty_snapshot_are_plain_data() {
             pos: Vec2::ZERO,
             facing: Vec2::new(-1.0, 0.0),
             width: 2.0,
+            shape: Default::default(),
         },
     );
     assert_eq!(squad.order, SquadOrder::HoldRank);

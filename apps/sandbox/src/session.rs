@@ -1,9 +1,12 @@
 //! What the sandbox does with a fight besides stepping it. No Bevy types.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use sim::company::AdoptionEvent;
+use sim::commander::{AiCommander, DecisionLog};
+use sim::company::{AdoptionEvent, SquadId};
 use sim::driver::Driver;
+use sim::fighter::Side;
 use sim::fighter::{Fighter, FighterId, Stance};
 use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
@@ -54,6 +57,19 @@ pub struct Session {
     seat: Seat,
     /// Adoptions already seen when the current possession began.
     adoptions_at_possess: usize,
+    /// M7 chain battles only: AI army commanders, red always, blue for
+    /// squads the person is not standing in (individual/squad seats).
+    red_commander: AiCommander,
+    blue_commander: AiCommander,
+    pub decision_log: DecisionLog,
+    /// A squad-card click asking for that squad to be selected, as
+    /// the squad's number, or `u32::MAX` for none. The panels read
+    /// the session through a shared reference and may not mutate
+    /// the fight or the command UI, so a click lands here and the
+    /// stage applies it to `CommandUi::selected` (the one selection
+    /// the order keys read) on the same frame. Atomic, not `Cell`:
+    /// the session lives in a Bevy resource, which must be `Sync`.
+    select_request: AtomicU32,
 }
 
 impl Session {
@@ -74,7 +90,44 @@ impl Session {
             held: false,
             seat: Seat::Command,
             adoptions_at_possess: 0,
+            red_commander: AiCommander::new(Side::Red),
+            blue_commander: AiCommander::new(Side::Blue),
+            decision_log: Vec::new(),
+            select_request: AtomicU32::new(u32::MAX),
         }
+    }
+
+    /// A squad card was clicked: ask for `squad` to become the
+    /// selected squad. Takes `&self` because the panels only ever
+    /// hold the session shared; the ask is applied by whoever owns
+    /// the command UI, through `take_select_squad_request`.
+    pub fn request_select_squad(&self, squad: SquadId) {
+        self.select_request
+            .store(u32::from(squad.0), Ordering::Relaxed);
+    }
+
+    /// The squad a card click asked for, still waiting to be
+    /// applied. The cards read this so the clicked card highlights
+    /// at once, before the stage applies it.
+    pub fn pending_select_squad(&self) -> Option<SquadId> {
+        match self.select_request.load(Ordering::Relaxed) {
+            u32::MAX => None,
+            number => u16::try_from(number).ok().map(SquadId),
+        }
+    }
+
+    /// Takes the waiting card click, if any, for the stage to put
+    /// into `CommandUi::selected` (only while that squad still has
+    /// someone standing; a squad wiped out between click and apply
+    /// is dropped, never selected). Taking clears it: one click
+    /// selects once, and later E/click selection is not undone by
+    /// a stale request re-applying every frame.
+    pub fn take_select_squad_request(&self) -> Option<SquadId> {
+        let pending = self.pending_select_squad();
+        if pending.is_some() {
+            self.select_request.store(u32::MAX, Ordering::Relaxed);
+        }
+        pending
     }
 
     pub fn from_file(file: ScenarioFile, tuning: Tuning, seed: u64) -> Session {
@@ -97,6 +150,9 @@ impl Session {
     /// The fight from its start, with the person in control of the scenario's player.
     pub fn restart(&mut self) -> (World, Driver) {
         self.waking = None;
+        // A card clicked in the last fight names a squad of that
+        // fight; it must not select a same-numbered squad in this one.
+        self.select_request.store(u32::MAX, Ordering::Relaxed);
         if let Some(file) = &self.file {
             self.scenario = file.expand(self.seed);
         }
@@ -105,6 +161,9 @@ impl Session {
         driver.possessed = self.player();
         self.seat = driver.possessed.map_or(Seat::Command, Seat::Possessed);
         self.adoptions_at_possess = 0;
+        self.red_commander = AiCommander::new(Side::Red);
+        self.blue_commander = AiCommander::new(Side::Blue);
+        self.decision_log.clear();
         (world, driver)
     }
 
@@ -112,6 +171,29 @@ impl Session {
     pub fn player(&self) -> Option<FighterId> {
         let index = self.scenario.player?;
         u32::try_from(index).ok().map(FighterId)
+    }
+
+    /// M7: in chain battles the AI commander(s) decide before the step.
+    /// Red always; blue only in chain-1/2 and never for the possessed
+    /// fighter's own squad, so the person receives orders as an
+    /// individual, leads one squad from inside, or (chain-3) commands
+    /// the whole army with no blue AI overruling them.
+    pub fn commanders_decide(&mut self, world: &mut World, possessed: Option<FighterId>) {
+        if !self.scenario.name.starts_with("chain-") || world.tick == 0 {
+            return;
+        }
+        let mut red = self.red_commander.decide(world);
+        self.decision_log.append(&mut red.log);
+        self.red_commander.apply(world, &red);
+        if self.scenario.name.starts_with("chain-3") {
+            return;
+        }
+        let own = possessed.and_then(|who| world.squad_of(who));
+        let mut blue = self.blue_commander.decide(world);
+        blue.orders.retain(|o| Some(o.squad) != own);
+        blue.log.retain(|e| Some(e.squad) != own);
+        self.decision_log.append(&mut blue.log);
+        self.blue_commander.apply(world, &blue);
     }
 
     /// After a step: whoever has fallen is no longer anyone's to control, and in
@@ -720,6 +802,29 @@ mod tests {
         session.speed = 0.1;
         let total: u32 = (0..600).map(|_| session.steps_this_tick()).sum();
         assert_eq!(total, 60, "a tenth speed drifts");
+        Ok(())
+    }
+
+    #[test]
+    fn a_card_click_asks_once_and_a_restart_forgets_it() -> Result<(), &'static str> {
+        let mut session = session()?;
+        assert_eq!(session.take_select_squad_request(), None);
+        // The panels hold the session shared, so the ask is `&self`.
+        session.request_select_squad(SquadId(3));
+        assert_eq!(session.pending_select_squad(), Some(SquadId(3)));
+        assert_eq!(session.take_select_squad_request(), Some(SquadId(3)));
+        assert_eq!(
+            session.take_select_squad_request(),
+            None,
+            "one click selected twice"
+        );
+        session.request_select_squad(SquadId(3));
+        session.restart();
+        assert_eq!(
+            session.take_select_squad_request(),
+            None,
+            "a click from the last fight selected in this one"
+        );
         Ok(())
     }
 

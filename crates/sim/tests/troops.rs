@@ -78,6 +78,8 @@ fn the_three_types_carry_the_design_numbers() {
     assert_eq!((row.health, row.guard), (100.0, 150.0));
     assert_eq!(row.guard_arc_deg, 160.0);
     assert_eq!(row.walk_speed, 2.4);
+    // Heavy front, exposed flank (M7 arrow armor).
+    assert_eq!((row.arrow_mult_front, row.arrow_mult_flank), (0.35, 1.2));
     assert_eq!((row.quick_health, row.quick_guard), (15.0, 20.0));
     assert_eq!((row.heavy_health, row.heavy_guard), (25.0, 35.0));
 
@@ -86,7 +88,10 @@ fn the_three_types_carry_the_design_numbers() {
     let row = tuning.classes.warrior;
     assert_eq!((row.health, row.guard), (100.0, 100.0));
     assert_eq!(row.guard_arc_deg, 120.0);
-    assert_eq!(row.walk_speed, 3.0);
+    // Cavalry-like pace (Mitchell, 2026-12-31), and light armor: a
+    // 25-damage arrow lands for 100, one close arrow kills.
+    assert_eq!(row.walk_speed, 4.0);
+    assert_eq!((row.arrow_mult_front, row.arrow_mult_flank), (4.0, 4.0));
     assert_eq!((row.quick_health, row.quick_guard), (25.0, 25.0));
     // M3's tuning wins over the design table's 50/60 where they differ.
     assert_eq!((row.heavy_health, row.heavy_guard), (50.0, 60.0));
@@ -95,6 +100,8 @@ fn the_three_types_carry_the_design_numbers() {
     assert!(!archer.has_heavy && archer.has_bow);
     let row = tuning.classes.archer;
     assert_eq!((row.health, row.guard), (80.0, 60.0));
+    // Light armor: one close arrow takes 60 of 80 health.
+    assert_eq!((row.arrow_mult_front, row.arrow_mult_flank), (2.4, 2.4));
     let bow = tuning.bow(TroopKind::Archer).expect("archers carry a bow");
     assert_eq!(bow.arrows, 20);
     assert_eq!(bow.damage, 25.0);
@@ -122,24 +129,29 @@ fn a_shields_guard_stops_an_arrow_and_a_warriors_does_not() {
         spawn(Side::Red, TroopKind::Warrior, 0.0, 0.0),
     ]);
     shoot_at(&mut w, 150);
-    assert_eq!(w.fighters[1].health, 75.0);
+    // Guard up or not, the arrow lands: 25 damage at the warrior's
+    // 4x light armor is the whole 100 health.
+    assert_eq!(w.fighters[1].health, 0.0);
 }
 
 #[test]
 fn an_arrow_hit_knocks_and_slows_but_a_stopping_guard_takes_neither() {
     // Mitchell's experiment, 2026-12-30: knock 0.3 m, slow to 0.6x for 1 s.
+    // The target is an archer: a warrior's 4x light armor makes one
+    // arrow lethal, so there is no slow left to observe on him. At
+    // 2.4x she takes 60 of 80 and stands, slowed.
     let mut w = world(vec![
         spawn(Side::Blue, TroopKind::Archer, -10.0, 0.0),
-        spawn(Side::Red, TroopKind::Warrior, 0.0, 0.0),
+        spawn(Side::Red, TroopKind::Archer, 0.0, 0.0),
     ]);
     shoot_at(&mut w, 150);
-    let warrior = &w.fighters[1];
-    assert_eq!(warrior.health, 75.0);
-    assert!(warrior.slowed_left > 0, "arrow hit did not slow");
+    let archer = &w.fighters[1];
+    assert!((archer.health - 20.0).abs() < 0.01, "{}", archer.health);
+    assert!(archer.slowed_left > 0, "arrow hit did not slow");
     assert!(
-        warrior.pos.x > 0.1,
+        archer.pos.x > 0.1,
         "arrow hit did not knock: {}",
-        warrior.pos.x
+        archer.pos.x
     );
 
     let mut w = world(vec![
@@ -160,7 +172,8 @@ fn a_friendly_arrow_does_half_damage_and_is_counted() {
         spawn(Side::Red, TroopKind::Warrior, 30.0, 0.0),
     ]);
     shoot_at(&mut w, 150);
-    assert_eq!(w.fighters[1].health, 87.5);
+    // Half of 25 damage at 4x light armor is 50, half his health.
+    assert_eq!(w.fighters[1].health, 50.0);
     assert_eq!(w.friendly_hits, vec![(FighterId(0), FighterId(1))]);
 }
 
@@ -1472,12 +1485,14 @@ fn a_timed_intercept_costs_less_than_holding_through_the_volley() {
 }
 
 #[test]
-fn an_empty_quiver_archer_does_not_scavenge_on_its_own() {
-    // Scavenging was macro purpose and is stripped (M6 part 5): an
-    // empty quiver under hold stands where it was placed, and under
-    // advance it walks with the squad. Refilling her is an order or
-    // a verb, not a purpose she invents.
-    for (order, stays) in [(Order::Hold, true), (Order::Advance, false)] {
+fn an_empty_quiver_archer_scavenges_on_its_own() {
+    // Empty archers fetch arrows (Mitchell, 2026-12-31: commanded
+    // archers never picked arrows up). An empty quiver overrides
+    // the scavenge safety gate, under hold as under advance: she
+    // walks to the fallen quiver behind her rather than standing
+    // empty under orders. (This test asserted the opposite before
+    // that change.)
+    for order in [Order::Hold, Order::Advance] {
         let mut s = spawn(Side::Red, TroopKind::Archer, 8.0, 0.0);
         s.order = Some(order);
         s.arrows = Some(0);
@@ -1494,15 +1509,15 @@ fn an_empty_quiver_archer_does_not_scavenge_on_its_own() {
         let mut events = Vec::new();
         for _ in 0..(12 * 60) {
             driver.step(&mut w, Command::default(), &mut events);
+            if w.fighters[1].arrows_left > 0 {
+                break;
+            }
         }
-        assert_eq!(w.fighters[1].arrows_left, 0, "{order:?} scavenged");
-        if stays {
-            assert!(
-                w.fighters[1].pos.x > 6.0,
-                "holding empty archer wandered to {}",
-                w.fighters[1].pos.x
-            );
-        }
+        assert!(
+            w.fighters[1].arrows_left > 0,
+            "{order:?} never scavenged, still at {}",
+            w.fighters[1].pos.x
+        );
     }
 }
 

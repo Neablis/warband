@@ -47,6 +47,14 @@ pub struct ClassTuning {
     /// (`troops`) never throws one; its row repeats its quick.
     pub heavy_health: f32,
     pub heavy_guard: f32,
+    /// Armor against arrows, as a share of bow damage: from the front
+    /// (the shot's source in the facing hemisphere), and from the flank
+    /// or rear. Light classes are exposed everywhere; a shield's heavy
+    /// front plinks and its flank is real. Absent in old files: neutral.
+    #[serde(default = "default_arrow_mult")]
+    pub arrow_mult_front: f32,
+    #[serde(default = "default_arrow_mult")]
+    pub arrow_mult_flank: f32,
     pub bow: BowTuning,
 }
 
@@ -192,6 +200,10 @@ pub struct EngagementTuning {
     pub opportunity_min_move: f32,
 }
 
+fn default_arrow_mult() -> f32 {
+    1.0
+}
+
 pub(super) fn default_bow() -> BowTuning {
     BowTuning {
         draw_steps: 75,
@@ -223,17 +235,26 @@ pub(super) fn default_classes() -> ClassesTuning {
             quick_guard: 20.0,
             heavy_health: 25.0,
             heavy_guard: 35.0,
+            // Heavy front: 25-damage arrows plink for 8.75 when they
+            // are not guard-stopped; flank and rear take a real 30.
+            arrow_mult_front: 0.35,
+            arrow_mult_flank: 1.2,
             bow: default_bow(),
         },
         warrior: ClassTuning {
             health: 100.0,
             guard: 100.0,
             guard_arc_deg: 120.0,
-            walk_speed: 3.0,
+            // Cavalry-like pace (Mitchell, 2026-12-31): warriors flank
+            // and arrive instead of trailing shields at archer speed.
+            walk_speed: 4.0,
             quick_health: 25.0,
             quick_guard: 25.0,
             heavy_health: 50.0,
             heavy_guard: 60.0,
+            // Light armor: one close arrow kills: 100 of 100 health (matrix sweep 2026-12-31: 3.0 left archer v warrior 10v10 at 8%, 4.0 puts the counter at 64%).
+            arrow_mult_front: 4.0,
+            arrow_mult_flank: 4.0,
             bow: default_bow(),
         },
         archer: ClassTuning {
@@ -245,6 +266,9 @@ pub(super) fn default_classes() -> ClassesTuning {
             quick_guard: 15.0,
             heavy_health: 15.0,
             heavy_guard: 15.0,
+            // Light armor: one close arrow takes 60 of 80 health.
+            arrow_mult_front: 2.4,
+            arrow_mult_flank: 2.4,
             bow: default_bow(),
         },
     }

@@ -8,23 +8,27 @@ use sim::ai::Intent;
 use sim::company::SquadId;
 use sim::fighter::{AttackKind, Fighter, FighterId, Stance};
 
-use crate::SimState;
 use crate::draw::{AIM_HEIGHT, Zoom, feet, snapped, to_pixels};
+use crate::{Blend, SimState};
 
 /// Art pixels above the feet that an intent is written.
 const INTENT_HEIGHT: f32 = 24.0;
 
 /// How much helper drawing is on screen. The defaults are the quiet
-/// picture a player needs: the selected (or your own) squad's order,
-/// subtle ground arrows for the rest, bars only under your own soldier.
-/// `debug` is the old everything-at-once view, for working on the game.
+/// picture a player needs: the selected squad outlined under its
+/// members, subtle ground arrows for the rest, bars only under your
+/// own soldier, the objective ring, and a possessed archer's aim.
+/// `debug` (O) is the old everything-at-once view, for working on
+/// the game: reach and guard arcs, aura circles, target lines and
+/// the floating squad summary all live there now.
 #[derive(Resource, Clone, Copy, Debug, PartialEq)]
 pub struct Overlays {
     /// Every arc, intent word, aura, label and bar, for everyone.
     pub debug: bool,
     /// Bars under everyone standing, not just your own soldier.
     pub all_bars: bool,
-    /// Faint anchor-and-facing arrows for squads that are not selected.
+    /// Faint anchor-and-facing arrows and aggregated summary pips
+    /// for squads that are not selected.
     pub ground_arrows: bool,
 }
 impl Default for Overlays {
@@ -39,17 +43,18 @@ impl Default for Overlays {
 
 mod company;
 mod placement;
+mod summary;
 
-pub(crate) use company::company;
 pub use company::{
     CommandTuning, CommandUi, MarkKind, MarkView, OverlayMark, Seat, company_marks, focus_squad,
-    squad_label,
 };
+pub(crate) use company::{company, company_marks_in_seat};
 pub use placement::{
     ClickPress, Drag, DragMode, OrderKey, Preset, PresetRow, click_press, order_label,
     place_pre_battle, planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions,
     standing, toggled_order,
 };
+pub use summary::{SquadSummary, squad_label, squad_summary};
 
 /// The words over one fighter's head.
 #[derive(Component)]
@@ -109,35 +114,41 @@ fn arc(gizmos: &mut Gizmos, centre: Vec2, facing: Vec2, degrees: f32, radius: f3
     }
 }
 
+/// Whether the fight is paused, for the planned-placement ghosts:
+/// the blend stops advancing (`per_tick` 0 while paused or held)
+/// and the tick has stood still for a few drawn frames, so a brief
+/// hit-stop hold does not flash the ghosts into a running fight.
+/// Returns the verdict and the still-frame count to carry on.
+pub(crate) fn paused_still(per_tick: f32, last_tick: u32, tick: u32, still: u32) -> (bool, u32) {
+    let still = if tick == last_tick {
+        still.saturating_add(1)
+    } else {
+        0
+    };
+    (per_tick == 0.0 && still >= 8, still)
+}
+
 pub(crate) fn arcs(
     on: Res<Overlays>,
     sim: Res<SimState>,
     ui: Option<Res<CommandUi>>,
-    (time, zoom): (Res<Time<Fixed>>, Res<Zoom>),
+    (time, zoom, blend): (Res<Time<Fixed>>, Res<Zoom>, Res<Blend>),
+    mut still: Local<(u32, u32)>,
     mut gizmos: Gizmos,
 ) {
-    company(&sim, ui.as_deref(), *on, &mut gizmos);
+    let (paused, frames) = paused_still(blend.per_tick, still.0, sim.world.tick, still.1);
+    *still = (sim.world.tick, frames);
+    company(&sim, ui.as_deref(), *on, paused, &mut gizmos);
+    // Reach and guard arcs are debug (O) only: in play the red and
+    // yellow arcs around every guard were clutter, and the one arc
+    // that is feedback — a possessed soldier's timed guard — is
+    // drawn by `aim_indicator` either way.
+    if !on.debug {
+        return;
+    }
     let tuning = &sim.world.tuning;
-    // Quiet by default: your own reach arc, and the selected squad's
-    // while commanding. Debug draws everyone's, as before.
-    let focus = focus_squad(&sim, ui.as_deref());
-    let focus_members: Vec<sim::fighter::FighterId> = focus
-        .and_then(|id| {
-            sim.world
-                .company_snapshot()
-                .squads
-                .into_iter()
-                .find(|s| s.id == id)
-                .map(|s| s.members)
-        })
-        .unwrap_or_default();
     for f in &sim.world.fighters {
         if f.stance == Stance::Down {
-            continue;
-        }
-        let mine = sim.driver.possessed == Some(f.id);
-        if !on.debug && !mine && !(sim.driver.possessed.is_none() && focus_members.contains(&f.id))
-        {
             continue;
         }
         // Around the body's middle on screen, where aim is taken from.
@@ -150,19 +161,19 @@ pub(crate) fn arcs(
         };
         // A blow lands on a body whose edge is inside this.
         let reach = to_pixels(Vec2::new(numbers.reach, 0.0)).x;
-        let red = if on.debug {
-            Color::srgb(1.0, 0.35, 0.25)
-        } else {
-            Color::srgba(1.0, 0.35, 0.25, 0.35)
-        };
-        arc(&mut gizmos, centre, f.facing, numbers.arc_deg, reach, red);
+        arc(
+            &mut gizmos,
+            centre,
+            f.facing,
+            numbers.arc_deg,
+            reach,
+            Color::srgb(1.0, 0.35, 0.25),
+        );
         let near = to_pixels(Vec2::new(tuning.body_radius * 2.0, 0.0)).x;
         let yellow = if f.stance == Stance::Guarding {
             Color::srgb(1.0, 0.9, 0.2)
-        } else if on.debug {
-            Color::srgba(1.0, 0.9, 0.2, 0.25)
         } else {
-            Color::srgba(1.0, 0.9, 0.2, 0.12)
+            Color::srgba(1.0, 0.9, 0.2, 0.25)
         };
         arc(
             &mut gizmos,
@@ -266,6 +277,33 @@ type SquadLabels<'w, 's> = (
     Local<'s, usize>,
 );
 
+/// The person's own warning, in words over their head, debug or
+/// not: their squad can rout around them, they cannot, and that
+/// difference must read at a glance instead of feeling like the
+/// controls stopped working (M7 playtest).
+fn pc_routing_warning(sim: &SimState) -> Option<String> {
+    sim.driver.possessed.and_then(|me| {
+        let snapshot = sim.world.company_snapshot();
+        let squad = snapshot.squads.iter().find(|s| s.members.contains(&me))?;
+        let routed = squad
+            .members
+            .iter()
+            .filter(|m| **m != me)
+            .filter_map(|m| sim.world.fighters.iter().find(|f| f.id == *m))
+            .filter(|f| f.routed && f.stance != Stance::Down)
+            .count();
+        (routed > 0).then(|| format!("! your squad is routing ({routed}) — you stand"))
+    })
+}
+
+/// Letters are drawn at screen size, not at the size of the art.
+fn screen_scale(camera: &Projection) -> f32 {
+    match camera {
+        Projection::Orthographic(projection) => projection.scale,
+        Projection::Perspective(_) | Projection::Custom(_) => 1.0,
+    }
+}
+
 pub(crate) fn intents(
     mut commands: Commands,
     on: Res<Overlays>,
@@ -285,11 +323,8 @@ pub(crate) fn intents(
         ));
     }
     *written = (*written).max(sim.world.fighters.len());
-    // Letters are drawn at screen size, not at the size of the art.
-    let scale = match *camera {
-        Projection::Orthographic(projection) => projection.scale,
-        Projection::Perspective(_) | Projection::Custom(_) => 1.0,
-    };
+    let scale = screen_scale(&camera);
+    let pc_warning = pc_routing_warning(&sim);
     for (IntentText(who), mut text, mut transform, mut visibility) in &mut texts {
         let index = usize::try_from(who.0).ok();
         let f = index.and_then(|i| sim.world.fighters.get(i));
@@ -299,11 +334,30 @@ pub(crate) fn intents(
             *visibility = Visibility::Hidden;
             continue;
         };
+        if sim.driver.possessed == Some(*who) {
+            // Only the squad-routing warning rides over the person.
+            let Some(said) = pc_warning.as_deref() else {
+                *visibility = Visibility::Hidden;
+                continue;
+            };
+            if f.stance == Stance::Down || sim.world.winner().is_some() {
+                *visibility = Visibility::Hidden;
+                continue;
+            }
+            *visibility = Visibility::Inherited;
+            if text.0 != said {
+                said.clone_into(&mut text.0);
+            }
+            let at = snapped(feet(f, time.overstep_fraction()), *zoom);
+            let at = at + Vec2::new(0.0, INTENT_HEIGHT + 10.0);
+            transform.translation = at.extend(602.0);
+            transform.scale = Vec3::splat(scale);
+            continue;
+        }
         // With no enemy left, the last intent is still on the mind but means nothing.
         if !on.debug
             || sim.world.winner().is_some()
             || f.stance == Stance::Down
-            || sim.driver.possessed == Some(*who)
             || mind.target.is_none()
         {
             *visibility = Visibility::Hidden;
@@ -338,7 +392,7 @@ pub(crate) fn intents(
     let tuning = ui
         .as_ref()
         .map_or_else(CommandTuning::default, |ui| ui.tuning);
-    let marks = company_marks(
+    let marks = company_marks_in_seat(
         &snapshot,
         &sim.world.fighters,
         sim.world.tick,
@@ -350,6 +404,7 @@ pub(crate) fn intents(
             debug: on.debug,
             ground_arrows: on.ground_arrows,
         },
+        sim.driver.possessed.is_none(),
     );
     let labels: Vec<(SquadId, Vec2, String)> = if sim.world.winner().is_some() {
         Vec::new()
@@ -497,6 +552,18 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    #[test]
+    fn ghosts_wait_for_a_real_pause_not_a_hit_stop() {
+        // Running: the blend advances, however long the tick stands.
+        assert_eq!(paused_still(1.0, 10, 10, 99), (false, 100));
+        // A hit-stop hold: blend stopped, tick still, briefly.
+        assert_eq!(paused_still(0.0, 10, 10, 2), (false, 3));
+        // Paused: blend stopped and the tick has stood a while.
+        assert_eq!(paused_still(0.0, 10, 10, 7), (true, 8));
+        // Resuming moves the tick and the ghosts go at once.
+        assert_eq!(paused_still(0.0, 10, 11, 99), (false, 0));
     }
 
     #[test]

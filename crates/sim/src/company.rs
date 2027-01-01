@@ -18,6 +18,37 @@ use crate::skills::Skill;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SquadId(pub u16);
 
+/// How a squad dresses around its anchor. Line is the dragged rank;
+/// wedge puts one soldier at the point and widening ranks behind;
+/// column dresses two abreast for moving through a gap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Formation {
+    #[default]
+    Line,
+    Wedge,
+    Column,
+}
+
+impl Formation {
+    /// The next shape in the command seat's F cycle.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Line => Self::Wedge,
+            Self::Wedge => Self::Column,
+            Self::Column => Self::Line,
+        }
+    }
+
+    /// Short label for controls and banners.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Line => "line",
+            Self::Wedge => "wedge",
+            Self::Column => "column",
+        }
+    }
+}
+
 /// Where a squad stands, which way it faces, and how wide it dresses,
 /// in metres. Placement is the commander's composition decision; there
 /// are no role slots to fill.
@@ -30,6 +61,9 @@ pub struct Anchor {
     pub facing: Vec2,
     /// Width of the dressed line, in metres.
     pub width: f32,
+    /// Dressing shape; absent in old data means line.
+    #[serde(default)]
+    pub shape: Formation,
 }
 
 impl Default for Anchor {
@@ -38,11 +72,27 @@ impl Default for Anchor {
             pos: Vec2::ZERO,
             facing: Vec2::X,
             width: 0.0,
+            shape: Formation::Line,
         }
     }
 }
 
 impl Anchor {
+    /// A line anchor: the common case, without spelling the shape.
+    pub fn line(pos: Vec2, facing: Vec2, width: f32) -> Self {
+        Self {
+            pos,
+            facing,
+            width,
+            shape: Formation::Line,
+        }
+    }
+
+    /// A line anchor at `pos` facing `target`.
+    pub fn toward(pos: Vec2, target: Vec2, width: f32) -> Self {
+        Self::line(pos, target - pos, width)
+    }
+
     /// Metres between neighbouring dressed slots abreast. The one
     /// spacing the preview, placement, execution and compliance all
     /// dress by, so a dragged line and the troops who take it up are
@@ -90,6 +140,37 @@ impl Anchor {
         } else {
             0.0
         };
+        match self.shape {
+            Formation::Wedge => {
+                // Ranks of 1, 2, 3... behind the point at `pos`. A
+                // wide drag spreads the files so the widest rank
+                // fills the dragged width, as a line does; a narrow
+                // one keeps slot spacing.
+                let mut rank = 0usize;
+                let mut before = 0usize;
+                while before + rank < index {
+                    before += rank + 1;
+                    rank += 1;
+                }
+                let file = index - before;
+                // Widest rank has `ranks` files; spread them over
+                // the dragged width, never under slot spacing.
+                let ranks = (((8 * count + 1) as f32).sqrt() - 1.0) / 2.0;
+                let spacing = (width / (ranks.ceil() - 1.0).max(1.0)).max(Self::SLOT_SPACING);
+                let lateral = (file as f32 - rank as f32 / 2.0) * spacing;
+                return self.pos + forward.perp() * lateral
+                    - forward * (rank as f32 * Self::RANK_GAP);
+            }
+            Formation::Column => {
+                // Two files fill the dragged width between them,
+                // never closer than slot spacing.
+                let (rank, file) = (index / 2, index % 2);
+                let lateral = (file as f32 - 0.5) * width.max(Self::SLOT_SPACING);
+                return self.pos + forward.perp() * lateral
+                    - forward * (rank as f32 * Self::RANK_GAP);
+            }
+            Formation::Line => {}
+        }
         let (rank, file) = (index / files, index % files);
         let lateral = if files > 1 {
             -width / 2.0 + width * file as f32 / (files - 1) as f32

@@ -1179,6 +1179,7 @@ fn a_drag_emits_exactly_one_move_to_on_release() {
         pos: Vec2::new(-6.0, 0.0),
         facing: Vec2::X,
         width: 6.0,
+        shape: Default::default(),
     };
     let mut drag = Drag::begin(SquadId(0), start, Vec2::new(-6.0, 0.0), DragMode::Move);
     for step in 1..=10 {
@@ -1197,6 +1198,7 @@ fn a_drag_emits_exactly_one_move_to_on_release() {
             pos: Vec2::new(-1.0, 2.0),
             facing: Vec2::X,
             width: 6.0,
+            shape: Default::default(),
         })
     );
 }
@@ -1208,6 +1210,7 @@ fn a_face_width_drag_sets_facing_and_width_together() {
         pos: Vec2::ZERO,
         facing: Vec2::X,
         width: 6.0,
+        shape: Default::default(),
     };
     let mut drag = Drag::begin(SquadId(1), start, Vec2::ZERO, DragMode::FaceWidth);
     // Drag up and out: face up, width twice the drag length.
@@ -1230,6 +1233,7 @@ fn a_line_drag_anywhere_draws_the_combat_line() {
         pos: Vec2::new(-6.0, 0.0),
         facing: Vec2::X,
         width: 6.0,
+        shape: Default::default(),
     };
     // Press on open ground, drag north: ends are press/release,
     // centre is the midpoint, width the span, facing across it
@@ -1244,8 +1248,18 @@ fn a_line_drag_anywhere_draws_the_combat_line() {
             pos: Vec2::new(2.0, 0.0),
             facing: Vec2::X,
             width: 8.0,
+            shape: Default::default(),
         })
     );
+    // A set formation is the formation sent: dragging a wedge
+    // places a wedge, never silently a line.
+    let wedge = Anchor {
+        shape: sim::company::Formation::Wedge,
+        ..start
+    };
+    let mut drag = Drag::begin(SquadId(0), wedge, Vec2::new(2.0, -4.0), DragMode::Line);
+    drag.update(Vec2::new(2.0, 4.0), &tuning);
+    assert_eq!(drag.current().shape, sim::company::Formation::Wedge);
     // Release without dragging centres the squad on the click.
     let click = Drag::begin(SquadId(0), start, Vec2::new(3.0, 3.0), DragMode::Line);
     assert!(click.moved());
@@ -1256,6 +1270,7 @@ fn a_line_drag_anywhere_draws_the_combat_line() {
             pos: Vec2::new(3.0, 3.0),
             facing: Vec2::X,
             width: 6.0,
+            shape: Default::default(),
         })
     );
 }
@@ -1270,6 +1285,7 @@ fn the_drag_preview_wraps_into_ranks_the_sim_will_dress() {
         pos: Vec2::ZERO,
         facing: Vec2::X,
         width: 2.4,
+        shape: Default::default(),
     };
     let slots = crate::overlay::slot_positions(narrow, 12);
     assert_eq!(slots, narrow.dressed_slots(12));
@@ -1284,6 +1300,7 @@ fn the_drag_preview_wraps_into_ranks_the_sim_will_dress() {
     // The same twelve on a wide line preview one shallow rank.
     let wide = Anchor {
         width: 13.2,
+        shape: Default::default(),
         ..narrow
     };
     let slots = crate::overlay::slot_positions(wide, 12);
@@ -1322,6 +1339,7 @@ fn a_selecting_click_never_moves_a_squad() {
         pos: Vec2::new(-6.0, 0.0),
         facing: Vec2::X,
         width: 6.0,
+        shape: Default::default(),
     };
     // Pressing on the selected squad off-centre and releasing there
     // moves nothing; dragging from it draws the formation line.
@@ -1389,6 +1407,7 @@ fn the_company_overlay_marks_slots_anchor_targets_aura_and_order() {
             pos: Vec2::ZERO,
             facing: Vec2::X,
             width: 2.4,
+            shape: Default::default(),
         },
     );
     squad.order = SquadOrder::Advance;
@@ -1479,7 +1498,9 @@ fn q_swaps_seats_and_order_keys_reach_the_selected_squad() -> Result<(), String>
         None,
         "Q did not reach the command seat"
     );
-    // X: the selected (Blue) squad advances, and only that order lands.
+    // X: the duel's Blue squad already advances, so the toggle
+    // holds it; X again, before that lands, flips back to advance.
+    press(&mut world, KeyCode::KeyX)?;
     press(&mut world, KeyCode::KeyX)?;
     let sim = world.resource::<SimState>();
     let blue = sim
@@ -1492,7 +1513,10 @@ fn q_swaps_seats_and_order_keys_reach_the_selected_squad() -> Result<(), String>
     assert_eq!(blue.order, SquadOrder::Advance);
     assert_eq!(
         world.resource::<CommandUi>().issued,
-        vec![(blue.id, SquadOrder::Advance)],
+        vec![
+            (blue.id, SquadOrder::HoldRank),
+            (blue.id, SquadOrder::Advance)
+        ],
         "the command seat issued something else"
     );
     // Q again: back into the same soldier, order standing.
@@ -1515,6 +1539,7 @@ fn e_cycles_squads_and_a_click_is_not_a_drag() -> Result<(), String> {
         pos: Vec2::new(-6.0, 0.0),
         facing: Vec2::X,
         width: 6.0,
+        shape: Default::default(),
     };
     let mut click = Drag::begin(SquadId(0), start, Vec2::new(-6.0, 0.0), DragMode::Move);
     click.update(Vec2::new(-5.9, 0.05), &tuning);
@@ -1612,20 +1637,35 @@ fn quiet_marks_draw_only_the_focus_squad_in_full() {
     // The selected squad is named once, in the top banner; the ground
     // label is debug-only, so quiet mode has none.
     assert_eq!(labels.len(), 0, "quiet labels: {labels:?}");
-    let faint_anchors = marks
+    // No anchor lines in play at all, faint or otherwise: the
+    // declutter left them to debug, and non-focus squads draw no
+    // ground lines; their cards carry their state.
+    assert!(
+        !marks.iter().any(|m| matches!(
+            m,
+            OverlayMark::Line {
+                kind: MarkKind::Anchor,
+                ..
+            }
+        )),
+        "anchor lines in the quiet picture: {marks:?}"
+    );
+    // What the focus squad does draw: one faint slot circle per
+    // living member, and no other squad's slots.
+    let slot_circles = marks
         .iter()
         .filter(|m| {
             matches!(
                 m,
-                OverlayMark::Line {
-                    kind: MarkKind::Anchor,
+                OverlayMark::Circle {
+                    kind: MarkKind::Slot,
                     faint: true,
                     ..
                 }
             )
         })
         .count();
-    assert_eq!(faint_anchors, (snapshot.squads.len() - 1) * 2);
+    assert_eq!(slot_circles, snapshot.squads[0].members.len());
     assert!(
         !marks.iter().any(|m| matches!(
             m,
@@ -1658,6 +1698,7 @@ fn ghost_slots_are_one_per_living_member() {
         pos: Vec2::new(-2.0, 3.0),
         facing: Vec2::X,
         width: 3.6,
+        shape: Default::default(),
     };
     let circles = |fight: &Fight| {
         planned_marks(
@@ -1711,6 +1752,7 @@ fn pre_battle_placement_teleports_the_living_to_their_slots() {
         pos: Vec2::new(1.0, 5.0),
         facing: Vec2::Y,
         width: 3.6,
+        shape: Default::default(),
     };
     let moved = place_pre_battle(&mut fight.fighters, &snapshot, shields.id, anchor);
     assert_eq!(moved, 4);

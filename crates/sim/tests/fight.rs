@@ -102,10 +102,10 @@ fn a_wound_alone_restarts_the_quiet_clock() {
 fn a_long_fight_with_blows_is_not_cut_short() {
     let scenario = by_name("champion-v-twenty").expect("built in");
     let result = fight::run(&scenario, &Tuning::default(), 1, fight::MAX_STEPS, None);
-    // 904 steps at M6 close: ordered advance and verb timing close
-    // it faster than M5 (1507), slower than the 1079 measured before
-    // AI dash at a feared enemy was removed.
-    assert_eq!((result.draw, result.steps), (None, 904));
+    // 844 steps at M7 close: warrior pace 4.0 (was 3.0) closes it
+    // faster than M6 close (904), which ordered advance and verb
+    // timing had already brought down from M5's 1507.
+    assert_eq!((result.draw, result.steps), (None, 844));
 }
 
 /// Cancels the run as the fifth seed is set up.

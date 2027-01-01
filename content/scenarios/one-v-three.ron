@@ -1,8 +1,8 @@
-// One against three ordinary soldiers. You are the one.
+// One level 5 soldier against three ordinary soldiers. You are the one.
 (
     version: 1,
     groups: [
-        (id: "blue", side: Blue, count: 1, order: Some(Advance), skill: (0.5, 0.5), at: (-3.0, 0.0)),
+        (id: "blue", side: Blue, count: 1, order: Some(Advance), levels: [5], skill: (0.5, 0.5), at: (-3.0, 0.0)),
         (id: "red", side: Red, count: 3, order: Some(Advance), at: (3.0, 0.0), shape: Line(ranks: 1, spacing: 1.5)),
     ],
     player: Some((group: "blue", slot: 0)),

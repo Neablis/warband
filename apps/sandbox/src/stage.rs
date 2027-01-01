@@ -80,6 +80,27 @@ pub(crate) struct Stage<'w> {
 
 impl Stage<'_> {
     pub(crate) fn act(&mut self, action: Action) {
+        // While Run many simulates, the battle does not start,
+        // restart or change scenario: it would run badly against
+        // the batch threads. Cancel the run to play.
+        if self.many.running()
+            && matches!(
+                action,
+                Action::Restart
+                    | Action::NewSeed
+                    | Action::Seed(_)
+                    | Action::Scenario(_)
+                    | Action::Start
+                    | Action::PlayDraft
+                    | Action::DiscardDraft
+                    | Action::Load { .. }
+            )
+        {
+            return;
+        }
+        if self.many.running() && matches!(action, Action::Pause) && self.game.0.paused {
+            return;
+        }
         let session = &mut self.game.0;
         match action {
             Action::Restart => self.start_again(),
@@ -173,8 +194,18 @@ impl Stage<'_> {
             Action::Run(count) => {
                 let file = self.draft.pruned();
                 self.many.start(file, session.tuning.clone(), count);
+                if self.many.running() {
+                    // The batch gets the cores; the battle waits.
+                    session.paused = true;
+                    self.reblend();
+                }
             }
-            Action::CancelRun => self.many.cancel(),
+            Action::CancelRun => {
+                self.many.cancel();
+                // "Cancel run and play": the pause was the run's lock,
+                // not the person's, so it ends with the run.
+                session.paused = false;
+            }
             Action::Load { seed, watch } => self.load(seed, watch),
         }
     }
@@ -187,6 +218,11 @@ impl Stage<'_> {
         }
         self.game.0.choose(self.draft.pruned());
         self.game.0.seed = seed;
+        // Playing a run's seed is playing: the pause Run many locked
+        // the battle with must not hold this fight at tick 0. Cleared
+        // before the restart, so a company scenario still starts
+        // paused for planning.
+        self.game.0.paused = false;
         self.start_again();
         if watch {
             self.game.0.watch(&mut self.sim.driver);
@@ -227,6 +263,9 @@ impl Stage<'_> {
     /// The file in play has changed on disk. The fight starts again from it,
     /// unless it says the same as what is being played or was last read.
     pub(crate) fn take_in(&mut self, file: ScenarioFile) {
+        if self.many.running() {
+            return;
+        }
         if self.draft.is_on_disk(&file) {
             return;
         }

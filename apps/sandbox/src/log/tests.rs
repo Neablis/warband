@@ -61,7 +61,7 @@ fn fall_and_wake(book: &mut LogBook, seed: u64) -> (World, Option<FighterId>) {
     session.possess_next(&world, &mut driver);
     book.begin(&session.scenario, seed, &world.tuning);
     let mut woke = None;
-    while !world.is_over() && world.tick < 20_000 {
+    while !world.is_over() && world.tick < 6_000 {
         let possessed = driver.possessed;
         let mut command = Command::default();
         if let (None, Some(FighterId(1))) = (woke, possessed) {
@@ -80,9 +80,20 @@ fn fall_and_wake(book: &mut LogBook, seed: u64) -> (World, Option<FighterId>) {
 
 #[test]
 fn a_fight_with_a_wake_replays_to_the_same_state() {
+    // Ten recruits, not twenty, since the win-rate retune: the
+    // champion wins some seeds outright and, left facing only the
+    // standing person, stalls others. Scout for a fight the
+    // recruits win after a wake, as the pin test below scouts.
+    let seed = (1..=40)
+        .find(|&seed| {
+            let mut scout = LogBook::new(None);
+            let (world, woke) = fall_and_wake(&mut scout, seed);
+            woke.is_some() && world.winner() == Some(Side::Red)
+        })
+        .expect("no seed the recruits win after a wake");
     let folder = folder("wake");
     let mut book = LogBook::new(Some(folder.clone()));
-    let (world, woke) = fall_and_wake(&mut book, 2);
+    let (world, woke) = fall_and_wake(&mut book, seed);
     let woke = woke.expect("nobody woke");
     let text = std::fs::read_to_string(latest(&folder).unwrap()).unwrap();
     let replayed = replay(&parse(&text).unwrap()).unwrap();
@@ -609,7 +620,11 @@ fn outnumbered(
     play: impl Fn(u32) -> Command,
 ) -> Vec<(u32, Event)> {
     let mut book = LogBook::new(Some(folder.to_path_buf()));
-    let scenario = by_name("one-v-three").unwrap();
+    let mut scenario = by_name("one-v-three").unwrap();
+    // The shipped one is level 5 now, and three ordinary soldiers
+    // keep clear of someone that feared: nobody closes to shove.
+    // This test needs the shove, so its one is ordinary again.
+    scenario.spawns[0].level = 1;
     let mut world = World::new(&scenario, Tuning::default(), seed);
     let mut driver = Driver::new(&world, seed);
     driver.possessed = Some(FighterId(0));

@@ -83,5 +83,10 @@ pub fn source_swap_max_diff(tuning: &Tuning) -> f32 {
 /// The anchor a preset drag would issue, for tests that a `MoveTo`
 /// dresses where it says. Kept beside the arms that measure presets.
 pub fn preset_anchor(pos: Vec2, facing: Vec2, width: f32) -> SquadOrder {
-    SquadOrder::MoveTo(Anchor { pos, facing, width })
+    SquadOrder::MoveTo(Anchor {
+        pos,
+        facing,
+        width,
+        shape: Default::default(),
+    })
 }
