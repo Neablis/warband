@@ -488,17 +488,16 @@ fn selector(
     {
         actions.push(Action::WakeAsAlly(wake));
     }
-    // Shake/hit-pause/sound volume are fine tuning (--debug);
-    // music volume and place are the player's, always shown.
+    // Shake and hit-pause are fine tuning (--debug); how loud
+    // each thing is, and the music's place, are the player's.
     let mut feel = view.feel;
     if view.debug {
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut feel.shake, "Shake");
             ui.checkbox(&mut feel.pause, "Hit pause");
-            ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));
         });
     }
-    soundtrack::controls(ui, view, &mut feel.music, actions);
+    soundtrack::controls(ui, view, &mut feel, actions);
     if feel != view.feel {
         actions.push(Action::Feel(feel));
     }

@@ -19,6 +19,8 @@ mod playlist;
 mod scene;
 
 pub use playlist::Playlist;
+pub(crate) use playlist::{at_least_nothing, read_ogg};
+pub(crate) use scene::Heat;
 pub use scene::Moment;
 
 /// What the program tells the music about the fight.

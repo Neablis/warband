@@ -41,6 +41,7 @@ starting.
 |---|---|
 | `sim` and `batch`: build, run, test | Playing the sandbox yourself: there is no screen or sound |
 | Tests and clippy for any package, `node scripts/lint.mjs` | Judging feel or looks: that is a playtest on your machine |
+| What a fight sounds like, as a file (`content/ambience/README.md`) | Judging whether it sounds good |
 | Pictures of the sandbox, for checking that it draws (below) | Speed measurements: a shared VM proves nothing |
 | Pushing branches; PRs through `gh api` | `gh pr` and `gh issue` |
 

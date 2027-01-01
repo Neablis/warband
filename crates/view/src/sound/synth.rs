@@ -1,37 +1,8 @@
-//! Sounds made from numbers, so there are no files to ship, and playing them.
+//! Sounds made from numbers, for any with no recording.
 
-use bevy::audio::Volume;
-use bevy::prelude::*;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sound {
-    /// A heavy being drawn back.
-    Creak,
-    /// A blow landing.
-    Thud,
-    /// A blow stopped by a shield.
-    Clang,
-    /// A guard giving way.
-    Crack,
-    /// Somebody going down.
-    Fall,
-    /// A blow cutting air.
-    Whoosh,
-    /// A shove pinning its target.
-    Thump,
-}
+use super::Sound;
 
 impl Sound {
-    pub const ALL: [Sound; 7] = [
-        Sound::Creak,
-        Sound::Thud,
-        Sound::Clang,
-        Sound::Crack,
-        Sound::Fall,
-        Sound::Whoosh,
-        Sound::Thump,
-    ];
-
     /// Seconds it lasts.
     fn length(self) -> f32 {
         match self {
@@ -42,14 +13,15 @@ impl Sound {
             Sound::Fall => 0.4,
             Sound::Whoosh => 0.22,
             Sound::Thump => 0.14,
+            Sound::Parry => 0.3,
+            Sound::Loose => 0.18,
+            Sound::Pierce | Sound::Stick => 0.12,
         }
     }
 }
 
 /// Samples a second.
 const RATE: u16 = 22_050;
-/// The most of one sound that plays at once.
-const MOST: usize = 4;
 
 /// The wave at `t` seconds, `along` of the way through, from -1 to 1. `noise`
 /// is white, and `soft` the same with the hiss taken off.
@@ -84,11 +56,20 @@ fn sample(sound: Sound, t: f32, along: f32, noise: f32, soft: f32) -> f32 {
         Sound::Whoosh => soft * (PI * along).sin().powi(2) * 0.9,
         // Low and short, with none of a blow's noise.
         Sound::Thump => slide(110.0, 70.0).sin() * fade,
+        // Higher than a shield, and gone sooner.
+        Sound::Parry => {
+            let ring = (TAU * 1_510.0 * t).sin() * 0.5 + (TAU * 2_730.0 * t).sin() * 0.4;
+            ring * fade.powi(4) + if t < 0.008 { noise * 0.5 } else { 0.0 }
+        }
+        // The string's twang, and the air.
+        Sound::Loose => slide(300.0, 120.0).sin() * fade.powi(4) * 0.7 + soft * fade * 0.5,
+        Sound::Pierce => (slide(210.0, 80.0).sin() * 0.6 + noise * 0.3) * fade.powi(3),
+        Sound::Stick => (slide(420.0, 240.0).sin() * 0.7 + noise * 0.3) * fade.powi(4),
     }
 }
 
 /// The sound as a WAV file: one channel of 16 bits.
-pub fn synth(sound: Sound) -> Vec<u8> {
+pub(super) fn synth(sound: Sound) -> Vec<u8> {
     // Short sounds, so the count is small and positive.
     let count = (sound.length() * f32::from(RATE)) as u16;
     let mut seed: u32 = 0x2545_f491;
@@ -128,84 +109,6 @@ fn wav(data: &[u8]) -> Vec<u8> {
     file
 }
 
-/// Every sound, ready to play.
-#[derive(Resource)]
-pub(crate) struct Sounds(Vec<(Sound, Handle<AudioSource>)>);
-
-/// A sound that is still playing.
-#[derive(Component)]
-pub(crate) struct Playing(Sound);
-
-#[cfg(test)]
-impl Playing {
-    pub(crate) fn sound(&self) -> Sound {
-        self.0
-    }
-}
-
-#[cfg(test)]
-impl Sounds {
-    /// Every sound with nothing behind it, so a test needs no assets.
-    pub(crate) fn silent() -> Self {
-        Sounds(Sound::ALL.map(|s| (s, Handle::default())).to_vec())
-    }
-}
-
-pub(crate) fn setup(mut commands: Commands, mut assets: ResMut<Assets<AudioSource>>) {
-    let sounds = Sound::ALL.map(|sound| {
-        let bytes = synth(sound).into();
-        (sound, assets.add(AudioSource { bytes }))
-    });
-    commands.insert_resource(Sounds(sounds.to_vec()));
-}
-
-/// Which of `wanted` may start, with `playing` already going.
-fn allowed(wanted: &[Sound], playing: &[Sound]) -> Vec<Sound> {
-    let mut going = playing.to_vec();
-    wanted
-        .iter()
-        .copied()
-        .filter(|sound| {
-            let room = going.iter().filter(|s| *s == sound).count() < MOST;
-            if room {
-                going.push(*sound);
-            }
-            room
-        })
-        .collect()
-}
-
-/// The sounds asked for since they were last played.
-#[derive(Resource, Default)]
-pub(crate) struct Wanted(pub(crate) Vec<Sound>);
-
-pub(crate) fn play(
-    mut commands: Commands,
-    mut wanted: ResMut<Wanted>,
-    feel: Res<crate::feel::FeelSettings>,
-    sounds: Option<Res<Sounds>>,
-    playing: Query<&Playing>,
-) {
-    let asked = std::mem::take(&mut wanted.0);
-    let Some(sounds) = sounds else {
-        return;
-    };
-    if feel.volume <= 0.0 {
-        return;
-    }
-    let going: Vec<Sound> = playing.iter().map(|p| p.0).collect();
-    for sound in allowed(&asked, &going) {
-        let Some((_, source)) = sounds.0.iter().find(|(s, _)| *s == sound) else {
-            continue;
-        };
-        commands.spawn((
-            Playing(sound),
-            AudioPlayer(source.clone()),
-            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(feel.volume)),
-        ));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,12 +145,5 @@ mod tests {
             assert!(loud, "{sound:?} is all but silent");
         }
         Ok(())
-    }
-
-    #[test]
-    fn no_more_than_four_of_a_sound_play_at_once() {
-        let asked = [Sound::Clang, Sound::Clang, Sound::Thud];
-        let going = [Sound::Clang; 3];
-        assert_eq!(allowed(&asked, &going), [Sound::Clang, Sound::Thud]);
     }
 }

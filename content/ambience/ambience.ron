@@ -1,0 +1,23 @@
+// What the ground sounds like, in loops that play together. README.md explains it.
+(
+    // Seconds a loop takes to come or go.
+    fade: 1.5,
+    // The share of their loudness the ground's loops keep in the fiercest melee.
+    melee: 0.35,
+    beds: [
+        (file: "river.ogg", from: Ground([Deep, Shallow, Bridge]), plenty: 0.05, volume: 1.0),
+        (file: "forest.ogg", from: Ground([Forest]), plenty: 0.35, volume: 0.9),
+        (file: "mountain.ogg", from: Ground([Rock]), plenty: 0.3, volume: 0.9),
+        (file: "town.ogg", from: Ground([Town, Building]), plenty: 0.4, volume: 0.9),
+        (file: "cavern.ogg", from: Ground([CavernFloor, CavernWall]), plenty: 0.6, volume: 1.0),
+        // Open ground is the quiet under all the rest.
+        (
+            file: "grass.ogg",
+            from: Ground([Grass, Mud, Road, LowWall, HighWall]),
+            plenty: 1.0,
+            volume: 0.5,
+        ),
+        // The blows too many or too far to be heard one by one.
+        (file: "battle.ogg", from: Battle, plenty: 12.0, volume: 1.0),
+    ],
+)

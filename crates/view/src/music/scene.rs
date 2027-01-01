@@ -162,14 +162,14 @@ const COOLS: f32 = 0.7;
 const HALF: f32 = 6.0;
 
 impl Heat {
-    pub(super) fn step(&mut self, blows: u16) {
+    pub(crate) fn step(&mut self, blows: u16) {
         self.blows *= COOLS.powf(1.0 / f32::from(STEPS_PER_SECOND));
         self.blows += f32::from(blows);
         self.met |= blows > 0;
     }
 
     /// 0, nothing landing, towards 1, a melee. It has no steps in it.
-    pub(super) fn fierceness(&self) -> f32 {
+    pub(crate) fn fierceness(&self) -> f32 {
         self.blows / (self.blows + HALF)
     }
 }
