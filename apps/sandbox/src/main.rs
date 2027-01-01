@@ -50,6 +50,8 @@ fn main() -> AppExit {
 pub(crate) const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.ron");
 /// Where the scenario files are, however the program is started.
 pub(crate) const SCENARIOS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+/// Where the soundtrack is, however the program is started.
+pub(crate) const MUSIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/music");
 /// Where the fight logs go, however the program is started.
 pub(crate) const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 pub(crate) const SEED: u64 = 1;

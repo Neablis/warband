@@ -1,0 +1,19 @@
+// The soundtrack: which track plays when. To add one, put an Ogg Vorbis file in
+// this folder, list it here and credit it in CREDITS.md. No code changes.
+//
+// moods: Opening (the fight has begun and is anyone's), Winning, Losing,
+//        Victory, Defeat. Tracks that share a mood take turns.
+// volume: 0 to 1. Files are levelled to -16 LUFS, so 1 suits most.
+// fade_in: seconds. loops: round and round, or once.
+(
+    // Seconds any track takes to go when another takes over.
+    fade_out: 2.5,
+    tracks: [
+        (file: "battle.ogg", moods: [Opening], volume: 1.0, fade_in: 1.0, loops: true),
+        (file: "orcs-victorious.ogg", moods: [Winning], volume: 1.0, fade_in: 2.5, loops: true),
+        (file: "lament.ogg", moods: [Losing], volume: 1.0, fade_in: 2.5, loops: true),
+        // These open on their first note, so they come straight in.
+        (file: "victory.ogg", moods: [Victory], volume: 1.0, fade_in: 0.1, loops: false),
+        (file: "defeat.ogg", moods: [Defeat], volume: 1.0, fade_in: 0.1, loops: false),
+    ],
+)

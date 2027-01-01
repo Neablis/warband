@@ -517,6 +517,7 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
         ui.checkbox(&mut feel.shake, "Shake");
         ui.checkbox(&mut feel.pause, "Hit pause");
         ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));
+        ui.add(egui::Slider::new(&mut feel.music, 0.0..=1.0).text("music"));
     });
     if feel != view.feel {
         actions.push(Action::Feel(feel));
