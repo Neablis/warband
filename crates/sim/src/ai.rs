@@ -25,7 +25,6 @@ use crate::world::{STEPS_PER_SECOND, World};
 
 mod archer;
 mod broken;
-mod scavenge;
 use archer::{archer_act, scavenge_command};
 use broken::{decided_command, routed_command};
 

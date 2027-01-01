@@ -1,8 +1,10 @@
 //! Archer execution, split from `ai.rs` for the code-size cap.
 //! Move-only.
 
-use super::scavenge::{nearest_enemy, nearest_source};
 use super::*;
+
+mod scavenge;
+use scavenge::{nearest_enemy, nearest_source};
 
 /// Archer mirror: a drawing enemy archer is a tell. Skilled
 /// archers step off the line instead of trading mutual death.

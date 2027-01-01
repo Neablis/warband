@@ -111,7 +111,7 @@ grew was the number of archers low on arrows. Each looks for more every step, an
 fallen quiver within 16 m against every soldier. At a minute, 269 of them were 130 of the step's 151 ms.
 
 Now she tries the nearest first and stops at the one she can have, and asks only about the enemies near enough
-to matter (`ai/scavenge.rs`). She picks the same one: a test holds the quick answer to the plain rule.
+to matter (`ai/archer/scavenge.rs`). She picks the same one: a test holds the quick answer to the plain rule.
 
 Milliseconds a step, `mixed-2000`, seed 1, averaged over the four seconds before, alone on the same VM:
 
