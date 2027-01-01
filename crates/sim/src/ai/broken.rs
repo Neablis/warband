@@ -92,6 +92,49 @@ pub(super) fn decided_command(
 /// is checked too: the nearest man behind a friend's lane, or
 /// past bow range, does not become the target while a shootable
 /// enemy stands. Validity is not indiscipline, so the caller rolls
+/// Local target choice within policy on the think cadence; stale
+/// targets break it. The nearest scan is O(everyone) and its
+/// answer is only used on a rethink, a validity re-pick, or as
+/// fallback when the kept target is gone. A non-bow fighter
+/// between thinks with a living, unrouted target needs none of
+/// those, so skip it: same command, no scan. Bow validity reads
+/// the nearest, so archers keep the scan. Returns the nearest
+/// (when scanned), whether validity broke cadence, and rethink.
+pub(super) fn nearest_if_needed(
+    world: &World,
+    own: &Fighter,
+    mind: &Mind,
+    places: &[u8],
+    purpose: Purpose,
+    delay: u16,
+) -> (Option<Enemy>, bool, bool) {
+    let spread = world.tick.wrapping_add(mind.think_phase);
+    let think_due = !mind.has_thought || spread.is_multiple_of(u32::from(THINK_EVERY));
+    let kept_target_ok = mind.target.is_some_and(|id| {
+        world
+            .fighters
+            .get(usize::try_from(id.0).unwrap_or(usize::MAX))
+            .is_some_and(|f| {
+                f.id == id && f.stance != Stance::Down && (!f.routed || purpose == Purpose::Charge)
+            })
+    });
+    let need = think_due || !kept_target_ok || troop(own.troop).has_bow;
+    let nearest = need
+        .then(|| {
+            nearest_enemy(
+                world,
+                own,
+                delay,
+                places,
+                mind.engaging,
+                purpose == Purpose::Charge,
+            )
+        })
+        .flatten();
+    let validity = need && validity_pick(world, own, mind, purpose, nearest.as_ref());
+    (nearest, validity, validity || think_due)
+}
+
 /// no off-policy swap against it.
 pub(super) fn validity_pick(
     world: &World,

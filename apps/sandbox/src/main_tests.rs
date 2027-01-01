@@ -199,7 +199,7 @@ fn a_pulled_trigger_becomes_a_heavy_in_the_running_fight() -> Result<(), String>
 #[test]
 fn held_buttons_do_not_carry_to_the_new_body() -> Result<(), String> {
     let mut app = sandbox()?;
-    let recruits = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-twenty")?;
+    let recruits = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-ten")?;
     act(&mut app, Action::Scenario(recruits))?;
     start(&mut app);
     act(&mut app, Action::NextFighter)?;
@@ -251,7 +251,7 @@ fn held_buttons_do_not_carry_to_the_new_body() -> Result<(), String> {
 #[test]
 fn what_is_pressed_while_waiting_to_wake_counts() -> Result<(), String> {
     let mut app = sandbox()?;
-    let recruits = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-twenty")?;
+    let recruits = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-ten")?;
     act(&mut app, Action::Scenario(recruits))?;
     start(&mut app);
     act(&mut app, Action::NextFighter)?;
@@ -564,7 +564,7 @@ fn finish_the_run(app: &mut App) -> Result<(), String> {
 }
 
 #[test]
-fn the_fight_goes_on_during_a_run_and_cancel_ends_it() -> Result<(), String> {
+fn the_fight_waits_during_a_run_and_cancel_ends_it() -> Result<(), String> {
     let mut app = sandbox()?;
     start(&mut app);
     act(&mut app, Action::Run(20_000))?;
@@ -576,7 +576,15 @@ fn the_fight_goes_on_during_a_run_and_cancel_ends_it() -> Result<(), String> {
         app.world().resource::<Many>().running(),
         "the run was over before the frames had passed"
     );
-    assert!(frame(&mut app) > before + 20, "the fight stood still");
+    assert_eq!(frame(&mut app), before, "the fight ran against the batch");
+    // Starting, unpausing and restarting are refused while it runs.
+    act(&mut app, Action::Start)?;
+    act(&mut app, Action::Pause)?;
+    act(&mut app, Action::Restart)?;
+    for _ in 0..30 {
+        frame(&mut app);
+    }
+    assert_eq!(frame(&mut app), before, "a refused start let the fight go");
     act(&mut app, Action::CancelRun)?;
     finish_the_run(&mut app)?;
     let many = app.world().resource::<Many>();
@@ -1024,7 +1032,7 @@ fn a_save_that_will_not_be_listed_says_so() -> Result<(), String> {
 fn picking_a_scenario_does_not_drop_unsaved_edits() -> Result<(), String> {
     let mut app = sandbox()?;
     set_level(&mut app, 5)?;
-    let other = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-twenty")?;
+    let other = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-ten")?;
     act(&mut app, Action::Scenario(other.clone()))?;
     let draft = app.world().resource::<Draft>();
     assert_eq!(draft.file.name, "duel", "the edits were thrown away");
@@ -1035,10 +1043,7 @@ fn picking_a_scenario_does_not_drop_unsaved_edits() -> Result<(), String> {
     assert!(!app.world().resource::<Draft>().dirty(), "not discarded");
     assert_eq!(level(&app), Some(1), "the discarded fight runs on");
     act(&mut app, Action::Scenario(other))?;
-    assert_eq!(
-        app.world().resource::<Draft>().file.name,
-        "champion-v-twenty"
-    );
+    assert_eq!(app.world().resource::<Draft>().file.name, "champion-v-ten");
     Ok(())
 }
 
@@ -1057,7 +1062,7 @@ fn a_change_on_disk_keeps_the_edits_and_says_save_replaces_it() -> Result<(), St
     assert!(draft.replaces_a_change(), "nothing says Save replaces it");
     // Neither Play it nor another click on a scenario drops the warning.
     act(&mut app, Action::PlayDraft)?;
-    let other = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-twenty")?;
+    let other = ScenarioFile::find(Path::new(SCENARIOS), "champion-v-ten")?;
     act(&mut app, Action::Scenario(other))?;
     let draft = app.world().resource::<Draft>();
     assert!(draft.replaces_a_change(), "the warning is gone");

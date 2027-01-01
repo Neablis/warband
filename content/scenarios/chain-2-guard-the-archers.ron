@@ -1,0 +1,25 @@
+// Chain 2 of 3 — guard the archers, as a member of the shield
+// squad. You start in the shields: 6 level 5 shields and 4 level 5
+// flank warriors protect 8 level 3 archers against twice their
+// number — 16 level 1 warriors in front, 14 more coming round the
+// north flank, 6 level 1 archers behind. The objective ring sits on
+// the archers (60 uncontested seconds wins): every red who reaches
+// the archers stops the clock, so the flank, not the front, is the
+// decision. Holding the starting line lets the flank walk in;
+// meeting it abandons the front. Q is the command seat, E selects
+// the next squad; Alt+click or Enter possesses. Measured by
+// scripts/chain-measure.mjs, not the five alarms.
+(
+    version: 1, line_fight: true,
+    objective: HoldGround(center: (-8.2, 0.0), radius: 5.5, hold_steps: 3600),
+    groups: [
+        (id: "blue-shields", side: Blue, count: 6, class: Shield, levels: [5], order: Some(Hold), at: (-3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors-north", side: Blue, count: 2, class: Warrior, levels: [5], order: Some(Hold), at: (-3.8, 5.4), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors-south", side: Blue, count: 2, class: Warrior, levels: [5], order: Some(Hold), at: (-3.8, -5.4), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 8, class: Archer, levels: [3], order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 16, class: Warrior, levels: [1], order: Some(Advance), at: (11.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-flank-north", side: Red, count: 14, class: Warrior, levels: [1], order: Some(Advance), at: (9.0, 13.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 6, class: Archer, levels: [1], order: Some(Advance), at: (15.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-shields", slot: 0)),
+)

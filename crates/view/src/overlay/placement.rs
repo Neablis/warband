@@ -205,6 +205,7 @@ pub fn preset_anchors(
                         pos: centre,
                         facing: forward,
                         width: tuning.min_width,
+                        shape: Default::default(),
                     },
                 );
             }
@@ -218,6 +219,7 @@ pub fn preset_anchors(
                     pos,
                     facing: forward,
                     width: width.clamp(tuning.min_width, tuning.max_width),
+                    shape: Default::default(),
                 },
             )
         })
@@ -356,6 +358,10 @@ impl Drag {
                         pos: (self.grab + cursor) / 2.0,
                         facing,
                         width: span.length().clamp(tuning.min_width, tuning.max_width),
+                        // The set formation is the formation sent:
+                        // dragging a wedge places a wedge, it does
+                        // not silently become a line.
+                        shape: self.start.shape,
                     }
                 }
             }
@@ -376,6 +382,7 @@ impl Drag {
                     pos: self.start.pos,
                     facing,
                     width: (2.0 * out.length()).clamp(tuning.min_width, tuning.max_width),
+                    shape: self.start.shape,
                 }
             }
         };
@@ -494,21 +501,9 @@ pub fn planned_marks(
         } else {
             forward
         };
-        let half = forward.perp() * (anchor.width / 2.0);
-        marks.push(OverlayMark::Line {
-            from: anchor.pos - half,
-            to: anchor.pos + half,
-            kind: MarkKind::Drag,
-            side: Side::Blue,
-            faint: false,
-        });
-        marks.push(OverlayMark::Line {
-            from: anchor.pos,
-            to: anchor.pos + forward * 2.0,
-            kind: MarkKind::Drag,
-            side: Side::Blue,
-            faint: false,
-        });
+        // Circles with a short facing tick off each: where they
+        // will stand and which way they will face, nothing else.
+        // No line across the formation, no label.
         for slot in slot_positions(*anchor, living) {
             marks.push(OverlayMark::Circle {
                 at: slot,
@@ -517,12 +512,14 @@ pub fn planned_marks(
                 side: Side::Blue,
                 faint: true,
             });
+            marks.push(OverlayMark::Line {
+                from: slot,
+                to: slot + forward * 0.55,
+                kind: MarkKind::Drag,
+                side: Side::Blue,
+                faint: false,
+            });
         }
-        marks.push(OverlayMark::Label {
-            squad: *squad,
-            at: anchor.pos + Vec2::new(0.0, 2.0),
-            text: "planned".to_owned(),
-        });
     }
     marks
 }

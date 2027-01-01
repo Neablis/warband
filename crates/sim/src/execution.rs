@@ -12,6 +12,7 @@
 
 use glam::Vec2;
 
+use crate::bodies::Grid;
 use crate::company::{SquadOrder, Verb};
 use crate::fighter::{Fighter, FighterId, Stance};
 use crate::stats::aura;
@@ -112,15 +113,40 @@ pub fn within_leash(world: &World, own: &Fighter, slot: Vec2, enemy_pos: Vec2) -
 /// A push away from allies crowding within arm's reach and a bit:
 /// soldiers who clump share one lane and one landing ring.
 pub fn spacing(world: &World, own: &Fighter) -> Vec2 {
+    spacing_on(world, own, None)
+}
+
+/// `spacing`, asking a grid built this step instead of everyone.
+/// Candidates come back in id order and the same filter applies, so
+/// the sum is the scan's sum exactly.
+pub fn spacing_on(world: &World, own: &Fighter, grid: Option<&Grid>) -> Vec2 {
     let mut push = Vec2::ZERO;
-    for f in world
-        .fighters
-        .iter()
-        .filter(|f| f.side == own.side && f.id != own.id && f.stance != Stance::Down)
-    {
+    let mut add = |f: &Fighter| {
         let apart = own.pos.distance(f.pos);
         if apart < 1.8 && apart > 0.01 {
             push += (own.pos - f.pos).normalize_or_zero() * (1.8 - apart);
+        }
+    };
+    match grid {
+        Some(grid) => {
+            for id in grid.near(own.pos, 1.8) {
+                if let Some(f) = world
+                    .fighters
+                    .get(usize::try_from(id.0).unwrap_or(usize::MAX))
+                    .filter(|f| f.side == own.side && f.id != own.id && f.stance != Stance::Down)
+                {
+                    add(f);
+                }
+            }
+        }
+        None => {
+            for f in world
+                .fighters
+                .iter()
+                .filter(|f| f.side == own.side && f.id != own.id && f.stance != Stance::Down)
+            {
+                add(f);
+            }
         }
     }
     push.clamp_length_max(1.0)

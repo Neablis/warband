@@ -20,8 +20,14 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
    ("the controls are getting pretty good"). Open boxes carried honestly
    (contact agency proxies, adoption ablation, 500 perf, presets,
    controller untested, both-seats verdict) are in
-   `docs/milestones/M6-the-company.md`. Next: plan M7 First command.
-   M4/M5 boxes stay open.
+   `docs/milestones/M6-the-company.md`.
+   M7 First command (revised: three command levels, chained battles at
+   overwhelming odds) closed and merged 2026-12-31 on Mitchell's word
+   ("way more fun, and enjoyable commanding armys now"); verdict, what
+   landed and open carried items (cliff counters, archer-mirror draws,
+   chain measurement, controller, 500 perf) are in
+   `docs/milestones/M7-first-command.md`. Next is M8 Terrain planning,
+   subject to stop rule 2. M4/M5 boxes stay open.
 4. Guard and movement: the design is merged (PR #39) and is part of M5. Mitchell's earlier design input is in
    `docs/plans/2026-12-30-decisions-while-away.md`.
 

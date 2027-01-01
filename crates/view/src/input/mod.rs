@@ -519,6 +519,7 @@ fn sign(part: f32) -> f32 {
 
 mod gather;
 
+pub use gather::queue_panel_order;
 pub(crate) use gather::{gather, light_trigger, zoom};
 
 #[cfg(test)]

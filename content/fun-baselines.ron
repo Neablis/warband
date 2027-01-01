@@ -44,9 +44,9 @@
 //   one-v-three ai:0.3        1%    0.0% (0.0 to 0.0)     77% (73 to 81) 0% (0 to 0)  68% (66 to 70)
 //   one-v-three ai:0.5        1%    0.0% (0.0 to 0.0)     80% (76 to 84) 0% (0 to 0)  64% (62 to 66)
 //   one-v-three ai:0.8        1%    0.2% (0.0 to 0.8)     78% (74 to 82) 0% (0 to 0)  67% (65 to 69)
-//   champion-v-twenty ai:0.3  1%    0.8% (0.0 to 1.8)     66% (61 to 70) 0% (0 to 0)  62% (61 to 62)
-//   champion-v-twenty ai:0.5  1%    0.2% (0.0 to 0.8)     72% (67 to 76) 0% (0 to 0)  67% (66 to 67)
-//   champion-v-twenty ai:0.8  1%    1.1% (0.2 to 2.1)     73% (69 to 77) 0% (0 to 1)  65% (64 to 65)
+//   champion-v-ten ai:0.3  1%    0.8% (0.0 to 1.8)     66% (61 to 70) 0% (0 to 0)  62% (61 to 62)
+//   champion-v-ten ai:0.5  1%    0.2% (0.0 to 0.8)     72% (67 to 76) 0% (0 to 0)  67% (66 to 67)
+//   champion-v-ten ai:0.8  1%    1.1% (0.2 to 2.1)     73% (69 to 77) 0% (0 to 1)  65% (64 to 65)
 //   recruit-in-forty ai:0.3   2%    16.2% (9.8 to 22.5)   33% (28 to 38) 0% (0 to 0)  42% (42 to 44)
 //   recruit-in-forty ai:0.5   3%    14.0% (8.0 to 20.0)   32% (27 to 36) 0% (0 to 0)  42% (41 to 43)
 //   recruit-in-forty ai:0.8   2%    18.2% (11.5 to 24.5)  39% (34 to 44) 0% (0 to 0)  44% (43 to 46)
@@ -76,7 +76,7 @@
                 reason: "With M5 ground rules on, a skilled lone fighter against three mostly guards: top action 74% (72 to 76). Recorded at M5 close, no line moved; M6 verbs/squad work revisits.",
             ),
         ]),
-        (name: "champion-v-twenty", known: [
+        (name: "champion-v-ten", known: [
             (
                 alarm: WinOverPassive,
                 players: ["ai:0.3", "ai:0.5", "ai:0.8"],
@@ -91,8 +91,8 @@
         (name: "recruit-in-forty", known: [
             (
                 alarm: WinOverPassive,
-                players: ["ai:0.3"],
-                reason: "One recruit among forty moves its side's win rate little. At M6 close ai:0.3 acting measured 4.8 points over passive (0.0 to 9.5); ai:0.5 and ai:0.8 clear. Recorded, no line moved (KI-20261231-a).",
+                players: ["ai:0.5"],
+                reason: "One recruit among forty moves its side's win rate little. At M7 close ai:0.5 acting measured 2.8 points over passive (-0.5 to 6.0); ai:0.3 and ai:0.8 clear. Recorded, no line moved (KI-20261231-a).",
             ),
             (
                 alarm: UnseenDeathShare,
@@ -126,5 +126,8 @@
         (name: "company-naive-baseline", reason: "M6 part 7 naive arm: a measuring baseline for batch --gate, not a fight anyone plays."),
         (name: "company-commander-synergy", reason: "M6 orders-reward measure: same company both sides, read by its compliance tests and batch, not the five alarms."),
         (name: "company-practice", reason: "M6 practice: the red dummies hold rank until ordered at, so there is no fight for the five alarms to read."),
+        (name: "chain-1-hold-the-ring", reason: "M7 chain battle: overwhelming odds by design, measured by scripts/chain-measure.mjs (batch --gate arms), not the five alarms."),
+        (name: "chain-2-guard-the-archers", reason: "M7 chain battle: overwhelming odds by design, measured by scripts/chain-measure.mjs (batch --gate arms), not the five alarms."),
+        (name: "chain-3-the-army", reason: "M7 chain battle: overwhelming odds by design, measured by scripts/chain-measure.mjs (batch --gate arms), not the five alarms."),
     ],
 )

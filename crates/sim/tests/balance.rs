@@ -386,7 +386,7 @@ fn no_single_habit_wins() {
 #[test]
 #[ignore = "KI-20261229-h: recruits win 395 of 400 with the shove and 397 without"]
 fn shoving_helps_recruits() {
-    let scenario = scenario::by_name("champion-v-twenty").unwrap();
+    let scenario = scenario::by_name("champion-v-ten").unwrap();
     let unpinned = Tuning {
         pin_steps: 0,
         ..Tuning::default()

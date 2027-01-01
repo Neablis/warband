@@ -111,7 +111,7 @@ const SHIPPED: [(&str, &str); 8] = shipped!(
     "duel-master",
     "champions",
     "one-v-three",
-    "champion-v-twenty",
+    "champion-v-ten",
     "still-v-three",
     "crowd-500"
 );
@@ -136,9 +136,9 @@ pub fn by_name(name: &str) -> Option<Scenario> {
     shipped_file(name).map(|file| file.expand(0))
 }
 
-/// `champion-v-twenty` with `recruits` in place of its twenty.
+/// `champion-v-ten` with `recruits` in place of its ten.
 pub fn champion_against(name: &str, recruits: u16) -> Scenario {
-    let mut file = shipped_file("champion-v-twenty");
+    let mut file = shipped_file("champion-v-ten");
     if let Some(file) = &mut file {
         file.name = name.to_owned();
         if let Some(group) = file.groups.iter_mut().find(|g| g.id == "recruits") {

@@ -50,7 +50,7 @@ fn passive_never_attacks_in_400_duels() {
 /// attack it has no stamina for.
 #[test]
 fn reckless_and_cautious_press_and_release() {
-    let crowd = shipped("champion-v-twenty");
+    let crowd = shipped("champion-v-ten");
     for player in [Player::Reckless, Player::Cautious] {
         let (mut presses, mut tired) = (0, 0);
         for seed in 1..=20 {
@@ -75,7 +75,7 @@ fn reckless_and_cautious_press_and_release() {
 
 #[test]
 fn absent_leaves_the_slot_empty() {
-    let duel = shipped("champion-v-twenty");
+    let duel = shipped("champion-v-ten");
     let trace = trace(&Played(&duel, Player::Absent), 1);
     assert_eq!(trace.player, None);
     assert!(trace.commands.is_empty());
@@ -189,7 +189,7 @@ fn cautious_strikes_back_off_its_own_block() {
 #[test]
 fn the_ai_stand_in_at_its_own_skill_fights_as_the_fighter_would() {
     let tuning = Tuning::default();
-    for name in ["duel", "champion-v-twenty"] {
+    for name in ["duel", "champion-v-ten"] {
         let scenario = shipped(name);
         let own = scenario.player.and_then(|i| scenario.spawns.get(i));
         let skill = own.map_or(-1.0, |s| s.ai_skill);
@@ -242,7 +242,7 @@ fn a_stand_in_is_read_by_its_name() {
 /// The player's slot is the only one a stand-in touches.
 #[test]
 fn a_stand_in_leaves_everyone_else_as_they_were() {
-    let scenario = shipped("champion-v-twenty");
+    let scenario = shipped("champion-v-ten");
     let played = Played(&scenario, Player::Ai(0.9)).per_seed(1).into_owned();
     let changed: Vec<u32> = (0u32..)
         .zip(played.spawns.iter().zip(&scenario.spawns))

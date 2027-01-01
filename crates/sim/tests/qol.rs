@@ -184,6 +184,7 @@ fn placing_before_the_battle_teleports_and_dresses_instantly() {
         pos: vec2(-20.0, 5.0),
         facing: Vec2::Y,
         width: 4.0,
+        shape: Default::default(),
     };
     assert!(world.place_squad_before_battle(archers, anchor));
     assert!(!world.battle_started(), "placement is not the battle");
@@ -253,6 +254,7 @@ fn a_narrow_anchor_dresses_deep_and_a_wide_one_shallow() {
         pos: Vec2::ZERO,
         facing: Vec2::X,
         width: 2.4,
+        shape: Default::default(),
     };
     assert!(world.place_squad_before_battle(squad, narrow));
     for (i, f) in world.fighters[0..12].iter().enumerate() {
@@ -269,6 +271,7 @@ fn a_narrow_anchor_dresses_deep_and_a_wide_one_shallow() {
     // Wide: 13.2 m holds all twelve abreast, one shallow rank.
     let wide = Anchor {
         width: 13.2,
+        shape: Default::default(),
         ..narrow
     };
     assert!(world.place_squad_before_battle(squad, wide));
@@ -459,4 +462,31 @@ fn scavenging_is_gated_by_stock_safety_distance_and_tuning() {
     ] {
         assert!(names.contains(&name), "slider field {name}");
     }
+}
+
+#[test]
+fn an_empty_commanded_archer_fetches_arrows_behind_her_under_threat() {
+    // Mitchell, 2026-12-31: commanded archers never picked arrows
+    // up — the safety gate blocked every fetch once the enemy was
+    // in bow range. Empty, she fetches a source behind her even
+    // with the enemy close; she still never walks toward him.
+    let mut world = archer_world(0, 10.0);
+    world.field_arrows.push(vec2(-3.0, 0.0));
+    let mut mind = Mind::new(1, FighterId(0));
+    let command = decide_archer(&world, &mut mind);
+    assert!(
+        command.mv.x < -0.5,
+        "empty, she fetches behind her: {:?}",
+        command.mv
+    );
+
+    let mut world = archer_world(0, 10.0);
+    world.field_arrows.push(vec2(3.0, 0.0));
+    let mut mind = Mind::new(1, FighterId(0));
+    let command = decide_archer(&world, &mut mind);
+    assert!(
+        command.mv.x < 0.5,
+        "never toward the enemy for arrows: {:?}",
+        command.mv
+    );
 }

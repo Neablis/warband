@@ -225,10 +225,11 @@ pub(crate) fn spawn(
 /// higher the higher the arrow flies, so height can be read at a glance.
 pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
     // Spent arrows on the ground are pickups, so they must read at a
-    // glance: a dark outline, a bright shaft with fletching, and a gentle
-    // pulsing glint ring. All field arrows are reusable by construction
-    // (broken ones never land here), so one bright treatment is honest.
-    let pulse = 0.5 + 0.5 * ((sim.world.tick % 60) as f32 / 60.0 * std::f32::consts::TAU).sin();
+    // glance: a dark outline and a bright shaft with fletching. No
+    // pulsing glint circle around each one — a field of rings was
+    // clutter, and the bright shaft already says "pick me up". All
+    // field arrows are reusable by construction (broken ones never
+    // land here), so one bright treatment is honest.
     for at in &sim.world.field_arrows {
         let at = to_pixels(*at);
         let tail = at + Vec2::new(-6.0, -2.0);
@@ -249,11 +250,6 @@ pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
             tail,
             tail + Vec2::new(-3.0, -1.0),
             Color::srgb_u8(255, 120, 80),
-        );
-        gizmos.circle_2d(
-            at,
-            5.0 + pulse * 2.5,
-            Color::srgba(1.0, 0.85, 0.35, 0.25 + pulse * 0.35),
         );
     }
     for arrow in &sim.world.projectiles {

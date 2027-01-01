@@ -14,6 +14,7 @@
 //! battles end instead of dragging after stragglers. Hold-ground
 //! makes where you stand a way to win.
 
+use crate::bodies::Grid;
 use crate::combat::Event;
 use crate::company::AuraField;
 use crate::fighter::{Fighter, FighterId, Side, Stance};
@@ -98,6 +99,37 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
             }
         }
     }
+    break_losers(world, events);
+}
+
+/// Once the battle is decided the losing side breaks: everyone
+/// still standing routs and runs (the end-of-battle flight), and
+/// re-breaks if nerve recovery rallies them, so the flight does
+/// not turn back into a fight. The possessed fighter is exempt,
+/// as with every rout. Victors are untouched; `effective_commands`
+/// already stops their shots, and now their swings too.
+fn break_losers(world: &mut World, events: &mut Vec<Event>) {
+    let Some(winner) = world.winner() else {
+        return;
+    };
+    let possessed = world.possessed;
+    for f in &mut world.fighters {
+        if f.side == winner || f.stance == Stance::Down || possessed == Some(f.id) {
+            continue;
+        }
+        f.nerve = 0.0;
+        if !f.routed {
+            f.routed = true;
+            f.routed_steps = 0;
+            f.order_buff = false;
+            f.shield_wall_locked = false;
+            if matches!(f.stance, Stance::Drawing { .. }) {
+                f.stance = Stance::Ready;
+            }
+            f.remembered = None;
+            events.push(Event::Routed { who: f.id });
+        }
+    }
 }
 
 /// A rout that gets clear has fled: far enough from the nearest
@@ -111,8 +143,9 @@ fn escape(world: &mut World) {
         .iter()
         .map(|f| (f.side, f.pos, f.stance != Stance::Down))
         .collect();
+    let possessed = world.possessed;
     for f in &mut world.fighters {
-        if !f.routed || f.stance == Stance::Down {
+        if !f.routed || f.stance == Stance::Down || possessed == Some(f.id) {
             continue;
         }
         f.routed_steps = f.routed_steps.saturating_add(1);
@@ -203,6 +236,14 @@ fn nerve_sample(
     events: &mut Vec<Event>,
 ) {
     let nerve = world.tuning.nerve;
+    // Local counts only read fighters within the nerve radii, and
+    // nearest_enemy only against the rally clear distance, so in a
+    // crowd a grid's candidates in id order give the scan's sums.
+    let reach = nerve
+        .odds_radius
+        .max(nerve.cohesion_radius)
+        .max(nerve.rally_enemy_clear_metres);
+    let grid = (world.fighters.len() > 80).then(|| Grid::build(&world.fighters, reach.max(1.0)));
     let counts: Vec<Local> = world
         .fighters
         .iter()
@@ -213,7 +254,15 @@ fn nerve_sample(
                 // The down have no nerve to steady; do not count for them.
                 return local;
             }
-            for (j, seen) in snapshot.iter().enumerate() {
+            let candidates: Vec<usize> = match &grid {
+                Some(grid) => grid
+                    .near(f.pos, reach)
+                    .filter_map(|id| usize::try_from(id.0).ok())
+                    .collect(),
+                None => (0..snapshot.len()).collect(),
+            };
+            for j in candidates {
+                let seen = &snapshot[j];
                 if !seen.up || j == i {
                     continue;
                 }
@@ -248,6 +297,7 @@ fn nerve_sample(
             local
         })
         .collect();
+    let possessed = world.possessed;
     for (i, f) in world.fighters.iter_mut().enumerate() {
         if f.stance == Stance::Down {
             continue;
@@ -301,7 +351,8 @@ fn nerve_sample(
             f.nerve += aura::nerve_recovery(nerve.rally_cohesion_rate, field);
         }
         f.nerve = f.nerve.clamp(0.0, f.stats.nerve);
-        rout_or_rally(nerve, f, &local, field, events);
+        let exempt = possessed == Some(f.id);
+        rout_or_rally(nerve, f, &local, field, exempt, events);
     }
 }
 
@@ -314,8 +365,18 @@ fn rout_or_rally(
     f: &mut Fighter,
     local: &Local,
     field: &AuraField,
+    possessed_exempt: bool,
     events: &mut Vec<Event>,
 ) {
+    if possessed_exempt {
+        // The person never routs and never flees; nerve is floored
+        // at the rally share so handing the body back does not rout
+        // it the same sample. Squadmates rout as usual.
+        f.routed = false;
+        f.routed_steps = 0;
+        f.nerve = f.nerve.max(nerve.rally_at * f.stats.nerve / nerve.pool);
+        return;
+    }
     let rout_scale = if local.friends >= local.enemies {
         nerve.local_hold_rout_share
     } else if local.enemies > local.friends + nerve.outnumbered_by {
@@ -389,18 +450,26 @@ fn engagement(world: &mut World) -> Vec<Seen> {
             buff: f.order_buff,
         })
         .collect();
+    let radius = world.tuning.engagement.radius;
+    let grid = (world.fighters.len() > 80).then(|| Grid::build(&world.fighters, radius.max(0.5)));
     for (i, f) in world.fighters.iter_mut().enumerate() {
         if f.stance == Stance::Down {
             f.engaged = false;
             continue;
         }
-        let radius = world.tuning.engagement.radius;
-        f.engaged = snapshot.iter().enumerate().any(|(j, seen)| {
-            j != i
-                && seen.up
-                && seen.side != f.side
-                && seen.pos.distance_squared(f.pos) <= radius * radius
-        });
+        f.engaged = match &grid {
+            Some(grid) => grid.near(f.pos, radius).any(|id| {
+                usize::try_from(id.0)
+                    .ok()
+                    .is_some_and(|j| j != i && snapshot[j].up && snapshot[j].side != f.side)
+            }),
+            None => snapshot.iter().enumerate().any(|(j, seen)| {
+                j != i
+                    && seen.up
+                    && seen.side != f.side
+                    && seen.pos.distance_squared(f.pos) <= radius * radius
+            }),
+        };
         f.opportunity_left = f.opportunity_left.saturating_sub(1);
     }
     snapshot
@@ -478,6 +547,31 @@ mod tests {
             "time served, ground clear, nerve full: rallies"
         );
         assert!(events.iter().any(|e| matches!(e, Event::Rallied { .. })));
+    }
+
+    #[test]
+    fn the_possessed_never_routs_but_their_squadmates_do() {
+        let mut world = company();
+        world.tick = 6;
+        world.possessed = Some(world.fighters[0].id);
+        world.fighters[0].nerve = 0.0;
+        world.fighters[0].routed = true;
+        world.fighters[1].nerve = 0.0;
+        let mut events = Vec::new();
+        update(&mut world, &mut events);
+        assert!(!world.fighters[0].routed, "the person stands");
+        assert!(!world.fighters[0].escaped, "the person does not flee");
+        assert!(
+            world.fighters[0].nerve > 0.0,
+            "nerve floored, no instant rout on hand-back"
+        );
+        assert!(world.fighters[1].routed, "squadmates still rout");
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::Routed { who } if *who == world.fighters[0].id)),
+            "no Routed event for the person"
+        );
     }
 
     #[test]

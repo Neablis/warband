@@ -1,6 +1,5 @@
-//! The command seat's input (M6 part 6), split from `gather.rs` for
-//! the code-size cap. Same ownership: orders issued to the sim and
-//! possession changes, no rules.
+//! The command seat's input (M6 part 6): orders issued to the sim
+//! and possession changes, no rules.
 
 use bevy::prelude::*;
 use sim::company::{SquadId, SquadOrder};
@@ -13,45 +12,12 @@ use crate::overlay::{
     toggled_order,
 };
 
-/// The squad a command click picks: nearest anchor, or nearest member
-/// when the click is on a soldier rather than the line. Within the
-/// tuning's pick radius of either, or nothing.
-fn pick_squad(sim: &SimState, at: Vec2, radius: f32) -> Option<SquadId> {
-    let snapshot = sim.world.company_snapshot();
-    snapshot
-        .squads
-        .iter()
-        // A dead squad is not selectable: neither its anchor nor its
-        // fallen members answer a click.
-        .filter(|squad| standing(squad, &sim.world.fighters) > 0)
-        .map(|squad| {
-            let anchor = squad.anchor.pos.distance(at);
-            let member = squad
-                .members
-                .iter()
-                .filter_map(|id| sim.world.fighters.iter().find(|f| f.id == *id))
-                .filter(|f| f.stance != Stance::Down)
-                .map(|f| f.pos.distance(at))
-                .fold(f32::MAX, f32::min);
-            (squad.id, anchor.min(member))
-        })
-        .filter(|(_, near)| *near <= radius)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(id, _)| id)
-}
-
-/// A squad's type, from its first member: squads start as one type.
-fn kind_of(fighters: &[Fighter], squad: &sim::company::Squad) -> Option<TroopKind> {
-    squad
-        .members
-        .first()
-        .and_then(|id| fighters.iter().find(|f| f.id == *id).map(|f| f.troop))
-}
+pub use super::pick::queue_panel_order;
+use super::pick::{kind_of, pick_squad, take_panel_orders};
 
 /// Issues one squad order and records it, if the sim took it.
 fn issue(sim: &mut SimState, ui: &mut CommandUi, squad: SquadId, order: SquadOrder) {
-    // Before the battle a MoveTo places instantly through the sim API:
-    // troops dress at the anchor now, nothing is queued for start.
+    // Before the battle a MoveTo places instantly, nothing queued.
     if ui.pre_battle
         && sim.world.tick == 0
         && let SquadOrder::MoveTo(anchor) = order
@@ -64,9 +30,7 @@ fn issue(sim: &mut SimState, ui: &mut CommandUi, squad: SquadId, order: SquadOrd
     }
     if sim.world.issue_squad_order(squad, order) {
         ui.record(squad, order);
-        // Ghost preview: where the squad was told to dress, shown
-        // until it gets there. While paused this is the plan on the
-        // ground; on unpause the order lands and troops move to it.
+        // Ghost preview until the squad gets there.
         if let SquadOrder::MoveTo(anchor) = order {
             ui.planned.retain(|(id, _)| *id != squad);
             ui.planned.push((squad, anchor));
@@ -74,8 +38,19 @@ fn issue(sim: &mut SimState, ui: &mut CommandUi, squad: SquadId, order: SquadOrd
     }
 }
 
-/// The next squad of `side` after `current` in spawn order, wrapping;
-/// `back` walks the other way. With nothing selected, the first.
+/// What a banner click issues: the movement order clicked, or hold
+/// rank when already ordered (X/C/B toggle, from ordered state so a
+/// second click before landing flips back).
+fn panel_order_to_issue(desired: SquadOrder, ordered: Option<SquadOrder>) -> SquadOrder {
+    use SquadOrder::{Advance, Charge, FallBack, HoldRank};
+    if matches!(desired, Advance | FallBack | Charge) && ordered == Some(desired) {
+        HoldRank
+    } else {
+        desired
+    }
+}
+
+/// The next living squad of `side` after `current`, wrapping.
 fn cycled(
     snapshot: &sim::company::CompanySnapshot,
     fighters: &[Fighter],
@@ -102,13 +77,10 @@ fn cycled(
     squads.get(next).copied()
 }
 
-/// The command seat (M6 part 6), read before the latch: Q swaps seats,
-/// and in the command seat clicks select and drag squads, order keys
-/// and presets emit `SquadOrder`s the sim already understands, and
-/// Alt+click or Enter possesses a soldier. The view holds no rules:
-/// every effect is a squad order issued to the sim or a change of who
-/// is possessed, and orders stand across seat changes. Returns whether
-/// the command seat owns this frame's clicks and order keys.
+/// The command seat (M6 part 6), read before the latch: Q swaps seats;
+/// clicks, order keys, banner buttons and presets emit `SquadOrder`s,
+/// Alt+click or Enter possesses. Orders stand across seat changes.
+/// Returns whether the seat owns this frame's clicks and order keys.
 #[derive(Clone, Copy, Default)]
 pub(super) struct PadCommand {
     pub north: bool,
@@ -131,20 +103,18 @@ pub(super) fn command_seat(
     was_possessed: &mut Option<FighterId>,
 ) -> bool {
     if sim.world.winner().is_some() {
-        // The fight is over: command overlays, ghosts and selection
-        // are undrawn, not carried into whatever comes next.
+        // The fight is over: nothing commanded carries over.
         if ui.selected.is_some() || ui.drag.is_some() || !ui.planned.is_empty() {
             ui.clear_for_new_fight();
             ui.pre_battle = false;
         }
+        let _ = take_panel_orders();
         // Own the clicks: a finished fight takes no orders and no blows.
         return true;
     }
     swap_seat(keys, pad.north, sim, ui, was_possessed);
-    // E changes the selected squad in either seat, so the squad you
-    // mean to command can be picked before Q, and Q then E is the
-    // whole selection story. Shift+E walks back. Tab stays the
-    // next-fighter key it has always been.
+    // E changes the selected squad in either seat (Shift+E walks
+    // back), so it can be picked before Q. Tab stays next-fighter.
     if keys.just_pressed(KeyCode::KeyE) || pad.next || pad.prev {
         let snapshot = sim.world.company_snapshot();
         let side = sim
@@ -175,13 +145,18 @@ pub(super) fn command_seat(
             })
     });
     let side = keep_selection_living(&snapshot, &sim.world.fighters, ui);
+    for (squad, desired) in take_panel_orders() {
+        let order = panel_order_to_issue(desired, sim.world.squad(squad).map(|s| s.order));
+        if sim.world.order_applies(squad, order) {
+            issue(sim, ui, squad, order);
+        }
+    }
     select_by_kind(keys, &snapshot, &sim.world.fighters, side, ui);
     if !command_keys(keys, sim, ui, was_possessed, &snapshot, side) {
         return false;
     }
-    // Controller relative command: stick nudges a placement ghost
-    // relative to the selected squad, bottom button places there,
-    // right button cycles the order, select toggles fire.
+    // Controller command: stick nudges a placement ghost, bottom
+    // places there, right cycles the order, select toggles fire.
     if let Some(selected) = ui.selected {
         if pad.stick != Vec2::ZERO {
             let base = ui
@@ -224,8 +199,8 @@ pub(super) fn command_seat(
         if pad.fire {
             let order = toggled_order(
                 OrderKey::Fire,
-                sim.world.hold_fire(selected),
-                sim.world.shield_wall(selected),
+                sim.world.ordered_hold_fire(selected),
+                sim.world.ordered_shield_wall(selected),
             );
             issue(sim, ui, selected, order);
         }
@@ -242,10 +217,9 @@ pub(super) fn command_seat(
     )
 }
 
-/// The command side is the selected squad's, else Blue's: the
-/// prototype commands one company. A squad that died while selected
-/// hands selection to the next living squad of its side, or to
-/// nobody, and any drag of it ends.
+/// The command side is the selected squad's, else Blue's. A squad
+/// that died while selected hands selection to the next living
+/// squad of its side, or to nobody, and any drag of it ends.
 fn keep_selection_living(
     snapshot: &sim::company::CompanySnapshot,
     fighters: &[Fighter],
@@ -272,8 +246,7 @@ fn keep_selection_living(
 }
 
 /// 1/2/3 select a shield / warrior / archer squad; pressing again
-/// walks to the next living squad of that type, so a second warrior
-/// squad is reachable from the keys too. Dead squads never answer.
+/// walks to the next living squad of that type. Dead never answer.
 fn select_by_kind(
     keys: &ButtonInput<KeyCode>,
     snapshot: &sim::company::CompanySnapshot,
@@ -309,9 +282,8 @@ fn select_by_kind(
     }
 }
 
-/// The command seat's keys for the selected squad: order toggles,
-/// presets, and Enter to possess its next soldier. False when
-/// possession changed hands.
+/// The command seat's keys: order toggles, presets, Enter to
+/// possess. False when possession changed hands.
 #[allow(clippy::too_many_arguments)]
 fn command_keys(
     keys: &ButtonInput<KeyCode>,
@@ -322,8 +294,9 @@ fn command_keys(
     side: Side,
 ) -> bool {
     if let Some(selected) = ui.selected {
+        // Toggles, not one-way keys: X/C/B press again to hold rank;
+        // G/H flip only where they apply; F cycles the formation.
         for (key, order_key) in [
-            (KeyCode::KeyZ, OrderKey::Hold),
             (KeyCode::KeyX, OrderKey::Advance),
             (KeyCode::KeyC, OrderKey::FallBack),
             (KeyCode::KeyB, OrderKey::Charge),
@@ -331,13 +304,36 @@ fn command_keys(
             (KeyCode::KeyH, OrderKey::ShieldWall),
         ] {
             if keys.just_pressed(key) {
-                let order = toggled_order(
+                let mut order = toggled_order(
                     order_key,
-                    sim.world.hold_fire(selected),
-                    sim.world.shield_wall(selected),
+                    sim.world.ordered_hold_fire(selected),
+                    sim.world.ordered_shield_wall(selected),
                 );
-                issue(sim, ui, selected, order);
+                // From the ordered state, not the executing one:
+                // pressing again before it lands (or while paused
+                // planning) flips back to hold rank.
+                let ordered = snapshot
+                    .squads
+                    .iter()
+                    .find(|s| s.id == selected)
+                    .map(|s| s.order);
+                if ordered == Some(order) {
+                    order = SquadOrder::HoldRank;
+                }
+                if sim.world.order_applies(selected, order) {
+                    issue(sim, ui, selected, order);
+                }
             }
+        }
+        if keys.just_pressed(KeyCode::KeyF)
+            && let Some(mut anchor) = snapshot
+                .squads
+                .iter()
+                .find(|s| s.id == selected)
+                .map(|s| s.anchor)
+        {
+            anchor.shape = anchor.shape.next();
+            issue(sim, ui, selected, SquadOrder::MoveTo(anchor));
         }
         for (key, preset) in [
             (KeyCode::Digit7, Preset::Mixed),
@@ -402,8 +398,7 @@ fn command_keys(
 }
 
 /// Notices seat changes made elsewhere (Tab, V, a fall) and swaps
-/// seats on Q, so returning always shows what was adopted meanwhile
-/// and orders stand across the swap.
+/// seats on Q; orders stand across the swap.
 fn swap_seat(
     keys: &ButtonInput<KeyCode>,
     pad_north: bool,
@@ -411,8 +406,7 @@ fn swap_seat(
     ui: &mut CommandUi,
     was_possessed: &mut Option<FighterId>,
 ) {
-    // Seat changes made elsewhere (Tab, V, a fall) are noticed here so
-    // returning always shows what was adopted meanwhile.
+    // Seat changes made elsewhere (Tab, V, a fall) are noticed here.
     let possessed = sim.driver.possessed;
     if possessed != *was_possessed {
         match possessed {
@@ -424,8 +418,7 @@ fn swap_seat(
     if keys.just_pressed(KeyCode::KeyQ) || pad_north {
         match sim.driver.possessed {
             Some(who) => {
-                // The squad you just left is the one selected, so the
-                // banner and the order keys start where you were.
+                // The squad you just left starts selected.
                 if let Some(squad) = sim.world.squad_of(who) {
                     ui.selected = Some(squad);
                 }
@@ -450,9 +443,8 @@ fn swap_seat(
                             .find(|s| Some(s.id) == ui.selected)
                             .and_then(|s| s.members.iter().copied().find(standing))
                     })
-                    // Watching, with nobody last possessed and nothing
-                    // selected, Q still does something plain: into the
-                    // first standing blue soldier.
+                    // Watching with nobody picked, Q still does
+                    // something plain: into the first blue soldier.
                     .or_else(|| {
                         sim.world
                             .fighters
@@ -471,8 +463,7 @@ fn swap_seat(
 }
 
 /// The command seat's mouse: Alt+click possesses, click selects and
-/// drags. False when possession changed hands, so this frame's clicks
-/// belong to the soldier again.
+/// drags. False when possession changed hands.
 #[allow(clippy::too_many_arguments)]
 fn command_mouse(
     keys: &ButtonInput<KeyCode>,
@@ -492,8 +483,7 @@ fn command_mouse(
     };
     let alt = keys.pressed(KeyCode::AltLeft) || keys.pressed(KeyCode::AltRight);
     if alt && mouse.just_pressed(MouseButton::Left) {
-        // Possess the soldier clicked, of either side: every seat is
-        // reachable, and the squad's order stands while you are away.
+        // Possess the soldier clicked, of either side.
         let who = sim
             .world
             .fighters
@@ -511,10 +501,24 @@ fn command_mouse(
         }
         return true;
     }
-    // Right-click only selects the squad clicked, never moves it.
+    // Right-click is "go to that place" (Mitchell, 2026-12-31),
+    // keeping facing and width; right-clicking a squad selects it.
     if mouse.just_pressed(MouseButton::Right) {
-        if let Some(squad) = pick_squad(sim, at, ui.tuning.pick_radius) {
-            ui.selected = Some(squad);
+        let picked = pick_squad(sim, at, ui.tuning.pick_radius);
+        match click_press(ui.selected, picked) {
+            ClickPress::Select(squad) => ui.selected = Some(squad),
+            ClickPress::Place(selected) if picked.is_none() => {
+                if let Some(mut anchor) = snapshot
+                    .squads
+                    .iter()
+                    .find(|s| s.id == selected)
+                    .map(|s| s.anchor)
+                {
+                    anchor.pos = at;
+                    issue(sim, ui, selected, SquadOrder::MoveTo(anchor));
+                }
+            }
+            _ => {}
         }
         ui.drag = None;
         return true;
@@ -524,11 +528,8 @@ fn command_mouse(
         return true;
     }
     // Left press (Mitchell, 2026-12-31): clicking a squad selects it
-    // and nothing else, whether or not another squad was selected, so
-    // the selecting click never moves anyone. Clicking open ground
-    // places the selected squad centred there. Dragging draws the
-    // combat line (ends, width, facing), including a drag that starts
-    // on the selected squad itself; that press alone orders nothing.
+    // only. Left-drag draws the formation line; a plain click on
+    // open ground orders nothing — moving there is right-click's job.
     if mouse.just_pressed(MouseButton::Left) {
         let picked = pick_squad(sim, at, ui.tuning.pick_radius).filter(|squad| {
             snapshot
@@ -548,9 +549,8 @@ fn command_mouse(
                     .find(|s| s.id == selected)
                     .map(|s| s.anchor)
                 {
-                    // Open ground: the click itself is the order.
-                    // On the selected squad: only a drag counts.
-                    ui.drag = Some(Drag::begin_line(selected, anchor, at, picked.is_none()));
+                    // Only a drag counts; the press alone is nothing.
+                    ui.drag = Some(Drag::begin_line(selected, anchor, at, false));
                 }
             }
             ClickPress::Nothing => ui.drag = None,
@@ -570,4 +570,49 @@ fn command_mouse(
         issue(sim, ui, squad, order);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clicking_the_ordered_order_toggles_back_to_hold() {
+        // Same toggle the X/C/B keys have: click again, even before
+        // it lands, to hold rank.
+        assert_eq!(
+            panel_order_to_issue(SquadOrder::Advance, Some(SquadOrder::Advance)),
+            SquadOrder::HoldRank
+        );
+        assert_eq!(
+            panel_order_to_issue(SquadOrder::Charge, Some(SquadOrder::HoldRank)),
+            SquadOrder::Charge
+        );
+        // Explicit toggle states are issued as clicked, never flipped.
+        assert_eq!(
+            panel_order_to_issue(SquadOrder::HoldFire, Some(SquadOrder::Advance)),
+            SquadOrder::HoldFire
+        );
+        assert_eq!(
+            panel_order_to_issue(SquadOrder::HoldRank, Some(SquadOrder::HoldRank)),
+            SquadOrder::HoldRank
+        );
+    }
+
+    #[test]
+    fn panel_orders_queue_until_the_command_seat_takes_them() {
+        // A local queue, not the static: parallel tests running the
+        // command seat must not drain this test's clicks, or vice versa.
+        let mut queued = super::super::pick::PanelOrders::default();
+        queued.push(SquadId(2), SquadOrder::Charge);
+        queued.push(SquadId(3), SquadOrder::HoldFire);
+        assert_eq!(
+            queued.take(),
+            vec![
+                (SquadId(2), SquadOrder::Charge),
+                (SquadId(3), SquadOrder::HoldFire)
+            ]
+        );
+        assert!(queued.take().is_empty());
+    }
 }
