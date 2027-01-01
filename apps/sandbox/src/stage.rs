@@ -16,6 +16,7 @@ use view::overlay::{CommandUi, Overlays};
 use crate::editor::{self, Draft, Watch};
 use crate::log::Why;
 use crate::many::Many;
+use crate::soundtrack::Soundtrack;
 use crate::{DebugMode, ExamineShown, FallLine, Game, Logs, Scenarios, TUNING, Waiting, offered};
 
 /// Everything the keys and the panel can ask for.
@@ -46,6 +47,8 @@ pub(crate) enum Action {
     Reload,
     Reset,
     Feel(FeelSettings),
+    /// Hear the music of a place, or of nowhere in particular.
+    Place(Option<String>),
     /// Fight what is in the editor, saved or not.
     PlayDraft,
     SaveDraft(String),
@@ -81,6 +84,7 @@ pub(crate) struct Stage<'w> {
     pub(crate) watch: ResMut<'w, Watch>,
     pub(crate) many: ResMut<'w, Many>,
     pub(crate) debug: Res<'w, DebugMode>,
+    pub(crate) music: Soundtrack<'w>,
 }
 
 impl Stage<'_> {
@@ -196,6 +200,7 @@ impl Stage<'_> {
                 self.retune();
             }
             Action::Feel(feel) => *self.feel = feel,
+            Action::Place(place) => self.music.place.0 = place,
             Action::Run(count) => {
                 let file = self.draft.pruned();
                 self.many.start(file, session.tuning.clone(), count);

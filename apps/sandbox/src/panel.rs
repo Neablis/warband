@@ -16,8 +16,9 @@ use view::overlay::Overlays;
 use crate::editor::{self, Asked, Draft};
 use crate::many::{self, Many};
 use crate::session::{Gate, SPEEDS, Session};
+use crate::soundtrack::Soundtrack;
 use crate::stage::Action;
-use crate::{LEFT_WIDTH, TABS, Tab, controls};
+use crate::{LEFT_WIDTH, TABS, Tab, controls, soundtrack};
 
 mod cards;
 mod examine;
@@ -52,6 +53,7 @@ pub(crate) struct PanelView<'a> {
     /// run many, declutter toggles, frame times). Without it the
     /// panels are the game-facing selector and controls only.
     pub(crate) debug: bool,
+    pub(crate) music: &'a Soundtrack<'a>,
 }
 
 /// Draws both windows and the notices, returning what was asked for.
@@ -486,16 +488,19 @@ fn selector(
     {
         actions.push(Action::WakeAsAlly(wake));
     }
+    // Shake/hit-pause/sound volume are fine tuning (--debug);
+    // music volume and place are the player's, always shown.
+    let mut feel = view.feel;
     if view.debug {
-        let mut feel = view.feel;
         ui.horizontal_wrapped(|ui| {
             ui.checkbox(&mut feel.shake, "Shake");
             ui.checkbox(&mut feel.pause, "Hit pause");
             ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));
         });
-        if feel != view.feel {
-            actions.push(Action::Feel(feel));
-        }
+    }
+    soundtrack::controls(ui, view, &mut feel.music, actions);
+    if feel != view.feel {
+        actions.push(Action::Feel(feel));
     }
 }
 

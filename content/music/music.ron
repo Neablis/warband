@@ -1,0 +1,24 @@
+// The soundtrack: each track, and when it is best used. README.md explains it.
+(
+    // Seconds a track takes to go when another takes over.
+    fade_out: 2.5,
+    // How loud the music is as the fight goes: 1 is the track's own volume.
+    levels: (
+        calm: 1.0,  // before and after the fight
+        held: 0.4,  // stopped while you think
+        lull: 0.8,  // fighting, with nothing landing
+        melee: 1.8, // blows raining down
+    ),
+    tracks: [
+        // Anywhere.
+        (file: "battle.ogg", when: [Approach, Battle]),
+        (file: "orcs-victorious.ogg", when: [Winning]),
+        (file: "lament.ogg", when: [Losing, LastStand]),
+        // These open on their first note, so they come straight in.
+        (file: "victory.ogg", when: [Victory], fade_in: 0.1, loops: false),
+        (file: "defeat.ogg", when: [Defeat], fade_in: 0.1, loops: false),
+
+        // The jungle's only track, so it plays all through a fight there.
+        (file: "jungle-battle.ogg", when: [Battle], places: ["jungle"], volume: 0.9),
+    ],
+)

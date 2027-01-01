@@ -21,6 +21,7 @@ mod many;
 mod panel;
 mod session;
 mod shot;
+mod soundtrack;
 mod stage;
 
 use std::collections::VecDeque;
@@ -56,6 +57,8 @@ fn main() -> AppExit {
 pub(crate) const TUNING: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/tuning.ron");
 /// Where the scenario files are, however the program is started.
 pub(crate) const SCENARIOS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+/// Where the soundtrack is, however the program is started.
+pub(crate) const MUSIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/music");
 /// Where the fight logs go, however the program is started.
 pub(crate) const LOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fight-logs");
 pub(crate) const SEED: u64 = 1;
@@ -207,6 +210,7 @@ pub(crate) fn fight(app: &mut App) {
         .init_resource::<Typing>()
         .init_resource::<ExamineShown>()
         .init_resource::<Many>()
+        .init_resource::<soundtrack::Place>()
         .add_systems(
             PreUpdate,
             (
@@ -228,6 +232,7 @@ pub(crate) fn fight(app: &mut App) {
             (
                 (hotkeys, watch_the_file).run_if(not(resource_exists::<Shot>)),
                 take_up_a_run,
+                soundtrack::set_the_scene,
                 shot::take.run_if(resource_exists::<Shot>),
             ),
         )
@@ -540,6 +545,7 @@ fn panel_system(
         watch_error: stage.watch.error.as_deref(),
         many: &stage.many,
         debug: stage.debug.0,
+        music: &stage.music,
     };
     let told = frames.told();
     let actions = panel::draw(context, &view, &mut stage.draft, &mut tab, &told);

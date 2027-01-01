@@ -43,6 +43,8 @@ pub struct Session {
     pub wake_as_ally: bool,
     /// The person's fallen body, and the steps left before they wake.
     waking: Option<(FighterId, u16)>,
+    /// The body the person last fell in, until they take or leave a seat.
+    fell: Option<FighterId>,
     /// What last went wrong with the numbers.
     pub message: Option<String>,
     /// The part of a step built up towards the next one.
@@ -84,6 +86,7 @@ impl Session {
             paused: false,
             wake_as_ally: true,
             waking: None,
+            fell: None,
             message: None,
             carried: 0.0,
             asked: false,
@@ -151,6 +154,7 @@ impl Session {
     /// The fight from its start, with the person in control of the scenario's player.
     pub fn restart(&mut self) -> (World, Driver) {
         self.waking = None;
+        self.fell = None;
         // A card clicked in the last fight names a squad of that
         // fight; it must not select a same-numbered squad in this one.
         self.select_request.store(u32::MAX, Ordering::Relaxed);
@@ -212,6 +216,7 @@ impl Session {
                 .iter()
                 .any(|f| f.id == id && f.stance != Stance::Down);
             self.waking = (!standing).then_some((id, WAKE_STEPS));
+            self.fell = (!standing).then_some(id);
             driver.possessed = standing.then_some(id);
             if !standing {
                 self.seat = Seat::Command;
@@ -260,8 +265,27 @@ impl Session {
     /// Takes control from everyone, a person waiting to wake included.
     pub fn watch(&mut self, driver: &mut Driver) {
         self.waking = None;
+        self.fell = None;
         driver.possessed = None;
         self.seat = Seat::Command;
+    }
+
+    /// Forgets the fallen body once the person has another. Q changes seats in the
+    /// view, and does so while paused, when no step is there to notice.
+    pub fn settle_seat(&mut self, driver: &Driver) {
+        if driver.possessed.is_some() {
+            self.fell = None;
+        }
+    }
+
+    /// The side the person is on: their fighter's, even once it has fallen, or
+    /// Blue in the command seat.
+    pub fn side(&self, world: &World, driver: &Driver) -> Side {
+        driver
+            .possessed
+            .or(self.fell)
+            .and_then(|id| world.fighters.iter().find(|f| f.id == id))
+            .map_or(Side::Blue, |f| f.side)
     }
 
     /// The seat the person is in. Read by the controls tab wiring in a
@@ -275,6 +299,7 @@ impl Session {
     /// commitment ticks are left exactly as they stand.
     pub fn possess(&mut self, world: &World, driver: &mut Driver, who: FighterId) {
         self.waking = None;
+        self.fell = None;
         driver.possessed = Some(who);
         self.seat = Seat::Possessed(who);
         self.adoptions_at_possess = world.adoption_events().len();
@@ -287,6 +312,7 @@ impl Session {
     #[allow(dead_code)]
     pub fn return_to_command(&mut self, world: &World, driver: &mut Driver) -> Vec<AdoptionEvent> {
         self.waking = None;
+        self.fell = None;
         driver.possessed = None;
         self.seat = Seat::Command;
         world
@@ -525,6 +551,33 @@ mod tests {
     /// `steps` calls of `after_step`, and whether any of them woke the person.
     fn wait(session: &mut Session, world: &World, driver: &mut Driver, steps: u32) -> bool {
         (0..steps).fold(false, |woke, _| session.after_step(world, driver) || woke)
+    }
+
+    #[test]
+    fn a_fall_leaves_the_person_on_their_own_side() -> Result<(), &'static str> {
+        let mut session = company()?;
+        session.wake_as_ally = false;
+        let (mut world, mut driver) = session.restart();
+        let red = world.fighters.iter().position(|f| f.side == Side::Red);
+        let red = red.ok_or("no red")?;
+        let id = world.fighters.get(red).ok_or("no red")?.id;
+        session.possess(&world, &mut driver, id);
+        assert_eq!(session.side(&world, &driver), Side::Red);
+        fell(&mut world, red)?;
+        // Long after the wait to wake is over.
+        wait(&mut session, &world, &mut driver, 200);
+        assert_eq!(driver.possessed, None);
+        assert_eq!(session.side(&world, &driver), Side::Red, "changed sides");
+        // Leaving by choice is going back to Blue's command seat.
+        session.watch(&mut driver);
+        assert_eq!(session.side(&world, &driver), Side::Blue);
+        // And the next fight knows nothing of it.
+        session.possess(&world, &mut driver, id);
+        session.after_step(&world, &mut driver);
+        let (world, mut driver) = session.restart();
+        driver.possessed = None;
+        assert_eq!(session.side(&world, &driver), Side::Blue);
+        Ok(())
     }
 
     #[test]
