@@ -19,6 +19,8 @@ pub(super) struct Voice {
     pub(super) track: usize,
     /// How far it has faded in, 0 to 1.
     pub(super) level: f32,
+    /// The fight it was started in, by the director's count.
+    fight: u32,
 }
 
 #[derive(Resource, Default)]
@@ -26,6 +28,7 @@ pub(crate) struct Mixer {
     /// What the track was last chosen for.
     moment: Option<Moment>,
     places: Vec<String>,
+    fight: u32,
     /// The voice meant to be heard.
     pub(super) lead: Option<Entity>,
     /// How often each track has been started, by its place in the playlist, so
@@ -61,7 +64,7 @@ fn faded(level: f32, up: bool, passed: f32, whole: f32) -> f32 {
     towards(level, if up { 1.0 } else { 0.0 }, step)
 }
 
-/// Brings up the best track when the moment or the place changes.
+/// Brings up the best track when the moment, the place or the fight changes.
 pub(super) fn cue(
     mut commands: Commands,
     director: Res<Director>,
@@ -70,25 +73,30 @@ pub(super) fn cue(
     mut sources: ResMut<Assets<AudioSource>>,
     voices: Query<(Entity, &Voice)>,
 ) {
-    if director.moment == mixer.moment && director.places == mixer.places {
+    let same_fight = director.fight == mixer.fight;
+    if same_fight && director.moment == mixer.moment && director.places == mixer.places {
         return;
     }
+    mixer.fight = director.fight;
     mixer.moment = director.moment;
     mixer.places.clone_from(&director.places);
     let best = director
         .moment
         .map_or_else(Vec::new, |m| playlist.best(m, &director.places));
     let playing = mixer.lead.and_then(|lead| voices.get(lead).ok());
-    if playing.is_some_and(|(_, voice)| best.contains(&voice.track)) {
+    let suits = |voice: &Voice| voice.fight == director.fight && best.contains(&voice.track);
+    if playing.is_some_and(|(_, voice)| suits(voice)) {
         // What is playing suits as well as anything.
         return;
     }
-    // One that is paused, or still fading away, is called back. One that plays
-    // once may have run out, so it starts afresh.
-    let loops = |at: usize| playlist.tracks.get(at).is_some_and(|t| t.entry.loops);
+    // One that is paused, or still fading away, is called back.
+    let returns = |voice: &Voice| {
+        let track = playlist.tracks.get(voice.track);
+        track.is_some_and(|t| t.entry.returns())
+    };
     let waiting = voices
         .iter()
-        .find(|(_, voice)| best.contains(&voice.track) && loops(voice.track));
+        .find(|(_, voice)| suits(voice) && returns(voice));
     if let Some((entity, _)) = waiting {
         mixer.lead = Some(entity);
         return;
@@ -109,6 +117,7 @@ pub(super) fn cue(
     let voice = Voice {
         track: at,
         level: 0.0,
+        fight: director.fight,
     };
     let source = AudioPlayer(sources.add(track.source.clone()));
     let settings = settings.with_volume(Volume::SILENT);
@@ -143,7 +152,7 @@ pub(super) fn mix(
         voice.level = faded(voice.level, up, passed, whole);
         let silent = voice.level <= 0.0;
         // The next fight starts its music from the top.
-        let may_return = fighting && track.entry.loops && track.entry.resumes;
+        let may_return = fighting && voice.fight == director.fight && track.entry.returns();
         if silent && !leads && !may_return {
             commands.entity(entity).despawn();
             continue;

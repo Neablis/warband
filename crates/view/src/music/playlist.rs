@@ -1,10 +1,12 @@
 //! The music there is, what each track suits, and which suits best.
 
 use std::collections::BTreeSet;
+use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use lewton::inside_ogg::OggStreamReader;
 use serde::Deserialize;
 
 use super::scene::Moment;
@@ -73,6 +75,13 @@ pub(super) struct TrackEntry {
     /// Called back in the same fight, it goes on from where it left off.
     #[serde(default = "yes")]
     pub(super) resumes: bool,
+}
+
+impl TrackEntry {
+    /// It can go on from where it left off. One that plays once may have run out.
+    pub(super) fn returns(&self) -> bool {
+        self.loops && self.resumes
+    }
 }
 
 fn full() -> f32 {
@@ -164,6 +173,14 @@ fn at_least_nothing(given: f32) -> bool {
     given.is_finite() && given >= 0.0
 }
 
+/// Whether Bevy can play this, asked of the decoder it uses: it ends the program
+/// on a file it cannot.
+pub(super) fn decodes(bytes: &[u8]) -> Result<(), String> {
+    OggStreamReader::new(Cursor::new(bytes))
+        .map(|_| ())
+        .map_err(|e| format!("not an Ogg Vorbis file: {e}"))
+}
+
 impl Track {
     pub(super) fn load(folder: &Path, entry: TrackEntry) -> Result<Track, String> {
         let path = folder.join(&entry.file);
@@ -177,10 +194,7 @@ impl Track {
         let bytes: Arc<[u8]> = std::fs::read(&path)
             .map_err(|e| format!("{shown}: {e}"))?
             .into();
-        // Bevy ends the program on a file it cannot decode.
-        if !bytes.starts_with(b"OggS") {
-            return Err(format!("{shown}: not an Ogg file"));
-        }
+        decodes(&bytes).map_err(|e| format!("{shown}: {e}"))?;
         Ok(Track {
             entry,
             source: AudioSource { bytes },

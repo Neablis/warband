@@ -10,7 +10,7 @@ use sim::tuning::Tuning;
 use sim::world::World as Fight;
 
 use super::mixer::{Mixer, Voice, called_for, cue, mix};
-use super::playlist::{Levels, Track, TrackEntry};
+use super::playlist::{Levels, Track, TrackEntry, decodes};
 use super::scene::{Director, HOLD, Heat, SETTLES, Scene, TIPS_AT, direct};
 use super::*;
 use crate::SimState;
@@ -121,8 +121,15 @@ fn a_new_place_is_believed_once_it_lasts() {
     director.arrive(&forest, 1.0);
     director.arrive(&town, SETTLES - 1.0);
     assert_eq!(director.places, forest, "the music followed a border");
-    director.arrive(&town, 1.0);
-    assert_eq!(director.places, town);
+    // Somewhere else again has to last as long itself.
+    let bridge = named(&["bridge"]);
+    director.arrive(&bridge, 1.0);
+    assert_eq!(
+        director.places, forest,
+        "the town's wait went to the bridge"
+    );
+    director.arrive(&bridge, SETTLES - 1.0);
+    assert_eq!(director.places, bridge);
 }
 
 #[test]
@@ -145,23 +152,59 @@ fn the_scene_is_read_from_the_persons_side() -> Result<(), &'static str> {
     Ok(())
 }
 
-#[test]
-fn another_fight_drops_the_last_ones_moment() -> Result<(), String> {
+/// A duel, with the director following it.
+fn watched_duel() -> Result<App, &'static str> {
     let mut app = App::new();
-    let mut heat = Heat::default();
-    heat.step(5);
-    app.init_resource::<Time<Virtual>>()
-        .init_resource::<Setting>()
-        .insert_resource(heat)
-        .insert_resource(settled(-0.5))
-        .add_systems(Update, direct);
     let world = duel()?;
     let driver = Driver::new(&world, 1);
-    app.insert_resource(SimState {
-        world,
-        driver,
-        events: Vec::new(),
-    });
+    app.init_resource::<Time<Virtual>>()
+        .init_resource::<Setting>()
+        .init_resource::<Heat>()
+        .init_resource::<Director>()
+        .insert_resource(SimState {
+            world,
+            driver,
+            events: Vec::new(),
+        })
+        .add_systems(Update, direct);
+    Ok(app)
+}
+
+#[test]
+fn a_fall_leaves_the_person_on_their_own_side() -> Result<(), &'static str> {
+    // Red's fighter falls, which ends the fight.
+    let end = |left_first: bool| {
+        let mut app = watched_duel()?;
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        sim.world.tick = 1;
+        let red = sim.world.fighters.iter().find(|f| f.side == Side::Red);
+        let red = red.ok_or("no red")?.id;
+        sim.driver.possessed = Some(red);
+        app.update();
+        if left_first {
+            app.world_mut().resource_mut::<SimState>().driver.possessed = None;
+            app.update();
+        }
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        sim.driver.possessed = None;
+        for fighter in sim.world.fighters.iter_mut().filter(|f| f.id == red) {
+            fighter.stance = Stance::Down;
+        }
+        app.update();
+        Ok::<_, &'static str>(app.world().resource::<Director>().moment)
+    };
+    assert_eq!(end(false)?, Some(Moment::Defeat));
+    // Back in the command seat before it fell, they are Blue.
+    assert_eq!(end(true)?, Some(Moment::Victory));
+    Ok(())
+}
+
+#[test]
+fn another_fight_drops_the_last_ones_moment() -> Result<(), String> {
+    let mut app = watched_duel()?;
+    let mut heat = Heat::default();
+    heat.step(5);
+    app.insert_resource(heat).insert_resource(settled(-0.5));
     app.world_mut().resource_mut::<SimState>().world.tick = 500;
     app.update();
     let director = app.world().resource::<Director>();
@@ -171,6 +214,7 @@ fn another_fight_drops_the_last_ones_moment() -> Result<(), String> {
     app.update();
     let director = app.world().resource::<Director>();
     assert_eq!(director.moment, Some(Moment::Approach));
+    assert_eq!(director.fight, 1, "the mixer is not told of a new fight");
     Ok(())
 }
 
@@ -278,6 +322,33 @@ fn a_track_called_back_goes_on_and_a_new_fight_starts_afresh() {
 }
 
 #[test]
+fn a_restart_between_two_frames_starts_the_music_afresh() {
+    let mut app = orchestra(vec![track(&[Moment::Battle], &[])]);
+    frame(&mut app, Some(Moment::Battle), 1.0);
+    let first = lead(&app);
+    app.world_mut().resource_mut::<Director>().fight += 1;
+    let heard = frame(&mut app, Some(Moment::Battle), 0.5);
+    assert_ne!(lead(&app), first, "the last fight's music plays on");
+    assert_eq!(heard.len(), 2, "the last fight's music was cut off");
+    // It fades away for good, though its track could be called back.
+    assert_eq!(frame(&mut app, Some(Moment::Battle), 2.0), [(0, 1.0)]);
+}
+
+#[test]
+fn one_still_fading_goes_on_only_if_it_resumes() {
+    for resumes in [true, false] {
+        let mut losing = track(&[Moment::Losing], &[]);
+        losing.entry.resumes = resumes;
+        let mut app = orchestra(vec![track(&[Moment::Battle], &[]), losing]);
+        frame(&mut app, Some(Moment::Losing), 1.0);
+        let first = lead(&app);
+        frame(&mut app, Some(Moment::Battle), 0.5);
+        frame(&mut app, Some(Moment::Losing), 0.5);
+        assert_eq!(lead(&app) == first, resumes);
+    }
+}
+
+#[test]
 fn the_music_goes_to_a_new_place() {
     let mut app = orchestra(vec![
         track(&[Moment::Battle], &[]),
@@ -356,10 +427,15 @@ fn every_moment_of_a_fight_has_music_that_decodes() -> Result<(), String> {
 
 #[test]
 fn a_file_bevy_cannot_play_is_refused() {
+    // An Ogg file by its first bytes, with no Vorbis in it.
+    for bytes in [b"(tracks: [])".as_slice(), b"OggS"] {
+        let why = decodes(bytes).err();
+        assert!(why.is_some_and(|w| w.starts_with("not an Ogg Vorbis file")));
+    }
     let entry = TrackEntry {
         file: "music.ron".to_owned(),
         ..track(&[Moment::Battle], &[]).entry
     };
     let why = Track::load(Path::new(SHIPPED), entry).err();
-    assert!(why.is_some_and(|w| w.ends_with("not an Ogg file")));
+    assert!(why.is_some_and(|w| w.contains("music.ron: not an Ogg Vorbis file")));
 }

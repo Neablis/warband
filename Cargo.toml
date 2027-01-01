@@ -12,6 +12,8 @@ publish = false
 bevy = { version = "=0.20.1", default-features = false, features = ["2d", "bevy_audio", "wav", "vorbis"] }
 bevy_egui = "=0.43.2"
 glam = "0.33"
+# The Vorbis decoder Bevy's `vorbis` brings in; keep to the version it uses.
+lewton = "0.10"
 libm = "0.2"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
