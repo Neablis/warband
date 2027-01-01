@@ -322,3 +322,21 @@ fn overlay_rows_compose_pace_override_then_factor() {
         "pace {pace}, want {expected}"
     );
 }
+
+#[test]
+fn blood_builds_gradually_and_only_many_deaths_soak_the_ground() {
+    let mut terrain = Terrain::new(2.0, 20, 12, TerrainKind::Grass);
+    // One death's worth (the world sends 24) is a small pool:
+    // centre visible, ring faint, nowhere near soaked.
+    terrain.splat_blood(vec2(-3.0, 0.0), 24);
+    let centre = terrain.overlay_at(vec2(-3.0, 0.0), OverlayKind::Blood);
+    let neighbour = terrain.overlay_at(vec2(-5.0, 0.0), OverlayKind::Blood);
+    assert!((16..48).contains(&centre), "one death centre {centre}");
+    assert!(neighbour > 0 && neighbour <= centre / 3, "ring {neighbour}");
+    // Death after death on the same ground is what soaks it.
+    for _ in 0..9 {
+        terrain.splat_blood(vec2(-3.0, 0.0), 24);
+    }
+    assert!(terrain.overlay_at(vec2(-3.0, 0.0), OverlayKind::Blood) >= 220);
+    assert!(terrain.overlay_at(vec2(-5.0, 0.0), OverlayKind::Blood) >= 48);
+}

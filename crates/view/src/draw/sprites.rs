@@ -29,7 +29,7 @@ pub(super) enum Picture {
     Prop(TerrainKind, u8, u8, u16),
     /// One dynamic overlay tile: kind, strength bucket, variant,
     /// pixel size (blood, churned ground, a placed deck).
-    Overlay(OverlayKind, u8, u8, u16),
+    Overlay(OverlayKind, u8, u8, u8, u16),
     /// A fighter's ground mark, rimmed in the team colour.
     Shadow(Side),
     Ring,
@@ -103,9 +103,13 @@ fn paint(picture: Picture) -> Image {
         Picture::Prop(kind, variant, same, px) => {
             terrain_art::prop(kind, variant, same, u32::from(px))
         }
-        Picture::Overlay(kind, bucket, variant, px) => {
+        Picture::Overlay(kind, bucket, variant, joins, px) => {
             let px = u32::from(px);
-            (px, px, terrain_art::overlay(kind, bucket, variant, px))
+            (
+                px,
+                px,
+                terrain_art::overlay(kind, bucket, variant, joins, px),
+            )
         }
         Picture::Shadow(side) => (
             figure::SHADOW_WIDTH,

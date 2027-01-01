@@ -36,6 +36,11 @@ pub(crate) struct OverlayPiece {
     tile: u32,
     kind: OverlayKind,
     bucket: u8,
+    /// Blood pool joins: which edges reach an equally heavy
+    /// neighbour, so a killing ground reads as one pool. Part
+    /// of the diff key, since a neighbour crossing the join
+    /// bucket repaints this tile even if its own bucket held.
+    joins: u8,
 }
 
 /// Which battlefield is on screen: the painted grid by
@@ -183,17 +188,36 @@ fn sync_overlay(
         }
         return;
     };
+    let (width, _) = terrain.dims();
     let wanted: Vec<OverlayPiece> = terrain
         .overlays()
         .iter()
-        .map(|entry| OverlayPiece {
-            tile: entry.tile,
-            kind: entry.kind,
-            bucket: if entry.kind == OverlayKind::Bridge {
+        .map(|entry| {
+            let bucket = if entry.kind == OverlayKind::Bridge {
                 0
             } else {
                 terrain_art::overlay_bucket(entry.strength)
-            },
+            };
+            // Blood pools join heavy neighbours across the edge.
+            let mut joins = 0u8;
+            if entry.kind == OverlayKind::Blood && bucket >= terrain_art::POOL_JOIN_BUCKET {
+                let (x, y) = ((entry.tile as usize) % width, (entry.tile as usize) / width);
+                for (bit, dx, dy) in [(1u8, 0i32, 1i32), (2, 1, 0), (4, 0, -1), (8, -1, 0)] {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if let (Ok(nx), Ok(ny)) = (usize::try_from(nx), usize::try_from(ny)) {
+                        let near = terrain.overlay_at_tile(nx, ny, OverlayKind::Blood);
+                        if terrain_art::overlay_bucket(near) >= terrain_art::POOL_JOIN_BUCKET {
+                            joins |= bit;
+                        }
+                    }
+                }
+            }
+            OverlayPiece {
+                tile: entry.tile,
+                kind: entry.kind,
+                bucket,
+                joins,
+            }
         })
         .collect();
     if base_changed {
@@ -225,7 +249,7 @@ fn sync_overlay(
     for piece in &wanted {
         match shown.get(&(piece.tile, piece.kind)) {
             None => spawn_overlay_piece(terrain, *piece, zoom, commands, art, images),
-            Some((entity, old)) if old.bucket != piece.bucket => {
+            Some((entity, old)) if old.bucket != piece.bucket || old.joins != piece.joins => {
                 // Same tile, same place: repaint the sprite it
                 // already has rather than respawning it.
                 if let Ok((_, mut shown_piece, mut sprite)) = pieces.get_mut(*entity) {
@@ -275,6 +299,7 @@ fn overlay_sprite(
         piece.kind,
         piece.bucket,
         terrain_art::variant(x, y),
+        piece.joins,
         painted,
     );
     let mut sprite = Sprite::from_image(art.get(picture, images));

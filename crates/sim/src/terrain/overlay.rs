@@ -247,7 +247,9 @@ impl Terrain {
     }
 
     /// Blood on the tile under `pos` and its ring: centre full,
-    /// orthogonal neighbours half, diagonals a quarter. Sparse by
+    /// orthogonal neighbours a quarter, diagonals an eighth, so
+    /// one pool stays small and neighbouring pools only join
+    /// where blood has genuinely accumulated. Sparse by
     /// construction — nine tiles at most, saturating.
     pub fn splat_blood(&mut self, pos: Vec2, amount: u8) {
         let Some((cx, cy)) = self.tile_at(pos) else {
@@ -257,8 +259,8 @@ impl Terrain {
             for dx in -1i64..=1 {
                 let share = match (dx == 0, dy == 0) {
                     (true, true) => amount,
-                    (true, false) | (false, true) => amount / 2,
-                    (false, false) => amount / 4,
+                    (true, false) | (false, true) => amount / 4,
+                    (false, false) => amount / 8,
                 };
                 if share == 0 {
                     continue;

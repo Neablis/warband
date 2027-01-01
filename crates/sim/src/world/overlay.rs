@@ -63,9 +63,10 @@ impl World {
                 .any(|f| f.stance != Stance::Down && terrain.tile_at(f.pos) == tile)
     }
 
-    /// Blood and churn from one step's blows. Hurt splats by the
-    /// damage dealt, a fall soaks its tile and churns it; the
-    /// ring around the victim takes less. Deterministic in the
+    /// Blood and churn from one step's blows, gradual by design:
+    /// a hurt (arrow hits included — they arrive as Hurt) leaves
+    /// a few points, a fall a small pool, and only death after
+    /// death on the same ground soaks it. Deterministic in the
     /// events, which are deterministic in the seed. Only where
     /// terrain stands: flat fights keep no blood state.
     pub(super) fn deform_from_events(&mut self, events: &[Event]) {
@@ -78,10 +79,12 @@ impl World {
         for event in events {
             let (who, blood, churn) = match *event {
                 Event::Hurt { who, amount, .. } => {
-                    let blood = (amount * 2.0).clamp(4.0, 64.0) as u8;
+                    // Sublinear: a scratch and a killing arrow both
+                    // mark the ground, neither floods it.
+                    let blood = (2.0 + amount / 8.0).clamp(2.0, 14.0) as u8;
                     (who, blood, (amount / 4.0).clamp(0.0, 8.0) as u8)
                 }
-                Event::Fell { who, .. } => (who, 160, 48),
+                Event::Fell { who, .. } => (who, 24, 16),
                 _ => continue,
             };
             if let Some(victim) = self.fighters.iter().find(|f| f.id == who).map(|f| f.pos) {

@@ -58,8 +58,8 @@ fn for_scenario(
 }
 
 /// Authored spawns against the generated field: every spawn on
-/// passable ground inside the grid, and each side centred nearer
-/// its own deployment than the other side's. A retune that moves
+/// passable ground inside the grid, and the sides centred on
+/// opposite deployments (either colour on either bank). A retune that moves
 /// the river onto a spawn, rescales a hand map out from under its
 /// formations, or swaps the sides' ground is refused by name
 /// instead of fought as authored.
@@ -85,29 +85,34 @@ fn check_placement(
             ));
         }
     }
-    for (side, own, other) in [
-        (
-            crate::fighter::Side::Blue,
-            generated.deploy_a.center,
-            generated.deploy_b.center,
-        ),
-        (
-            crate::fighter::Side::Red,
-            generated.deploy_b.center,
-            generated.deploy_a.center,
-        ),
-    ] {
+    // The two sides must centre on opposite deployments. Which
+    // colour takes which bank is the scenario's: the terrain
+    // measure swaps banks by seed parity so rates read the
+    // ground, not a colour asymmetry, and a consistent swap is
+    // a legal deployment. Both sides centred on the same bank
+    // is the stranded-authoring case refused here.
+    let centre = |side: crate::fighter::Side| {
         let ours: Vec<Vec2> = scenario
             .spawns
             .iter()
             .filter(|spawn| spawn.side == side)
             .map(|spawn| spawn.pos)
             .collect();
-        if ours.is_empty() {
-            continue;
-        }
-        let centre = ours.iter().sum::<Vec2>() / ours.len() as f32;
-        if centre.distance(other) < centre.distance(own) {
+        (!ours.is_empty()).then(|| ours.iter().sum::<Vec2>() / ours.len() as f32)
+    };
+    if let (Some(blue), Some(red)) = (
+        centre(crate::fighter::Side::Blue),
+        centre(crate::fighter::Side::Red),
+    ) {
+        let (a, b) = (generated.deploy_a.center, generated.deploy_b.center);
+        let blue_on_a = blue.distance(a) <= blue.distance(b);
+        let red_on_a = red.distance(a) <= red.distance(b);
+        if blue_on_a == red_on_a {
+            let (side, centre, own, other) = if blue_on_a {
+                (crate::fighter::Side::Red, red, b, a)
+            } else {
+                (crate::fighter::Side::Blue, blue, a, b)
+            };
             return Err(format!(
                 "battlefield: {side:?} spawns centre on {centre}, nearer the \
                  other deployment {other} than their own {own} under \

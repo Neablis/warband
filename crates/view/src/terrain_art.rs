@@ -18,7 +18,7 @@ use crate::figure::Rgb;
 mod overlay;
 mod props;
 
-pub use overlay::{bucket as overlay_bucket, overlay};
+pub use overlay::{POOL_JOIN_BUCKET, bucket as overlay_bucket, overlay};
 pub use props::{prop, prop_present, prop_size};
 
 /// How many texture variants one kind cycles through across a field,

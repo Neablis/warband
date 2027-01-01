@@ -8,7 +8,6 @@ use bevy_egui::egui;
 use sim::company::SquadId;
 use sim::fighter::Side;
 use sim::scenario_file::ScenarioFile;
-use sim::tuning::{Field, Tuning};
 use view::SimState;
 use view::feel::FeelSettings;
 use view::input::InputLatch;
@@ -22,9 +21,11 @@ use crate::{LEFT_WIDTH, TABS, Tab, controls};
 
 mod cards;
 mod examine;
+mod generate;
 mod layout;
 mod notice;
 mod scenarios;
+mod tuning;
 
 use layout::panel_layout;
 pub(crate) use layout::scenario_panel_shown;
@@ -47,6 +48,10 @@ pub(crate) struct PanelView<'a> {
     pub(crate) offered: &'a [ScenarioFile],
     pub(crate) watch_error: Option<&'a str>,
     pub(crate) many: &'a Many,
+    /// `--debug`: the fine-tuned controls (tuning sliders, editor,
+    /// run many, declutter toggles, frame times). Without it the
+    /// panels are the game-facing selector and controls only.
+    pub(crate) debug: bool,
 }
 
 /// Draws both windows and the notices, returning what was asked for.
@@ -117,9 +122,11 @@ fn left_window(
                 }
                 ui.weak("Q command · E squad");
             });
-            tabs(ui, tab);
+            tabs(ui, tab, view.debug);
             ui.separator();
-            match *tab {
+            // Fine-tuned tabs exist only under --debug; without it
+            // the left window is the controls, however it was asked.
+            match if view.debug { *tab } else { Tab::Controls } {
                 Tab::Controls => {
                     let most = layout.scroll_height;
                     egui::ScrollArea::vertical()
@@ -138,6 +145,11 @@ fn left_window(
                             None => {}
                         }
                     });
+                }
+                Tab::Tuning => {
+                    let most = layout.scroll_height;
+                    let area = egui::ScrollArea::vertical().max_height(most.max(100.0));
+                    area.show(ui, |ui| tuning::show(ui, view, actions));
                 }
                 Tab::RunMany => {
                     let most = layout.scroll_height;
@@ -189,14 +201,18 @@ fn right_window(
             .resizable(false)
             .show(context, |ui| {
                 if ui
-                    .button("« Scenarios")
-                    .on_hover_text("Show scenarios and tools (hidden while the battle runs)")
+                    .button("« Battle")
+                    .on_hover_text(
+                        "Pick a scenario or generate a battle (hidden while the battle runs)",
+                    )
                     .clicked()
                 {
                     expanded = true;
                     open = true;
                 }
-                ui.weak(frames_told);
+                if view.debug {
+                    ui.weak(frames_told);
+                }
             });
         context.data_mut(|d| d.insert_persisted(expanded_id, expanded));
         context.data_mut(|d| d.insert_persisted(open_id, open));
@@ -207,7 +223,7 @@ fn right_window(
         expanded = false;
         context.data_mut(|d| d.insert_persisted(expanded_id, expanded));
     }
-    egui::Window::new("Sandbox")
+    egui::Window::new("Battle")
         .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
         .max_height(layout.max_height)
         .resizable(false)
@@ -219,10 +235,17 @@ fn right_window(
                 }
             }
             ui.horizontal(|ui| {
-                if ui.button("»").on_hover_text("Hide scenarios").clicked() {
+                if ui
+                    .button("»")
+                    .on_hover_text("Hide the battle selector")
+                    .clicked()
+                {
                     open = false;
                 }
-                ui.label(frames_told);
+                ui.strong("Battle");
+                if view.debug {
+                    ui.weak(frames_told);
+                }
             });
             if let Some(message) = &view.session.message {
                 ui.colored_label(egui::Color32::RED, message);
@@ -233,7 +256,7 @@ fn right_window(
             let most = layout.scroll_height;
             egui::ScrollArea::vertical()
                 .max_height(most.max(100.0))
-                .show(ui, |ui| tools(ui, view, actions));
+                .show(ui, |ui| selector(ui, context, view, actions));
         });
     context.data_mut(|d| d.insert_persisted(open_id, open));
 }
@@ -244,13 +267,17 @@ pub(crate) fn is_typing(context: &egui::Context) -> bool {
 }
 
 /// The row of tabs at the head of the left window.
-fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
-    ui.columns(TABS.len(), |columns| {
-        for (column, (this, _, label)) in columns.iter_mut().zip(TABS) {
-            let button = egui::Button::selectable(*tab == this, label);
+fn tabs(ui: &mut egui::Ui, tab: &mut Tab, debug: bool) {
+    let shown: Vec<_> = TABS
+        .iter()
+        .filter(|(this, _, _)| debug || *this == Tab::Controls)
+        .collect();
+    ui.columns(shown.len(), |columns| {
+        for (column, (this, _, label)) in columns.iter_mut().zip(shown) {
+            let button = egui::Button::selectable(*tab == *this, *label);
             let size = egui::vec2(column.available_width(), 24.0);
             if column.add_sized(size, button).clicked() {
-                *tab = this;
+                *tab = *this;
             }
         }
     });
@@ -355,10 +382,18 @@ fn declutter_toggles(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<
     ui.weak("Squad pips, top to bottom: HP (red) · morale (purple, red = routed) · obeying (gold; dim = order still landing). A hold-ground ring's arcs are each side's banked time, blue inside, red outside.");
 }
 
-/// The tools panel. It only says what was asked for; `Stage::act` does it.
-fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
+/// The battle selector: scenarios, generating a battle, and the
+/// gameplay controls. Fine tuning lives on the left window's
+/// Tuning tab under `--debug`, never here. It only says what was
+/// asked for; `Stage::act` does it.
+fn selector(
+    ui: &mut egui::Ui,
+    context: &egui::Context,
+    view: &PanelView<'_>,
+    actions: &mut Vec<Action>,
+) {
     let session = view.session;
-    ui.strong("Scenario");
+    ui.strong("Scenarios");
     if view.many.running() {
         ui.colored_label(
             egui::Color32::from_rgb(0xff, 0xc8, 0x5a),
@@ -372,6 +407,15 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
         );
     }
     scenario_picker(ui, view, actions);
+    ui.separator();
+    let generate_id = egui::Id::new("generate-inputs");
+    let mut generate = context
+        .data_mut(|d| d.get_temp::<generate::Generate>(generate_id))
+        .unwrap_or_default();
+    generate::show(ui, &mut generate, view.many.running(), actions);
+    context.data_mut(|d| d.insert_temp(generate_id, generate));
+    ui.separator();
+    ui.strong("This battle");
     ui.horizontal_wrapped(|ui| {
         ui.label("Seed");
         let mut seed = session.seed;
@@ -425,13 +469,15 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
     });
     // Toggles stack, never one wide row: that row once stretched
     // this window across half a laptop screen.
-    declutter_toggles(ui, view, actions);
-    let mut examine = view.examine;
-    if ui
-        .checkbox(&mut examine, "Character when paused (C while paused)")
-        .changed()
-    {
-        actions.push(Action::Examine);
+    if view.debug {
+        declutter_toggles(ui, view, actions);
+        let mut examine = view.examine;
+        if ui
+            .checkbox(&mut examine, "Character when paused (C while paused)")
+            .changed()
+        {
+            actions.push(Action::Examine);
+        }
     }
     let mut wake = session.wake_as_ally;
     if ui
@@ -440,86 +486,17 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
     {
         actions.push(Action::WakeAsAlly(wake));
     }
-    let mut feel = view.feel;
-    ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut feel.shake, "Shake");
-        ui.checkbox(&mut feel.pause, "Hit pause");
-        ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));
-    });
-    if feel != view.feel {
-        actions.push(Action::Feel(feel));
-    }
-    ui.separator();
-    tuning_tools(ui, view, actions);
-}
-
-fn tuning_tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
-    let session = view.session;
-    ui.horizontal(|ui| {
-        ui.strong("Tuning");
-        if ui.button("Save").clicked() {
-            actions.push(Action::Save);
-        }
-        if ui.button("Reload").clicked() {
-            actions.push(Action::Reload);
-        }
-        if ui.button("Reset").clicked() {
-            actions.push(Action::Reset);
-        }
-    });
-    let mut tuning = session.tuning.clone();
-    let mut changed = false;
-    for (prefix, fields) in groups() {
-        egui::CollapsingHeader::new(prefix)
-            .default_open(prefix == "quick")
-            .show(ui, |ui| {
-                for field in fields {
-                    let mut value = (field.get)(&tuning);
-                    let slider = egui::Slider::new(&mut value, field.min..=field.max);
-                    let name = field
-                        .name
-                        .strip_prefix(prefix)
-                        .and_then(|rest| rest.strip_prefix('.'))
-                        .unwrap_or(field.name);
-                    if ui.add(slider.text(name)).changed() {
-                        (field.set)(&mut tuning, value);
-                        changed = true;
-                    }
-                }
-                if prefix == "general" {
-                    ui.label("max_health applies on restart");
-                }
-            });
-    }
-    if changed {
-        actions.push(Action::Tune(Box::new(tuning)));
-    }
-}
-
-/// Every tuning number, under the part of its name before the dot; class
-/// numbers group per class (`classes.shield`), or one group would hold
-/// three sliders called health.
-fn groups() -> Vec<(&'static str, Vec<&'static Field>)> {
-    let mut groups: Vec<(&str, Vec<&Field>)> = Vec::new();
-    for field in Tuning::fields() {
-        let prefix = if field.name.starts_with("classes.") {
-            let mut parts = field.name.splitn(3, '.');
-            match (parts.next(), parts.next()) {
-                (Some(head), Some(class)) => &field.name[..head.len() + 1 + class.len()],
-                _ => "classes",
-            }
-        } else {
-            field
-                .name
-                .split_once('.')
-                .map_or("general", |(head, _)| head)
-        };
-        match groups.iter_mut().find(|(name, _)| *name == prefix) {
-            Some((_, fields)) => fields.push(field),
-            None => groups.push((prefix, vec![field])),
+    if view.debug {
+        let mut feel = view.feel;
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut feel.shake, "Shake");
+            ui.checkbox(&mut feel.pause, "Hit pause");
+            ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));
+        });
+        if feel != view.feel {
+            actions.push(Action::Feel(feel));
         }
     }
-    groups
 }
 
 #[cfg(test)]

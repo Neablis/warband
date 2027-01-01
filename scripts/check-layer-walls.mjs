@@ -34,7 +34,14 @@ const RULES = [
 
 // The sandbox modules that draw panels. stage.rs and main.rs own mutation;
 // these only read and ask.
-const SANDBOX_UI = ["panel.rs", "editor.rs", "many.rs", "controls.rs"];
+const SANDBOX_UI = [
+  "panel.rs",
+  "panel/generate.rs",
+  "panel/tuning.rs",
+  "editor.rs",
+  "many.rs",
+  "controls.rs",
+];
 const UI_CHECKS = [
   { re: /ResMut<SimState>/, why: "a UI module holds no ResMut<SimState>; ask Stage to act" },
   { re: /&mut Stage\b|\bmut stage\b/, why: "a UI module takes &Stage, never &mut Stage" },
