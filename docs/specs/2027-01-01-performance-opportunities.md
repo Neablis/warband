@@ -50,6 +50,15 @@ wins, same seeds before and after:
 `company-mixed` is at the edge of what chance alone would do. `terrain-mixed-500` gained little: its worst
 steps are routes, not bows. The M1 Max timing is still to be done.
 
+### D8, arrows as pictures
+
+Mitchell chose the look from a mockup on 2027-01-01. It was worse than the list said: each arcing arrow also
+marked its landing with two circles of 32 lines, so a volley of 429 in `mixed-500` drew 27,456 lines for its
+landings alone. Landings within the same 2 m now share one glow (89 of them for that volley, before leaving
+out those off screen), and only landings within 3 m of your fighter keep a ring each. Arrows on the ground
+are a picture each. Arrows in the air are still lines, but only those in view. Time in the frame was not
+measured: a cloud machine draws without a graphics card.
+
 **The rest of this file is the list as it was written before that.** "Today" below means `7e7cc8f`.
 
 ## The short version
@@ -143,7 +152,6 @@ step 400, so their worst moments are still to come. Read those rows as a compari
 | D5 | One picture a soldier | half the sprites (estimate) | none to slight | medium |
 | D6 | Simpler animation far away | 10 to 30% of drawing (estimate) | slight | small |
 | D7 | The dead become part of the ground | grows with the dead (estimate) | none | medium |
-| D8 | Arrows as sprites, not lines | 0.1 to 1 ms (estimate) | none | small |
 | D9 | One ground picture | 0.05 to 0.2 ms now, more with terrain (estimate) | none | small |
 | D10 | Ask for the squad summary once a step | 0.1 to 0.5 ms (estimate) | none | small |
 | D11 | Paint every picture before the fight | removes stutters (estimate) | none, smoother | small |
@@ -425,12 +433,6 @@ Time on the main processor to prepare a frame, without the fight or the graphics
 - **Player notices:** nothing, or better: the field fills up. Bodies cannot be searched, moved or
   burned unless they are still real. Keep named soldiers real.
 - **Win, estimate:** grows with the dead. It makes long battles cheaper as they go on.
-
-### D8. Arrows as sprites, not lines
-- **Slow because:** `draw/sprites.rs:226` draws each flying arrow with seven lines and each one on the
-  ground with four, on screen or not. 600 on the ground is 2,400 lines a frame.
-- **Fix:** sprites from the sheet (D4), only those in view, and fewer kept on the ground.
-- **Win, estimate:** 0.1 ms with few, near 1 ms in a heavy archer fight.
 
 ### D9. One ground picture
 - **Slow because:** the grass is 225 sprites, all moved every frame.

@@ -114,13 +114,15 @@ pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
     to_pixels(f.prev_pos.lerp(f.pos, alpha))
 }
 
+mod arrows;
 mod place;
 mod sprites;
 pub(crate) mod terrain;
 
 pub(crate) use place::fighters;
 
-pub(crate) use sprites::{Art, Ground, projectiles, setup, spawn};
+pub(crate) use arrows::{flying, marks};
+pub(crate) use sprites::{Art, Ground, setup, spawn};
 #[cfg(test)]
 pub(crate) use sprites::{Part, Piece};
 
