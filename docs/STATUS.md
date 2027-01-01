@@ -26,8 +26,15 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
    ("way more fun, and enjoyable commanding armys now"); verdict, what
    landed and open carried items (cliff counters, archer-mirror draws,
    chain measurement, controller, 500 perf) are in
-   `docs/milestones/M7-first-command.md`. Next is M8 Terrain planning,
-   subject to stop rule 2. M4/M5 boxes stay open.
+   `docs/milestones/M7-first-command.md`. Stop rule 2 passed
+   2026-12-31 on Mitchell's word ("we can keep"). M8 Terrain expanded by Mitchell 2026-12-31 (sprites/textures, tile movement speeds,
+   battlefield generation from overworld attributes); plan drafted in
+   `docs/milestones/M8-terrain.md` + `docs/plans/2026-12-31-m8-terrain.md`, building
+   awaits his decisions there. Races (elves/dwarves/demons, look + stat progression)
+   recorded into M9, gear fit M10, hiring pools M11. Roadmap revised 2026-12-31: M9 abilities/stats/leveling
+   (XP, archetype auto-level or manual), new M10 gear before mage/cleric,
+   M11 career and overworld (travel, hiring, squads), M12 the lines,
+   M13 quick battles. M4/M5 boxes stay open.
 4. Guard and movement: the design is merged (PR #39) and is part of M5. Mitchell's earlier design input is in
    `docs/plans/2026-12-30-decisions-while-away.md`.
 
