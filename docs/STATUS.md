@@ -30,7 +30,7 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
    2026-12-31 on Mitchell's word ("we can keep"). M8 Terrain merged 2027-01-01 (PR #69) with its gate
    boxes open: Mitchell's both-seats playtest and screenshot verdict, in `docs/milestones/M8-terrain.md`.
    M4/M5 boxes stay open.
-   **M9, Abilities, stats and leveling, is planned and not approved to build:**
+   **M9, Abilities, stats and leveling, is approved to build (2027-01-01):**
    `docs/milestones/M9-leveling.md`, plan `docs/plans/2027-01-01-m9-leveling.md`. Roadmap revised
    2027-01-01: races get their own milestone (M10), then gear M11, career M12, the lines M13 and quick
    battles M14.

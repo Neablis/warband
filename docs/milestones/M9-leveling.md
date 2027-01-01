@@ -7,7 +7,8 @@ Plan: `docs/plans/2027-01-01-m9-leveling.md` (decomposition map there).
 Screens: `docs/specs/assets/2027-01-01-m9-level-up-mockup.html`,
 `docs/specs/assets/2027-01-01-m9-skills-mockup.html`. Why it works this way:
 `docs/architecture/ADR-005-a-level-is-only-attributes.md`.
-**Status: planned, not approved to build.**
+**Status: approved to build as planned, Mitchell, 2027-01-01.** Merging and the playtest verdict stay
+Mitchell's.
 
 Mitchell, 2027-01-01: "the goal of a milestone is to refine a gameplay mechanic". So this is one
 battle, one level-up screen, and the same battle again. It is not a chain of battles.
@@ -63,7 +64,7 @@ Mitchell, 2027-01-01:
 12. Races are their own milestone after this one. Approach their looks like gear: one shared body,
     changed by race and by gear, with no separate art per race and no loss of speed.
 
-My calls, each open to Mitchell before the build is approved:
+My calls, approved with the plan:
 
 | Call | Why |
 |---|---|

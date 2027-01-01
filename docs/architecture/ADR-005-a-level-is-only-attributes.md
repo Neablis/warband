@@ -1,6 +1,6 @@
 # ADR-005: A level is only attributes, and a class is only gear
 
-Status: direction set by Mitchell, 2027-01-01. Built in M9, once that build is approved.
+Status: accepted by Mitchell, 2027-01-01. Built in M9.
 
 **Decision.** A soldier is attributes, skills and what they hold. Each level adds attributes: some set
 by race, some placed. No fight rule reads the level. Level remains a price, a measure of what an
