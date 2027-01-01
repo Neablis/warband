@@ -388,7 +388,7 @@ battles of thousands, and some might make the game better as well as faster.
   3. **Far:** squads fight squads. Each soldier keeps a position, health and a place in line, but blows
      are not simulated. Each pair of squads loses health at a rate taken from batch runs of the same
      matchup, and morale works by squad.
-  4. **Another battlefield:** numbers only. M13's quick battles need this anyway.
+  4. **Another battlefield:** numbers only. M14's quick battles need this anyway.
 - **Player notices:** this is where immersion is won or lost.
   - **If done badly, big.** You ride over a hill and a fight that was even collapses in two seconds,
     because the two rules disagree about who is winning. Or everyone is at full health, or standing in
@@ -555,7 +555,7 @@ Costs that do not exist yet. Each is cheap to avoid now and dear to remove later
 - **F5. Sound.** At most four of each sound play at once, which is a good limit. Choose the nearest four,
   and use one "battle roar" loop for the rest. Player notices: better. **Built 2027-01-01**
   (`content/ambience/README.md`).
-- **F6. The world outside the battle.** Distant battles settle as numbers from batch results (M13). Never
+- **F6. The world outside the battle.** Distant battles settle as numbers from batch results (M14). Never
   simulate a fight nobody can see.
 
 ---

@@ -27,16 +27,13 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
    landed and open carried items (cliff counters, archer-mirror draws,
    chain measurement, controller, 500 perf) are in
    `docs/milestones/M7-first-command.md`. Stop rule 2 passed
-   2026-12-31 on Mitchell's word ("we can keep"). M8 Terrain expanded by Mitchell 2026-12-31 (sprites/textures, tile movement speeds,
-   battlefield generation from overworld attributes); plan drafted in
-   `docs/milestones/M8-terrain.md` + `docs/plans/2026-12-31-m8-terrain.md`; built
-   2026-12-31 on PR #69 (draft, parts 1–7 + deforming ground: blood,
-   churned earth, movable bridges), awaiting his both-seats playtest,
-   screenshot verdict and merge call. Races (elves/dwarves/demons, look + stat progression)
-   recorded into M9, gear fit M10, hiring pools M11. Roadmap revised 2026-12-31: M9 abilities/stats/leveling
-   (XP, archetype auto-level or manual), new M10 gear before mage/cleric,
-   M11 career and overworld (travel, hiring, squads), M12 the lines,
-   M13 quick battles. M4/M5 boxes stay open.
+   2026-12-31 on Mitchell's word ("we can keep"). M8 Terrain merged 2027-01-01 (PR #69) with its gate
+   boxes open: Mitchell's both-seats playtest and screenshot verdict, in `docs/milestones/M8-terrain.md`.
+   M4/M5 boxes stay open.
+   **M9, Abilities, stats and leveling, is approved to build (2027-01-01):**
+   `docs/milestones/M9-leveling.md`, plan `docs/plans/2027-01-01-m9-leveling.md`. Roadmap revised
+   2027-01-01: races get their own milestone (M10), then gear M11, career M12, the lines M13 and quick
+   battles M14.
 4. Guard and movement: the design is merged (PR #39) and is part of M5. Mitchell's earlier design input is in
    `docs/plans/2026-12-30-decisions-while-away.md`.
 

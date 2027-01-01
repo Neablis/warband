@@ -13,6 +13,8 @@ definition of done.
 | M5 | Ground rules | Guard and movement rules everyone fights by, stats and nerve as data | its own plan |
 | M6 | The company | One order language for player and AI; command a squad and inhabit a soldier | its own plan |
 | M7 | First command | The loop around three linked battles is worth repeating, as commander and as soldier | its own plan |
+| M8 | Terrain | Where a battle happens matters, and looks like it matters | its own plan |
+| M9 | Abilities, stats and leveling | Growing a soldier is worth doing | its own plan |
 
 What comes after is listed in `TODO.md` and gets a file when it is planned.
 

@@ -104,10 +104,10 @@ crowd. Twenty arrows, then scavenging the field for spent shafts. Fragile in a m
 slow to reload, an archer behind shields is the reason the other side has to move —
 and an archer caught in the open is the reason shield walls advance.
 
-### Coming soon: mage and cleric (M12, The lines)
+### Coming soon: mage and cleric (M13, The lines)
 
 The last two of the five basic troops arrive with the lines milestone, once abilities
-(M9) and gear (M10) exist for them to stand on. The plan, in one line each: the **mage**
+(M9) and gear (M11) exist for them to stand on. The plan, in one line each: the **mage**
 is artillery with a wind-up — devastating where it lands, helpless while it gathers, so
 protecting or killing one becomes the battle's clock; the **cleric** keeps a line
 fighting — restoring guard and breath to the soldiers beside them, not raising the dead
@@ -139,11 +139,12 @@ next begins. The early ones are done and playable in the sandbox; the rest is th
 | M6 The company | One order language; command a squad, inhabit a soldier | Done |
 | M7 First command | All three command levels, chained battles at overwhelming odds | Done |
 | M8 Terrain | Generated battlefields where the ground matters | Playable |
-| M9 Abilities, stats, and leveling | Abilities as data, XP, archetypes, fantasy races | Next |
-| M10 Gear | Equipping a force, loot pools, manual shaping | Planned |
-| M11 Career and the overworld | Travel, hire, equip, level, fight — the loop | Planned |
-| M12 The lines | Mages and clerics arrive; 40 v 40 with all five troops | Planned |
-| M13 Quick battles | Unwatched battles settled fairly in moments | Planned |
+| M9 Abilities, stats, and leveling | Growing a soldier is worth doing: XP, attributes, skills as data | Next |
+| M10 Races | Elves, orcs and others, one shared body changed by race | Planned |
+| M11 Gear | Equipping a force, loot pools, manual shaping | Planned |
+| M12 Career and the overworld | Travel, hire, equip, level, fight — the loop | Planned |
+| M13 The lines | Mages and clerics arrive; 40 v 40 with all five troops | Planned |
+| M14 Quick battles | Unwatched battles settled fairly in moments | Planned |
 | Later | Ultimates, one war with both careers, factions and towns, legends | Vision |
 
 The design behind the road: [the game design](docs/specs/2026-12-29-warband-game-design.md),

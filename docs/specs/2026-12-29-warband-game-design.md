@@ -127,16 +127,18 @@ The other rows are the formula's. At level 9 it gives 16; simulated fights again
 Points are a prediction of worth, not a stat. As a first guess, offense and durability each grow by the **square root** of points, so a level 9 champion is about 4x a recruit in each, not 16x. Automatic battles then correct the guess.
 
 ### Growth
-- Using a skill improves it. Enough skill gains in a tree raise that class level. Class levels sum to character level.
-- Each level needs much more use than the last. Easy opponents teach little.
+- Revised by Mitchell 2027-01-01 (ADR-005, M9). **Experience comes from what the enemy was worth,** not from using a skill. Half goes to whoever did the damage, half is the player's to hand out.
+- **A level is only attributes.** Some come by nature, some are placed. Two soldiers with the same attributes, gear and skills fight the same at any level.
+- Each level needs much more than the last. Easy opponents teach little.
 - Support actions earn growth when they matter: healing a real wound, or a rally that stops a rout.
-- Any person can enter any tree. Neighboring trees have synergies; the strongest skills need deep commitment.
+- Any person can enter any tree. Neighboring trees have synergies; the strongest skills need deep commitment. A skill may need its gear in hand.
+- Nobody selects an archetype. Auto leveling keeps building what a soldier already is, and their title comes from their skills and attributes.
 - **Each class has an ultimate,** unlocked at class level 9 and usable once per battle. It is that class's best moment made huge, everyone can see it coming, and enemies have them too.
-- Race sets natural stat growth. Any race can do anything, some with more difficulty.
+- Race sets how much of each level is natural and how much is placed. Any race can do anything, some with more difficulty.
 - **Practice stops near level 12.** Going further needs an extraordinary event: a pact, a relic, divine favor or slaying a legend. Anyone can have one, including your corporal or rival.
 
 ### Classes
-Familiar archetypes with original names, trees and numbers, using D&D's shape (abilities, races, archetypes, multiclassing). If any SRD text is reused, confirm and follow its license's credit terms.
+A class is what someone holds and has learned, not a fixed label: give a swordsman a bow and they start becoming an archer with the attributes they have. Familiar archetypes with original names, trees and numbers, using D&D's shape (abilities, races, archetypes, multiclassing). If any SRD text is reused, confirm and follow its license's credit terms.
 
 ### Gear
 `power (0-10) = place (0-4) + craft (0-3) + owner's standing (0-2) + luck (-1 to +1)`
