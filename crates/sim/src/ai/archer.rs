@@ -3,6 +3,9 @@
 
 use super::*;
 
+mod scavenge;
+use scavenge::{nearest_enemy, nearest_source};
+
 /// Archer mirror: a drawing enemy archer is a tell. Skilled
 /// archers step off the line instead of trading mutual death.
 pub(super) fn mirror_dodge(
@@ -209,70 +212,17 @@ pub(super) fn scavenge_command(
     {
         return None;
     }
-    let nearest_enemy = |at: Vec2| {
-        world
-            .fighters
-            .iter()
-            .filter(|f| f.side != own.side && !f.is_down())
-            .map(|f| at.distance(f.pos))
-            .fold(f32::MAX, f32::min)
-    };
     // An empty quiver overrides the safety gate (Mitchell,
     // 2026-12-31: commanded archers never picked arrows up): she
     // has no shot to protect, and standing empty under orders is
     // the worse outcome. The source rule below still keeps her
     // from walking toward the enemy to fetch.
-    if own.arrows_left > 0 && nearest_enemy(own.pos) <= rows.scavenge_safe_enemy_metres {
+    if own.arrows_left > 0
+        && nearest_enemy(world, own.side, own.pos) <= rows.scavenge_safe_enemy_metres
+    {
         return None;
     }
-    // Candidates within reach, pickup already imminent excluded:
-    // standing on arrows is the step's pickup, not a walk.
-    // (distance, gain, pos); gain breaks ties toward the fuller
-    // quiver or cluster, position makes the rest deterministic.
-    let mut candidates: Vec<(f32, u16, Vec2)> = Vec::new();
-    for at in &world.field_arrows {
-        let distance = own.pos.distance(*at);
-        if distance <= rows.scavenge_max_distance_metres && distance > 0.9 {
-            candidates.push((distance, 1, *at));
-        }
-    }
-    let ground: Vec<Vec2> = candidates.iter().map(|(_, _, at)| *at).collect();
-    for candidate in &mut candidates {
-        candidate.1 = u16::try_from(
-            ground
-                .iter()
-                .filter(|at| at.distance(candidate.2) <= 0.9)
-                .count(),
-        )
-        .unwrap_or(u16::MAX);
-    }
-    for f in &world.fighters {
-        if f.id == own.id || !f.is_down() || f.arrows_left == 0 {
-            continue;
-        }
-        let distance = own.pos.distance(f.pos);
-        if distance <= rows.scavenge_max_distance_metres && distance > 1.2 {
-            candidates.push((distance, f.arrows_left, f.pos));
-        }
-    }
-    let slot = execution::dressed_slot(world, own);
-    candidates.retain(|(_, _, at)| {
-        (nearest_enemy(*at) > rows.scavenge_source_safe_enemy_metres
-            // Empty: a source no closer to the enemy than she is
-            // already stands is safe enough to fetch.
-            || (own.arrows_left == 0 && nearest_enemy(*at) >= nearest_enemy(own.pos)))
-            // Holding archers scavenge around their placed line,
-            // not across the field from it.
-            && (purpose != Purpose::Hold
-                || at.distance(slot) <= rows.scavenge_max_distance_metres)
-    });
-    candidates.sort_by(|a, b| {
-        a.0.total_cmp(&b.0)
-            .then_with(|| b.1.cmp(&a.1))
-            .then_with(|| a.2.x.total_cmp(&b.2.x))
-            .then_with(|| a.2.y.total_cmp(&b.2.y))
-    });
-    let (_, _, source) = *candidates.first()?;
+    let source = nearest_source(world, own, purpose)?;
     let face = match enemy {
         Some((pos, distance))
             if distance <= bow.arc_max_range * execution::bow_range_mult(world, own.pos, pos) =>

@@ -2,6 +2,8 @@
 //! burst and puff, and the arrow over the person's own soldier. Then those of
 //! arrows: where they are about to land, and where they lie.
 
+use std::collections::BTreeMap;
+
 use super::{
     ARROW_HEIGHT, ARROW_WIDTH, BURST_FRAMES, BURST_SIZE, Canvas, GOLD, PUFF_HEIGHT, PUFF_WIDTH,
     RING_HEIGHT, RING_WIDTH, Rgb,
@@ -145,5 +147,70 @@ pub fn spent_arrow() -> Vec<u8> {
         } else {
             [0; 4]
         }
+    })
+}
+
+/// Width and height of a pile of arrows. Both are odd, so it has a middle pixel.
+pub fn pile_size(big: bool) -> (u32, u32) {
+    if big { (41, 29) } else { (29, 21) }
+}
+
+/// Arrows lying across each other, each like `spent_arrow`: five, or a heap.
+pub fn arrow_pile(big: bool) -> Vec<u8> {
+    // For each, how far its middle is from the pile's, across and down, and its
+    // angle in radians.
+    const FEW: [(f32, f32, f32); 5] = [
+        (-4.0, 2.0, 0.35),
+        (3.0, -2.0, -0.5),
+        (5.0, 3.0, 0.15),
+        (-3.0, -3.0, -0.2),
+        (0.0, 1.0, 1.0),
+    ];
+    const HEAP: [(f32, f32, f32); 13] = [
+        (-8.0, 4.0, 0.3),
+        (8.0, 4.0, -0.25),
+        (-6.0, -2.0, -0.4),
+        (7.0, -2.0, 0.5),
+        (0.0, 6.0, 0.1),
+        (-2.0, -5.0, 0.7),
+        (4.0, 1.0, -0.9),
+        (-4.0, 2.0, 1.1),
+        (2.0, -3.0, 0.2),
+        (0.0, 2.0, -0.3),
+        (6.0, -6.0, -0.6),
+        (-9.0, 0.0, 0.05),
+        (1.0, -7.0, 1.3),
+    ];
+    /// How far along and across the shaft each pixel of the fletching is.
+    const FLETCHING: [(f32, f32); 5] = [
+        (-6.0, -2.0),
+        (-5.0, -1.0),
+        (-7.0, 2.0),
+        (-6.0, 2.0),
+        (-5.0, 1.0),
+    ];
+    let (width, height) = pile_size(big);
+    let middle = ((width / 2) as f32, (height / 2) as f32);
+    let mut painted = BTreeMap::new();
+    for &(x, y, angle) in if big { &HEAP[..] } else { &FEW[..] } {
+        let (sin, cos) = angle.sin_cos();
+        let mut dot = |along: f32, across: f32, lower: f32, colour: [u8; 4]| {
+            let column = middle.0 + x + cos * along + sin * across;
+            let row = middle.1 + y - sin * along + cos * across + lower;
+            // One off the picture is a place that is never asked for.
+            painted.insert((column.round() as i32, row.round() as i32), colour);
+        };
+        for (lower, colour) in [(1.0, [20, 15, 10, 230]), (0.0, [255, 214, 90, 255])] {
+            for half in 0..=24u8 {
+                dot(f32::from(half) / 2.0 - 5.0, 0.0, lower, colour);
+            }
+        }
+        for (along, across) in FLETCHING {
+            dot(along, across, 0.0, [255, 120, 80, 255]);
+        }
+    }
+    self::painted(width, height, |column, row| {
+        let at = (column as i32, row as i32);
+        painted.get(&at).copied().unwrap_or_default()
     })
 }

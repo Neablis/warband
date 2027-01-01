@@ -127,6 +127,7 @@ pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
 }
 
 mod arrows;
+mod fallen;
 mod marks;
 mod place;
 mod sprites;
@@ -135,6 +136,9 @@ pub(crate) mod terrain;
 pub(crate) use place::fighters;
 
 pub(crate) use arrows::{arrow_marks, flying};
+#[cfg(test)]
+pub(crate) use fallen::tests::crowd;
+pub(crate) use fallen::{Fallen, note_fallen};
 #[cfg(test)]
 pub(crate) use marks::Drawn;
 pub(crate) use marks::{Mark, Marks, Seen, lend_sprites};

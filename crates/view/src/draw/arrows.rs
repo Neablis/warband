@@ -2,8 +2,8 @@
 //!
 //! A volley is hundreds of arrows landing within a few metres, so landings near
 //! each other share one glow, and only those close to the person's fighter get a
-//! ring each: there, which side of it to stand is a choice. Nothing out of view
-//! is drawn.
+//! ring each: there, which side of it to stand is a choice. Those lying near each
+//! other are drawn as one pile. Nothing out of view is drawn.
 
 use std::collections::BTreeMap;
 
@@ -12,11 +12,12 @@ use sim::world::World;
 
 use super::marks::{Mark, Marks, Seen};
 use super::sprites::Picture;
-use super::{AIM_HEIGHT, Zoom, fighter, snapped, to_pixels};
+use super::{AIM_HEIGHT, Fallen, Zoom, fighter, snapped, to_pixels};
 use crate::SimState;
 use crate::figure::{self, PATCH_SIZE, PIXELS_PER_METRE};
 
-/// Metres each way of the squares whose landings share a glow.
+/// Metres each way of the squares whose landings share a glow, and whose arrows on
+/// the ground share a pile.
 const SQUARE: f32 = 2.0;
 /// Within this many metres of the person's fighter, each landing has its own ring.
 const CLOSE: f32 = 3.0;
@@ -59,8 +60,38 @@ fn glow_at((x, y): (i32, i32)) -> Vec2 {
     (Vec2::new(x as f32, y as f32) + 0.5) * SQUARE + Vec2::new(nudge(7, 3), nudge(5, 8))
 }
 
+/// The square that holds a place in metres. A field is far smaller than an i32
+/// counts, so the casts keep it.
+fn square_of(metres: Vec2) -> (i32, i32) {
+    let square = (metres / SQUARE).floor();
+    (square.x as i32, square.y as i32)
+}
+
+/// What the arrows to be picked up are drawn as, and where: the middle of each
+/// square's. Those a faded body still carries are among them.
+fn lying(world: &World, fallen: &Fallen) -> Vec<(Picture, Vec2)> {
+    let ground = world.field_arrows.iter().map(|at| (*at, 1));
+    let mut squares: BTreeMap<(i32, i32), (Vec2, u16)> = BTreeMap::new();
+    for (at, arrows) in ground.chain(fallen.quivers(world)) {
+        let (sum, count) = squares.entry(square_of(at)).or_default();
+        *sum += at * f32::from(arrows);
+        *count = count.saturating_add(arrows);
+    }
+    squares
+        .into_values()
+        .map(|(sum, count)| {
+            let picture = match count {
+                0..=1 => Picture::SpentArrow,
+                2..=9 => Picture::ArrowPile { big: false },
+                _ => Picture::ArrowPile { big: true },
+            };
+            (picture, sum / f32::from(count.max(1)))
+        })
+        .collect()
+}
+
 /// The marks of a fight's arrows that show in `view`, in art pixels.
-fn shown(world: &World, you: Option<Vec2>, view: Seen, zoom: Zoom) -> Vec<Mark> {
+fn shown(world: &World, fallen: &Fallen, you: Option<Vec2>, view: Seen, zoom: Zoom) -> Vec<Mark> {
     // Half the widest picture, so that none goes while an edge of it still shows.
     let margin = PATCH_SIZE as f32 / 2.0;
     let mark = |picture: Picture, metres: Vec2, z: f32| {
@@ -74,11 +105,7 @@ fn shown(world: &World, you: Option<Vec2>, view: Seen, zoom: Zoom) -> Vec<Mark> 
             all.push(mark(Picture::Landing, arrow.landing, LANDING_Z));
             continue;
         }
-        // A field is far smaller than an i32 counts, so the casts keep it.
-        let square = (arrow.landing / SQUARE).floor();
-        let arrows = squares
-            .entry((square.x as i32, square.y as i32))
-            .or_default();
+        let arrows = squares.entry(square_of(arrow.landing)).or_default();
         *arrows = arrows.saturating_add(1);
     }
     all.extend(squares.into_iter().map(|(square, arrows)| {
@@ -88,20 +115,21 @@ fn shown(world: &World, you: Option<Vec2>, view: Seen, zoom: Zoom) -> Vec<Mark> 
             ..mark(Picture::Patch(level(arrows)), at, PATCH_Z)
         }
     }));
-    let spent = world.field_arrows.iter();
-    all.extend(spent.map(|at| mark(Picture::SpentArrow, *at, SPENT_Z)));
+    let spent = lying(world, fallen).into_iter();
+    all.extend(spent.map(|(picture, at)| mark(picture, at, SPENT_Z)));
     all.retain(|mark| view.near(mark.at, margin));
     all
 }
 
 /// Marks where arrows will land and where they lie.
 pub(crate) fn arrow_marks(
-    (sim, zoom, seen): (Res<SimState>, Res<Zoom>, Res<Seen>),
+    (sim, fallen): (Res<SimState>, Res<Fallen>),
+    (zoom, seen): (Res<Zoom>, Res<Seen>),
     mut marks: ResMut<Marks>,
 ) {
     let possessed = sim.driver.possessed;
     let you = possessed.and_then(|id| fighter(&sim.world, id));
-    let arrows = shown(&sim.world, you.map(|f| f.pos), *seen, *zoom);
+    let arrows = shown(&sim.world, &fallen, you.map(|f| f.pos), *seen, *zoom);
     marks.0.extend(arrows);
 }
 
@@ -165,11 +193,12 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use sim::arrows::Projectile;
     use sim::driver::Driver;
-    use sim::fighter::{FighterId, Side};
+    use sim::fighter::{FighterId, Side, Stance};
     use sim::scenario::by_name;
     use sim::tuning::Tuning;
 
     use super::*;
+    use crate::draw::fallen::tests::crowd;
     use crate::draw::marks::{Drawn, Lent, lend_sprites};
     use crate::draw::sprites::Art;
 
@@ -210,10 +239,59 @@ mod tests {
     fn landings_close_together_share_a_glow_but_not_close_to_you() -> Result<(), String> {
         let (here, there) = (Vec2::new(0.5, 0.5), Vec2::new(20.5, 0.5));
         let world = volley(&[here, here, here, there, there, there])?;
-        let marks = shown(&world, Some(Vec2::ZERO), Seen::default(), Zoom::default());
+        let fallen = Fallen::default();
+        let (you, zoom) = (Some(Vec2::ZERO), Zoom::default());
+        let marks = shown(&world, &fallen, you, Seen::default(), zoom);
         assert_eq!(count(&marks, Picture::Landing), 3, "rings close to you");
         assert_eq!(count(&marks, Picture::Patch(level(3))), 1, "glows far off");
         assert_eq!(marks.len(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn arrows_lying_close_together_are_one_pile() -> Result<(), String> {
+        let mut world = volley(&[])?;
+        let heap = |x: f32, arrows: usize| vec![Vec2::new(x, 0.5); arrows];
+        world.field_arrows = [heap(0.5, 1), heap(4.5, 2), heap(8.5, 9), heap(12.5, 10)].concat();
+        let few = Picture::ArrowPile { big: false };
+        let big = Picture::ArrowPile { big: true };
+        let piles: Vec<(Picture, f32)> = lying(&world, &Fallen::default())
+            .into_iter()
+            .map(|(picture, at)| (picture, at.x))
+            .collect();
+        let want = [
+            (Picture::SpentArrow, 0.5),
+            (few, 4.5),
+            (few, 8.5),
+            (big, 12.5),
+        ];
+        assert_eq!(piles, want);
+        // A pile is where its arrows are, not in the middle of their square.
+        world.field_arrows = vec![Vec2::new(0.0, 0.5), Vec2::new(0.5, 0.0)];
+        let (_, at) = lying(&world, &Fallen::default())[0];
+        assert_eq!(at, Vec2::new(0.25, 0.25));
+        Ok(())
+    }
+
+    #[test]
+    fn the_arrows_of_a_body_that_fades_are_left_to_see() -> Result<(), String> {
+        let mut world = crowd(1)?;
+        world.field_arrows.clear();
+        for f in &mut world.fighters {
+            (f.stance, f.arrows_left) = (Stance::Down, 12);
+        }
+        let mut fallen = Fallen::default();
+        fallen.note(&world);
+        let first = world.fighters[0].pos;
+        let big = Picture::ArrowPile { big: true };
+        assert_eq!(
+            lying(&world, &fallen),
+            [(big, first)],
+            "only the faded one's"
+        );
+        // Somebody has had them.
+        world.fighters[0].arrows_left = 0;
+        assert_eq!(lying(&world, &fallen), []);
         Ok(())
     }
 
@@ -224,7 +302,7 @@ mod tests {
         let edge = to_pixels(glow_at((10, 0))).x;
         let to = |x: f32| {
             let view = Seen(Rect::new(0.0, -100.0, x, 100.0));
-            shown(&world, None, view, Zoom::default()).len()
+            shown(&world, &Fallen::default(), None, view, Zoom::default()).len()
         };
         assert_eq!(to(edge - 20.0), 1, "half in view");
         assert_eq!(to(edge - 30.0), 0, "out of view");
@@ -244,6 +322,7 @@ mod tests {
             driver,
             events: Vec::new(),
         });
+        world.init_resource::<Fallen>();
         world.init_resource::<Seen>();
         world.init_resource::<Marks>();
         let on_screen = |world: &mut bevy::prelude::World| {
