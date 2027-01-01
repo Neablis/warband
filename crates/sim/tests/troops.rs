@@ -345,7 +345,12 @@ fn measure_the_triangle() {
 fn large_mixed_battles_ship_for_performance() {
     use sim::scenario_file::ScenarioFile;
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
-    for (name, a_side) in [("mixed-40", 40), ("mixed-100", 100), ("mixed-500", 250)] {
+    for (name, a_side) in [
+        ("mixed-40", 40),
+        ("mixed-100", 100),
+        ("mixed-500", 250),
+        ("mixed-2000", 1000),
+    ] {
         let file = ScenarioFile::find(std::path::Path::new(folder), name)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let scenario = file.expand(0);
