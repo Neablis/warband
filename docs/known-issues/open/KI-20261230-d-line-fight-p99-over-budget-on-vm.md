@@ -55,3 +55,12 @@ step for. The honest fix is a designed spatial index for the AI
 (built once a step, queries without allocation, order-preserving),
 which is its own piece of work, not a tuning-pass side quest; it
 stays in this known issue. Hashes unchanged in part 3.
+
+## M6 part 7 (2026-12-31, this Linux VM htch-runtime, release, seed 1, timing alone)
+
+Three runs each, first 60 seconds: `mixed-500` mean 5.48-5.55 ms,
+p99 10.24-10.35 ms (over the 8.3 ms budget, as before M6; improved
+from M5 part 3's 11.7-13.0 on this VM, still over). `crowd-500` mean
+1.73-1.78 ms, p99 8.00-8.20 ms (inside budget, barely). The M6 perf
+gate box stays open on the measured number; the M1 Max run remains
+Mitchell's.

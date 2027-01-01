@@ -11,7 +11,7 @@ use view::Blend;
 use view::SimState;
 use view::feel::{FeelSettings, Flashes, Impact};
 use view::input::InputLatch;
-use view::overlay::Overlays;
+use view::overlay::{CommandUi, Overlays};
 
 use crate::editor::{self, Draft, Watch};
 use crate::log::Why;
@@ -24,6 +24,7 @@ pub(crate) enum Action {
     NewSeed,
     Seed(u64),
     Scenario(ScenarioFile),
+    Start,
     Pause,
     Step,
     Slower,
@@ -33,6 +34,8 @@ pub(crate) enum Action {
     Watch,
     WakeAsAlly(bool),
     Overlays,
+    AllBars,
+    GroundArrows,
     Examine,
     Tune(Box<Tuning>),
     Save,
@@ -65,6 +68,7 @@ pub(crate) struct Stage<'w> {
     pub(crate) waiting: ResMut<'w, Waiting>,
     pub(crate) latch: ResMut<'w, InputLatch>,
     pub(crate) overlays: ResMut<'w, Overlays>,
+    pub(crate) command: Option<ResMut<'w, CommandUi>>,
     pub(crate) examine: ResMut<'w, ExamineShown>,
     pub(crate) blend: ResMut<'w, Blend>,
     pub(crate) logs: ResMut<'w, Logs>,
@@ -121,6 +125,11 @@ impl Stage<'_> {
                 session.choose(self.draft.file.clone());
                 self.start_again();
             }
+            Action::Start => {
+                self.waiting.0.start();
+                session.paused = false;
+                self.latch.swallow();
+            }
             Action::Pause => {
                 session.toggle_pause();
                 // A click made while paused was not a blow for later.
@@ -143,7 +152,9 @@ impl Stage<'_> {
                 self.changed_hands();
             }
             Action::WakeAsAlly(on) => session.wake_as_ally = on,
-            Action::Overlays => self.overlays.0 = !self.overlays.0,
+            Action::Overlays => self.overlays.debug = !self.overlays.debug,
+            Action::AllBars => self.overlays.all_bars = !self.overlays.all_bars,
+            Action::GroundArrows => self.overlays.ground_arrows = !self.overlays.ground_arrows,
             Action::Examine => self.examine.0 = !self.examine.0,
             Action::Tune(tuning) => {
                 session.set_tuning(*tuning);
@@ -245,6 +256,18 @@ impl Stage<'_> {
             driver,
             events: Vec::new(),
         };
+        // Command scenarios start paused in the command seat, so
+        // positioning is planning, not a race: place ghost orders,
+        // then P to unpause and watch them execute.
+        if session.scenario.name.starts_with("company-") {
+            self.game.0.paused = true;
+            self.sim.driver.possessed = None;
+        }
+        // A new fight starts with a clean battlefield: no ghost
+        // placements, drag, or selection carried over from the last.
+        if let Some(ui) = &mut self.command {
+            ui.clear_for_new_fight();
+        }
         *self.flashes = Flashes::default();
         *self.impact = Impact::default();
         self.waiting.0.restart();

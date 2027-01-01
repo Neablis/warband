@@ -520,7 +520,7 @@ impl ScenarioFile {
                     pos,
                     stands: group.stands,
                     troop: group.class.troop(),
-                    order: group.order,
+                    order: group.order.or(Some(Order::Advance)), // no order written = legacy Advance; Hold is said out loud
                     fire_anyway: group.fire_anyway,
                     arrows: group.arrows,
                     skills: group

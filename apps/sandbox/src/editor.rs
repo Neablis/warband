@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use bevy::prelude::*;
 use bevy_egui::egui;
 use sim::fighter::Side;
-use sim::scenario_file::{Exception, Group, ScenarioFile, Shape, Slot};
+use sim::scenario_file::{Class, Exception, Group, ScenarioFile, Shape, Slot};
+use sim::troops::TroopKind;
 
 /// The egui id of the field the scenario's name is typed in.
 pub const NAME_FIELD: &str = "scenario name";
@@ -122,15 +123,21 @@ impl Draft {
         Ok(path)
     }
 
-    /// Ten fighters of `side`, stepped back until there is room.
-    pub fn add_group(&mut self, side: Side) {
+    /// Ten fighters of `kind` on `side`, stepped back until there is
+    /// room. The type is chosen by the button that was pressed, never
+    /// a silent default: a new group is the type it says it is.
+    pub fn add_group(&mut self, side: Side, kind: TroopKind) {
         let colour = if side == Side::Blue { "blue" } else { "red" };
         let facing = if side == Side::Blue { -1.0 } else { 1.0 };
         let group = Group {
-            id: self.free_id(colour),
+            id: self.free_id(&format!("{colour}-{}s", kind.name())),
             side,
             count: 10,
-            class: Default::default(),
+            class: match kind {
+                TroopKind::Shield => Class::Shield,
+                TroopKind::Warrior => Class::Warrior,
+                TroopKind::Archer => Class::Archer,
+            },
             levels: vec![1],
             skill: (0.2, 0.2),
             at: Vec2::new(3.0 * facing, 0.0),
@@ -253,6 +260,23 @@ pub enum Asked {
     Discard,
 }
 
+/// How many of each type a side has in the draft, for the summary line
+/// and the add buttons' counts.
+pub fn counts(draft: &Draft, side: Side) -> [(TroopKind, u32); 3] {
+    TroopKind::ALL.map(|kind| {
+        (
+            kind,
+            draft
+                .file
+                .groups
+                .iter()
+                .filter(|g| g.side == side && g.class.troop() == kind)
+                .map(|g| u32::from(g.count))
+                .sum(),
+        )
+    })
+}
+
 /// The Editor tab.
 pub fn show(ui: &mut egui::Ui, draft: &mut Draft, watch_error: Option<&str>) -> Option<Asked> {
     let mut asked = None;
@@ -268,6 +292,30 @@ pub fn show(ui: &mut egui::Ui, draft: &mut Draft, watch_error: Option<&str>) -> 
             .desired_width(f32::INFINITY);
         ui.add(field);
     });
+    // The whole draft in one line, so what is missing is obvious.
+    for side in [Side::Blue, Side::Red] {
+        let name = if side == Side::Blue { "Blue" } else { "Red" };
+        let told: Vec<String> = counts(draft, side)
+            .iter()
+            .map(|(kind, n)| format!("{n} {}s", kind.name()))
+            .collect();
+        ui.weak(format!("{name}: {}", told.join(" · ")));
+    }
+    ui.label("Add a group of ten, then set its count in its box:");
+    for side in [Side::Blue, Side::Red] {
+        let name = if side == Side::Blue { "Blue" } else { "Red" };
+        ui.horizontal_wrapped(|ui| {
+            for (kind, n) in counts(draft, side) {
+                if ui
+                    .button(format!("+ {name} {}s ({n})", kind.name()))
+                    .clicked()
+                {
+                    draft.add_group(side, kind);
+                }
+            }
+        });
+    }
+    ui.separator();
     let mut copy = None;
     let mut remove = None;
     for at in 0..draft.file.groups.len() {
@@ -282,14 +330,7 @@ pub fn show(ui: &mut egui::Ui, draft: &mut Draft, watch_error: Option<&str>) -> 
     if let Some(at) = remove {
         draft.remove_group(at);
     }
-    ui.horizontal(|ui| {
-        if ui.button("+ Blue group").clicked() {
-            draft.add_group(Side::Blue);
-        }
-        if ui.button("+ Red group").clicked() {
-            draft.add_group(Side::Red);
-        }
-    });
+    ui.weak("Play it fights the draft as written; Save keeps it as a scenario.");
     ui.separator();
     ui.horizontal_wrapped(|ui| {
         if ui.add(egui::Button::selectable(true, "Play it")).clicked() {
@@ -368,6 +409,30 @@ fn group(
                     slot: 0,
                 });
             }
+        });
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.label("type");
+        for kind in TroopKind::ALL {
+            let chosen = group.class.troop() == kind;
+            if ui
+                .add(egui::Button::selectable(
+                    chosen,
+                    format!("{}s", kind.name()),
+                ))
+                .clicked()
+            {
+                group.class = match kind {
+                    TroopKind::Shield => Class::Shield,
+                    TroopKind::Warrior => Class::Warrior,
+                    TroopKind::Archer => Class::Archer,
+                };
+            }
+        }
+        ui.weak(match group.class.troop() {
+            TroopKind::Shield => "front line, holds ground",
+            TroopKind::Warrior => "closes and fights",
+            TroopKind::Archer => "shoots from behind",
         });
     });
     ui.horizontal_wrapped(|ui| {
@@ -552,7 +617,7 @@ mod tests {
     fn an_edited_scenario_saved_and_loaded_is_the_same_fight() {
         let folder = temporary("edit");
         let mut draft = shipped("duel");
-        draft.add_group(Side::Red);
+        draft.add_group(Side::Red, TroopKind::Warrior);
         draft.copy_group(0);
         draft.file.groups[2].skill = (0.1, 0.9);
         draft.file.groups[2].shape = Shape::Wedge { spacing: 1.5 };
@@ -566,6 +631,19 @@ mod tests {
         "mine".clone_into(&mut wanted.name);
         assert_eq!(wanted.spawns.len(), 13);
         assert_eq!(loaded.expand(7), wanted);
+    }
+
+    #[test]
+    fn added_groups_are_the_type_the_button_said() {
+        let mut draft = shipped("duel");
+        draft.add_group(Side::Blue, TroopKind::Archer);
+        draft.add_group(Side::Red, TroopKind::Shield);
+        let added = &draft.file.groups[draft.file.groups.len() - 2..];
+        assert_eq!(added[0].class.troop(), TroopKind::Archer);
+        assert_eq!(added[1].class.troop(), TroopKind::Shield);
+        assert!(added[0].id.contains("archers"), "id: {}", added[0].id);
+        assert_eq!(counts(&draft, Side::Blue)[2], (TroopKind::Archer, 10));
+        assert_eq!(draft.file.validate(), Ok(()));
     }
 
     #[test]
@@ -587,8 +665,8 @@ mod tests {
     fn added_and_copied_groups_find_room() {
         let mut draft = shipped("recruit-in-forty");
         draft.copy_group(0);
-        draft.add_group(Side::Blue);
-        draft.add_group(Side::Red);
+        draft.add_group(Side::Blue, TroopKind::Shield);
+        draft.add_group(Side::Red, TroopKind::Warrior);
         assert_eq!(draft.file.validate(), Ok(()));
         draft.remove_group(0);
         assert_eq!(draft.file.player, None, "you stayed in a group that went");
@@ -631,8 +709,8 @@ mod tests {
     fn a_group_added_to_a_side_left_empty_disturbs_no_other() {
         let mut draft = shipped("duel");
         draft.remove_group(1);
-        draft.add_group(Side::Blue);
-        draft.add_group(Side::Red);
+        draft.add_group(Side::Blue, TroopKind::Shield);
+        draft.add_group(Side::Red, TroopKind::Warrior);
         assert_eq!(draft.file.validate(), Ok(()));
         let red = draft.file.groups[2].at;
         assert_eq!(red, Vec2::new(3.0, 0.0), "the red group was stepped back");

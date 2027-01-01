@@ -270,3 +270,47 @@ pub(crate) fn json(name: &str, columns: &[Column], seed: u64, fights: u32, args:
         runs.join(",")
     )
 }
+
+/// The M6 gate table as data: same rows as `gate_text`.
+pub(crate) fn gate_json(
+    name: &str,
+    rows: &[(
+        sim::fun::gate::Arm,
+        sim::fun::gate::Seat,
+        sim::fun::gate::ArmResult,
+    )],
+    seed: u64,
+    fights: u32,
+) -> String {
+    use sim::fun::gate::{per_minute, phase_agency};
+    let num = |v: Option<f64>| v.map_or_else(|| "null".to_owned(), |v| format!("{v:.6}"));
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|(arm, seat, r)| {
+            let f = &r.facts;
+            format!(
+                r#"{{"arm":{},"seat":{},"win_rate":{:.6},"win_low":{:.6},"win_high":{:.6},"blue_dead_share":{:.6},"exchange":{:.6},"median_seconds":{:.3},"contact_agency_a_minute":{},"approach_agency_a_minute":{},"command_actions_a_minute":{},"overrides_a_minute":{},"adoptions_a_minute":{},"executed_order_changes":{:.6},"order_latency_ticks":{:.3}}}"#,
+                quoted(arm.name()),
+                quoted(seat.name()),
+                r.win_rate,
+                r.win_low,
+                r.win_high,
+                r.blue_dead_share,
+                r.exchange,
+                r.median_seconds,
+                num(phase_agency(f, 1)),
+                num(phase_agency(f, 0)),
+                num(per_minute(f.command_actions, f)),
+                num(per_minute(f.overrides, f)),
+                num(per_minute(f.adoptions, f)),
+                r.executed_order_changes,
+                r.order_latency_ticks,
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"scenario":{},"first_seed":{seed},"fights":{fights},"gate":[{}]}}"#,
+        quoted(name),
+        rows.join(",")
+    )
+}

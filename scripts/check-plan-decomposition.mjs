@@ -161,9 +161,9 @@ function planProblems(rel, milestone, text) {
   if ([...rows.keys()].some(walk)) fail("the dependencies form a cycle; they must be a DAG");
 
   for (const [part, row] of rows) {
-    const branch = new RegExp(`claude/m${milestone}-part${part}-[a-z0-9-]+`).test(row[5]);
+    const branch = new RegExp(`(?:claude|sunny)/m${milestone}-part${part}-[a-z0-9-]+`).test(row[5]);
     if (!branch)
-      fail(`part ${part}: Worktree / branch must name its slot and \`claude/m${milestone}-part${part}-<slug>\``);
+      fail(`part ${part}: Worktree / branch must name its slot and \`claude/m${milestone}-part${part}-<slug>\` or \`sunny/m${milestone}-part${part}-<slug>\``);
     if (!/red/i.test(row[6]) || !/(hash|matrix|scoped|test|picture|perf|fun)/i.test(row[6]))
       fail(`part ${part}: acceptance must name its red-first test and its scoped, hash or matrix evidence`);
     const context = Number(/(\d+)\s*files?\b/.exec(row[7])?.[1]);

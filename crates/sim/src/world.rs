@@ -1,4 +1,16 @@
 //! The whole fight, advanced one fixed step at a time.
+//!
+//! M6 part 2: squad state lives here. Squads are command groupings
+//! (membership, anchor, order, target policy); orders are the only
+//! command language and execute at a commitment tick set by the squad's
+//! own reaction stats, so re-issuing costs time and nerve instead of
+//! being free. Intent adoption is the invariant that the AI accepts the
+//! player's intent as its own: a captain's order is adopted wholesale
+//! (`OrderAdopted`) and never countermanded, while a possessed soldier's
+//! chosen target is adopted as fact (`FactAdopted`) and accounted for
+//! through claimed targets, never copied by the whole squad. Breaking
+//! rank is priced positionally (dressed homes, the engagement rules),
+//! never forbidden and never dragged back.
 
 use std::collections::VecDeque;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -6,33 +18,63 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use glam::Vec2;
 
 use crate::bodies;
+use crate::breath::{VerbBook, VerbState, apply_verb};
 use crate::combat::{self, Event};
 use crate::command::Command;
+use crate::company::{
+    Ablations, AdoptionEvent, AdoptionKind, Anchor, AuraField, AuraSourceId, CompanySnapshot,
+    Squad, SquadId, SquadOrder, TargetPolicy, Verb,
+};
 use crate::fighter::{Fighter, FighterId, Side, Stance};
 use crate::scenario::{Objective, Scenario};
 use crate::skills;
-use crate::stats::{self, class_base};
-use crate::troops::{Order, TroopKind};
+use crate::stats::aura::{self, AuraEngine, ResolvedAura};
+use crate::stats::{self, aura_source_for, class_base};
+use crate::troops::{Order, TroopKind, troop};
 use crate::tuning::Tuning;
+
+mod autonomy;
+mod company;
+mod field;
+mod grouping;
+mod hash;
+mod orders;
+mod placement;
+mod targeting;
+pub use orders::Seen;
+use orders::company_sized;
+
+use hash::{
+    hash_fighter, hash_squad_order, hash_vector, hash_verb_state, legacy_order_of, squad_order_of,
+};
 
 pub const STEPS_PER_SECOND: u16 = 60;
 
 /// Steps of each fighter's past that are kept: enough for the slowest reaction.
 const HISTORY: usize = 25;
 
-/// What can be seen of a fighter from outside.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Seen {
-    pub pos: Vec2,
-    /// Metres per second over the step that ended here.
-    pub vel: Vec2,
-    pub facing: Vec2,
-    pub stance: Stance,
-    pub stamina: f32,
-    pub health: f32,
-    pub pinned: bool,
-    /// Neither pinned nor resting from a pin.
-    pub pinnable: bool,
+/// What a squad carries beside the part 1 contract shape: the order
+/// actually executing while a newer one is committed, the fire and
+/// shield toggles that ride beside the movement order, claimed targets,
+/// and the legacy per-type view older readers still ask for.
+#[derive(Clone, Debug, Default)]
+struct SquadExtra {
+    executing: SquadOrder,
+    /// Orders committed but not yet landed, with their ticks. A
+    /// movement order and the fire/shield toggles queue separately,
+    /// so locking shields never cancels an advance.
+    pending: Vec<(SquadOrder, u32)>,
+    hold_fire: bool,
+    shield_wall: bool,
+    fire_anyway: bool,
+    /// The legacy order this squad's type reads as, where it differs
+    /// from a plain translation (`None` default, `Reserve`).
+    legacy: Option<Option<Order>>,
+    claims: Vec<(FighterId, FighterId)>,
+    executed_changes: u32,
+    /// Facing the commander ordered for the current anchor: the
+    /// centre of the arc autonomy may rotate within.
+    ordered_facing: Vec2,
 }
 
 pub struct World {
@@ -49,10 +91,27 @@ pub struct World {
     pub field_arrows: Vec<Vec2>,
     /// Every friendly projectile hit, shooter then victim, for the report.
     pub friendly_hits: Vec<(FighterId, FighterId)>,
-    /// Orders by side, then troop type. `None` is the type's default behavior.
-    orders: [[Option<Order>; 3]; 2],
-    /// Whether each side's type may fire with a friend at risk. Default: hold fire.
-    fire_anyway: [[bool; 3]; 2],
+    /// Command groupings, in id order. A fighter is in at most one.
+    squads: Vec<Squad>,
+    /// Parallel to `squads`, same index.
+    squad_extra: Vec<SquadExtra>,
+    /// Every adoption so far, oldest first.
+    adoptions: Vec<AdoptionEvent>,
+    /// Measurement arms (M6 part 7); all on is the game.
+    pub ablations: Ablations,
+    /// Verb cooldowns and actions under way, one per fighter (part 5
+    /// wiring: a verb on a command resolves in the step, player or AI).
+    verb_states: Vec<VerbState>,
+    /// Aura sources live now, resolved to places (part 4 field, part 5
+    /// consumption: latency, correction, discipline, nerve, recovery).
+    aura_sources: Vec<ResolvedAura>,
+    /// Per-fighter aura fields from the last refresh, at fighter ids.
+    aura_fields: Vec<AuraField>,
+    /// Source-loss shock bookkeeping.
+    aura_engine: AuraEngine,
+    /// Whether squad state has moved since spawn, so the hash covers it
+    /// only then and untouched fights hash as they did.
+    company_touched: bool,
     /// Arrows loosed so far; part of each arrow's dice seed.
     pub(crate) shots: u64,
     pub line_fight: bool,
@@ -63,6 +122,11 @@ pub struct World {
     pub(crate) commands_snapshot: Vec<Command>,
     /// Steps taken so far.
     pub tick: u32,
+    /// Whether the battle has started. Before it, squads are placed
+    /// (`place_squad_before_battle` teleports and dresses at once);
+    /// the first step, or `start_battle`, ends the placement phase
+    /// and orders queue through commitment as usual.
+    battle_started: bool,
     pub seed: u64,
     /// Room for what a step works out on the way. Nothing in them outlives it.
     moving: bodies::Buffers,
@@ -72,7 +136,7 @@ pub struct World {
 impl World {
     /// Blue starts facing +x and Red -x.
     pub fn new(scenario: &Scenario, tuning: Tuning, seed: u64) -> World {
-        let fighters = (0u32..)
+        let fighters: Vec<Fighter> = (0u32..)
             .zip(&scenario.spawns)
             .map(|(id, spawn)| {
                 let abilities = spawn.abilities.unwrap_or_else(|| class_base(spawn.troop));
@@ -138,19 +202,30 @@ impl World {
                     opportunity_left: 0,
                     move_speed: 0.0,
                     breath_broke: false,
+                    order_compliance: 0.0,
+                    order_anchor_score: 0.0,
+                    order_role_score: 0.0,
+                    order_order_score: 0.0,
+                    order_buff: false,
+                    squad_coherence: 0.0,
+                    shield_wall_locked: false,
+                    lunge_swing: false,
+                    lunge_left: 0,
+                    arc_left: 0,
+                    routed_steps: 0,
+                    escaped: false,
                 }
             })
             .collect();
-        let mut orders = [[None; 3]; 2];
-        let mut fire_anyway = [[false; 3]; 2];
-        for spawn in &scenario.spawns {
-            if spawn.order.is_some() {
-                orders[side_index(spawn.side)][spawn.troop.index()] = spawn.order;
-            }
-            if spawn.fire_anyway {
-                fire_anyway[side_index(spawn.side)][spawn.troop.index()] = true;
-            }
-        }
+        let (squads, squad_extra) = grouping::group_squads(&fighters, &scenario.spawns);
+        let verb_states = vec![VerbState::default(); fighters.len()];
+        let aura_engine = AuraEngine::new(tuning.aura.clone());
+        // Company and mixed battles rout and rally whether or not the
+        // scenario calls itself a line fight (M6 playtest: nerve was
+        // never visible there). Both sides must field a company: a
+        // lone champion against twenty is not a line fight, and the
+        // champion does not rout. Duels stay inert.
+        let line_fight = scenario.line_fight || company_sized(scenario, &tuning);
         let mut world = World {
             history: VecDeque::with_capacity(HISTORY),
             stats_tuning: tuning.clone(),
@@ -159,35 +234,32 @@ impl World {
             projectiles: Vec::new(),
             field_arrows: Vec::new(),
             friendly_hits: Vec::new(),
-            orders,
-            fire_anyway,
+            squads,
+            squad_extra,
+            adoptions: Vec::new(),
+            ablations: Ablations::default(),
+            verb_states,
+            aura_sources: Vec::new(),
+            aura_fields: Vec::new(),
+            aura_engine,
+            company_touched: false,
             shots: 0,
-            line_fight: scenario.line_fight,
+            line_fight,
             objective: scenario.objective,
             hold_ticks: [0; 2],
             objective_winner: None,
             rout_winner: None,
             commands_snapshot: Vec::new(),
             tick: 0,
+            battle_started: false,
             seed,
             moving: bodies::Buffers::default(),
             striking: combat::Buffers::default(),
         };
+        world.refresh_aura();
+        world.refresh_order_states(&[]);
         world.remember(&[]);
         world
-    }
-
-    /// Takes `who` out before the first step, as though never there, but keeps its
-    /// place in the list, so that everyone else keeps their id and so their dice.
-    pub(crate) fn withdraw(&mut self, who: FighterId) {
-        let at = usize::try_from(who.0).ok();
-        if let Some(f) = at.and_then(|i| self.fighters.get_mut(i)) {
-            f.stance = Stance::Down;
-            f.health = 0.0;
-            // No one may see it as it was before.
-            self.history.clear();
-            self.remember(&[]);
-        }
     }
 
     /// `who` as they were `steps_ago` steps ago, 0 being now. The oldest kept if
@@ -230,44 +302,70 @@ impl World {
     /// Advances one step. `commands` holds each fighter's at its id (see
     /// `command::orders`); a fighter past its end does nothing. What happens is
     /// added to `events`, which is not emptied first.
-    /// The order in force for one side's type, if any.
-    pub fn order(&self, side: Side, kind: TroopKind) -> Option<Order> {
-        self.orders[side_index(side)][kind.index()]
-    }
-
-    pub fn set_order(&mut self, side: Side, kind: TroopKind, order: Order) {
-        self.orders[side_index(side)][kind.index()] = Some(order);
-    }
-
-    pub fn fire_anyway(&self, side: Side, kind: TroopKind) -> bool {
-        self.fire_anyway[side_index(side)][kind.index()]
-    }
-
-    pub fn set_fire_anyway(&mut self, side: Side, kind: TroopKind, anyway: bool) {
-        self.fire_anyway[side_index(side)][kind.index()] = anyway;
-    }
-
     pub fn step(&mut self, commands: &[Command], events: &mut Vec<Event>) {
+        // Stepping is fighting: the placement phase ends here even
+        // when nobody called `start_battle` first.
+        self.battle_started = true;
         self.refresh_stats();
-        self.commands_snapshot.clear();
-        self.commands_snapshot.extend_from_slice(commands);
         // Orders ride on commands, so a player and the AI give them the same way.
-        for f in &self.fighters {
-            let command = crate::command::of(commands, f.id);
+        for (index, command) in commands.iter().enumerate() {
+            let Some(f) = self.fighters.get(index).map(|f| (f.id, f.side)) else {
+                continue;
+            };
+            let (f_id, f_side) = f;
+            let command = *command;
             if let Some((kind, order)) = command.order {
-                self.orders[side_index(f.side)][kind.index()] = Some(order);
+                self.set_order(f_side, kind, order);
             }
             if let Some((kind, anyway)) = command.fire_anyway {
-                self.fire_anyway[side_index(f.side)][kind.index()] = anyway;
+                self.set_fire_anyway(f_side, kind, anyway);
+            }
+            if let Some((squad, order)) = command.squad_order {
+                self.issue_squad_order(squad, order);
+            }
+            if let Some((squad, policy)) = command.squad_policy {
+                self.set_target_policy(squad, policy);
+            }
+            if let Some((squad, kind)) = command.split_squad {
+                let members: Vec<FighterId> = self
+                    .squad(squad)
+                    .map(|s| {
+                        s.members
+                            .iter()
+                            .copied()
+                            .filter(|id| {
+                                self.fighters
+                                    .get(usize::try_from(id.0).unwrap_or(usize::MAX))
+                                    .is_some_and(|m| m.troop == kind)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.split_squad(squad, &members);
+            }
+            if let Some((into, from)) = command.merge_squads {
+                self.merge_squads(into, from);
+            }
+            if let Some(target) = command.adopt_target {
+                self.adopt_fact(f_id, target);
+            }
+            if let Some(Verb::PersonalShot {
+                target: Some(target),
+                ..
+            }) = command.verb
+            {
+                // Her shot, her target: a fact for the squad to account
+                // for, never an order it copies. Player trumps policy.
+                self.adopt_fact(f_id, target);
             }
         }
-        for f in &mut self.fighters {
-            f.prev_pos = f.pos;
-        }
-        combat::advance_stances(&mut self.fighters, commands, &self.tuning, events);
-        combat::apply_commands(&mut self.fighters, commands, &self.tuning, events);
+        self.land_orders();
+        self.refresh_order_states(commands);
+        let effective = self.effective_commands(commands, events);
+        combat::advance_stances(&mut self.fighters, &effective, &self.tuning, events);
+        combat::apply_commands(&mut self.fighters, &effective, &self.tuning, events);
         let knocked = &mut self.moving.knocked;
-        bodies::move_fighters(&mut self.fighters, commands, &self.tuning, knocked);
+        bodies::move_fighters(&mut self.fighters, &effective, &self.tuning, knocked);
         bodies::separate(
             &mut self.fighters,
             self.tuning.body_radius,
@@ -275,10 +373,32 @@ impl World {
         );
         // Before the blows, so that a new pin holds for its full count of steps.
         combat::advance_pins(&mut self.fighters, &self.tuning);
-        combat::resolve_hits(&mut self.fighters, &self.tuning, events, &mut self.striking);
-        crate::arrows::loose_and_fly(self, events);
+        let book = VerbBook {
+            states: &self.verb_states,
+            rows: &self.tuning.verbs,
+        };
+        combat::resolve_verbs(
+            &mut self.fighters,
+            book,
+            &self.tuning,
+            events,
+            &mut self.striking,
+        );
+        // Arrows read the snapshot for the shot being loosed.
+        self.commands_snapshot = effective;
+        let verb_states = std::mem::take(&mut self.verb_states);
+        let verb_rows = self.tuning.verbs;
+        let book = VerbBook {
+            states: &verb_states,
+            rows: &verb_rows,
+        };
+        crate::arrows::loose_and_fly_verbs(self, book, events);
+        self.verb_states = verb_states;
         crate::line::update(self, events);
-        combat::regenerate(&mut self.fighters, &self.tuning, events);
+        crate::breath::regenerate(&mut self.fighters, &self.tuning, &self.aura_fields, events);
+        self.follow_anchors();
+        self.prune_claims();
+        self.refresh_aura();
         self.tick = self.tick.saturating_add(1);
         // Lent out, as `remember` needs the whole world, and put back.
         let knocked = std::mem::take(&mut self.moving.knocked);
@@ -347,10 +467,18 @@ impl World {
             projectiles,
             field_arrows,
             friendly_hits,
-            orders,
-            fire_anyway,
+            squads,
+            squad_extra,
+            adoptions,
+            ablations,
+            verb_states,
+            aura_sources: _,
+            aura_fields: _,
+            aura_engine,
+            company_touched,
             shots,
             tick,
+            battle_started,
             seed: _,
             moving: _,
             striking: _,
@@ -363,6 +491,11 @@ impl World {
         } = self;
         let mut hasher = DefaultHasher::new();
         tick.hash(&mut hasher);
+        // Started at tick 0 is the one state the tick does not imply;
+        // hashing only it keeps every stepped fight's hash as it was.
+        if *battle_started && *tick == 0 {
+            battle_started.hash(&mut hasher);
+        }
         for f in fighters {
             hash_fighter(f, &mut hasher);
         }
@@ -384,152 +517,80 @@ impl World {
                 p.height.to_bits().hash(&mut hasher);
             }
         }
-        if orders.iter().flatten().any(Option::is_some)
-            || fire_anyway.iter().flatten().any(|&anyway| anyway)
+        // Squad state is hashed once it has moved since spawn; the
+        // spawn grouping follows from the fighters hashed above, and
+        // scripted spawn orders hash through the legacy reading below,
+        // so an untouched fight hashes as it did before M6.
+        let legacy_orders: Vec<Option<Order>> = [Side::Blue, Side::Red]
+            .into_iter()
+            .flat_map(|side| TroopKind::ALL.into_iter().map(move |kind| (side, kind)))
+            .map(|(side, kind)| {
+                squads
+                    .iter()
+                    .position(|squad| {
+                        squad.side == side
+                            && squad.members.iter().any(|id| {
+                                fighters
+                                    .get(usize::try_from(id.0).unwrap_or(usize::MAX))
+                                    .is_some_and(|f| f.troop == kind)
+                            })
+                    })
+                    .and_then(|at| match squad_extra[at].legacy {
+                        Some(legacy) => legacy,
+                        None => Some(legacy_order_of(squad_extra[at].executing)),
+                    })
+            })
+            .collect();
+        let any_fire_anyway = squad_extra.iter().any(|extra| extra.fire_anyway);
+        if legacy_orders.iter().any(Option::is_some) || any_fire_anyway {
+            legacy_orders.hash(&mut hasher);
+            for extra in squad_extra {
+                extra.fire_anyway.hash(&mut hasher);
+            }
+        }
+        if *company_touched {
+            for (squad, extra) in squads.iter().zip(squad_extra) {
+                squad.id.hash(&mut hasher);
+                squad.side.hash(&mut hasher);
+                squad.members.hash(&mut hasher);
+                hash_vector(squad.anchor.pos, &mut hasher);
+                hash_vector(squad.anchor.facing, &mut hasher);
+                squad.anchor.width.to_bits().hash(&mut hasher);
+                hash_squad_order(squad.order, &mut hasher);
+                squad.target_policy.hash(&mut hasher);
+                (squad.issued_tick, squad.commitment_until).hash(&mut hasher);
+                hash_squad_order(extra.executing, &mut hasher);
+                for (order, lands) in &extra.pending {
+                    hash_squad_order(*order, &mut hasher);
+                    lands.hash(&mut hasher);
+                }
+                (extra.hold_fire, extra.shield_wall, extra.executed_changes).hash(&mut hasher);
+                extra.claims.hash(&mut hasher);
+            }
+            adoptions.hash(&mut hasher);
+            if *ablations != Ablations::default() {
+                ablations.hash(&mut hasher);
+            }
+        }
+        // Verb bookkeeping and source-loss shocks change what can
+        // happen next, so they hash when there is any. Aura fields and
+        // sources follow from the fighters and tuning hashed above.
+        if verb_states
+            .iter()
+            .any(|state| *state != VerbState::default())
         {
-            orders.hash(&mut hasher);
-            fire_anyway.hash(&mut hasher);
+            for state in verb_states {
+                hash_verb_state(state, &mut hasher);
+            }
+        }
+        if !aura_engine.shocks().is_empty() {
+            aura_engine.shocks().hash(&mut hasher);
         }
         if *line_fight {
             (hold_ticks, objective_winner, rout_winner).hash(&mut hasher);
         }
         hasher.finish()
     }
-}
-
-fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
-    // Naming every field means a new one does not compile until it is hashed.
-    let Fighter {
-        id,
-        side,
-        troop,
-        home: _,
-        arrows_left,
-        arrows_replenished,
-        shot_left,
-        level,
-        ai_skill,
-        // Like the tuning, what a fighter is given, and nothing changes it.
-        stands: _,
-        pos,
-        prev_pos,
-        facing,
-        health,
-        guard,
-        stamina,
-        stance,
-        since_guard_hit,
-        since_stamina_use,
-        guard_was_held,
-        guard_age,
-        guard_cooldown_left,
-        remembered,
-        struck,
-        slipped,
-        recoil,
-        pinned_left,
-        knock,
-        knock_left,
-        pin_immune_left,
-        slowed_left,
-        target,
-        skills,
-        abilities,
-        modifiers,
-        stats: _,
-        swing_primary,
-        nerve,
-        routed,
-        engaged,
-        opportunity_left,
-        // Follows from the last command and stance, as the commands
-        // snapshot does; its effect (no recovery) is in the pools.
-        move_speed: _,
-        // Set and cleared within one step; always false between steps.
-        breath_broke: _,
-    } = fighter;
-    // Only when there is one, so that a fight without stickiness hashes as it did.
-    if let Some(target) = target {
-        target.hash(hasher);
-    }
-    (id, side, level, remembered).hash(hasher);
-    if *troop != TroopKind::Warrior || *arrows_left > 0 || *shot_left > 0 {
-        (troop, arrows_left, shot_left, arrows_replenished).hash(hasher);
-    }
-    (struck, slipped, recoil).hash(hasher);
-    (pinned_left, pin_immune_left, knock_left).hash(hasher);
-    // Only while slowed, so fights without the arrow slow hash as they did.
-    if *slowed_left > 0 {
-        slowed_left.hash(hasher);
-    }
-    if !skills.is_empty() {
-        skills.hash(hasher);
-    }
-    // Only off the class base, so a default fight hashes as it did before
-    // stats existed. The derived sheet follows from these and the tuning.
-    if *abilities != class_base(*troop) || !modifiers.is_empty() {
-        abilities.hash(hasher);
-        for m in modifiers {
-            m.field.hash(hasher);
-            m.add.to_bits().hash(hasher);
-            m.mult.to_bits().hash(hasher);
-        }
-    }
-    // Splash bookkeeping matters only where splash is not the old
-    // full-damage-to-everyone-in-the-arc.
-    if swing_primary.is_some()
-        && (fighter.stats.heavy_splash_share < 1.0 || fighter.stats.quick_splash_share < 1.0)
-    {
-        swing_primary.hash(hasher);
-    }
-    if *routed || *engaged || *nerve < 99.9 {
-        (nerve.to_bits(), routed, engaged, opportunity_left).hash(hasher);
-    }
-    hash_vector(*knock, hasher);
-    (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
-    if *troop == TroopKind::Shield && (*guard_age > 0 || *guard_cooldown_left > 0) {
-        (guard_age, guard_cooldown_left).hash(hasher);
-    }
-    for number in [ai_skill, health, guard, stamina] {
-        number.to_bits().hash(hasher);
-    }
-    for vector in [pos, prev_pos, facing] {
-        hash_vector(*vector, hasher);
-    }
-    std::mem::discriminant(stance).hash(hasher);
-    match *stance {
-        Stance::Ready | Stance::Guarding | Stance::Down => {}
-        Stance::WindUp { kind, elapsed } => (kind, elapsed).hash(hasher),
-        Stance::Active { kind, left } => (kind, left).hash(hasher),
-        Stance::Recovery { left } | Stance::Staggered { left } | Stance::Broken { left } => {
-            left.hash(hasher);
-        }
-        Stance::Dodging { dir, left } => {
-            hash_vector(dir, hasher);
-            left.hash(hasher);
-        }
-        Stance::Drawing {
-            left,
-            arcing,
-            aim,
-            drawn,
-            held,
-        } => {
-            (left, arcing, drawn, held).hash(hasher);
-            hash_vector(aim, hasher);
-        }
-    }
-}
-
-fn side_index(side: Side) -> usize {
-    match side {
-        Side::Blue => 0,
-        Side::Red => 1,
-    }
-}
-
-fn hash_vector(vector: Vec2, hasher: &mut DefaultHasher) {
-    (vector.x.to_bits(), vector.y.to_bits()).hash(hasher);
 }
 
 #[cfg(test)]

@@ -1,0 +1,20 @@
+// Guards and archers: a few high-level guards - 5 shields of
+// levels 9 and 7, a level 7 warrior on each flank - protecting 6
+// level 3 archers against 24 level 1 warriors charging. Starts
+// paused in the command seat. The guards win this if they are
+// ordered to meet the charge in front of the archers; left
+// holding rank they are ground down and the archers are overrun.
+// Q is the command seat, E selects the next squad, X advance,
+// B charge, G fire/hold fire, H shield wall; Alt+click or Enter
+// possesses a soldier, Q again to come back with orders standing.
+(
+    version: 1, line_fight: true,
+    groups: [
+        (id: "blue-shields", side: Blue, count: 5, class: Shield, levels: [9, 7], order: Some(Hold), at: (-3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors-north", side: Blue, count: 1, class: Warrior, levels: [7], order: Some(Hold), at: (-3.8, 4.8), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors-south", side: Blue, count: 1, class: Warrior, levels: [7], order: Some(Hold), at: (-3.8, -4.8), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 24, class: Warrior, levels: [1], order: Some(Advance), at: (11.0, 0.0), shape: Line(ranks: 3, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-shields", slot: 0)),
+)

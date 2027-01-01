@@ -128,3 +128,11 @@ On a rate limit, drop one tier and note it. Never retry in a loop.
 `/next-prompt` writes it. Hand off after planning, before the close, and mid-build only past about
 200k of context and never while a subagent is running. A fresh session is cheaper than carrying a long
 one, because every call re-reads everything before it.
+
+## Verification tiers (Mitchell, 2026-12-31)
+
+Fast feedback loops: scale verification to change size and impact.
+UI/docs: lint plus targeted tests. Gameplay tweak: targeted sim tests
+plus the win-matrix CI subset for relevant matchups. Full matrix and
+full suite only at gate, merge, or nightly. Enough build and
+no-regression evidence to playtest; do not run everything for a tweak.

@@ -1,0 +1,190 @@
+//! Broken nerve, decided battles and stale targets (PR64 fix part
+//! B, split from `ai.rs` for the code-size cap): the commands that
+//! override an order, and the validity check that breaks the think
+//! cadence. Same ownership as `ai.rs`.
+
+use super::*;
+
+/// A swing under way: a press remembered, a stance mid-blow, or a
+/// dash travelling to its strike (the stance reads Ready through
+/// the dash, so without this the place frees mid-dash and a third
+/// attacker joins a pinned champion).
+pub(super) fn swinging(world: &World, own: &Fighter) -> bool {
+    own.remembered.is_some()
+        || world.dashing(own.id)
+        || matches!(
+            own.stance,
+            Stance::WindUp { .. } | Stance::Active { .. } | Stance::Recovery { .. }
+        )
+}
+
+/// Nerve broken: squad orders, target policy and the anchor are all
+/// ignored until the rally conditions in `line.rs` are met. Run for
+/// home ground; at home with an enemy still close, keep running
+/// from him. No fighting on the way, and facing the run, not the
+/// enemy: a rout at backward pace is a chase that never ends. A
+/// draw in progress is let down (guard cancels it), never loosed
+/// on the run. `None` when this soldier is not routed.
+pub(super) fn routed_command(
+    world: &World,
+    own: &Fighter,
+    mind: &mut Mind,
+    places: &mut [u8],
+) -> Option<Command> {
+    if !own.routed || own.stands {
+        return None;
+    }
+    mind.target = None;
+    mind.intent = Intent::HangBack;
+    release_place(world, own, mind, places);
+    let home = own.home - own.pos;
+    let nearest_enemy = world
+        .fighters
+        .iter()
+        .filter(|f| f.side != own.side && f.stance != Stance::Down)
+        .min_by(|a, b| own.pos.distance(a.pos).total_cmp(&own.pos.distance(b.pos)));
+    let mv = if home.length() > 1.0 {
+        home.normalize_or_zero()
+    } else if let Some(enemy) = nearest_enemy
+        && own.pos.distance(enemy.pos) < world.tuning.nerve.rally_enemy_clear_metres
+    {
+        (own.pos - enemy.pos).normalize_or_zero()
+    } else {
+        Vec2::ZERO
+    };
+    Some(Command {
+        face: if mv == Vec2::ZERO { own.facing } else { mv },
+        mv,
+        guard: matches!(own.stance, Stance::Drawing { .. }),
+        ..Command::default()
+    })
+}
+
+/// The battle is decided — rout, objective or one side down. The
+/// sandbox keeps stepping past `is_over`, and nobody keeps firing
+/// into a beaten side or at empty ground: dress at the slot, let
+/// any draw down, loose nothing. `None` while the battle stands.
+pub(super) fn decided_command(
+    world: &World,
+    own: &Fighter,
+    mind: &mut Mind,
+    places: &mut [u8],
+) -> Option<Command> {
+    if !world.is_over() {
+        return None;
+    }
+    mind.target = None;
+    mind.intent = Intent::HangBack;
+    release_place(world, own, mind, places);
+    let slot = execution::dressed_slot(world, own);
+    Some(Command {
+        face: slot - own.pos,
+        mv: execution::correction_mv(world, own, slot),
+        guard: matches!(own.stance, Stance::Drawing { .. }),
+        ..Command::default()
+    })
+}
+
+/// Whether target choice must be re-evaluated this step for
+/// validity, breaking the think cadence: the held target has
+/// fallen or routed (without a charge), or — for a bow — is no
+/// longer shootable while a shootable enemy stands. A first pick
+/// is checked too: the nearest man behind a friend's lane, or
+/// past bow range, does not become the target while a shootable
+/// enemy stands. Validity is not indiscipline, so the caller rolls
+/// no off-policy swap against it.
+pub(super) fn validity_pick(
+    world: &World,
+    own: &Fighter,
+    mind: &Mind,
+    purpose: Purpose,
+    nearest: Option<&Enemy>,
+) -> bool {
+    let chase_routed = purpose == Purpose::Charge;
+    let shootable_alternative = |except: Option<FighterId>| {
+        troop(own.troop).has_bow
+            && world.fighters.iter().any(|f| {
+                Some(f.id) != except
+                    && f.side != own.side
+                    && f.stance != Stance::Down
+                    && (chase_routed || !f.routed)
+                    && execution::bow_target_shootable(world, own, f, chase_routed)
+            })
+    };
+    let stale = mind.target.is_some_and(|id| {
+        let Some(target) = world.fighters.iter().find(|f| f.id == id) else {
+            return true;
+        };
+        if target.stance == Stance::Down || (target.routed && !chase_routed) {
+            return true;
+        }
+        troop(own.troop).has_bow
+            && !execution::bow_target_shootable(world, own, target, chase_routed)
+            && shootable_alternative(Some(id))
+    });
+    stale
+        || (nearest.is_some_and(|enemy| {
+            world
+                .fighters
+                .iter()
+                .find(|f| f.id == enemy.id)
+                .is_some_and(|target| {
+                    !execution::bow_target_shootable(world, own, target, chase_routed)
+                })
+        }) && shootable_alternative(None))
+}
+
+/// The nearest enemy this soldier would go at, stickiness and
+/// feared places accounted; routed enemies only under a charge.
+pub(super) fn nearest_enemy(
+    world: &World,
+    own: &Fighter,
+    delay: u16,
+    places: &[u8],
+    engaging: Option<FighterId>,
+    chase_routed: bool,
+) -> Option<Enemy> {
+    let margin = world.tuning.target_stickiness;
+    let taken = |who: FighterId| {
+        let at = usize::try_from(who.0).ok();
+        at.and_then(|i| places.get(i)).copied().unwrap_or(0)
+    };
+    // Each with whether it is full: a feared one with no place left for `own`.
+    let mut nearest: Option<(bool, Enemy)> = None;
+    let mut kept: Option<(bool, Enemy)> = None;
+    for f in world.fighters.iter().filter(|f| f.side != own.side) {
+        // Fleeing ends the chase and the shooting, even when
+        // everyone left is fleeing: only a charge pursues a rout.
+        if f.routed && !chase_routed {
+            continue;
+        }
+        let Some(enemy) = seen_enemy(world, own, f, delay) else {
+            continue;
+        };
+        // The cheap tests first: almost no one is taken, and `feared` is not free.
+        let full = margin > 0.0
+            && taken(enemy.id) >= PLACES
+            && engaging != Some(enemy.id)
+            && feared(own, &enemy);
+        if own.target == Some(enemy.id) {
+            kept = Some((full, enemy));
+        }
+        // The first of equals, so the lowest id.
+        if nearest.is_none_or(|(was_full, was)| {
+            full.cmp(&was_full)
+                .then(enemy.distance.total_cmp(&was.distance))
+                .is_lt()
+        }) {
+            nearest = Some((full, enemy));
+        }
+    }
+    let (full, nearest) = nearest?;
+    match kept {
+        Some((kept_full, kept))
+            if margin > 0.0 && kept_full == full && kept.distance <= nearest.distance + margin =>
+        {
+            Some(kept)
+        }
+        _ => Some(nearest),
+    }
+}

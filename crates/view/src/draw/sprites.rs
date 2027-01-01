@@ -271,21 +271,6 @@ pub(crate) fn projectiles(sim: Res<SimState>, mut gizmos: Gizmos) {
                 2.0,
                 Color::srgba(1.0, 0.72, 0.2, 0.85),
             );
-            // Dotted trail back along the arc it has flown.
-            let flown = 1.0 - f32::from(arrow.left) / f32::from(arrow.flight.max(1));
-            for dot in 1..=5 {
-                let part = flown - dot as f32 * 0.06;
-                if part <= 0.0 {
-                    break;
-                }
-                let at = to_pixels(arrow.start.lerp(arrow.landing, part));
-                let height = (part * (1.0 - part) * 4.0) * arrow.height.max(1.0);
-                gizmos.circle_2d(
-                    at + Vec2::new(0.0, AIM_HEIGHT + height * figure::PIXELS_PER_METRE * 0.6),
-                    1.5,
-                    Color::srgba(1.0, 0.8, 0.35, 0.7),
-                );
-            }
         }
         // The shadow: small and tight for a flat shot, wide under an arc.
         let shadow = if arrow.arcing { 6.0 } else { 3.0 };

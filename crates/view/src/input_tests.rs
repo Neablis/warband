@@ -1070,3 +1070,712 @@ fn a_light_pull_of_the_trigger_counts() -> Result<(), String> {
     assert!(!trigger.is_pressed(0.1), "a resting finger pulled it");
     Ok(())
 }
+
+// --- M6 part 6: command UI prototype (red first) ---
+
+use sim::company::{Anchor, SquadId, SquadOrder};
+use sim::troops::TroopKind;
+
+use crate::overlay::{
+    CommandTuning, Drag, DragMode, MarkKind, OrderKey, OverlayMark, Preset, company_marks,
+    preset_anchors, preset_slots, toggled_order,
+};
+
+fn members(kinds: &[(TroopKind, u32)]) -> Vec<(FighterId, TroopKind)> {
+    let mut out = Vec::new();
+    let mut id = 0;
+    for &(kind, count) in kinds {
+        for _ in 0..count {
+            out.push((FighterId(id), kind));
+            id += 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn each_preset_places_its_composition_without_overlap() {
+    let tuning = CommandTuning::default();
+    let cases = [
+        (
+            Preset::Mixed,
+            members(&[
+                (TroopKind::Shield, 6),
+                (TroopKind::Warrior, 6),
+                (TroopKind::Archer, 6),
+            ]),
+        ),
+        (
+            Preset::ShieldArcher,
+            members(&[(TroopKind::Shield, 8), (TroopKind::Archer, 6)]),
+        ),
+        (
+            Preset::ArchersHold,
+            members(&[(TroopKind::Shield, 4), (TroopKind::Archer, 12)]),
+        ),
+    ];
+    for (preset, squad) in cases {
+        let slots = preset_slots(preset, Vec2::new(-6.0, 0.0), Vec2::X, &squad, &tuning);
+        assert_eq!(slots.len(), squad.len(), "{preset:?} lost a member");
+        for (i, a) in slots.iter().enumerate() {
+            for b in slots.iter().skip(i + 1) {
+                assert!(
+                    a.1.distance(b.1) >= tuning.slot_spacing * 0.9,
+                    "{preset:?} slots overlap: {a:?} {b:?}"
+                );
+            }
+        }
+        let depth = |kind: TroopKind| {
+            slots
+                .iter()
+                .zip(&squad)
+                .filter(|(_, (_, k))| *k == kind)
+                .map(|(s, _)| s.1.x)
+                .collect::<Vec<_>>()
+        };
+        let shields = depth(TroopKind::Shield);
+        let archers = depth(TroopKind::Archer);
+        assert!(
+            shields.iter().all(|x| archers.iter().all(|a| x > a)),
+            "{preset:?}: shields are not in front of archers"
+        );
+        if preset == Preset::Mixed {
+            let shield_half = 3.0;
+            for (slot, (_, kind)) in slots.iter().zip(&squad) {
+                if *kind == TroopKind::Warrior {
+                    assert!(
+                        slot.1.y.abs() > shield_half,
+                        "warrior not at an end: {slot:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn preset_anchors_are_the_recorded_ones() {
+    let tuning = CommandTuning::default();
+    let squads = [
+        (SquadId(0), TroopKind::Shield, 6),
+        (SquadId(1), TroopKind::Warrior, 6),
+        (SquadId(2), TroopKind::Archer, 6),
+    ];
+    let anchors = preset_anchors(Preset::Mixed, Vec2::ZERO, Vec2::X, &squads, &tuning);
+    assert_eq!(anchors.len(), 3);
+    // Shields front, archers behind, warriors wide at the ends: depths and
+    // widths are the tuning rows, facing is the asked facing.
+    assert_eq!(anchors[0].1.pos, Vec2::new(2.2, 0.0));
+    assert_eq!(anchors[0].1.width, 6.0);
+    assert_eq!(anchors[2].1.pos, Vec2::new(-2.2, 0.0));
+    assert!(anchors[1].1.width > anchors[0].1.width, "warriors not wide");
+    assert!(anchors.iter().all(|(_, a)| a.facing == Vec2::X));
+}
+
+#[test]
+fn a_drag_emits_exactly_one_move_to_on_release() {
+    let tuning = CommandTuning::default();
+    let start = Anchor {
+        pos: Vec2::new(-6.0, 0.0),
+        facing: Vec2::X,
+        width: 6.0,
+    };
+    let mut drag = Drag::begin(SquadId(0), start, Vec2::new(-6.0, 0.0), DragMode::Move);
+    for step in 1..=10 {
+        drag.update(
+            Vec2::new(-6.0 + step as f32 * 0.5, step as f32 * 0.2),
+            &tuning,
+        );
+        assert_eq!(drag.current().facing, Vec2::X, "move turned the squad");
+        assert_eq!(drag.current().width, 6.0, "move widened the squad");
+    }
+    let (squad, order) = drag.finish();
+    assert_eq!(squad, SquadId(0));
+    assert_eq!(
+        order,
+        SquadOrder::MoveTo(Anchor {
+            pos: Vec2::new(-1.0, 2.0),
+            facing: Vec2::X,
+            width: 6.0,
+        })
+    );
+}
+
+#[test]
+fn a_face_width_drag_sets_facing_and_width_together() {
+    let tuning = CommandTuning::default();
+    let start = Anchor {
+        pos: Vec2::ZERO,
+        facing: Vec2::X,
+        width: 6.0,
+    };
+    let mut drag = Drag::begin(SquadId(1), start, Vec2::ZERO, DragMode::FaceWidth);
+    // Drag up and out: face up, width twice the drag length.
+    drag.update(Vec2::new(0.0, 4.0), &tuning);
+    assert_eq!(drag.current().pos, Vec2::ZERO);
+    assert!(drag.current().facing.distance(Vec2::Y) < 1e-5);
+    assert_eq!(drag.current().width, 8.0);
+    // A drag too short to read keeps the facing and clamps the width.
+    drag.update(Vec2::new(0.01, 0.0), &tuning);
+    assert!(drag.current().facing.distance(Vec2::Y) < 1e-5);
+    assert_eq!(drag.current().width, tuning.min_width);
+    let (_, order) = drag.finish();
+    assert!(matches!(order, SquadOrder::MoveTo(_)));
+}
+
+#[test]
+fn a_line_drag_anywhere_draws_the_combat_line() {
+    let tuning = CommandTuning::default();
+    let start = Anchor {
+        pos: Vec2::new(-6.0, 0.0),
+        facing: Vec2::X,
+        width: 6.0,
+    };
+    // Press on open ground, drag north: ends are press/release,
+    // centre is the midpoint, width the span, facing across it
+    // toward the side already faced (east).
+    let mut drag = Drag::begin(SquadId(0), start, Vec2::new(2.0, -4.0), DragMode::Line);
+    drag.update(Vec2::new(2.0, 4.0), &tuning);
+    assert!(drag.moved());
+    let (_, order) = drag.finish();
+    assert_eq!(
+        order,
+        SquadOrder::MoveTo(Anchor {
+            pos: Vec2::new(2.0, 0.0),
+            facing: Vec2::X,
+            width: 8.0,
+        })
+    );
+    // Release without dragging centres the squad on the click.
+    let click = Drag::begin(SquadId(0), start, Vec2::new(3.0, 3.0), DragMode::Line);
+    assert!(click.moved());
+    let (_, order) = click.finish();
+    assert_eq!(
+        order,
+        SquadOrder::MoveTo(Anchor {
+            pos: Vec2::new(3.0, 3.0),
+            facing: Vec2::X,
+            width: 6.0,
+        })
+    );
+}
+
+#[test]
+fn the_drag_preview_wraps_into_ranks_the_sim_will_dress() {
+    // Twelve troops on a 2.4 m line: three abreast, four ranks deep
+    // behind the facing. The ghost circles are the sim's dressed
+    // slots, so releasing the drag puts troops where the preview
+    // showed them instead of squeezing them onto one line.
+    let narrow = Anchor {
+        pos: Vec2::ZERO,
+        facing: Vec2::X,
+        width: 2.4,
+    };
+    let slots = crate::overlay::slot_positions(narrow, 12);
+    assert_eq!(slots, narrow.dressed_slots(12));
+    for (i, slot) in slots.iter().enumerate() {
+        let (rank, file) = (i / 3, i % 3);
+        assert_eq!(
+            *slot,
+            Vec2::new(-1.2 * rank as f32, (file as f32 - 1.0) * 1.2),
+            "preview slot {i}"
+        );
+    }
+    // The same twelve on a wide line preview one shallow rank.
+    let wide = Anchor {
+        width: 13.2,
+        ..narrow
+    };
+    let slots = crate::overlay::slot_positions(wide, 12);
+    assert!(slots.iter().all(|slot| slot.x == 0.0), "wide line is deep");
+    assert!((slots[0].y + 6.6).abs() < 1e-5);
+    assert!((slots[11].y - 6.6).abs() < 1e-5);
+}
+
+#[test]
+fn a_selecting_click_never_moves_a_squad() {
+    use crate::overlay::{ClickPress, click_press};
+    // No squad selected, click a squad: select it only.
+    assert_eq!(
+        click_press(None, Some(SquadId(1))),
+        ClickPress::Select(SquadId(1))
+    );
+    // A squad selected, click a different squad: select that one only.
+    assert_eq!(
+        click_press(Some(SquadId(0)), Some(SquadId(1))),
+        ClickPress::Select(SquadId(1))
+    );
+    // A squad selected, click open ground: place it there.
+    assert_eq!(
+        click_press(Some(SquadId(0)), None),
+        ClickPress::Place(SquadId(0))
+    );
+    // A squad selected, press on itself: a drag may follow, but the
+    // click alone is not a move order.
+    assert_eq!(
+        click_press(Some(SquadId(0)), Some(SquadId(0))),
+        ClickPress::Place(SquadId(0))
+    );
+    assert_eq!(click_press(None, None), ClickPress::Nothing);
+    let tuning = CommandTuning::default();
+    let start = Anchor {
+        pos: Vec2::new(-6.0, 0.0),
+        facing: Vec2::X,
+        width: 6.0,
+    };
+    // Pressing on the selected squad off-centre and releasing there
+    // moves nothing; dragging from it draws the formation line.
+    let mut drag = Drag::begin_line(SquadId(0), start, Vec2::new(-4.0, 1.0), false);
+    assert_eq!(drag.current(), start, "selecting press displaced the ghost");
+    drag.update(Vec2::new(-4.1, 1.0), &tuning);
+    assert!(!drag.moved(), "a click on the selected squad moved it");
+    drag.update(Vec2::new(-4.0, 5.0), &tuning);
+    assert!(
+        drag.moved(),
+        "dragging from the selected squad did not draw"
+    );
+}
+
+#[test]
+fn order_toggles_emit_the_named_order_and_nothing_else() {
+    assert_eq!(
+        toggled_order(OrderKey::Hold, false, false),
+        SquadOrder::HoldRank
+    );
+    assert_eq!(
+        toggled_order(OrderKey::Advance, false, false),
+        SquadOrder::Advance
+    );
+    assert_eq!(
+        toggled_order(OrderKey::FallBack, false, false),
+        SquadOrder::FallBack
+    );
+    assert_eq!(
+        toggled_order(OrderKey::Charge, false, false),
+        SquadOrder::Charge
+    );
+    assert_eq!(
+        toggled_order(OrderKey::Fire, false, false),
+        SquadOrder::HoldFire
+    );
+    assert_eq!(
+        toggled_order(OrderKey::Fire, true, false),
+        SquadOrder::FireAtWill
+    );
+    assert_eq!(
+        toggled_order(OrderKey::ShieldWall, false, false),
+        SquadOrder::ShieldWall(true)
+    );
+    assert_eq!(
+        toggled_order(OrderKey::ShieldWall, false, true),
+        SquadOrder::ShieldWall(false)
+    );
+}
+
+#[test]
+fn the_company_overlay_marks_slots_anchor_targets_aura_and_order() {
+    use sim::company::{
+        AdoptionEvent, AdoptionKind, AuraChannels, AuraField, AuraSnapshot, AuraSourceId,
+        AuraSourceKind, CompanySnapshot, Squad,
+    };
+    use sim::fighter::Side;
+
+    let tuning = CommandTuning::default();
+    let mut squad = Squad::new(
+        SquadId(0),
+        Side::Blue,
+        vec![FighterId(0), FighterId(1)],
+        Anchor {
+            pos: Vec2::ZERO,
+            facing: Vec2::X,
+            width: 2.4,
+        },
+    );
+    squad.order = SquadOrder::Advance;
+    squad.commitment_until = 90;
+    let snapshot = CompanySnapshot {
+        squads: vec![squad],
+        adoptions: vec![AdoptionEvent {
+            tick: 95,
+            squad: SquadId(0),
+            kind: AdoptionKind::OrderAdopted,
+        }],
+        auras: vec![AuraSnapshot {
+            source: AuraSourceId(0),
+            kind: AuraSourceKind::Level,
+            pos: Vec2::new(0.0, 1.0),
+            radius: 16.0,
+            side: Side::Blue,
+        }],
+        affected: vec![AuraField {
+            fighter: FighterId(0),
+            channels: AuraChannels::NEUTRAL,
+            sources: vec![AuraSourceId(0)],
+        }],
+    };
+    let scenario = by_name("duel").expect("duel");
+    let fight = Fight::new(&scenario, Tuning::default(), 7);
+    let marks = company_marks(
+        &snapshot,
+        &fight.fighters,
+        100,
+        Some(SquadId(0)),
+        None,
+        &tuning,
+        crate::overlay::MarkView {
+            focus: Some(SquadId(0)),
+            debug: true,
+            ground_arrows: true,
+        },
+    );
+    let has = |kind: MarkKind| {
+        marks.iter().any(|m| match m {
+            OverlayMark::Line { kind: k, .. } | OverlayMark::Circle { kind: k, .. } => *k == kind,
+            OverlayMark::Label { .. } => false,
+        })
+    };
+    assert!(has(MarkKind::Anchor), "no anchor line: {marks:?}");
+    assert!(has(MarkKind::Slot), "no slot ticks: {marks:?}");
+    assert!(has(MarkKind::Aura), "no aura circle: {marks:?}");
+    assert!(has(MarkKind::Adoption), "no adoption mark: {marks:?}");
+    let label = marks.iter().find_map(|m| match m {
+        OverlayMark::Label { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    let label = label.expect("no strategem-order label");
+    assert!(label.contains("advance"), "label: {label}");
+    assert!(label.contains("90"), "no commitment tick: {label}");
+}
+
+#[test]
+fn q_swaps_seats_and_order_keys_reach_the_selected_squad() -> Result<(), String> {
+    use crate::overlay::CommandUi;
+
+    let scenario = by_name("duel").ok_or("no duel")?;
+    let fight = Fight::new(&scenario, Tuning::default(), 7);
+    let mut driver = Driver::new(&fight, 7);
+    driver.possessed = Some(FighterId(0));
+    let mut world = screen();
+    world.insert_resource(SimState {
+        world: fight,
+        driver,
+        events: Vec::new(),
+    });
+    world.init_resource::<CommandUi>();
+    let press = |world: &mut World, key: KeyCode| -> Result<(), String> {
+        {
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(key);
+            keys.press(key);
+        }
+        read(world)?;
+        world.resource_mut::<ButtonInput<KeyCode>>().clear();
+        Ok(())
+    };
+    // Q: out of the soldier, into the command seat.
+    press(&mut world, KeyCode::KeyQ)?;
+    assert_eq!(
+        world.resource::<SimState>().driver.possessed,
+        None,
+        "Q did not reach the command seat"
+    );
+    // X: the selected (Blue) squad advances, and only that order lands.
+    press(&mut world, KeyCode::KeyX)?;
+    let sim = world.resource::<SimState>();
+    let blue = sim
+        .world
+        .company_snapshot()
+        .squads
+        .into_iter()
+        .find(|s| s.side == sim::fighter::Side::Blue)
+        .ok_or("no blue squad")?;
+    assert_eq!(blue.order, SquadOrder::Advance);
+    assert_eq!(
+        world.resource::<CommandUi>().issued,
+        vec![(blue.id, SquadOrder::Advance)],
+        "the command seat issued something else"
+    );
+    // Q again: back into the same soldier, order standing.
+    press(&mut world, KeyCode::KeyQ)?;
+    let sim = world.resource::<SimState>();
+    assert_eq!(sim.driver.possessed, Some(FighterId(0)));
+    assert_eq!(
+        sim.world.squad(blue.id).map(|s| s.order),
+        Some(SquadOrder::Advance),
+        "coming back countermanded the squad"
+    );
+    Ok(())
+}
+
+#[test]
+fn e_cycles_squads_and_a_click_is_not_a_drag() -> Result<(), String> {
+    use crate::overlay::CommandUi;
+    let tuning = CommandTuning::default();
+    let start = Anchor {
+        pos: Vec2::new(-6.0, 0.0),
+        facing: Vec2::X,
+        width: 6.0,
+    };
+    let mut click = Drag::begin(SquadId(0), start, Vec2::new(-6.0, 0.0), DragMode::Move);
+    click.update(Vec2::new(-5.9, 0.05), &tuning);
+    assert!(!click.moved(), "a click counted as a drag");
+    click.update(Vec2::new(-4.0, 0.0), &tuning);
+    assert!(click.moved(), "a real drag did not count");
+    let path = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../content/scenarios/company-practice.ron"
+    ));
+    let file = sim::scenario_file::ScenarioFile::load(path)?;
+    let fight = Fight::new(&file.expand(7), Tuning::default(), 7);
+    let mut driver = Driver::new(&fight, 7);
+    driver.possessed = Some(FighterId(0));
+    let blue: Vec<SquadId> = fight
+        .company_snapshot()
+        .squads
+        .iter()
+        .filter(|s| s.side == sim::fighter::Side::Blue)
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(blue.len(), 3, "practice company squads: {blue:?}");
+    let mut world = screen();
+    world.insert_resource(SimState {
+        world: fight,
+        driver,
+        events: Vec::new(),
+    });
+    world.init_resource::<CommandUi>();
+    let press = |world: &mut World, key: KeyCode| -> Result<(), String> {
+        {
+            let mut keys = world.resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(key);
+            keys.press(key);
+        }
+        read(world)?;
+        world.resource_mut::<ButtonInput<KeyCode>>().clear();
+        Ok(())
+    };
+    press(&mut world, KeyCode::KeyQ)?;
+    assert_eq!(world.resource::<SimState>().driver.possessed, None);
+    assert_eq!(world.resource::<CommandUi>().selected, Some(blue[0]));
+    press(&mut world, KeyCode::KeyE)?;
+    assert_eq!(world.resource::<CommandUi>().selected, Some(blue[1]));
+    press(&mut world, KeyCode::KeyE)?;
+    assert_eq!(world.resource::<CommandUi>().selected, Some(blue[2]));
+    press(&mut world, KeyCode::KeyE)?;
+    assert_eq!(
+        world.resource::<CommandUi>().selected,
+        Some(blue[0]),
+        "E did not wrap"
+    );
+    press(&mut world, KeyCode::Digit2)?;
+    assert_eq!(world.resource::<CommandUi>().selected, Some(blue[1]));
+    press(&mut world, KeyCode::KeyB)?;
+    assert_eq!(
+        world.resource::<CommandUi>().issued.last(),
+        Some(&(blue[1], SquadOrder::Charge)),
+        "charge did not reach the selected squad"
+    );
+    Ok(())
+}
+
+#[test]
+fn quiet_marks_draw_only_the_focus_squad_in_full() {
+    use crate::overlay::MarkView;
+    let path = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../content/scenarios/company-practice.ron"
+    ));
+    let file = sim::scenario_file::ScenarioFile::load(path).expect("practice loads");
+    let fight = Fight::new(&file.expand(7), Tuning::default(), 7);
+    let snapshot = fight.company_snapshot();
+    let focus = snapshot.squads[0].id;
+    let marks = company_marks(
+        &snapshot,
+        &fight.fighters,
+        0,
+        Some(focus),
+        None,
+        &CommandTuning::default(),
+        MarkView {
+            focus: Some(focus),
+            debug: false,
+            ground_arrows: true,
+        },
+    );
+    let labels: Vec<&String> = marks
+        .iter()
+        .filter_map(|m| match m {
+            OverlayMark::Label { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    // The selected squad is named once, in the top banner; the ground
+    // label is debug-only, so quiet mode has none.
+    assert_eq!(labels.len(), 0, "quiet labels: {labels:?}");
+    let faint_anchors = marks
+        .iter()
+        .filter(|m| {
+            matches!(
+                m,
+                OverlayMark::Line {
+                    kind: MarkKind::Anchor,
+                    faint: true,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(faint_anchors, (snapshot.squads.len() - 1) * 2);
+    assert!(
+        !marks.iter().any(|m| matches!(
+            m,
+            OverlayMark::Circle {
+                kind: MarkKind::Aura,
+                ..
+            }
+        )),
+        "aura circles in the quiet picture"
+    );
+}
+
+#[test]
+fn ghost_slots_are_one_per_living_member() {
+    use crate::overlay::{CommandUi, planned_marks};
+    let path = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../content/scenarios/company-archers-hold.ron"
+    ));
+    let file = sim::scenario_file::ScenarioFile::load(path).expect("archers hold loads");
+    let mut fight = Fight::new(&file.expand(7), Tuning::default(), 7);
+    let snapshot = fight.company_snapshot();
+    // The 4-shield squad Mitchell dragged: 4 ghost circles, not 8.
+    let shields = snapshot
+        .squads
+        .iter()
+        .find(|s| s.members.len() == 4)
+        .expect("shield squad");
+    let anchor = Anchor {
+        pos: Vec2::new(-2.0, 3.0),
+        facing: Vec2::X,
+        width: 3.6,
+    };
+    let circles = |fight: &Fight| {
+        planned_marks(
+            &[(shields.id, anchor)],
+            &fight.company_snapshot(),
+            &fight.fighters,
+        )
+        .iter()
+        .filter(|m| matches!(m, OverlayMark::Circle { .. }))
+        .count()
+    };
+    assert_eq!(circles(&fight), 4, "ghost slots for 4 living shields");
+    let fallen = shields.members[0];
+    fight
+        .fighters
+        .iter_mut()
+        .find(|f| f.id == fallen)
+        .expect("shield")
+        .stance = sim::fighter::Stance::Down;
+    assert_eq!(circles(&fight), 3, "a fallen member kept a ghost slot");
+
+    // Clearing for a new fight drops selection, drag, ghosts and record.
+    let mut ui = CommandUi {
+        selected: Some(shields.id),
+        planned: vec![(shields.id, anchor)],
+        ..CommandUi::default()
+    };
+    ui.record(shields.id, SquadOrder::HoldRank);
+    ui.clear_for_new_fight();
+    assert_eq!(ui.selected, None);
+    assert!(ui.drag.is_none() && ui.planned.is_empty() && ui.issued.is_empty());
+}
+
+#[test]
+fn pre_battle_placement_teleports_the_living_to_their_slots() {
+    use crate::overlay::place_pre_battle;
+    let path = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../content/scenarios/company-archers-hold.ron"
+    ));
+    let file = sim::scenario_file::ScenarioFile::load(path).expect("archers hold loads");
+    let mut fight = Fight::new(&file.expand(7), Tuning::default(), 7);
+    let snapshot = fight.company_snapshot();
+    let shields = snapshot
+        .squads
+        .iter()
+        .find(|s| s.members.len() == 4)
+        .expect("shield squad")
+        .clone();
+    let anchor = Anchor {
+        pos: Vec2::new(1.0, 5.0),
+        facing: Vec2::Y,
+        width: 3.6,
+    };
+    let moved = place_pre_battle(&mut fight.fighters, &snapshot, shields.id, anchor);
+    assert_eq!(moved, 4);
+    let slots = crate::overlay::slot_positions(anchor, 4);
+    for (member, slot) in shields.members.iter().zip(&slots) {
+        let f = fight
+            .fighters
+            .iter()
+            .find(|f| f.id == *member)
+            .expect("shield");
+        assert_eq!(f.pos, *slot, "troop not instantly at its slot");
+        assert_eq!(f.prev_pos, *slot, "troop would slide from its old spot");
+        assert_eq!(f.facing, Vec2::Y);
+    }
+}
+
+#[test]
+fn e_skips_a_dead_squad() -> Result<(), String> {
+    use crate::overlay::CommandUi;
+    let path = std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../content/scenarios/company-practice.ron"
+    ));
+    let file = sim::scenario_file::ScenarioFile::load(path)?;
+    let mut fight = Fight::new(&file.expand(7), Tuning::default(), 7);
+    let blue: Vec<SquadId> = fight
+        .company_snapshot()
+        .squads
+        .iter()
+        .filter(|s| s.side == sim::fighter::Side::Blue)
+        .map(|s| s.id)
+        .collect();
+    // Kill the middle blue squad outright.
+    let dead: Vec<FighterId> = fight
+        .company_snapshot()
+        .squads
+        .iter()
+        .find(|s| s.id == blue[1])
+        .map(|s| s.members.clone())
+        .unwrap_or_default();
+    for f in &mut fight.fighters {
+        if dead.contains(&f.id) {
+            f.stance = sim::fighter::Stance::Down;
+        }
+    }
+    let mut driver = Driver::new(&fight, 7);
+    driver.possessed = None;
+    let mut world = screen();
+    world.insert_resource(SimState {
+        world: fight,
+        driver,
+        events: Vec::new(),
+    });
+    world.insert_resource(CommandUi {
+        selected: Some(blue[0]),
+        ..CommandUi::default()
+    });
+    world
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyE);
+    read(&mut world)?;
+    assert_eq!(
+        world.resource::<CommandUi>().selected,
+        Some(blue[2]),
+        "E landed on the dead squad"
+    );
+    Ok(())
+}

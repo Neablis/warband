@@ -1,5 +1,7 @@
-//! Health, guard and stamina, under the person's soldier and under anyone
-//! lately hit.
+//! Health, guard and stamina, quietly: under the person's soldier
+//! only. Everyone else's bars are off by default, however hurt or
+//! near; debug (O) or the all-bars toggle shows everyone's standing,
+//! and the fallen show none.
 
 use std::collections::HashMap;
 
@@ -13,9 +15,15 @@ use sim::world::STEPS_PER_SECOND;
 use crate::SimState;
 use crate::draw::{Zoom, feet, fighter, layers_of, snapped};
 use crate::feel::{Flash, Flashes};
+use crate::overlay::Overlays;
 
-/// How long anyone but the person's soldier keeps their bars after a blow.
-const SHOWN_SECONDS: u16 = 3;
+/// Whether `who`'s bars are drawn, in plain terms so the rule is
+/// testable without a window: your own soldier's always, everyone
+/// else's only in debug or with the all-bars toggle on.
+pub(crate) fn bar_shown(possessed: bool, down: bool, overlays: Overlays) -> bool {
+    !down && (possessed || overlays.debug || overlays.all_bars)
+}
+
 /// Pixels a full bar is long.
 const LENGTH: f32 = 18.0;
 
@@ -38,14 +46,13 @@ pub(crate) struct BarSprite {
     bar: Bar,
 }
 
-/// When each fighter was last hit, by the fight's own count of steps.
+/// What a blocked blow last cost each fighter, by the fight's own
+/// count of steps, for the pale chunk at the end of the stamina bar.
 #[derive(Resource, Default)]
 pub(crate) struct Hits {
     /// The latest step looked at.
     tick: u32,
-    last: HashMap<FighterId, u32>,
-    /// Stamina a blocked blow last cost each fighter, and when: shown
-    /// briefly as a pale chunk at the end of the stamina bar.
+    /// Stamina a blocked blow last cost each fighter, and when.
     breath: HashMap<FighterId, (u32, f32)>,
 }
 
@@ -53,7 +60,6 @@ impl Hits {
     /// A count that has gone back is a new fight, with no one hit in it.
     fn look(&mut self, tick: u32) {
         if tick < self.tick {
-            self.last.clear();
             self.breath.clear();
         }
         self.tick = tick;
@@ -67,16 +73,9 @@ impl Hits {
             .filter(|(hit, _)| self.tick.saturating_sub(*hit) < shown)
             .map_or(0.0, |(_, lost)| *lost)
     }
-
-    fn lately(&self, who: FighterId) -> bool {
-        let shown = u32::from(SHOWN_SECONDS * STEPS_PER_SECOND);
-        self.last
-            .get(&who)
-            .is_some_and(|hit| self.tick.saturating_sub(*hit) < shown)
-    }
 }
 
-/// Notes who this step's blows reached.
+/// Notes what this step's blocked blows cost in breath.
 pub(crate) fn mark(sim: Res<SimState>, mut hits: ResMut<Hits>) {
     let tick = sim.world.tick;
     hits.look(tick);
@@ -85,17 +84,15 @@ pub(crate) fn mark(sim: Res<SimState>, mut hits: ResMut<Hits>) {
             Event::Blocked {
                 who, stamina_lost, ..
             } => {
-                hits.last.insert(who, tick);
                 if stamina_lost > 0.0 {
                     hits.breath.insert(who, (tick, stamina_lost));
                 }
             }
-            // A blocked blow wears the guard, so it counts.
-            Event::Hurt { who, .. } | Event::GuardBroke { who, .. } | Event::Fell { who, .. } => {
-                hits.last.insert(who, tick);
-            }
             Event::WindUpStarted { .. }
             | Event::Swung { .. }
+            | Event::Hurt { .. }
+            | Event::GuardBroke { .. }
+            | Event::Fell { .. }
             | Event::Staggered { .. }
             | Event::TooTired { .. }
             | Event::Dodged { .. }
@@ -154,6 +151,7 @@ pub(crate) fn draw(
     sim: Res<SimState>,
     time: Res<Time<Fixed>>,
     (flashes, zoom): (Res<Flashes>, Res<Zoom>),
+    overlays: Res<Overlays>,
     mut hits: ResMut<Hits>,
     mut bars: Query<(&BarSprite, &mut Sprite, &mut Transform, &mut Visibility)>,
 ) {
@@ -163,14 +161,17 @@ pub(crate) fn draw(
     let zoom = *zoom;
     let depths = layers_of(&sim.world, time.overstep_fraction(), zoom);
     for (bar, mut sprite, mut transform, mut visibility) in &mut bars {
-        if sim.driver.possessed != Some(bar.who) && !hits.lately(bar.who) {
-            // Left as it is, so that a hidden bar costs nothing to draw.
-            visibility.set_if_neq(Visibility::Hidden);
-            continue;
-        }
         let Some(f) = fighter(&sim.world, bar.who) else {
             continue;
         };
+        if !bar_shown(
+            sim.driver.possessed == Some(bar.who),
+            f.stance == sim::fighter::Stance::Down,
+            *overlays,
+        ) {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         visibility.set_if_neq(Visibility::Inherited);
         let mult = stat_mult(f.level);
         let at = snapped(feet(f, time.overstep_fraction()), zoom);
@@ -295,6 +296,7 @@ mod tests {
         world.init_resource::<Flashes>();
         world.init_resource::<Zoom>();
         world.init_resource::<Hits>();
+        world.init_resource::<Overlays>();
         world
             .run_system_once(|mut commands: Commands| {
                 spawn(&mut commands, YOU);
@@ -329,6 +331,16 @@ mod tests {
         }
     }
 
+    /// Pixels of breath-lost tell drawn under `who` right now.
+    fn breath_width(world: &mut World, who: FighterId) -> f32 {
+        let mut bars = world.query::<(&BarSprite, &Sprite)>();
+        bars.iter(world)
+            .filter(|(bar, _)| bar.who == who && matches!(bar.bar, Bar::BreathLost))
+            .filter_map(|(_, sprite)| sprite.custom_size)
+            .map(|size| size.x)
+            .sum()
+    }
+
     fn blows() -> [Event; 4] {
         let (who, by, kind) = (THEM, YOU, AttackKind::Quick);
         let caught = Caught::Open;
@@ -358,16 +370,26 @@ mod tests {
     }
 
     #[test]
-    fn only_you_and_the_lately_hit_have_bars() -> Result<(), String> {
-        let last = 10 + u32::from(SHOWN_SECONDS * STEPS_PER_SECOND) - 1;
+    fn only_you_have_bars_until_debug() -> Result<(), String> {
         for blow in blows() {
             let mut world = duel()?;
             assert!(shown(&mut world, YOU, 1, &[])?, "you have no bar");
             assert!(!shown(&mut world, THEM, 1, &[])?, "unhurt, with a bar");
-            assert!(shown(&mut world, THEM, 10, &[blow])?, "{blow:?} shows none");
-            assert!(shown(&mut world, THEM, last, &[])?, "gone early: {blow:?}");
-            assert!(!shown(&mut world, THEM, last + 1, &[])?, "stayed: {blow:?}");
-            assert!(shown(&mut world, YOU, last + 1, &[])?, "yours went");
+            // A blow, and hurt standing right by you, still show
+            // nothing: everyone else's bars are off by default.
+            assert!(!shown(&mut world, THEM, 10, &[blow])?, "{blow:?} shows");
+            world.resource_mut::<SimState>().world.fighters[1].health -= 1.0;
+            assert!(!shown(&mut world, THEM, 11, &[])?, "hurt near you, shown");
+            assert!(shown(&mut world, YOU, 11, &[])?, "yours went");
+            // Debug (O) and the all-bars toggle each restore everyone's.
+            world.resource_mut::<Overlays>().debug = true;
+            assert!(shown(&mut world, THEM, 12, &[])?, "debug shows none");
+            {
+                let mut overlays = world.resource_mut::<Overlays>();
+                overlays.debug = false;
+                overlays.all_bars = true;
+            }
+            assert!(shown(&mut world, THEM, 13, &[])?, "all-bars shows none");
         }
         Ok(())
     }
@@ -375,11 +397,26 @@ mod tests {
     #[test]
     fn a_new_fight_forgets_who_was_hit() -> Result<(), String> {
         let mut world = duel()?;
-        let [blow, ..] = blows();
-        assert!(shown(&mut world, THEM, 10, &[blow])?);
+        // Debug, so their bars (and the breath tell on them) draw.
+        world.resource_mut::<Overlays>().debug = true;
+        let blocked = Event::Blocked {
+            who: THEM,
+            by: YOU,
+            kind: AttackKind::Quick,
+            guard_lost: 1.0,
+            stamina_lost: 12.0,
+        };
+        assert!(shown(&mut world, THEM, 10, &[blocked])?);
+        assert!(breath_width(&mut world, THEM) > 0.0, "no breath tell");
         // Started again, and waiting for a press; then its first step.
-        assert!(!shown(&mut world, THEM, 0, &[])?, "bar before any blow");
-        assert!(!shown(&mut world, THEM, 1, &[])?, "bar from the old fight");
+        assert!(shown(&mut world, THEM, 0, &[])?);
+        assert_eq!(breath_width(&mut world, THEM), 0.0, "tell before any blow");
+        assert!(shown(&mut world, THEM, 1, &[])?);
+        assert_eq!(
+            breath_width(&mut world, THEM),
+            0.0,
+            "tell from the old fight"
+        );
         Ok(())
     }
 
@@ -403,6 +440,25 @@ mod tests {
         assert_eq!(filled(hits.breath_lost(YOU), 100.0), 2.0);
         hits.look(10 + u32::from(STEPS_PER_SECOND));
         assert_eq!(hits.breath_lost(YOU), 0.0, "the tell fades");
+    }
+
+    #[test]
+    fn the_quiet_bar_rule_in_plain_terms() {
+        let quiet = Overlays::default();
+        assert!(bar_shown(true, false, quiet), "you");
+        assert!(!bar_shown(false, false, quiet), "anyone else");
+        assert!(!bar_shown(true, true, quiet), "you, down");
+        let debug = Overlays {
+            debug: true,
+            ..quiet
+        };
+        assert!(bar_shown(false, false, debug), "debug");
+        assert!(!bar_shown(false, true, debug), "down in debug");
+        let all = Overlays {
+            all_bars: true,
+            ..quiet
+        };
+        assert!(bar_shown(false, false, all), "all bars");
     }
 
     #[test]

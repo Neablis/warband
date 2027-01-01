@@ -6,7 +6,7 @@ mod runner;
 
 use format_json::json;
 use format_text::text;
-use runner::{alarms, fun_report, load, run, time_steps, whole_battle};
+use runner::{alarms, fun_report, gate_report, load, run, time_steps, whole_battle};
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -58,11 +58,15 @@ pub(crate) struct Args {
     /// `--player-policy` names.
     #[arg(long, conflicts_with_all = ["timing", "battle"])]
     pub(crate) fun: bool,
+    /// The M6 agency gate table: ablation arms, seats, naive baseline,
+    /// order spam vs committed, preset vs hand, aura arms.
+    #[arg(long, conflicts_with_all = ["timing", "battle", "fun"])]
+    pub(crate) gate: bool,
     /// Asks the five alarms of every scenario a baseline file lists, with the
     /// seeds, fights and player kinds it names, and fails on a line crossed with
     /// no reason written there for that kind.
     #[arg(long, conflicts_with_all = [
-        "scenario", "fights", "seed", "timing", "battle", "fun", "player_policy",
+        "scenario", "fights", "seed", "timing", "battle", "fun", "gate", "player_policy",
         "swap_sides", "step_budget", "list_scenarios", "compare", "format",
     ])]
     pub(crate) alarms: Option<PathBuf>,
@@ -155,6 +159,9 @@ fn main() -> ExitCode {
     };
     if args.fun {
         return fun_report(&args, &scenario, &tunings, seed, fights);
+    }
+    if args.gate {
+        return gate_report(&args, &scenario, &tunings, seed, fights);
     }
     if args.battle {
         return whole_battle(&args, &scenario, &tunings, seed, fights);

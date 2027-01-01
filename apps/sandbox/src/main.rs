@@ -58,7 +58,7 @@ pub(crate) const SHOT_RUN: u32 = 400;
 /// Drawn frames the frame-time readout looks back over: two seconds at 60 a second.
 pub(crate) const FRAMES_TOLD: usize = 120;
 /// How wide the left window's tabs and their contents are.
-pub(crate) const LEFT_WIDTH: f32 = 320.0;
+pub(crate) const LEFT_WIDTH: f32 = 248.0;
 /// How often the file in play is looked at for a change.
 pub(crate) const LOOK_EVERY: Duration = Duration::from_millis(500);
 /// What is shown while the fight is held for a controller that dropped out.
@@ -146,20 +146,20 @@ pub(crate) struct Waiting(pub(crate) Gate);
 #[derive(Resource, Default)]
 pub(crate) struct Typing(pub(crate) bool);
 
-/// Whether the paused character examine panel shows. On by default:
+/// Whether the paused character examine panel shows. Off by default, explicit C only:
 /// pausing is how you look at who you are holding. C toggles it.
 #[derive(Resource)]
 pub(crate) struct ExamineShown(pub(crate) bool);
 
 impl Default for ExamineShown {
     fn default() -> Self {
-        ExamineShown(true)
+        ExamineShown(false)
     }
 }
 
 /// Keys that belong to the computer, such as those of Cmd-Tab, and the
 /// sandbox's own, which do their one job and do not start the fight.
-const NOT_A_START: [KeyCode; 18] = [
+const NOT_A_START: [KeyCode; 20] = [
     KeyCode::KeyR,
     KeyCode::KeyT,
     KeyCode::KeyP,
@@ -167,6 +167,10 @@ const NOT_A_START: [KeyCode; 18] = [
     KeyCode::KeyV,
     KeyCode::KeyO,
     KeyCode::KeyC,
+    // Q and E pick a seat and a squad; neither should also start the
+    // fight, or the first Q both starts it and leaves the soldier.
+    KeyCode::KeyQ,
+    KeyCode::KeyE,
     KeyCode::Minus,
     KeyCode::Equal,
     KeyCode::Tab,
@@ -481,7 +485,10 @@ fn hotkeys(
             KeyCode::Tab => Action::NextFighter,
             KeyCode::KeyV => Action::Watch,
             KeyCode::KeyO => Action::Overlays,
-            KeyCode::KeyC => Action::Examine,
+            // C is fall back while fighting; it only toggles the
+            // character panel before the start or while paused,
+            // where that panel shows.
+            KeyCode::KeyC if stage.game.0.paused || stage.waiting.0.waiting() => Action::Examine,
             _ => continue,
         };
         stage.act(action);
@@ -500,6 +507,13 @@ fn panel_system(
     mut frames: Local<FrameTimes>,
 ) -> Result {
     frames.add(time.delta());
+    // Before the battle (waiting or paused at tick 0) a placement
+    // order puts the troops there instantly; once it runs, orders
+    // are ghost plans the troops walk to.
+    if let Some(ui) = &mut stage.command {
+        ui.pre_battle =
+            stage.sim.world.tick == 0 && (stage.waiting.0.waiting() || stage.game.0.paused);
+    }
     let context = contexts.ctx_mut()?;
     let view = PanelView {
         session: &stage.game.0,
@@ -508,7 +522,8 @@ fn panel_system(
         latch: &stage.latch,
         waiting: &stage.waiting.0,
         examine: stage.examine.0,
-        overlays: stage.overlays.0,
+        overlays: *stage.overlays,
+        selected: stage.command.as_ref().and_then(|ui| ui.selected),
         feel: *stage.feel,
         draft_dirty: stage.draft.dirty(),
         unsaved: stage.unsaved(),

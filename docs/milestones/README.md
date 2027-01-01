@@ -10,6 +10,8 @@ definition of done.
 | M2 | The crowd | The same rules are fun outnumbered, and hold up at 500 soldiers | 12 to 14 |
 | M3 | The instrument | Inventing a scenario and getting a verdict on it is fast | its own plan |
 | M4 | The first three troops | Shield, warrior and archer counter each other by how they work | its own plan |
+| M5 | Ground rules | Guard and movement rules everyone fights by, stats and nerve as data | its own plan |
+| M6 | The company | One order language for player and AI; command a squad and inhabit a soldier | its own plan |
 
 What comes after is listed in `TODO.md` and gets a file when it is planned.
 

@@ -95,8 +95,8 @@ fn an_absent_player_leaves_the_others_their_ids_and_dice() {
     let file = ScenarioFile::from_ron(
         "(version: 1, player: Some((group: \"p\", slot: 0)), groups: [\
          (id: \"p\", side: Blue, count: 1, at: (-900.0, 0.0)),\
-         (id: \"a\", side: Blue, count: 3, at: (-3.0, 0.0)),\
-         (id: \"b\", side: Red, count: 3, at: (3.0, 0.0))])",
+         (id: \"a\", side: Blue, count: 3, order: Some(Advance), at: (-3.0, 0.0)),\
+         (id: \"b\", side: Red, count: 3, order: Some(Advance), at: (3.0, 0.0))])",
     )
     .expect("a scenario");
     for seed in 1..=5 {
