@@ -6,11 +6,12 @@ use bevy::prelude::*;
 use sim::company::{AdoptionEvent, AdoptionKind, CompanySnapshot, SquadId, SquadOrder};
 use sim::fighter::{Fighter, FighterId, Side};
 use sim::scenario::Objective;
+use sim::world::World;
 
 use crate::SimState;
 use crate::draw::to_pixels;
 
-use super::placement::{Drag, fighter_of, order_label, places, planned_marks, standing};
+use super::placement::{Drag, fighter_of, line_marks, order_label, planned_marks, standing};
 use super::summary::{
     SUMMARY_MIN, mark_colour, objective_shares, squad_label, squad_summary, summary_marks,
 };
@@ -84,6 +85,8 @@ pub enum MarkKind {
     Obey,
     Routed,
     Objective,
+    /// The front of a shield wall, where nobody gets through.
+    Wall,
 }
 
 /// One thing the company overlay draws, in metres. The view renders
@@ -155,14 +158,14 @@ pub fn focus_squad(sim: &SimState, ui: Option<&CommandUi>) -> Option<SquadId> {
 /// `company_marks_in_seat` is the same marks from inside a soldier.
 pub fn company_marks(
     snapshot: &CompanySnapshot,
-    fighters: &[Fighter],
+    world: &World,
     tick: u32,
     selected: Option<SquadId>,
     drag: Option<&Drag>,
     tuning: &CommandTuning,
     view: MarkView,
 ) -> Vec<OverlayMark> {
-    company_marks_in_seat(snapshot, fighters, tick, selected, drag, tuning, view, true)
+    company_marks_in_seat(snapshot, world, tick, selected, drag, tuning, view, true)
 }
 
 /// `company_marks` with the seat named. The seat no longer changes
@@ -171,7 +174,7 @@ pub fn company_marks(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn company_marks_in_seat(
     snapshot: &CompanySnapshot,
-    fighters: &[Fighter],
+    world: &World,
     tick: u32,
     selected: Option<SquadId>,
     drag: Option<&Drag>,
@@ -179,6 +182,7 @@ pub(crate) fn company_marks_in_seat(
     view: MarkView,
     _command_seat: bool,
 ) -> Vec<OverlayMark> {
+    let fighters = world.fighters.as_slice();
     let fighter = |id: FighterId| fighter_of(fighters, id);
     let mut marks = Vec::new();
     for squad in &snapshot.squads {
@@ -251,24 +255,8 @@ pub(crate) fn company_marks_in_seat(
         if selected == Some(squad.id) {
             selected_outline(squad, fighters, &mut marks);
         }
-        // Formation preview: a circle per slot with a short tick
-        // the way they will face off it. No lines joining them.
-        for slot in places(squad, anchor, fighters) {
-            marks.push(OverlayMark::Circle {
-                at: slot,
-                radius: 0.35,
-                kind: MarkKind::Slot,
-                side: squad.side,
-                faint: !view.debug,
-            });
-            marks.push(OverlayMark::Line {
-                from: slot,
-                to: slot + forward * 0.55,
-                kind: MarkKind::Slot,
-                side: squad.side,
-                faint: !view.debug,
-            });
-        }
+        let drawn = (MarkKind::Slot, squad.side, !view.debug);
+        line_marks(&world.standing_line(squad.id), forward, drawn, &mut marks);
         // Member target lines are debug-only: in play the only aim
         // line is a possessed archer's own (`aim_indicator`), plus
         // the arc landing ring there is to dodge.
@@ -467,12 +455,7 @@ impl CommandUi {
 /// cursor's own feedback, gone on release. One ghost per squad:
 /// while a squad is being dragged its drag ghost replaces any
 /// older planned ghost for it.
-pub(crate) fn ghost_marks(
-    ui: &CommandUi,
-    snapshot: &CompanySnapshot,
-    fighters: &[Fighter],
-    paused: bool,
-) -> Vec<OverlayMark> {
+pub(crate) fn ghost_marks(ui: &CommandUi, world: &World, paused: bool) -> Vec<OverlayMark> {
     let mut marks = Vec::new();
     if paused {
         let planned: Vec<(SquadId, sim::company::Anchor)> = ui
@@ -481,14 +464,10 @@ pub(crate) fn ghost_marks(
             .copied()
             .filter(|(id, _)| ui.drag.as_ref().is_none_or(|d| d.squad != *id))
             .collect();
-        marks.extend(planned_marks(&planned, snapshot, fighters));
+        marks.extend(planned_marks(&planned, world));
     }
     if let Some(drag) = &ui.drag {
-        marks.extend(planned_marks(
-            &[(drag.squad, drag.current())],
-            snapshot,
-            fighters,
-        ));
+        marks.extend(planned_marks(&[(drag.squad, drag.current())], world));
     }
     marks
 }
@@ -549,7 +528,7 @@ pub(crate) fn company(
     };
     let mut marks = company_marks_in_seat(
         &snapshot,
-        &sim.world.fighters,
+        &sim.world,
         sim.world.tick,
         selected,
         drag,
@@ -562,7 +541,7 @@ pub(crate) fn company(
         sim.driver.possessed.is_none(),
     );
     if let Some(ui) = ui {
-        marks.extend(ghost_marks(ui, &snapshot, &sim.world.fighters, paused));
+        marks.extend(ghost_marks(ui, &sim.world, paused));
     }
     for mark in marks {
         match mark {
@@ -573,11 +552,19 @@ pub(crate) fn company(
                 side,
                 faint,
             } => {
-                gizmos.line_2d(
-                    to_pixels(from),
-                    to_pixels(to),
-                    mark_colour(kind, side, faint),
-                );
+                let colour = mark_colour(kind, side, faint);
+                // A wall is a bar, and not one more thin line.
+                let strokes = if kind == MarkKind::Wall {
+                    -4..=4i8
+                } else {
+                    0..=0
+                };
+                let (from, to) = (to_pixels(from), to_pixels(to));
+                let aside = (to - from).normalize_or_zero().perp();
+                for stroke in strokes {
+                    let off = aside * (f32::from(stroke) * 0.25);
+                    gizmos.line_2d(from + off, to + off, colour);
+                }
             }
             OverlayMark::Circle {
                 at,

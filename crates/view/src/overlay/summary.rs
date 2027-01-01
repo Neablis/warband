@@ -280,6 +280,7 @@ pub(super) fn mark_colour(kind: MarkKind, side: Side, faint: bool) -> Color {
         MarkKind::Nerve => Color::srgba(0.59, 0.43, 0.86, 0.9),
         MarkKind::Obey => Color::srgba(0.98, 0.85, 0.45, 0.9),
         MarkKind::Routed => Color::srgba(1.0, 0.25, 0.2, 0.95),
+        MarkKind::Wall => Color::srgba(0.35, 0.95, 1.0, 1.0),
         MarkKind::Objective => Color::srgba(0.95, 0.95, 0.9, 0.55),
     };
     if faint {
@@ -412,7 +413,7 @@ mod summary_tests {
         // any squad, focus or not — the cards carry the summary.
         let quiet = company_marks(
             &snapshot,
-            &fight.fighters,
+            &fight,
             50,
             Some(id),
             None,
@@ -433,7 +434,7 @@ mod summary_tests {
         // Debug (O) keeps the bars, over the hurt squad among others.
         let marks = company_marks(
             &snapshot,
-            &fight.fighters,
+            &fight,
             50,
             Some(id),
             None,
@@ -486,7 +487,7 @@ mod summary_tests {
         };
         let pending = company_marks(
             &snapshot,
-            &fight.fighters,
+            &fight,
             50,
             Some(id),
             None,
@@ -497,7 +498,7 @@ mod summary_tests {
         assert_eq!(bar(&pending, MarkKind::Obey).0, 0.0, "not dimmed");
         let landed = company_marks(
             &snapshot,
-            &fight.fighters,
+            &fight,
             100,
             Some(id),
             None,
@@ -520,7 +521,7 @@ mod summary_tests {
         let snapshot = fight.company_snapshot();
         let marks = company_marks(
             &snapshot,
-            &fight.fighters,
+            &fight,
             10,
             None,
             None,
@@ -557,7 +558,7 @@ mod summary_tests {
         for command_seat in [true, false] {
             let marks = company_marks_in_seat(
                 &snapshot,
-                &fight.fighters,
+                &fight,
                 50,
                 Some(id),
                 None,
@@ -573,7 +574,7 @@ mod summary_tests {
         }
         let debug = company_marks_in_seat(
             &snapshot,
-            &fight.fighters,
+            &fight,
             50,
             Some(id),
             None,
@@ -629,7 +630,7 @@ mod summary_tests {
         };
         let quiet = company_marks(
             &snapshot,
-            &fight.fighters,
+            &fight,
             50,
             Some(squad.id),
             None,
@@ -675,7 +676,7 @@ mod summary_tests {
         assert_eq!(outlines, members, "selection not under the members");
         let debug = company_marks(
             &snapshot,
-            &fight.fighters,
+            &fight,
             50,
             Some(squad.id),
             None,
@@ -720,12 +721,12 @@ mod summary_tests {
                 .count()
         };
         assert_eq!(
-            circles(&ghost_marks(&planned, &snapshot, &fight.fighters, false)),
+            circles(&ghost_marks(&planned, &fight, false)),
             0,
             "planned ghost in a running fight"
         );
         assert_eq!(
-            circles(&ghost_marks(&planned, &snapshot, &fight.fighters, true)),
+            circles(&ghost_marks(&planned, &fight, true)),
             squad.members.len(),
             "no planned ghost while paused"
         );
@@ -734,13 +735,13 @@ mod summary_tests {
             ..CommandUi::default()
         };
         assert_eq!(
-            circles(&ghost_marks(&dragging, &snapshot, &fight.fighters, false)),
+            circles(&ghost_marks(&dragging, &fight, false)),
             squad.members.len(),
             "the drag in hand went invisible while running"
         );
         // Preview is circles with a facing tick each: one short
         // line per circle, no line across, no label.
-        let ghost = ghost_marks(&planned, &snapshot, &fight.fighters, true);
+        let ghost = ghost_marks(&planned, &fight, true);
         let lines = ghost
             .iter()
             .filter(|m| matches!(m, OverlayMark::Line { .. }))

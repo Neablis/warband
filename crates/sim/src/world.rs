@@ -47,11 +47,13 @@ mod history;
 mod orders;
 mod overlay;
 mod placement;
+mod planned;
 mod targeting;
 mod wall;
 use field::spawn_arrows;
 pub use orders::Seen;
 use orders::company_sized;
+pub use planned::PlannedLine;
 
 use hash::{hash_fighter, hash_vector, hash_verb_state, legacy_order_of, squad_order_of};
 

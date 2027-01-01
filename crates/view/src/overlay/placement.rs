@@ -3,9 +3,10 @@
 //! rows; the sim decides what an order does.
 
 use bevy::prelude::*;
-use sim::company::{Anchor, CompanySnapshot, Squad, SquadId, SquadOrder};
+use sim::company::{Anchor, SquadId, SquadOrder};
 use sim::fighter::{Fighter, FighterId, Side, Stance};
 use sim::troops::TroopKind;
+use sim::world::{PlannedLine, World};
 
 use super::CommandTuning;
 use super::company::{MarkKind, OverlayMark};
@@ -228,24 +229,46 @@ pub fn preset_anchors(
 
 /// Dressed slot positions along an anchor: the sim's own slots,
 /// evenly across its width and wrapping into ranks behind the facing
-/// when the width is too narrow to hold the count abreast. The
-/// preview promises exactly where the sim will dress them; there is
-/// no second geometry here to drift from it.
+/// when the width is too narrow to hold the count abreast.
 pub fn slot_positions(anchor: Anchor, count: usize) -> Vec<Vec2> {
     anchor.dressed_slots(count)
 }
 
-/// Where a squad's living members belong now: each shield of a formed wall
-/// at its place in that, and everyone else dressed along the anchor.
-pub(super) fn places(squad: &Squad, anchor: Anchor, fighters: &[Fighter]) -> Vec<Vec2> {
-    let living = || {
-        let members = squad.members.iter();
-        members.filter_map(|m| fighter_of(fighters, *m).filter(|f| f.stance != Stance::Down))
-    };
-    living()
-        .zip(slot_positions(anchor, living().count()))
-        .map(|(f, dressed)| f.wall.map_or(dressed, |place| place.slot))
-        .collect()
+/// A line as the sim will stand it, in marks of `kind`: a circle where each
+/// soldier goes with a short tick the way they will face, and across the front
+/// of a shield wall one thick bar, unbroken as far as nobody gets through.
+pub(super) fn line_marks(
+    line: &PlannedLine,
+    facing: Vec2,
+    (kind, side, faint): (MarkKind, Side, bool),
+    marks: &mut Vec<OverlayMark>,
+) {
+    let tick = facing.try_normalize().unwrap_or(Vec2::X) * 0.55;
+    for &(_, slot) in &line.places {
+        marks.push(OverlayMark::Circle {
+            at: slot,
+            radius: 0.35,
+            kind,
+            side,
+            faint,
+        });
+        marks.push(OverlayMark::Line {
+            from: slot,
+            to: slot + tick,
+            kind,
+            side,
+            faint: faint && kind != MarkKind::Drag,
+        });
+    }
+    for &(from, to) in &line.closed {
+        marks.push(OverlayMark::Line {
+            from: from + tick,
+            to: to + tick,
+            kind: MarkKind::Wall,
+            side,
+            faint: false,
+        });
+    }
 }
 
 /// How a drag edits an anchor. Left-drag places it; right-drag faces
@@ -497,87 +520,13 @@ pub(crate) fn is_standing(fighters: &[Fighter], id: FighterId) -> bool {
 }
 
 /// Planned-placement ghost marks, appended by the caller that knows
-/// the plan; kept separate so `company_marks` stays snapshot-only.
-/// One ghost circle per living member of the squad — never a fixed
-/// count, and nothing at all for a squad that is gone or dead.
-pub fn planned_marks(
-    planned: &[(SquadId, sim::company::Anchor)],
-    snapshot: &CompanySnapshot,
-    fighters: &[Fighter],
-) -> Vec<OverlayMark> {
+/// the plan. Nothing at all for a squad that is gone or dead.
+pub fn planned_marks(planned: &[(SquadId, Anchor)], world: &World) -> Vec<OverlayMark> {
     let mut marks = Vec::new();
-    for (squad, anchor) in planned {
-        let Some(living) = snapshot
-            .squads
-            .iter()
-            .find(|s| s.id == *squad)
-            .map(|s| standing(s, fighters))
-            .filter(|living| *living > 0)
-        else {
-            continue;
-        };
-        let forward = anchor.facing.normalize_or_zero();
-        let forward = if forward == Vec2::ZERO {
-            Vec2::X
-        } else {
-            forward
-        };
-        // Circles with a short facing tick off each: where they
-        // will stand and which way they will face, nothing else.
-        // No line across the formation, no label.
-        for slot in slot_positions(*anchor, living) {
-            marks.push(OverlayMark::Circle {
-                at: slot,
-                radius: 0.35,
-                kind: MarkKind::Drag,
-                side: Side::Blue,
-                faint: true,
-            });
-            marks.push(OverlayMark::Line {
-                from: slot,
-                to: slot + forward * 0.55,
-                kind: MarkKind::Drag,
-                side: Side::Blue,
-                faint: false,
-            });
-        }
+    for &(squad, anchor) in planned {
+        let line = world.planned_line(squad, anchor);
+        let drawn = (MarkKind::Drag, Side::Blue, true);
+        line_marks(&line, anchor.facing, drawn, &mut marks);
     }
     marks
-}
-
-/// Before the battle, a placement order puts the squad there at
-/// once: every living member teleports to its dressed slot (preview
-/// and troops are the same picture), facing the anchor's way. This
-/// is deployment, not a combat rule — it only runs before tick 0's
-/// fight starts, and the sim still gets the same `MoveTo` order.
-/// Returns how many troops were placed.
-pub fn place_pre_battle(
-    fighters: &mut [Fighter],
-    snapshot: &CompanySnapshot,
-    squad: SquadId,
-    anchor: sim::company::Anchor,
-) -> usize {
-    let Some(squad) = snapshot.squads.iter().find(|s| s.id == squad) else {
-        return 0;
-    };
-    let living: Vec<FighterId> = squad
-        .members
-        .iter()
-        .copied()
-        .filter(|m| is_standing(fighters, *m))
-        .collect();
-    let slots = slot_positions(anchor, living.len());
-    let facing = anchor.facing.normalize_or_zero();
-    let mut placed = 0;
-    for (member, slot) in living.iter().zip(&slots) {
-        if let Some(f) = fighters.iter_mut().find(|f| f.id == *member) {
-            f.pos = *slot;
-            f.prev_pos = *slot;
-            if facing != Vec2::ZERO {
-                f.facing = facing;
-            }
-            placed += 1;
-        }
-    }
-    placed
 }

@@ -12,11 +12,19 @@ use crate::pathing;
 const RANK_GAP: f32 = 1.0;
 
 /// How near his place a man must stand to count as planted there.
-const AT_HIS_PLACE: f32 = 1.5;
+pub(super) const AT_HIS_PLACE: f32 = 1.5;
+
+/// How many shields it takes to stand side by side.
+pub(super) const FEWEST: usize = 2;
 
 /// How far ahead of itself a wall on the move dresses. Under a metre, so
 /// that it walks slower than a man and the slow keep up.
 const LEAD: f32 = 0.8;
+
+/// Whether a soldier still standing in a squad's line has a place in its wall.
+pub(super) fn takes_a_place(f: &Fighter) -> bool {
+    troop(f.troop).guard_stops_arrows && f.stance != Stance::Down && !f.routed
+}
 
 impl SquadExtra {
     /// Holding rank in a line is a wall; the toggle makes one under any
@@ -61,34 +69,25 @@ impl World {
                 let who = usize::try_from(id.0).ok()?;
                 Some((who, self.fighters.get(who)?))
             })
-            .filter(|(_, f)| {
-                troop(f.troop).guard_stops_arrows && f.stance != Stance::Down && !f.routed
-            })
+            .filter(|(_, f)| takes_a_place(f))
             .collect();
-        if shields.len() < 2 {
+        if shields.len() < FEWEST {
             return None;
         }
-        let spacing = self.tuning.orders.shield_wall_spacing;
         let count = shields.len();
-        let files = (((squad.anchor.width.max(0.0) / spacing).round() as usize).saturating_add(1))
-            .min(count);
+        let files = self.wall_files(squad.anchor.width, count);
         let (front, facing, planted) = self.wall_stand(at, &shields, files)?;
         // Nearest the front first; equals in member order.
         shields.sort_by(|(_, a), (_, b)| b.pos.dot(facing).total_cmp(&a.pos.dot(facing)));
         let across = facing.perp();
         let mut places = Vec::with_capacity(count);
-        for (rank, abreast) in shields.chunks_mut(files).enumerate() {
+        let open = self.open_files(front, facing, files);
+        for (rank, abreast) in shields.chunks_mut(open.len()).enumerate() {
             abreast.sort_by(|(_, a), (_, b)| a.pos.dot(across).total_cmp(&b.pos.dot(across)));
             // A short last rank stands behind the middle.
-            let first = (files - abreast.len()) / 2;
-            for (i, (who, f)) in abreast.iter().enumerate() {
-                let file = first + i;
-                let aside = (file as f32 - (files - 1) as f32 / 2.0) * spacing;
-                let slot = front + across * aside - facing * (rank as f32 * RANK_GAP);
-                let slot = match &self.terrain {
-                    Some(terrain) => pathing::passable_slot(terrain, &self.tuning.terrain, slot),
-                    None => slot,
-                };
+            let first = (open.len() - abreast.len()) / 2;
+            for ((who, f), &file) in abreast.iter().zip(&open[first..]) {
+                let slot = self.wall_slot(front, facing, files, (rank, file));
                 places.push((
                     *who,
                     WallPlace {
@@ -103,6 +102,48 @@ impl World {
             }
         }
         Some(places)
+    }
+
+    /// How many of `count` shields stand in the front rank of a wall this wide.
+    pub(super) fn wall_files(&self, width: f32, count: usize) -> usize {
+        let spacing = self.tuning.orders.shield_wall_spacing;
+        (((width.max(0.0) / spacing).round() as usize).saturating_add(1)).min(count)
+    }
+
+    /// The files of a front rank that are not in a rock or a river. Whoever does
+    /// not fit stands in the next rank: the nearest ground to a place in a rock
+    /// may be the far side of it.
+    pub(super) fn open_files(&self, front: Vec2, facing: Vec2, files: usize) -> Vec<usize> {
+        let spacing = self.tuning.orders.shield_wall_spacing;
+        let open = |file: &usize| {
+            let aside = (*file as f32 - (files - 1) as f32 / 2.0) * spacing;
+            self.terrain.as_ref().is_none_or(|terrain| {
+                terrain.passable(front + facing.perp() * aside, &self.tuning.terrain)
+            })
+        };
+        let fit: Vec<usize> = (0..files).filter(open).collect();
+        if fit.is_empty() {
+            return (0..files).collect();
+        }
+        fit
+    }
+
+    /// The place at a rank and file of a wall whose front rank is `files` wide,
+    /// with its middle at `front`.
+    pub(super) fn wall_slot(
+        &self,
+        front: Vec2,
+        facing: Vec2,
+        files: usize,
+        (rank, file): (usize, usize),
+    ) -> Vec2 {
+        let spacing = self.tuning.orders.shield_wall_spacing;
+        let aside = (file as f32 - (files - 1) as f32 / 2.0) * spacing;
+        let slot = front + facing.perp() * aside - facing * (rank as f32 * RANK_GAP);
+        match &self.terrain {
+            Some(terrain) => pathing::passable_slot(terrain, &self.tuning.terrain, slot),
+            None => slot,
+        }
     }
 
     /// Where the middle of the front rank belongs, which way it faces,

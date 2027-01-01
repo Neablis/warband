@@ -218,7 +218,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                 ),
                 (
                     "Left-drag anywhere",
-                    "draw the formation line: press and release are its ends (place, width, facing)",
+                    "draw the formation line: press and release are its ends (place, width, facing). With the shield wall on, the thick bar is where nobody gets through",
                 ),
                 (
                     "X / C / B",

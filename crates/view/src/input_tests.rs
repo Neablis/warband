@@ -1436,7 +1436,7 @@ fn the_company_overlay_marks_slots_anchor_targets_aura_and_order() {
     let fight = Fight::new(&scenario, Tuning::default(), 7);
     let marks = company_marks(
         &snapshot,
-        &fight.fighters,
+        &fight,
         100,
         Some(SquadId(0)),
         None,
@@ -1616,7 +1616,7 @@ fn quiet_marks_draw_only_the_focus_squad_in_full() {
     let focus = snapshot.squads[0].id;
     let marks = company_marks(
         &snapshot,
-        &fight.fighters,
+        &fight,
         0,
         Some(focus),
         None,
@@ -1701,14 +1701,10 @@ fn ghost_slots_are_one_per_living_member() {
         shape: Default::default(),
     };
     let circles = |fight: &Fight| {
-        planned_marks(
-            &[(shields.id, anchor)],
-            &fight.company_snapshot(),
-            &fight.fighters,
-        )
-        .iter()
-        .filter(|m| matches!(m, OverlayMark::Circle { .. }))
-        .count()
+        planned_marks(&[(shields.id, anchor)], fight)
+            .iter()
+            .filter(|m| matches!(m, OverlayMark::Circle { .. }))
+            .count()
     };
     assert_eq!(circles(&fight), 4, "ghost slots for 4 living shields");
     let fallen = shields.members[0];
@@ -1733,40 +1729,38 @@ fn ghost_slots_are_one_per_living_member() {
 }
 
 #[test]
-fn pre_battle_placement_teleports_the_living_to_their_slots() {
-    use crate::overlay::place_pre_battle;
+fn a_dragged_line_shows_a_bar_only_with_the_shield_wall_on() -> Result<(), String> {
+    use crate::overlay::planned_marks;
     let path = std::path::Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../content/scenarios/company-archers-hold.ron"
+        "/../../content/scenarios/shield-wall-pass.ron"
     ));
-    let file = sim::scenario_file::ScenarioFile::load(path).expect("archers hold loads");
+    let file = sim::scenario_file::ScenarioFile::load(path)?;
     let mut fight = Fight::new(&file.expand(7), Tuning::default(), 7);
-    let snapshot = fight.company_snapshot();
-    let shields = snapshot
-        .squads
-        .iter()
-        .find(|s| s.members.len() == 4)
-        .expect("shield squad")
-        .clone();
+    let squad = fight.squad_of(FighterId(0)).ok_or("no squad")?;
     let anchor = Anchor {
-        pos: Vec2::new(1.0, 5.0),
-        facing: Vec2::Y,
-        width: 3.6,
+        pos: Vec2::ZERO,
+        facing: Vec2::X,
+        width: 6.0,
         shape: Default::default(),
     };
-    let moved = place_pre_battle(&mut fight.fighters, &snapshot, shields.id, anchor);
-    assert_eq!(moved, 4);
-    let slots = crate::overlay::slot_positions(anchor, 4);
-    for (member, slot) in shields.members.iter().zip(&slots) {
-        let f = fight
-            .fighters
+    for walled in [false, true] {
+        fight.issue_squad_order(squad, SquadOrder::ShieldWall(walled));
+        let bars = planned_marks(&[(squad, anchor)], &fight)
             .iter()
-            .find(|f| f.id == *member)
-            .expect("shield");
-        assert_eq!(f.pos, *slot, "troop not instantly at its slot");
-        assert_eq!(f.prev_pos, *slot, "troop would slide from its old spot");
-        assert_eq!(f.facing, Vec2::Y);
+            .filter(|mark| {
+                matches!(
+                    mark,
+                    OverlayMark::Line {
+                        kind: MarkKind::Wall,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(bars > 0, walled, "{bars} bars with the wall {walled}");
     }
+    Ok(())
 }
 
 #[test]

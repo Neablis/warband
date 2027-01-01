@@ -196,6 +196,10 @@ Mitchell, 2027-01-01: a spear instead of a sword, and a shield wall that is a re
   the spear is braced. On the march he gets none of these, so a mixed band can beat shields in the field.
 - **How it is beaten.** Go round an open end, or break a man's guard: he is then a gap. Rock beside the
   end man closes that end, so a wall that fills a pass has no way round.
+  Shields who do not fit between the rocks stand in the rank behind.
+- **What the commander sees.** The line being drawn shows each soldier's real place, and with the shield
+  wall on, a thick bar along the front as far as nobody gets through. It stops short where there is a
+  way round. With the wall off there is no bar, as a drawn line alone is not a wall.
 
 ## 9. How it is built
 

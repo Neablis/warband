@@ -85,7 +85,8 @@ impl World {
     }
 
     /// Places a squad before the battle starts: standing members
-    /// teleport to their dressed slots at `anchor` at once, facing
+    /// teleport to their places at `anchor` at once, those of a wall if
+    /// the shield wall is on, facing
     /// as ordered, homes dressed there. Nothing queues, no latency
     /// or nerve is charged, and no adoption is recorded: before the
     /// battle, issuing a placement just puts them there. The squad
@@ -122,15 +123,13 @@ impl World {
         });
         self.dress_homes(at, anchor);
         let facing = anchor.facing.normalize_or_zero();
-        let members = self.squads[at].members.clone();
-        for member in members {
+        for (member, slot) in self.planned_line(id, anchor).places {
             if let Some(f) = self
                 .fighters
                 .get_mut(usize::try_from(member.0).unwrap_or(usize::MAX))
-                && f.stance != Stance::Down
             {
-                f.pos = f.home;
-                f.prev_pos = f.home;
+                f.pos = slot;
+                f.prev_pos = slot;
                 if facing != Vec2::ZERO {
                     f.facing = facing;
                 }

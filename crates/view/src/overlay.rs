@@ -53,8 +53,8 @@ pub(crate) use company::{company, company_marks_in_seat};
 pub(crate) use placement::is_standing;
 pub use placement::{
     ClickPress, Drag, DragMode, OrderKey, Preset, PresetRow, click_press, fighter_of, order_label,
-    place_pre_battle, planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions,
-    standing, toggled_order,
+    planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions, standing,
+    toggled_order,
 };
 pub use summary::{SquadSummary, squad_label, squad_summary};
 
@@ -412,7 +412,7 @@ pub(crate) fn squad_labels(
     let marks = if on.debug && sim.world.winner().is_none() {
         company_marks_in_seat(
             &snapshot,
-            &sim.world.fighters,
+            &sim.world,
             sim.world.tick,
             ui.as_ref().and_then(|ui| ui.selected),
             ui.as_ref().and_then(|ui| ui.drag.as_ref()),

@@ -182,7 +182,7 @@ fn turn(facing: Vec2, face: Vec2, max: f32) -> Vec2 {
 }
 
 pub(crate) use separate::separate;
-pub(crate) use wall::{settle, shielded, wall_faces};
+pub(crate) use wall::{close_enough, holds, rock_beside, settle, shielded, wall_faces};
 
 /// One step of a dash-strike: carried `distance` metres along `dir`.
 /// The speed is voluntary movement, so no breath comes back mid-dash.

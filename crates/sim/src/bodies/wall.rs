@@ -33,12 +33,29 @@ pub(super) struct Walls {
 
 /// Whether a shield in a formed wall is on its feet and keeping its place.
 /// A broken guard or a fall opens the wall.
-fn holds(f: &Fighter) -> bool {
+pub(crate) fn holds(f: &Fighter) -> bool {
     !f.routed
         && !matches!(
             f.stance,
             Stance::Broken { .. } | Stance::Dodging { .. } | Stance::Down
         )
+}
+
+/// Whether two neighbours in a rank are near enough to close the gap between them.
+pub(crate) fn close_enough(a: Vec2, b: Vec2, tuning: &Tuning) -> bool {
+    a.distance(b) <= tuning.orders.shield_wall_spacing * WIDEST_GAP
+}
+
+/// Where the gap ends that the end man of a wall holds against a rock or a
+/// bank that way of him. `None` in the open.
+pub(crate) fn rock_beside(
+    terrain: Option<&Terrain>,
+    tuning: &Tuning,
+    from: Vec2,
+    way: Vec2,
+) -> Option<Vec2> {
+    let end = from + way * tuning.orders.shield_wall_spacing;
+    pathing::segment_blocked(terrain?, &tuning.terrain, from, end).then_some(end)
 }
 
 /// Whether `f` stands in a wall that is toward `from`: nothing from there
@@ -128,15 +145,11 @@ fn hold_walls(
             let &other = other?;
             let (next, its) = (fighters.get(other)?, self::place(fighters, other)?);
             let joined = (its.squad, its.rank, Some(its.file)) == (place.squad, place.rank, file)
-                && f.pos.distance(next.pos) <= tuning.orders.shield_wall_spacing * WIDEST_GAP;
+                && close_enough(f.pos, next.pos, tuning);
             joined.then_some((next.pos, *starts.get(other)?))
         };
-        // The end man against a rock or a bank holds the gap to it.
         let rock = |way: Vec2| {
-            let end = f.pos + way * tuning.orders.shield_wall_spacing;
-            terrain
-                .is_some_and(|t| pathing::segment_blocked(t, &tuning.terrain, f.pos, end))
-                .then(|| (end, start + (end - f.pos)))
+            rock_beside(terrain, tuning, f.pos, way).map(|end| (end, start + (end - f.pos)))
         };
         let across = place.facing.perp();
         let before = i.checked_sub(1).and_then(|i| holding.get(i));
