@@ -638,12 +638,16 @@ fn mixed_mirror(groups: &[(&str, u16, f32)]) -> ScenarioFile {
     ScenarioFile::from_ron(&(text + "])")).expect("a scenario")
 }
 
-/// Each side has one level 5 ahead of nine recruits. The level 5 really does
-/// return about 0.85 of what they do, which is over the 0.8 the report calls odd,
-/// so naming it is a false alarm. Measured over seeds in blocks of 30 fights.
+/// Each side has one level 5 just behind nine recruits. The level 5 really
+/// does return about as much per point as they do (measured 0.71 against
+/// 0.69 over these seeds), which is over the 0.8 the report calls odd, so
+/// naming it is a false alarm. Measured over seeds in blocks of 30 fights.
+/// The level 5 stood 2 m behind the recruit front until warrior pace 4:
+/// there the line engages and the fight is decided before it arrives, its
+/// return falls to 0.65 of the recruits', and naming it is no false alarm.
 #[test]
 fn a_mirror_of_mixed_levels_raises_few_false_alarms_in_blocks_of_30() {
-    let file = mixed_mirror(&[("5", 1, 5.0), ("1", 9, 3.0)]);
+    let file = mixed_mirror(&[("5", 1, 4.5), ("1", 9, 3.0)]);
     let tuning = Tuning::default();
     let fights: Vec<Fought> = (1..=1200)
         .map(|seed| {
@@ -655,6 +659,7 @@ fn a_mirror_of_mixed_levels_raises_few_false_alarms_in_blocks_of_30() {
     let flagged = blocks
         .filter(|b| !Report::of(b, &[]).odd.is_empty())
         .count();
+    println!("{flagged} of 40 reports named something");
     assert!(flagged <= 2, "{flagged} of 40 reports named something");
 }
 

@@ -522,6 +522,11 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
         actions.push(Action::Feel(feel));
     }
     ui.separator();
+    tuning_tools(ui, view, actions);
+}
+
+fn tuning_tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
+    let session = view.session;
     ui.horizontal(|ui| {
         ui.strong("Tuning");
         if ui.button("Save").clicked() {

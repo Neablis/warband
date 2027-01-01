@@ -114,8 +114,9 @@ pub enum OverlayMark {
 }
 
 /// How much of the company picture to draw. Quiet (the default) is the
-/// focus squad in full and faint ground arrows for the rest; debug is
-/// every squad, slot, target line, aura and label at once.
+/// focus squad only, its slot circles and ticks faint; the rest draw
+/// no ground lines and their cards carry their state. Debug is every
+/// squad, slot, target line, aura and label at once.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MarkView {
     /// The squad in full: the selected one while commanding, your own
@@ -143,9 +144,10 @@ pub fn focus_squad(sim: &SimState, ui: Option<&CommandUi>) -> Option<SquadId> {
     }
 }
 
-/// The whole company overlay as marks: each squad's anchor line and
-/// facing tick, the selected squad outlined under its members, its
-/// dressed slots, recent adoptions, and the drag being placed. The
+/// The whole company overlay as marks: the focus squad's dressed
+/// slots (circles and facing ticks), the selected squad outlined
+/// under its members, and, in debug, every squad's anchor line and
+/// facing tick, recent adoptions, and the drag being placed. The
 /// aggregated health/nerve/obeying summary, member target lines,
 /// aura sources and the strategem-order label are debug (O) only:
 /// in play the squad cards carry the summary, and the field stays
@@ -302,10 +304,7 @@ pub(crate) fn company_marks_in_seat(
     marks
 }
 
-/// The selection, clear on the ground under the members
-/// themselves — not one big ring around the anchor they were
-/// ordered to, which they may be nowhere near. One circle per
-/// living member, at the member.
+/// Selection: one circle per living member.
 fn selected_outline(
     squad: &sim::company::Squad,
     fighters: &[Fighter],
@@ -326,8 +325,7 @@ fn selected_outline(
     }
 }
 
-/// Aura circles (debug only) and recent adoption marks (focus squad
-/// or debug), appended to the squad marks.
+/// Aura circles (debug) and adoption marks, appended.
 fn aura_and_adoption_marks(
     snapshot: &CompanySnapshot,
     fighters: &[Fighter],

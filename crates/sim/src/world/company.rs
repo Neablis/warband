@@ -65,6 +65,40 @@ impl World {
             .is_some_and(|at| self.squad_extra[at].shield_wall)
     }
 
+    /// The hold-fire state last ordered: a pending toggle wins over
+    /// the landed one. Toggle keys and buttons read this, so pressing
+    /// again before the order lands (paused planning, latency) flips
+    /// back instead of re-issuing the same order.
+    pub fn ordered_hold_fire(&self, id: SquadId) -> bool {
+        self.squad_at(id).is_some_and(|at| {
+            self.squad_extra[at]
+                .pending
+                .iter()
+                .rev()
+                .find_map(|(order, _)| match order {
+                    SquadOrder::HoldFire => Some(true),
+                    SquadOrder::FireAtWill => Some(false),
+                    _ => None,
+                })
+                .unwrap_or(self.squad_extra[at].hold_fire)
+        })
+    }
+
+    /// The shield-wall state last ordered; see `ordered_hold_fire`.
+    pub fn ordered_shield_wall(&self, id: SquadId) -> bool {
+        self.squad_at(id).is_some_and(|at| {
+            self.squad_extra[at]
+                .pending
+                .iter()
+                .rev()
+                .find_map(|(order, _)| match order {
+                    SquadOrder::ShieldWall(locked) => Some(*locked),
+                    _ => None,
+                })
+                .unwrap_or(self.squad_extra[at].shield_wall)
+        })
+    }
+
     /// Every adoption event so far, oldest first.
     pub fn adoption_events(&self) -> &[AdoptionEvent] {
         &self.adoptions

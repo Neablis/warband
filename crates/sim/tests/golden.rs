@@ -37,15 +37,21 @@ const MOST_STEPS: u32 = 7200;
 // fights end sooner (dash timing), crowd-500 longer (lines execute
 // the advance instead of inventing rescues). MOST_STEPS is the fight
 // cap, so crowd-500 records its end, not the cap.
+// M7 close, rebaked: warrior pace 4.0 (was 3.0), per-class arrow
+// armor (warrior 4x, archer 2.4x, shield 0.35 front / 1.2 flank),
+// and empty-quiver archers scavenging on their own, on top of the
+// M7 command work since the M6 values above were recorded. Every
+// fight moved; champion-v-twenty's 844 matches fight.rs's long
+// fight under default tuning.
 const GOLDEN: [(&str, u32, u64); 8] = [
-    ("duel", 757, 0x2630_7e7e_e38a_6086),
-    ("duel-veteran", 628, 0x3732_868e_d8d5_c48f),
-    ("duel-master", 549, 0x3d66_f312_dbbf_82bc),
-    ("champions", 453, 0xe9e0_da49_0596_f680),
-    ("one-v-three", 270, 0xb43a_fb8b_4447_458a),
-    ("champion-v-twenty", 904, 0x3836_e6c0_3ca0_5729),
-    ("still-v-three", 174, 0x2074_f42f_c5cf_c6da),
-    ("crowd-500", 152, 0x292d_d1f9_9eba_1146),
+    ("duel", 351, 0x2ba7_57b8_981b_aec7),
+    ("duel-veteran", 1060, 0xa4bf_605d_8638_0fb9),
+    ("duel-master", 871, 0x00e4_c6e6_f7dc_094e),
+    ("champions", 621, 0x7f6e_d4b7_dc07_2379),
+    ("one-v-three", 306, 0x1dd0_3820_561f_2c70),
+    ("champion-v-twenty", 844, 0xa8f3_34f1_69ff_6b6b),
+    ("still-v-three", 149, 0x5da9_649c_3c59_396c),
+    ("crowd-500", 118, 0x53d3_6f78_b062_bc44),
 ];
 
 /// Steps taken and `state_hash` when the fight is over or out of time.
@@ -102,6 +108,7 @@ fn a_fight_the_system_maths_would_change_ends_in_the_same_state() {
     let (steps, hash) = end_of(&scenario, tuning);
     assert_eq!(
         (steps, format!("{hash:016x}")),
-        (975, "a72ddf0405852e97".to_string())
+        // Rebaked with the table above at M7 close, same reasons.
+        (1010, "a09864ed1f51881e".to_string())
     );
 }

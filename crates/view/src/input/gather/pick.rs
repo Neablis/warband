@@ -2,7 +2,7 @@
 //! code-size cap.
 
 use bevy::prelude::*;
-use sim::company::SquadId;
+use sim::company::{SquadId, SquadOrder};
 use sim::fighter::{Fighter, Stance};
 use sim::troops::TroopKind;
 
@@ -42,4 +42,36 @@ pub(super) fn kind_of(fighters: &[Fighter], squad: &sim::company::Squad) -> Opti
         .members
         .first()
         .and_then(|id| fighters.iter().find(|f| f.id == *id).map(|f| f.troop))
+}
+
+/// Banner-button orders waiting for the command seat's next frame:
+/// the panel draws read-only, so this queue is the seam.
+#[derive(Default)]
+pub(super) struct PanelOrders(Vec<(SquadId, SquadOrder)>);
+
+impl PanelOrders {
+    pub(super) fn push(&mut self, squad: SquadId, order: SquadOrder) {
+        if self.0.len() < 16 {
+            self.0.push((squad, order));
+        }
+    }
+    pub(super) fn take(&mut self) -> Vec<(SquadId, SquadOrder)> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+static PANEL_ORDERS: std::sync::Mutex<PanelOrders> = std::sync::Mutex::new(PanelOrders(Vec::new()));
+
+/// Queues one banner-button order for the squad it was clicked for.
+pub fn queue_panel_order(squad: SquadId, order: SquadOrder) {
+    if let Ok(mut queued) = PANEL_ORDERS.lock() {
+        queued.push(squad, order);
+    }
+}
+
+pub(super) fn take_panel_orders() -> Vec<(SquadId, SquadOrder)> {
+    match PANEL_ORDERS.lock() {
+        Ok(mut queued) => queued.take(),
+        Err(_) => Vec::new(),
+    }
 }

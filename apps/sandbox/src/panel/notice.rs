@@ -396,8 +396,8 @@ fn orders_shown(
     Some(OrdersShown {
         executing: world.executed_order(id)?,
         ordered: squad.order,
-        hold_fire: world.hold_fire(id),
-        shield_wall: world.shield_wall(id),
+        hold_fire: world.ordered_hold_fire(id),
+        shield_wall: world.ordered_shield_wall(id),
         can_fire: world.order_applies(id, SquadOrder::HoldFire),
         can_wall: world.order_applies(id, SquadOrder::ShieldWall(true)),
         anchor: squad.anchor,
@@ -475,7 +475,7 @@ pub(crate) fn orders(context: &egui::Context, view: &PanelView<'_>) {
     if battle_over(view) || !quiver_shown(me.is_some()) {
         return;
     }
-    let me = me.expect("quiver shown only for a possessed archer");
+    let Some(me) = me else { return };
     let max = sim::skills::profile(&me.skills, me.level).arrows;
     let colour = if me.arrows_left == 0 {
         egui::Color32::from_rgb(255, 80, 64)
@@ -561,7 +561,7 @@ mod tests {
         let rows = order_buttons(&OrdersShown {
             executing: SquadOrder::HoldRank,
             ordered: SquadOrder::HoldFire,
-            hold_fire: false,
+            hold_fire: true,
             shield_wall: true,
             can_fire: true,
             can_wall: true,
@@ -580,9 +580,10 @@ mod tests {
                 .find(|b| b.label == label)
                 .unwrap_or_else(|| panic!("no {label} button"))
         };
-        // Fire at will is in force; hold fire is ordered, still landing.
-        assert_eq!(find("Fire at will").state, ButtonState::Active);
-        assert_eq!(find("Hold fire").state, ButtonState::Landing);
+        // The ordered toggle is lit even before it lands, so the
+        // opposite button stays clickable to flip back.
+        assert_eq!(find("Fire at will").state, ButtonState::Idle);
+        assert_eq!(find("Hold fire").state, ButtonState::Active);
         assert_eq!(find("Shield wall").state, ButtonState::Active);
         assert_eq!(find("Wall loose").state, ButtonState::Idle);
         assert_eq!(find("Wedge").state, ButtonState::Active);

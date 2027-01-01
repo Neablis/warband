@@ -241,3 +241,48 @@ Recommendations are in the plan.
    sittings?
 6. Report voice: terse facts only, or one line of character per
    witness?
+
+## Close-out 2026-12-31
+
+Mitchell's verdict, after the UI simplification and orders-menu rounds:
+"this has gotten really good, its way more fun, and enjoyable
+commanding armys now" — and, once the H shield-wall toggle was fixed,
+"we can finish up". M7 closes and merges on that word. The revised
+goal above (three command levels end to end, chained battles at
+overwhelming odds) is what was built and judged; the original
+loop/muster gate boxes below stay as written and unticked where the
+revision superseded them — muster, report engine and persistence
+beyond the chain were explicitly dropped, not silently claimed.
+
+What landed: AI army commander with readable decision log; chain of
+three overwhelming-odds battles (individual / squad member / army
+seats, survivors carry, judgement buffs/punishes); armor types and
+anchored shield lines so counters and protecting archers work;
+formations line/wedge/column with drag-width spacing; bottom squad
+cards (health, morale square), orders buttons showing current vs
+landing order, clean play view with debug helpers behind O; PC never
+routs; end-of-battle rout/cheer and army stats; exact-preserving
+batch speedups and battle lock during run-many; scenario win-rate
+audit retuning impossible scenarios into contestable ones
+(`docs/plans/2026-12-31-scenario-win-rate-audit.md`).
+
+Open, carried honestly into next planning:
+
+- **Cliff counters:** a few bodies flip scenarios 100% to near 0%;
+  nerve cascade / local superiority and saturated counters
+  (warrior>shield, shield>archer at 10v10) need graded softening so
+  rates slope. Clearest foundational tuning target from the audit.
+- Archer mirror stalemate (98% draws); deadeye dominates skirmisher.
+- Commanded-vs-naive chain numbers and adaptation latency not yet
+  measured at gate scale; between-battles chain flow is picker-sequenced,
+  no dedicated UI.
+- Controller command controls still untested by Mitchell; 500-fighter
+  perf still over budget (pre-existing); M4/M5/M6 open boxes unchanged.
+- Regression guard as originally written did not hold literally:
+  armor, warrior speed and scenario retunes were Mitchell-approved
+  mid-milestone scope amendments, so golden hashes/matrix moved with
+  reasons recorded in commits and the audit, not silently.
+
+Next: M8 Terrain planning, subject to stop rule 2 — Mitchell's
+commanding-armies verdict above is the evidence on the commander
+side; soldier-seat next-job wording is his to give.

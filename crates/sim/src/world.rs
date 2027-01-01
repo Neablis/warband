@@ -44,9 +44,7 @@ mod targeting;
 pub use orders::Seen;
 use orders::company_sized;
 
-use hash::{
-    hash_fighter, hash_squad_order, hash_vector, hash_verb_state, legacy_order_of, squad_order_of,
-};
+use hash::{hash_fighter, hash_vector, hash_verb_state, legacy_order_of, squad_order_of};
 
 pub const STEPS_PER_SECOND: u16 = 60;
 
@@ -534,33 +532,13 @@ impl World {
             }
         }
         if *company_touched {
-            for (squad, extra) in squads.iter().zip(squad_extra) {
-                squad.id.hash(&mut hasher);
-                squad.side.hash(&mut hasher);
-                squad.members.hash(&mut hasher);
-                hash_vector(squad.anchor.pos, &mut hasher);
-                hash_vector(squad.anchor.facing, &mut hasher);
-                squad.anchor.width.to_bits().hash(&mut hasher);
-                hash_squad_order(squad.order, &mut hasher);
-                squad.target_policy.hash(&mut hasher);
-                (squad.issued_tick, squad.commitment_until).hash(&mut hasher);
-                hash_squad_order(extra.executing, &mut hasher);
-                for (order, lands) in &extra.pending {
-                    hash_squad_order(*order, &mut hasher);
-                    lands.hash(&mut hasher);
-                }
-                (extra.hold_fire, extra.shield_wall, extra.executed_changes).hash(&mut hasher);
-                extra.claims.hash(&mut hasher);
-            }
-            adoptions.hash(&mut hasher);
-            if *ablations != Ablations::default() {
-                ablations.hash(&mut hasher);
-            }
+            hash::hash_company(squads, squad_extra, adoptions, ablations, &mut hasher);
         }
-        // Verb bookkeeping and source-loss shocks change what can
-        // happen next, so they hash when there is any. Aura fields and
-        // sources follow from the fighters and tuning hashed above.
-        if verb_states.iter().any(|state| *state != VerbState::default()) {
+        // Verb bookkeeping and source-loss shocks hash when present.
+        if verb_states
+            .iter()
+            .any(|state| *state != VerbState::default())
+        {
             for state in verb_states {
                 hash_verb_state(state, &mut hasher);
             }

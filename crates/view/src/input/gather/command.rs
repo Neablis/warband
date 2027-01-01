@@ -12,12 +12,12 @@ use crate::overlay::{
     toggled_order,
 };
 
-use super::pick::{kind_of, pick_squad};
+pub use super::pick::queue_panel_order;
+use super::pick::{kind_of, pick_squad, take_panel_orders};
 
 /// Issues one squad order and records it, if the sim took it.
 fn issue(sim: &mut SimState, ui: &mut CommandUi, squad: SquadId, order: SquadOrder) {
-    // Before the battle a MoveTo places instantly through the sim API:
-    // troops dress at the anchor now, nothing is queued for start.
+    // Before the battle a MoveTo places instantly, nothing queued.
     if ui.pre_battle
         && sim.world.tick == 0
         && let SquadOrder::MoveTo(anchor) = order
@@ -30,8 +30,7 @@ fn issue(sim: &mut SimState, ui: &mut CommandUi, squad: SquadId, order: SquadOrd
     }
     if sim.world.issue_squad_order(squad, order) {
         ui.record(squad, order);
-        // Ghost preview: where the squad was told to dress, shown
-        // until it gets there (the pause-plan on the ground).
+        // Ghost preview until the squad gets there.
         if let SquadOrder::MoveTo(anchor) = order {
             ui.planned.retain(|(id, _)| *id != squad);
             ui.planned.push((squad, anchor));
@@ -39,44 +38,12 @@ fn issue(sim: &mut SimState, ui: &mut CommandUi, squad: SquadId, order: SquadOrd
     }
 }
 
-/// Banner-button orders waiting for the command seat's next frame:
-/// the panel draws read-only, so this queue is the seam, and
-/// `command_seat` issues them through the same `issue` as the keys.
-#[derive(Default)]
-struct PanelOrders(Vec<(SquadId, SquadOrder)>);
-
-impl PanelOrders {
-    fn push(&mut self, squad: SquadId, order: SquadOrder) {
-        if self.0.len() < 16 {
-            self.0.push((squad, order));
-        }
-    }
-    fn take(&mut self) -> Vec<(SquadId, SquadOrder)> {
-        std::mem::take(&mut self.0)
-    }
-}
-
-static PANEL_ORDERS: std::sync::Mutex<PanelOrders> = std::sync::Mutex::new(PanelOrders(Vec::new()));
-
-/// Queues one banner-button order for the squad it was clicked for.
-pub fn queue_panel_order(squad: SquadId, order: SquadOrder) {
-    if let Ok(mut queued) = PANEL_ORDERS.lock() {
-        queued.push(squad, order);
-    }
-}
-
-fn take_panel_orders() -> Vec<(SquadId, SquadOrder)> {
-    match PANEL_ORDERS.lock() {
-        Ok(mut queued) => queued.take(),
-        Err(_) => Vec::new(),
-    }
-}
-
 /// What a banner click issues: the movement order clicked, or hold
-/// rank when already in force (the X/C/B toggle); the rest as clicked.
-fn panel_order_to_issue(desired: SquadOrder, executing: Option<SquadOrder>) -> SquadOrder {
+/// rank when already ordered (X/C/B toggle, from ordered state so a
+/// second click before landing flips back).
+fn panel_order_to_issue(desired: SquadOrder, ordered: Option<SquadOrder>) -> SquadOrder {
     use SquadOrder::{Advance, Charge, FallBack, HoldRank};
-    if matches!(desired, Advance | FallBack | Charge) && executing == Some(desired) {
+    if matches!(desired, Advance | FallBack | Charge) && ordered == Some(desired) {
         HoldRank
     } else {
         desired
@@ -179,7 +146,7 @@ pub(super) fn command_seat(
     });
     let side = keep_selection_living(&snapshot, &sim.world.fighters, ui);
     for (squad, desired) in take_panel_orders() {
-        let order = panel_order_to_issue(desired, sim.world.executed_order(squad));
+        let order = panel_order_to_issue(desired, sim.world.squad(squad).map(|s| s.order));
         if sim.world.order_applies(squad, order) {
             issue(sim, ui, squad, order);
         }
@@ -232,8 +199,8 @@ pub(super) fn command_seat(
         if pad.fire {
             let order = toggled_order(
                 OrderKey::Fire,
-                sim.world.hold_fire(selected),
-                sim.world.shield_wall(selected),
+                sim.world.ordered_hold_fire(selected),
+                sim.world.ordered_shield_wall(selected),
             );
             issue(sim, ui, selected, order);
         }
@@ -339,10 +306,18 @@ fn command_keys(
             if keys.just_pressed(key) {
                 let mut order = toggled_order(
                     order_key,
-                    sim.world.hold_fire(selected),
-                    sim.world.shield_wall(selected),
+                    sim.world.ordered_hold_fire(selected),
+                    sim.world.ordered_shield_wall(selected),
                 );
-                if sim.world.executed_order(selected) == Some(order) {
+                // From the ordered state, not the executing one:
+                // pressing again before it lands (or while paused
+                // planning) flips back to hold rank.
+                let ordered = snapshot
+                    .squads
+                    .iter()
+                    .find(|s| s.id == selected)
+                    .map(|s| s.order);
+                if ordered == Some(order) {
                     order = SquadOrder::HoldRank;
                 }
                 if sim.world.order_applies(selected, order) {
@@ -602,8 +577,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clicking_the_order_in_force_toggles_back_to_hold() {
-        // Same toggle the X/C/B keys have: press again to hold rank.
+    fn clicking_the_ordered_order_toggles_back_to_hold() {
+        // Same toggle the X/C/B keys have: click again, even before
+        // it lands, to hold rank.
         assert_eq!(
             panel_order_to_issue(SquadOrder::Advance, Some(SquadOrder::Advance)),
             SquadOrder::HoldRank
@@ -627,7 +603,7 @@ mod tests {
     fn panel_orders_queue_until_the_command_seat_takes_them() {
         // A local queue, not the static: parallel tests running the
         // command seat must not drain this test's clicks, or vice versa.
-        let mut queued = PanelOrders::default();
+        let mut queued = super::super::pick::PanelOrders::default();
         queued.push(SquadId(2), SquadOrder::Charge);
         queued.push(SquadId(3), SquadOrder::HoldFire);
         assert_eq!(

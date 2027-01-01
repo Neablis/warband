@@ -84,7 +84,11 @@ fn archers_spread_fire_instead_of_all_claiming_one_far_point() {
     let mut world = knot_and_line();
     let mut driver = Driver::new(&world, 7);
     let mut events = Vec::new();
-    for _ in 0..240 {
+    // One volley: draw and loose. Longer outlives the fight now
+    // that a close arrow kills a warrior (arrow armor 4): the
+    // first volley decides it, the rest rout, and the claims are
+    // pruned with nobody left to claim.
+    for _ in 0..90 {
         driver.step(&mut world, Command::default(), &mut events);
     }
     let squad = world.squad_of(FighterId(0)).expect("archer squad");

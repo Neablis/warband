@@ -50,7 +50,12 @@ Next: M7 First command planning.
 - [ ] **M7 First command:** three linked battles, a doubtful order, a report and a small muster after each,
   played as a commander and as a soldier (game design, section 9)
   → `docs/milestones/M7-first-command.md`, plan `docs/plans/2026-12-31-m7-first-command.md`
-  (drafted 2026-12-31 for Mitchell's review; building not yet authorized)
+
+M7 was revised by Mitchell 2026-12-31 to three command levels proven by
+chained battles at overwhelming odds (muster/report/persistence dropped),
+built, and closed/merged 2026-12-31 on his verdict ("way more fun, and
+enjoyable commanding armys now"). Open carried items are in the milestone
+file. Next: M8 Terrain planning, subject to stop rule 2 below.
 
 **Stop rule 2:** nothing below starts until Mitchell has played First command both ways and wants to take
 the force into the next battle as a commander, and wants the next job as a soldier.

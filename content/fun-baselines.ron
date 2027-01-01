@@ -91,8 +91,8 @@
         (name: "recruit-in-forty", known: [
             (
                 alarm: WinOverPassive,
-                players: ["ai:0.3"],
-                reason: "One recruit among forty moves its side's win rate little. At M6 close ai:0.3 acting measured 4.8 points over passive (0.0 to 9.5); ai:0.5 and ai:0.8 clear. Recorded, no line moved (KI-20261231-a).",
+                players: ["ai:0.5"],
+                reason: "One recruit among forty moves its side's win rate little. At M7 close ai:0.5 acting measured 2.8 points over passive (-0.5 to 6.0); ai:0.3 and ai:0.8 clear. Recorded, no line moved (KI-20261231-a).",
             ),
             (
                 alarm: UnseenDeathShare,

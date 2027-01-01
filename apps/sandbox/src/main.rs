@@ -529,26 +529,19 @@ fn panel_system(
     let told = frames.told();
     let actions = panel::draw(context, &view, &mut stage.draft, &mut tab, &told);
     if let Some(id) = stage.game.0.take_select_squad_request() {
-        let standing = stage
-            .sim
-            .world
-            .squads()
-            .iter()
-            .any(|s| {
-                s.id == id
-                    && s.members.iter().any(|m| {
-                        stage
-                            .sim
-                            .world
-                            .fighters
-                            .iter()
-                            .any(|f| f.id == *m && f.health > 0.0)
-                    })
-            });
-        if standing {
-            if let Some(ui) = &mut stage.command {
-                ui.selected = Some(id);
-            }
+        let standing = stage.sim.world.squads().iter().any(|s| {
+            s.id == id
+                && s.members.iter().any(|m| {
+                    stage
+                        .sim
+                        .world
+                        .fighters
+                        .iter()
+                        .any(|f| f.id == *m && f.health > 0.0)
+                })
+        });
+        if standing && let Some(ui) = &mut stage.command {
+            ui.selected = Some(id);
         }
     }
     over_panel.0 = panel::pointer_is_the_panels(context);

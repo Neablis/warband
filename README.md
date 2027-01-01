@@ -107,7 +107,7 @@ of ten against ten, run while writing this page:
 | Type | Beats | Why | Won |
 |---|---|---|---:|
 | **Shield** | Archer | Its guard stops arrows | 100% |
-| **Archer** | Warrior | It hurts them before they arrive | 67% |
+| **Archer** | Warrior | It hurts them before they arrive | 73% |
 | **Warrior** | Shield | Heavy attacks wear down a slow wall | 100% |
 
 Two counters at 100% is more one-sided than intended, and is
@@ -240,11 +240,11 @@ cargo run --release -p batch -- --scenario last-stand --fights 200 --seed 1
 ```text
 last-stand: 200 fights from seed 1
 tuning                      content/tuning.ron
-blue wins                113 (56.5%, 50 to 63)
-red wins                  87 (43.5%, 37 to 50)
+blue wins                108 (54.0%, 47 to 61)
+red wins                  92 (46.0%, 39 to 53)
 ```
 
-Close to even. Add a sixth recruit and Blue wins only 19%.
+Close to even. Add a sixth recruit and Blue wins only 23%.
 
 More questions to ask it, each added after `cargo run --release -p batch --`:
 

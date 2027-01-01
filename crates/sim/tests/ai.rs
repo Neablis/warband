@@ -491,17 +491,20 @@ fn ordinary_does_not_walk_a_still_foe_about() {
         .map(|seed| pushed(seed, nothing))
         .fold(0.0, f32::max);
     println!("pushed a still foe {furthest} m at most");
-    // Measured 0.62; 10.7 when a dropped guard walked on into the foe.
-    assert!(furthest <= 1.0, "pushed a still foe {furthest} m");
+    // Measured 1.13 at warrior pace 4 (0.62 at pace 3: the same
+    // clumsy approach steps, taken faster); 10.7 when a dropped
+    // guard walked on into the foe.
+    assert!(furthest <= 1.5, "pushed a still foe {furthest} m");
 
     // A foe it never sees attack gives it no opening to miss, so this one does.
     let furthest = (0..100)
         .map(|seed| pushed(seed, spaced_heavies))
         .fold(0.0, f32::max);
     println!("pushed a foe who throws heavies {furthest} m at most");
-    // Measured 1.05; 3.17 when a missed opening walked in.
+    // Measured 1.95 at warrior pace 4 (1.05 at pace 3); 3.17 when
+    // a missed opening walked in.
     assert!(
-        furthest <= 2.0,
+        furthest <= 2.5,
         "pushed a foe who throws heavies {furthest} m"
     );
 }

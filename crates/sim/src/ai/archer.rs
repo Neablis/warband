@@ -456,8 +456,14 @@ fn archer_shoot(
         aim: aim_at - own.pos,
         // Her shot, her target: the personal-shot verb, same as the
         // player's, so the squad accounts for the claim instead of
-        // every bow chasing it.
-        verb: (ready && !scoot).then_some(Verb::PersonalShot {
+        // every bow chasing it. A draw re-aimed by the spread cap
+        // (the whole squad claimed on one step, then the over-cap
+        // bows were moved on) reports the new target the same way:
+        // re-aiming a drawn shot is the same shot, and without it
+        // the claim stays on the first man for the whole draw.
+        verb: ((ready && !scoot)
+            || (drawing && world.squad_of(own.id).is_some() && world.claim_of(own.id) != Some(id)))
+        .then_some(Verb::PersonalShot {
             target: Some(id),
             arcing,
         }),

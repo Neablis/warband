@@ -231,7 +231,11 @@ fn dragging_wide_spreads_every_formation_to_fill_the_width() {
             "{shape:?} span {span} does not fill the 12m drag"
         );
         // A narrow drag never squeezes troops closer than slot spacing.
-        let narrow = Anchor { width: 0.5, ..wide_anchor(shape) }.dressed_slots(6);
+        let narrow = Anchor {
+            width: 0.5,
+            ..wide_anchor(shape)
+        }
+        .dressed_slots(6);
         let span = narrow.iter().map(|slot| slot.y).fold(f32::MIN, f32::max)
             - narrow.iter().map(|slot| slot.y).fold(f32::MAX, f32::min);
         // Line dresses deep instead, one file wide; wedge and column

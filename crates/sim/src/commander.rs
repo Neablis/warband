@@ -342,7 +342,6 @@ fn quantized(pos: Vec2) -> Vec2 {
     Vec2::new(pos.x.round(), pos.y.round())
 }
 
-
 fn intercept_anchor(view: &SquadView, threat: &Threat) -> Anchor {
     let pos = quantized((threat.enemy_pos + threat.archer_centroid) / 2.0);
     Anchor::toward(pos, threat.enemy_pos, view.width.max(2.4))

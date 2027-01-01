@@ -76,16 +76,18 @@ fn metres_in_a_second(w: &mut World, command: Command) -> f32 {
 
 #[test]
 fn walks_at_tuned_speed() {
+    // The default troop is the warrior: pace 4.0 since 2026-12-31
+    // (was 3.0, trailing shields at archer speed).
     let mut w = duel_at(10.0);
     let moved = metres_in_a_second(&mut w, walk(vec2(0.0, 1.0)));
-    assert!((moved - 3.0).abs() < 0.05, "moved {moved}");
+    assert!((moved - 4.0).abs() < 0.05, "moved {moved}");
 }
 
 #[test]
 fn diagonal_is_not_faster() {
     let mut w = duel_at(10.0);
     let moved = metres_in_a_second(&mut w, walk(vec2(1.0, 1.0)));
-    assert!((moved - 3.0).abs() < 0.05, "moved {moved}");
+    assert!((moved - 4.0).abs() < 0.05, "moved {moved}");
 }
 
 #[test]
@@ -116,10 +118,11 @@ fn stance_decides_speed() {
         Stance::Down,
     ];
     for stance in stances {
-        // Metres a second.
+        // Metres a second. Warrior pace 4.0; guard pace is the
+        // tuning's 1.5 scaled by that pace over the 3.0 baseline.
         let velocity = match stance {
-            Stance::Ready => forward * 3.0,
-            Stance::Guarding | Stance::WindUp { .. } => forward * 1.5,
+            Stance::Ready => forward * 4.0,
+            Stance::Guarding | Stance::WindUp { .. } => forward * 2.0,
             Stance::Dodging { .. } => dodge * 7.0,
             Stance::Active { .. }
             | Stance::Recovery { .. }
@@ -309,7 +312,7 @@ fn a_crowd_walking_inward_comes_to_rest() {
     for step in 540..600 {
         w.step(&converge(&w), &mut Vec::new());
         for f in &w.fighters {
-            // A walking step is 0.05 m.
+            // A walking step is 4/60 m.
             let moved = f.pos.distance(f.prev_pos);
             assert!(moved < 0.02, "step {step}: {:?} moved {moved}", f.id);
             for other in w.fighters.iter().filter(|o| o.id > f.id) {
@@ -762,6 +765,30 @@ fn hold_fire_and_shield_wall_are_toggles_beside_the_movement_order() {
     let wait = commit - w.tick;
     step_n(&mut w, wait);
     assert!(!w.hold_fire(archers));
+}
+
+#[test]
+fn a_toggle_can_flip_back_before_it_lands() {
+    // Mitchell, 2026-12-31: H to Wall loose, H again did nothing.
+    // The toggle read the landed state, so while paused (or in
+    // latency) the second press re-issued the same order. The
+    // ordered state is what keys and buttons flip from.
+    let mut w = world_of(vec![
+        typed(Side::Blue, TroopKind::Shield, vec2(-5.0, 0.0)),
+        typed(Side::Red, TroopKind::Warrior, vec2(5.0, 0.0)),
+    ]);
+    let shields = w.squad_of(FighterId(0)).expect("squad");
+    assert!(!w.ordered_shield_wall(shields));
+    w.issue_squad_order(shields, SquadOrder::ShieldWall(true));
+    assert!(!w.shield_wall(shields), "not landed yet");
+    assert!(w.ordered_shield_wall(shields));
+    // Flip back before it lands: the pending order is replaced.
+    w.issue_squad_order(shields, SquadOrder::ShieldWall(false));
+    assert!(!w.ordered_shield_wall(shields));
+    let commit = w.squad(shields).expect("squad").commitment_until;
+    step_n(&mut w, commit);
+    assert!(!w.shield_wall(shields));
+    assert!(!w.ordered_shield_wall(shields));
 }
 
 #[test]

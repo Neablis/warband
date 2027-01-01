@@ -200,7 +200,12 @@ impl Stage<'_> {
                     self.reblend();
                 }
             }
-            Action::CancelRun => self.many.cancel(),
+            Action::CancelRun => {
+                self.many.cancel();
+                // "Cancel run and play": the pause was the run's lock,
+                // not the person's, so it ends with the run.
+                session.paused = false;
+            }
             Action::Load { seed, watch } => self.load(seed, watch),
         }
     }
@@ -213,6 +218,11 @@ impl Stage<'_> {
         }
         self.game.0.choose(self.draft.pruned());
         self.game.0.seed = seed;
+        // Playing a run's seed is playing: the pause Run many locked
+        // the battle with must not hold this fight at tick 0. Cleared
+        // before the restart, so a company scenario still starts
+        // paused for planning.
+        self.game.0.paused = false;
         self.start_again();
         if watch {
             self.game.0.watch(&mut self.sim.driver);
