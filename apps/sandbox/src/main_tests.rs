@@ -1175,8 +1175,16 @@ fn the_arguments_say_what_to_play_and_what_to_picture() {
                 step: 90
             }),
             tab: Tab::RunMany,
+            // A fine-tuned tab implies --debug.
+            debug: true,
         })
     );
+    assert_eq!(
+        read("--debug duel").map(|args| args.debug),
+        Ok(true),
+        "--debug is the fine-tuned controls"
+    );
+    assert_eq!(read("duel").map(|args| args.debug), Ok(false));
     for wrong in [
         "--shot",
         "--at-step 3",

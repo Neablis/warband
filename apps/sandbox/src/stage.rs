@@ -16,7 +16,7 @@ use view::overlay::{CommandUi, Overlays};
 use crate::editor::{self, Draft, Watch};
 use crate::log::Why;
 use crate::many::Many;
-use crate::{ExamineShown, FallLine, Game, Logs, Scenarios, TUNING, Waiting, offered};
+use crate::{DebugMode, ExamineShown, FallLine, Game, Logs, Scenarios, TUNING, Waiting, offered};
 
 /// Everything the keys and the panel can ask for.
 pub(crate) enum Action {
@@ -24,6 +24,10 @@ pub(crate) enum Action {
     NewSeed,
     Seed(u64),
     Scenario(ScenarioFile),
+    /// Fight a battle generated from the selector's inputs. Not a
+    /// file: the draft takes it in, so the editor (debug) can save
+    /// it as one.
+    Generated(ScenarioFile),
     Start,
     Pause,
     Step,
@@ -76,6 +80,7 @@ pub(crate) struct Stage<'w> {
     pub(crate) draft: ResMut<'w, Draft>,
     pub(crate) watch: ResMut<'w, Watch>,
     pub(crate) many: ResMut<'w, Many>,
+    pub(crate) debug: Res<'w, DebugMode>,
 }
 
 impl Stage<'_> {
@@ -90,6 +95,7 @@ impl Stage<'_> {
                     | Action::NewSeed
                     | Action::Seed(_)
                     | Action::Scenario(_)
+                    | Action::Generated(_)
                     | Action::Start
                     | Action::PlayDraft
                     | Action::DiscardDraft
@@ -125,6 +131,22 @@ impl Stage<'_> {
                 *self.draft = Draft::of(file.clone(), path);
                 self.game.0.choose(file);
                 self.start_again();
+            }
+            Action::Generated(file) => {
+                if self.draft.dirty() {
+                    self.draft.error = Some(self.unsaved());
+                    return;
+                }
+                match file.validate() {
+                    Ok(()) => {
+                        let path = self.scenarios.path(&file.name);
+                        self.watch.follow(path.clone());
+                        *self.draft = Draft::of(file.clone(), path);
+                        self.game.0.choose(file);
+                        self.start_again();
+                    }
+                    Err(why) => self.game.0.message = Some(why),
+                }
             }
             Action::PlayDraft => {
                 let file = self.draft.pruned();
@@ -298,7 +320,9 @@ impl Stage<'_> {
         // Command scenarios start paused in the command seat, so
         // positioning is planning, not a race: place ghost orders,
         // then P to unpause and watch them execute.
-        if session.scenario.name.starts_with("company-") {
+        if session.scenario.name.starts_with("company-")
+            || session.scenario.name == "terrain-generated"
+        {
             self.game.0.paused = true;
             self.sim.driver.possessed = None;
         }
