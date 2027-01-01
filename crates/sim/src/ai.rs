@@ -304,26 +304,8 @@ pub(crate) fn decide_on(
             ..Command::default()
         };
     }
-    // Archer mirror: a drawing enemy archer is a tell. Skilled archers
-    // step off the line instead of trading mutual death. Local
-    // execution, whatever the order.
-    if own.troop == TroopKind::Archer
-        && !matches!(own.stance, Stance::Drawing { .. })
-        && world.fighters.iter().any(|f| {
-            f.side != own.side
-                && f.troop == TroopKind::Archer
-                && matches!(f.stance, Stance::Drawing { drawn, .. } if drawn > 30)
-                && f.pos.distance(own.pos) < 24.0
-        })
-        && own.stamina >= world.tuning.dodge_stamina
-        && mind.dice.chance(0.08 + skill * 0.32)
-    {
-        return Command {
-            face: enemy.pos - own.pos,
-            mv: (enemy.pos - own.pos).normalize_or_zero().perp() * mind.turn,
-            dodge_pressed: true,
-            ..Command::default()
-        };
+    if let Some(command) = archer::mirror_dodge(world, own, &enemy, mind, skill) {
+        return command;
     }
     let around = around(world, own, &enemy, delay, mind.turn);
     // Purpose gates: the duel brain only fights who the order reaches.
@@ -365,10 +347,10 @@ pub(crate) fn decide_on(
         Purpose::FallBack => {
             if enemy.distance > execution::quick_range(world) {
                 release_place(world, own, mind, places);
-                let toward = (enemy.pos - own.pos).normalize_or_zero();
+                let away = execution::fallback_mv(world, own, slot, enemy.pos);
                 let mut command = Command {
                     face: enemy.pos - own.pos,
-                    mv: -toward + execution::spacing_on(world, own, grid) * 0.5,
+                    mv: away + execution::spacing_on(world, own, grid) * 0.5,
                     // Falling back lets a draw down; it does not
                     // loose it over a shoulder at stale ground.
                     guard: enemy.distance <= execution::danger_range(world) + 1.0
@@ -394,16 +376,28 @@ pub(crate) fn decide_on(
             }
             if enemy.distance > execution::danger_range(world) + 0.5
                 && !feared(own, &enemy)
+                && let Some(command) = execution::sealed_hold(world, own, slot, enemy.pos)
+            {
+                release_place(world, own, mind, places);
+                return command;
+            }
+            if enemy.distance > execution::danger_range(world) + 0.5
+                && !feared(own, &enemy)
                 && own.stamina >= EXHAUSTED * own.stats.max_stamina
             {
-                // Advance keeping the line: toward the policy enemy,
-                // spread round them, spacing kept, shields guarded
-                // against arrows on the way in.
+                // Advance keeping the line, shields guarded.
                 release_place(world, own, mind, places);
                 let toward = (enemy.pos - own.pos).normalize_or_zero();
+                // Blocked chase routes by field, no direct blend.
+                let way = execution::route_toward(world, own, enemy.pos);
+                let around_step = if execution::blocked_between(world, own.pos, enemy.pos) {
+                    0.0
+                } else {
+                    around.step
+                };
                 let mut command = Command {
                     face: enemy.pos - own.pos,
-                    mv: toward - toward.perp() * around.step
+                    mv: way - toward.perp() * around_step
                         + execution::spacing_on(world, own, grid) * 0.5,
                     guard: troop(own.troop).guard_stops_arrows
                         && enemy.distance <= 20.0
@@ -1026,17 +1020,14 @@ fn shield_act(
     } else {
         arrows_near || bows_drawing
     };
-    let mv = match purpose {
-        // Inside the leash the shield closes and fights; outside it
-        // holds the slot it was placed on. No rescue beyond the leash.
-        Purpose::Hold if execution::within_leash(world, own, slot, enemy.pos) => {
-            (enemy.pos - own.pos).normalize_or_zero()
-                + execution::spacing_on(world, own, grid) * 0.5
-        }
-        Purpose::Hold => execution::correction_mv(world, own, slot),
-        Purpose::Advance | Purpose::Charge => front + execution::spacing_on(world, own, grid) * 0.5,
-        Purpose::FallBack => -front + execution::spacing_on(world, own, grid) * 0.5,
-    };
+    let mv = execution::shield_mv(
+        world,
+        own,
+        purpose,
+        slot,
+        (enemy.pos, enemy_centroid, front),
+        grid,
+    );
     let mut command = Command {
         face,
         mv,

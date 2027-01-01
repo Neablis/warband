@@ -27,7 +27,7 @@ use crate::company::{
     Squad, SquadId, SquadOrder, TargetPolicy, Verb,
 };
 use crate::fighter::{Fighter, FighterId, Side, Stance};
-use crate::pathing::FlowField;
+use crate::pathing::{FlowCache, FlowField};
 use crate::scenario::{Objective, Scenario};
 use crate::skills;
 use crate::stats::aura::{self, AuraEngine, ResolvedAura};
@@ -39,6 +39,7 @@ use crate::tuning::Tuning;
 mod autonomy;
 mod company;
 mod field;
+mod flow;
 mod grouping;
 mod hash;
 mod orders;
@@ -83,6 +84,11 @@ struct SquadExtra {
     /// nothing reads it. Derived from anchor and terrain, so the
     /// hash leaves it out with the terrain itself.
     flow: Option<FlowField>,
+    /// Where this squad advances to: the nearest enemy squad's
+    /// centroid, refreshed with the flow fields. The shared cache
+    /// holds the field draining there, so a chase across a river
+    /// routes over the bridge instead of sliding along the bank.
+    advance_dest: Option<Vec2>,
 }
 
 pub struct World {
@@ -137,6 +143,10 @@ pub struct World {
     /// it); cover, sight, projectile blocking and height range read
     /// it too (part 4).
     pub terrain: Option<Terrain>,
+    /// Shared destination flow fields (anchor, advance and side
+    /// destinations), refreshed at each step's end. Derived from
+    /// terrain and destinations, so the hash leaves it out.
+    flow_cache: FlowCache,
     pub hold_ticks: [u32; 2],
     pub objective_winner: Option<Side>,
     pub rout_winner: Option<Side>,
@@ -178,19 +188,14 @@ impl World {
                     stands: spawn.stands,
                     pos: spawn.pos,
                     prev_pos: spawn.pos,
-                    facing: match spawn.side {
-                        Side::Blue => Vec2::X,
-                        Side::Red => Vec2::NEG_X,
+                    facing: if spawn.side == Side::Blue {
+                        Vec2::X
+                    } else {
+                        Vec2::NEG_X
                     },
                     troop: spawn.troop,
                     home: spawn.pos,
-                    arrows_left: spawn.arrows.unwrap_or_else(|| {
-                        if spawn.skills.is_empty() {
-                            tuning.bow(spawn.troop).map_or(0, |b| b.arrows)
-                        } else {
-                            skills::profile(&spawn.skills, spawn.level).arrows
-                        }
-                    }),
+                    arrows_left: spawn_arrows(spawn, &tuning),
                     shot_left: 0,
                     arrows_replenished: 0,
                     health: stats.max_health,
@@ -240,14 +245,13 @@ impl World {
             .collect();
         let (squads, squad_extra) = grouping::group_squads(&fighters, &scenario.spawns);
         let verb_states = vec![VerbState::default(); fighters.len()];
-        // Company battles rout and rally whether or not the scenario
-        // calls itself a line fight (M6 playtest); both sides must
-        // field a company, so duels and lone champions stay inert.
+        // Company battles rout and rally (M6 playtest).
         let mut world = World {
             history: VecDeque::with_capacity(HISTORY),
             stats_tuning: tuning.clone(),
             line_fight: scenario.line_fight || company_sized(scenario, &tuning),
-            terrain: battlefield::terrain_of(scenario.battlefield.as_ref(), &tuning.terrain),
+            terrain: battlefield::terrain_for_scenario(scenario, &tuning.terrain),
+            flow_cache: FlowCache::new(),
             aura_engine: AuraEngine::new(tuning.aura.clone()),
             tuning,
             fighters,
@@ -443,30 +447,6 @@ impl World {
         self.moving.knocked = knocked;
     }
 
-    /// Recomputes every derived sheet if the tuning in force has moved
-    /// since they were derived. Current health, guard and stamina are
-    /// kept, capped at the new maxima: a slider neither heals nor wounds.
-    pub fn refresh_stats(&mut self) {
-        if self.tuning == self.stats_tuning {
-            return;
-        }
-        self.stats_tuning = self.tuning.clone();
-        for f in &mut self.fighters {
-            f.stats = stats::derive(
-                f.troop,
-                f.level,
-                f.ai_skill,
-                &f.skills,
-                f.abilities,
-                &f.modifiers,
-                &self.tuning,
-            );
-            f.health = f.health.min(f.stats.max_health);
-            f.guard = f.guard.min(f.stats.max_guard);
-            f.stamina = f.stamina.min(f.stats.max_stamina);
-        }
-    }
-
     /// Equal for two fights in the same state on the same build.
     pub fn state_hash(&self) -> u64 {
         // Naming every field means a new one does not compile until it is hashed or
@@ -508,6 +488,7 @@ impl World {
             rout_winner,
             commands_snapshot: _,
             possessed: _,
+            flow_cache: _,
         } = self;
         let mut hasher = DefaultHasher::new();
         tick.hash(&mut hasher);
@@ -595,6 +576,18 @@ impl World {
         }
         hasher.finish()
     }
+}
+
+/// Arrows a spawn starts with: its own count, else its skills'
+/// profile, else its bow's.
+fn spawn_arrows(spawn: &crate::scenario::Spawn, tuning: &Tuning) -> u16 {
+    spawn.arrows.unwrap_or_else(|| {
+        if spawn.skills.is_empty() {
+            tuning.bow(spawn.troop).map_or(0, |b| b.arrows)
+        } else {
+            skills::profile(&spawn.skills, spawn.level).arrows
+        }
+    })
 }
 
 #[cfg(test)]

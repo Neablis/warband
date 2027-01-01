@@ -29,6 +29,11 @@ pub(crate) fn separate(
         // blocking ground he did not start it in.
         for f in fighters {
             f.pos = pathing::refuse(terrain, rows, f.prev_pos, f.pos);
+            // Bounds backstop, rout exempt: separation, lunges and
+            // shoves never push a fighting soldier off the field.
+            if !f.routed {
+                f.pos = terrain.clamp_inside(f.pos, radius);
+            }
         }
     }
 }

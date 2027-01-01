@@ -20,6 +20,10 @@ use crate::stats::aura;
 use crate::troops::troop;
 use crate::world::World;
 
+mod route;
+
+pub use route::{fallback_mv, route_reachable, route_toward, sealed_hold, shield_mv};
+
 /// What an executing order asks of an individual, in purpose terms.
 /// Toggles ride beside the movement order and never replace it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

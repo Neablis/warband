@@ -20,6 +20,9 @@ use crate::terrain::{Terrain, TerrainKind};
 use crate::tuning::TerrainTuning;
 
 mod features;
+mod hand;
+
+pub use hand::{SPECIALS, special};
 mod finish;
 mod paint;
 mod validity;
@@ -105,6 +108,22 @@ fn default_size() -> (f32, f32) {
     (80.0, 80.0)
 }
 
+/// A hand-authored map in the same spec format: rows of legend
+/// characters, north row first. Special locations are painted
+/// once and fought on as-is; the full game generates its ordinary
+/// fields from attributes and keeps hand work for places that
+/// should feel authored. Legend: `.` grass, `,` mud, `~` shallow,
+/// `#` deep water, `T` forest, `^` rock, `=` road, `B` bridge,
+/// `:` town ground, `H` building, `w` low wall, `W` high wall,
+/// `c` cavern floor, `C` cavern wall. Deployments are the west
+/// and east centres, the objective the middle, and the same
+/// validity checks judge it as a generated roll.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HandMap {
+    pub rows: Vec<String>,
+}
+
 /// What a battlefield is asked to be. Every field has a default, so a
 /// scenario file writes only what it asks for:
 /// `battlefield: Some((seed: 7, river: Some((bridge: true))))`.
@@ -143,6 +162,11 @@ pub struct BattlefieldSpec {
     /// not a mode — the same movement and cover rules apply.
     #[serde(default)]
     pub interior: bool,
+    /// A hand-authored special location, painted tile by tile.
+    /// Where present it is the field; the attribute fields above
+    /// are ignored and size comes from the rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand: Option<HandMap>,
 }
 
 impl Default for BattlefieldSpec {
@@ -158,6 +182,7 @@ impl Default for BattlefieldSpec {
             road: false,
             walls: false,
             interior: false,
+            hand: None,
         }
     }
 }
@@ -168,9 +193,38 @@ impl BattlefieldSpec {
     /// zones, crossings, unsealed walls) is `generate`'s check,
     /// reported through `GenerationReport`, not refused here.
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(hand) = &self.hand {
+            let width = hand.rows.first().map_or(0, |row| row.chars().count());
+            if hand.rows.len() < 10 || width < 10 {
+                return Err("battlefield: a hand map needs at least 10x10 tiles".to_owned());
+            }
+            for (y, row) in hand.rows.iter().enumerate() {
+                if row.chars().count() != width {
+                    return Err(format!(
+                        "battlefield: hand row {y} is {} tiles, the first row is {width}",
+                        row.chars().count()
+                    ));
+                }
+                for ch in row.chars() {
+                    if hand::kind_of(ch).is_none() {
+                        return Err(format!("battlefield: hand legend has no '{ch}'"));
+                    }
+                }
+            }
+            return Ok(());
+        }
+        // Size (0, 0) is dynamic: sized from the armies and the
+        // objective at generation (see `sized_for`).
+        if self.size != (0.0, 0.0) {
+            for (name, value) in [("size.0", self.size.0), ("size.1", self.size.1)] {
+                if !(10.0..=400.0).contains(&value) {
+                    return Err(format!(
+                        "battlefield: {name} is {value}, but must be from 10 to 400, or (0, 0) for dynamic"
+                    ));
+                }
+            }
+        }
         for (name, value, min, max) in [
-            ("size.0", self.size.0, 10.0, 400.0),
-            ("size.1", self.size.1, 10.0, 400.0),
             ("mountain", self.mountain, 0.0, 1.0),
             ("forest_density", self.forest_density, 0.0, 1.0),
             ("town", self.town, 0.0, 1.0),
@@ -191,6 +245,24 @@ impl BattlefieldSpec {
             ));
         }
         Ok(())
+    }
+
+    /// The size a dynamic spec takes for `army_total` soldiers
+    /// and an objective of `objective_radius`: room to deploy,
+    /// manoeuvre and rout, growing with the square root of the
+    /// army so 500 do not need five times a skirmish's field.
+    /// A duel stays intimate, a company battle breathes, a host
+    /// gets a plain. Explicit sizes are returned unchanged.
+    pub fn sized_for(&self, army_total: usize, objective_radius: f32) -> BattlefieldSpec {
+        if self.size != (0.0, 0.0) || self.hand.is_some() {
+            return self.clone();
+        }
+        let across =
+            (52.0 + 4.6 * (army_total as f32).sqrt() + objective_radius * 2.0).clamp(56.0, 176.0);
+        BattlefieldSpec {
+            size: (across, (across * 0.78).clamp(48.0, 144.0)),
+            ..self.clone()
+        }
     }
 
     /// Tiles across and deep at the tuning's tile size, rounded up so
@@ -302,6 +374,17 @@ impl BattlefieldArchetype {
             ..self.spec.clone()
         }
     }
+
+    /// This archetype sized for the armies that will fight on it:
+    /// the same attributes, a field that fits them.
+    pub fn spec_for(&self, seed: u64, army_total: usize, objective_radius: f32) -> BattlefieldSpec {
+        BattlefieldSpec {
+            seed,
+            size: (0.0, 0.0),
+            ..self.spec.clone()
+        }
+        .sized_for(army_total, objective_radius)
+    }
 }
 
 /// The ground every archetype starts from; a row names only what
@@ -317,6 +400,7 @@ const PLAIN: BattlefieldSpec = BattlefieldSpec {
     road: false,
     walls: false,
     interior: false,
+    hand: None,
 };
 
 const BRIDGE: Option<RiverSpec> = Some(RiverSpec {
@@ -417,6 +501,18 @@ pub fn generate(
     rows: &TerrainTuning,
 ) -> Result<GeneratedBattlefield, String> {
     spec.validate()?;
+    if let Some(hand) = &spec.hand {
+        return hand::generate_hand(hand, rows);
+    }
+    // An unresolved dynamic spec generates at the company size;
+    // callers who know the armies resolve it with `sized_for`.
+    let resolved;
+    let spec = if spec.size == (0.0, 0.0) {
+        resolved = spec.sized_for(72, 6.0);
+        &resolved
+    } else {
+        spec
+    };
     let (width, height) = spec.tile_dims(rows);
     if width < 10 || height < 10 {
         return Err(format!(
@@ -472,7 +568,29 @@ pub fn generate(
 /// `ScenarioFile::validate` for numbers, and a spec whose features
 /// cannot make a valid field is `generate`'s named error for
 /// callers that can report it.
-pub fn terrain_of(spec: Option<&BattlefieldSpec>, rows: &TerrainTuning) -> Option<Terrain> {
-    spec.and_then(|spec| generate(spec, rows).ok())
+/// The terrain a scenario fights on, sized for its armies and
+/// objective where the spec asks dynamic.
+pub fn terrain_for_scenario(
+    scenario: &crate::scenario::Scenario,
+    rows: &TerrainTuning,
+) -> Option<Terrain> {
+    terrain_of(
+        scenario.battlefield.as_ref(),
+        rows,
+        scenario.spawns.len(),
+        match scenario.objective {
+            crate::scenario::Objective::HoldGround { radius, .. } => radius,
+            crate::scenario::Objective::None => 0.0,
+        },
+    )
+}
+
+pub fn terrain_of(
+    spec: Option<&BattlefieldSpec>,
+    rows: &TerrainTuning,
+    army_total: usize,
+    objective_radius: f32,
+) -> Option<Terrain> {
+    spec.and_then(|spec| generate(&spec.sized_for(army_total, objective_radius), rows).ok())
         .map(|generated| generated.terrain)
 }

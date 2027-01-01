@@ -3,6 +3,36 @@
 
 use super::*;
 
+/// Archer mirror: a drawing enemy archer is a tell. Skilled
+/// archers step off the line instead of trading mutual death.
+pub(super) fn mirror_dodge(
+    world: &World,
+    own: &Fighter,
+    enemy: &Enemy,
+    mind: &mut Mind,
+    skill: f32,
+) -> Option<Command> {
+    if own.troop == TroopKind::Archer
+        && !matches!(own.stance, Stance::Drawing { .. })
+        && world.fighters.iter().any(|f| {
+            f.side != own.side
+                && f.troop == TroopKind::Archer
+                && matches!(f.stance, Stance::Drawing { drawn, .. } if drawn > 30)
+                && f.pos.distance(own.pos) < 24.0
+        })
+        && own.stamina >= world.tuning.dodge_stamina
+        && mind.dice.chance(0.08 + skill * 0.32)
+    {
+        return Some(Command {
+            face: enemy.pos - own.pos,
+            mv: (enemy.pos - own.pos).normalize_or_zero().perp() * mind.turn,
+            dodge_pressed: true,
+            ..Command::default()
+        });
+    }
+    None
+}
+
 /// An archer executing its order against its policy target: shoot
 /// it as `archer_shoot` executes, kite when someone is on top of
 /// her, dress to her slot for a lane. No target scoring and no post
@@ -111,7 +141,7 @@ pub(super) fn archer_act(
             }),
             Purpose::Advance | Purpose::Charge if drawing => Some(Command {
                 face,
-                mv: toward,
+                mv: execution::route_toward(world, own, enemy.pos),
                 guard: true,
                 ..Command::default()
             }),

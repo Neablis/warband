@@ -256,3 +256,29 @@ impl World {
             .any(|f| f.side == side && f.stance != Stance::Down)
     }
 }
+
+impl World {
+    /// Recomputes every derived sheet if the tuning in force has moved
+    /// since they were derived. Current health, guard and stamina are
+    /// kept, capped at the new maxima: a slider neither heals nor wounds.
+    pub fn refresh_stats(&mut self) {
+        if self.tuning == self.stats_tuning {
+            return;
+        }
+        self.stats_tuning = self.tuning.clone();
+        for f in &mut self.fighters {
+            f.stats = stats::derive(
+                f.troop,
+                f.level,
+                f.ai_skill,
+                &f.skills,
+                f.abilities,
+                &f.modifiers,
+                &self.tuning,
+            );
+            f.health = f.health.min(f.stats.max_health);
+            f.guard = f.guard.min(f.stats.max_guard);
+            f.stamina = f.stamina.min(f.stats.max_stamina);
+        }
+    }
+}

@@ -398,3 +398,26 @@ impl Terrain {
             .map_or(0.0, |(x, y)| self.cover_tile(x, y, rows))
     }
 }
+
+impl super::Terrain {
+    /// The field's rectangle: origin corner to far corner. Troops
+    /// fight inside it; only a rout may leave (escape).
+    pub fn bounds(&self) -> (Vec2, Vec2) {
+        (
+            self.origin,
+            self.origin
+                + Vec2::new(
+                    self.width as f32 * self.tile_metres,
+                    self.height as f32 * self.tile_metres,
+                ),
+        )
+    }
+
+    /// `pos` held inside the field, `margin` metres from the edge
+    /// so a body does not half-stand off the map.
+    pub fn clamp_inside(&self, pos: Vec2, margin: f32) -> Vec2 {
+        let (lo, hi) = self.bounds();
+        let margin = margin.min(self.tile_metres);
+        pos.clamp(lo + Vec2::splat(margin), hi - Vec2::splat(margin))
+    }
+}

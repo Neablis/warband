@@ -17,6 +17,15 @@ pub enum Side {
     Red,
 }
 
+impl Side {
+    pub fn other(self) -> Side {
+        match self {
+            Side::Blue => Side::Red,
+            Side::Red => Side::Blue,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AttackKind {
     Quick,

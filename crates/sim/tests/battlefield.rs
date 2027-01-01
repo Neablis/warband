@@ -340,3 +340,61 @@ fn an_uncrossable_river_is_a_named_failure_not_a_hang() {
     let why = generate(&spec, &rows).unwrap_err();
     assert!(why.contains("no_crossing"), "{why}");
 }
+
+#[test]
+fn dynamic_size_fits_the_armies_and_archetypes_scale() {
+    use sim::battlefield::{ARCHETYPES, BattlefieldSpec, generate};
+    use sim::tuning::Tuning;
+    let rows = Tuning::default().terrain;
+    let dynamic = BattlefieldSpec {
+        size: (0.0, 0.0),
+        ..BattlefieldSpec::default()
+    };
+    let small = dynamic.sized_for(12, 0.0);
+    let company = dynamic.sized_for(72, 6.0);
+    let host = dynamic.sized_for(500, 6.0);
+    assert!(small.size.0 < company.size.0 && company.size.0 < host.size.0);
+    assert!(host.size.0 <= 176.0 && small.size.0 >= 56.0);
+    // Explicit size is the author's, unchanged.
+    assert_eq!(
+        BattlefieldSpec::default().sized_for(500, 6.0).size,
+        (80.0, 80.0)
+    );
+    // Every archetype generates valid at skirmish, company and
+    // host sizes: attributes scale, they are not painted for 80m.
+    for archetype in ARCHETYPES {
+        for total in [16usize, 72, 500] {
+            let spec = archetype.spec_for(11, total, 6.0);
+            generate(&spec, &rows).unwrap_or_else(|why| {
+                panic!(
+                    "{} at {total} soldiers ({}x{}): {why}",
+                    archetype.name, spec.size.0, spec.size.1
+                )
+            });
+        }
+    }
+}
+
+#[test]
+fn hand_authored_specials_generate_in_the_same_spec_format() {
+    use sim::battlefield::{BattlefieldSpec, HandMap, generate, special};
+    use sim::tuning::Tuning;
+    let rows = Tuning::default().terrain;
+    let spec = special("old_bridge_town").expect("a special");
+    let made = generate(&spec, &rows).expect("hand map valid");
+    assert_eq!(made.terrain.dims(), (30, 12));
+    assert_eq!(made.report.rerolls, 0);
+    // A sealed hand map is refused by name, never re-rolled.
+    let sealed = BattlefieldSpec {
+        hand: Some(HandMap {
+            rows: (0..12).map(|_| ".....W....".to_owned()).collect(),
+        }),
+        ..BattlefieldSpec::default()
+    };
+    let why = generate(&sealed, &rows).expect_err("sealed refused");
+    assert!(why.contains("sealed"), "{why}");
+    // The spec round-trips through RON like a scenario file writes.
+    let text = ron::to_string(&spec).expect("serializes");
+    let back: BattlefieldSpec = ron::from_str(&text).expect("parses");
+    assert_eq!(back, spec);
+}

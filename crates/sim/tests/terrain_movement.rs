@@ -426,3 +426,90 @@ fn the_stuck_measure_counts_no_progress_under_orders() {
     let open_run = run(ground(TerrainKind::Grass));
     assert_eq!(open_run.stuck_count(), 0, "{:?}", open_run.stuck());
 }
+
+#[test]
+fn an_advancing_shield_routes_over_the_bridge_to_the_archer() {
+    // Mitchell's screenshot: a shield advancing on an archer across
+    // the river slid up and down the bank instead of routing to the
+    // bridge, because only the squad anchor had a flow field and the
+    // chase steered straight at the enemy.
+    let terrain = river_with_bridge();
+    let mut w = world(
+        vec![
+            spawn(Side::Blue, TroopKind::Shield, vec2(-10.0, 0.0)),
+            spawn(Side::Blue, TroopKind::Shield, vec2(-10.0, 1.2)),
+            spawn(Side::Red, TroopKind::Archer, vec2(10.0, 0.0)),
+        ],
+        Some(terrain.clone()),
+    );
+    w.fighters[2].stands = true;
+    let squad = w.squad_of(FighterId(0)).expect("a squad");
+    assert!(w.issue_squad_order(squad, SquadOrder::Advance));
+    let mut driver = Driver::new(&w, 7);
+    let mut stuck = StuckMeasure::new();
+    let mut crossed = false;
+    for _ in 0..5400 {
+        stuck.observe(&w);
+        driver.step(&mut w, Command::default(), &mut Vec::new());
+        if w.fighters[..2]
+            .iter()
+            .any(|f| terrain.at(f.pos) == TerrainKind::Bridge)
+        {
+            crossed = true;
+        }
+        if w.fighters[..2].iter().all(|f| f.pos.x > 4.0) {
+            break;
+        }
+    }
+    assert!(crossed, "no shield ever stood on the bridge");
+    for f in &w.fighters[..2] {
+        assert!(
+            f.pos.x > 4.0,
+            "shield never crossed to the archer: {:?}",
+            f.pos
+        );
+    }
+    assert_eq!(
+        stuck.stuck_count(),
+        0,
+        "advancing shields counted stuck: {:?}",
+        stuck.stuck()
+    );
+}
+
+#[test]
+fn troops_stay_on_the_field_and_only_a_rout_leaves() {
+    let terrain = river_with_bridge();
+    let (lo, hi) = terrain.bounds();
+    let mut w = world(
+        vec![
+            spawn(Side::Blue, TroopKind::Warrior, vec2(hi.x - 3.0, 0.0)),
+            spawn(Side::Red, TroopKind::Warrior, vec2(-18.0, -10.0)),
+        ],
+        Some(terrain),
+    );
+    w.fighters[1].stands = true;
+    let east = Command {
+        mv: Vec2::X,
+        face: Vec2::X,
+        ..Command::default()
+    };
+    for _ in 0..600 {
+        w.step(&orders([(FighterId(0), east)]), &mut Vec::new());
+        assert!(
+            w.fighters[0].pos.x <= hi.x && w.fighters[0].pos.x >= lo.x,
+            "left the field at {:?}",
+            w.fighters[0].pos
+        );
+    }
+    // A rout may leave: that is escape, and bounds never drag a
+    // routed soldier back onto the field.
+    w.fighters[0].routed = true;
+    w.fighters[0].pos.x = hi.x + 5.0;
+    w.step(&orders([]), &mut Vec::new());
+    assert!(
+        w.fighters[0].pos.x > hi.x,
+        "routed soldier was dragged back: {:?}",
+        w.fighters[0].pos
+    );
+}

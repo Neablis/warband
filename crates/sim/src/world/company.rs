@@ -2,6 +2,7 @@
 //! `world.rs` for the code-size cap. Same ownership.
 
 use super::*;
+use crate::fighter::Side;
 
 impl World {
     /// Every squad, in id order.
@@ -47,33 +48,6 @@ impl World {
     pub(crate) fn flow_field(&self, id: SquadId) -> Option<&FlowField> {
         self.squad_at(id)
             .and_then(|at| self.squad_extra[at].flow.as_ref())
-    }
-
-    /// Rebuilds each squad's flow field where the anchor has changed
-    /// tile or the terrain rows have moved, and clears them all on
-    /// flat ground. Called when a world is made and at each step's
-    /// end, so the next step's decisions read a current field; an
-    /// anchor moved between steps (placement) is caught by
-    /// execution's own check and routed on the spot.
-    pub(super) fn refresh_flow_fields(&mut self) {
-        let Some(terrain) = &self.terrain else {
-            for extra in &mut self.squad_extra {
-                extra.flow = None;
-            }
-            return;
-        };
-        for (squad, extra) in self.squads.iter().zip(&mut self.squad_extra) {
-            let current = extra.flow.as_ref().is_some_and(|field| {
-                field.answers_for(terrain, &self.tuning.terrain, squad.anchor.pos)
-            });
-            if !current {
-                extra.flow = Some(FlowField::build(
-                    terrain,
-                    &self.tuning.terrain,
-                    squad.anchor.pos,
-                ));
-            }
-        }
     }
 
     /// The order a squad is executing now, which is the order it already

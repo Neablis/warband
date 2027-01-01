@@ -1,6 +1,14 @@
-//! Routing around blocking ground (M8 part 2): one flow field per
-//! squad order anchor, shared by its members, and the stuck-soldier
-//! measure that watches whether routing works.
+//! Routing around blocking ground (M8 part 2, generalised after
+//! Mitchell's bank-sliding shield): shared integration/flow fields
+//! keyed by destination — squad anchor, advance destination, side
+//! centroid — never one per soldier. This is the RTS answer at our
+//! scale (Supreme Commander 2's flow-field tiles, Age of Empires
+//! IV's portal flow): one reverse Dijkstra prices every tile's
+//! route to the destination, hundreds of soldiers read the same
+//! field, and local steering only separates bodies. A navmesh
+//! would re-derive polygons from a grid that already says what
+//! blocks; HPA* portals earn their keep only if whole-map fields
+//! measure too dear, which the 500-soldier measure watches.
 //!
 //! The field is a Dijkstra cost-to-anchor over passable tiles, where
 //! entering a tile costs its metres divided by its pace share, so a
@@ -19,12 +27,22 @@ use std::collections::BinaryHeap;
 
 use glam::Vec2;
 
-use crate::terrain::{Terrain, TerrainKind};
+use crate::terrain::Terrain;
 use crate::tuning::TerrainTuning;
 
+mod cache;
 mod stuck;
 
+pub use cache::{FLOW_CACHE_FIELDS, FlowCache};
+
 pub use stuck::{STUCK_SECONDS, StuckMeasure};
+
+/// The eight ways out of a tile, in a fixed order so ties break the
+/// same way on every build (invariant 4).
+/// Extra route cost per blocking neighbour of a tile entered.
+/// Small enough never to refuse a gap, large enough that a route
+/// with a tile of clearance beats one hugging the bank.
+const CLEARANCE_PENALTY: f32 = 0.35;
 
 /// The eight ways out of a tile, in a fixed order so ties break the
 /// same way on every build (invariant 4).
@@ -71,9 +89,6 @@ pub struct FlowField {
     /// nearest passable tile where the anchor itself is blocking.
     target: (usize, usize),
     dims: (usize, usize),
-    /// The tiles the costs were built over, so a terrain swapped
-    /// under a live battle is noticed and the field rebuilt.
-    tiles: Vec<TerrainKind>,
     /// The rows the costs were built under, so a slider moved
     /// mid-fight is noticed and the field rebuilt.
     rows: TerrainTuning,
@@ -115,7 +130,21 @@ impl FlowField {
                 // as the slow going it now is.
                 let pace = terrain.move_mult_tile(nx, ny, rows).max(0.01);
                 let step = Vec2::new(dx as f32, dy as f32).length() * terrain.tile_metres();
-                let next = here + step / pace;
+                // Clearance: ground beside blocking tiles costs
+                // extra, so routes keep off banks and walls instead
+                // of scraping them, where separation shoves a
+                // soldier back and forth along the edge. A bridge
+                // or gate tile is exempt: the crossing itself is
+                // beside blocking ground by construction.
+                let clearance = if terrain
+                    .at_tile(nx, ny)
+                    .is_some_and(|kind| rows.row(kind).move_mult > 1.0)
+                {
+                    1.0
+                } else {
+                    1.0 + CLEARANCE_PENALTY * blocking_neighbours(terrain, rows, nx, ny) as f32
+                };
+                let next = here + step / pace * clearance;
                 if next < cost[at(nx, ny)] {
                     cost[at(nx, ny)] = next;
                     heap.push(Reverse((Cost(next), at(nx, ny))));
@@ -126,7 +155,6 @@ impl FlowField {
             anchor,
             target,
             dims,
-            tiles: terrain.tiles().to_vec(),
             rows: *rows,
             routing_revision: terrain.routing_revision(),
             cost,
@@ -137,8 +165,11 @@ impl FlowField {
     /// `terrain`: same tiles, same rows, anchor in the same tile it
     /// was built for. Anything else wants a rebuild.
     pub fn answers_for(&self, terrain: &Terrain, rows: &TerrainTuning, anchor: Vec2) -> bool {
+        // Revision, not a tile-by-tile compare: painted tiles
+        // bump it when repainted, overlay routing changes bump
+        // it, blood does not. Comparing grids per lookup made
+        // the cache dearer than the fields it saves.
         self.dims == terrain.dims()
-            && self.tiles == terrain.tiles()
             && self.routing_revision == terrain.routing_revision()
             && self.rows == *rows
             && terrain.tile_at(anchor) == terrain.tile_at(self.anchor)
@@ -211,20 +242,46 @@ impl FlowField {
             }
             return straight;
         }
-        let cost_of = |dx: i64, dy: i64| {
-            neighbour(terrain, rows, x, y, dx, dy)
-                .map(|(nx, ny)| self.cost[ny * self.dims.0 + nx])
-                .filter(|cost| cost.is_finite())
+        // Bilinear gradient of the cost field at the soldier's
+        // exact place, not his tile's: a per-tile direction flips
+        // at tile edges and a soldier straddling one slides back
+        // and forth along a bank. Sampling the four surrounding
+        // tile centres makes the way turn smoothly as he moves.
+        // Blocking or unreachable centres price at the dearest
+        // reachable neighbour plus a tile, so the flow bends away
+        // from the bank instead of into it.
+        let tile = terrain.tile_metres();
+        let local = (pos - terrain.origin()) / tile - Vec2::splat(0.5);
+        let base = (local.x.floor() as i64, local.y.floor() as i64);
+        let frac = Vec2::new(local.x - base.0 as f32, local.y - base.1 as f32);
+        let dearest = WAYS
+            .iter()
+            .filter_map(|(dx, dy)| {
+                neighbour(terrain, rows, x, y, *dx, *dy)
+                    .map(|(nx, ny)| self.cost[ny * self.dims.0 + nx])
+                    .filter(|cost| cost.is_finite())
+            })
+            .fold(here, f32::max)
+            + tile;
+        let sample = |dx: i64, dy: i64| -> f32 {
+            let (sx, sy) = (base.0 + dx, base.1 + dy);
+            let (Ok(sx), Ok(sy)) = (usize::try_from(sx), usize::try_from(sy)) else {
+                return dearest;
+            };
+            if sx >= self.dims.0 || sy >= self.dims.1 {
+                return dearest;
+            }
+            let cost = self.cost[sy * self.dims.0 + sx];
+            if cost.is_finite() && terrain.passable_tile(sx, sy, rows) {
+                cost
+            } else {
+                dearest
+            }
         };
-        let axis = |plus: Option<f32>, minus: Option<f32>| match (plus, minus) {
-            (Some(plus), Some(minus)) => (plus - minus) / 2.0,
-            (Some(plus), None) => plus - here,
-            (None, Some(minus)) => here - minus,
-            (None, None) => 0.0,
-        };
+        let (c00, c10, c01, c11) = (sample(0, 0), sample(1, 0), sample(0, 1), sample(1, 1));
         let gradient = Vec2::new(
-            axis(cost_of(1, 0), cost_of(-1, 0)),
-            axis(cost_of(0, 1), cost_of(0, -1)),
+            (c10 - c00) * (1.0 - frac.y) + (c11 - c01) * frac.y,
+            (c01 - c00) * (1.0 - frac.x) + (c11 - c10) * frac.x,
         );
         if gradient == Vec2::ZERO {
             straight
@@ -232,6 +289,26 @@ impl FlowField {
             (-gradient).normalize_or_zero()
         }
     }
+
+    /// The destination place this field drains to.
+    pub fn anchor(&self) -> Vec2 {
+        self.anchor
+    }
+}
+
+/// Blocking tiles beside `(x, y)`, the clearance price's input.
+fn blocking_neighbours(terrain: &Terrain, rows: &TerrainTuning, x: usize, y: usize) -> u32 {
+    WAYS.iter()
+        .filter(|(dx, dy)| {
+            let (Ok(nx), Ok(ny)) = (
+                usize::try_from(x as i64 + dx),
+                usize::try_from(y as i64 + dy),
+            ) else {
+                return false;
+            };
+            terrain.at_tile(nx, ny).is_some() && !terrain.passable_tile(nx, ny, rows)
+        })
+        .count() as u32
 }
 
 /// The tile at `(x + dx, y + dy)` where a soldier may step to it:

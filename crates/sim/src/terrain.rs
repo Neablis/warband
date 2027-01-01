@@ -271,6 +271,7 @@ impl Terrain {
         match self.index(x, y) {
             Some(i) => {
                 self.tiles[i] = kind;
+                self.routing_revision = self.routing_revision.wrapping_add(1);
                 true
             }
             None => false,
@@ -282,6 +283,7 @@ impl Terrain {
         match self.index(x, y) {
             Some(i) => {
                 self.heights[i] = level;
+                self.routing_revision = self.routing_revision.wrapping_add(1);
                 true
             }
             None => false,

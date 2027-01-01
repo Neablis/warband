@@ -212,6 +212,14 @@ pub(crate) fn move_fighters(
             f.move_speed = step.length() / seconds;
         }
         f.pos += step;
+        // The field's edge is a wall to everyone but a rout:
+        // troops do not leave the battlefield, routed troops
+        // escape off it. Same for a possessed soldier.
+        if let Some(terrain) = terrain
+            && !f.routed
+        {
+            f.pos = terrain.clamp_inside(f.pos, tuning.body_radius);
+        }
         // Whatever they are doing, unless a blow has felled them on the way.
         if f.knock_left > 0 && f.stance != Stance::Down {
             let knock = match terrain {
@@ -219,6 +227,11 @@ pub(crate) fn move_fighters(
                 None => f.knock,
             };
             f.pos += knock;
+            if let Some(terrain) = terrain
+                && !f.routed
+            {
+                f.pos = terrain.clamp_inside(f.pos, tuning.body_radius);
+            }
             f.knock_left -= 1;
             knocked.push(f.id);
         }
@@ -269,6 +282,11 @@ pub(crate) fn dash_step(
         None => step,
     };
     f.pos += step;
+    if let Some(terrain) = terrain
+        && !f.routed
+    {
+        f.pos = terrain.clamp_inside(f.pos, tuning.body_radius);
+    }
     f.move_speed = match terrain {
         // Speed actually made, where the ground refused some of it.
         Some(_) => step.length() * f32::from(STEPS_PER_SECOND),

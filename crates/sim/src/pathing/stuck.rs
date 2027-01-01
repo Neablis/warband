@@ -63,35 +63,60 @@ impl StuckMeasure {
                 continue;
             };
             let squad = world.squad_of(f.id);
+            let order = squad.and_then(|squad| world.executed_order(squad));
+            let advancing = matches!(order, Some(SquadOrder::Advance | SquadOrder::Charge));
             let ordered = f.stance != Stance::Down
                 && !f.routed
-                && squad
-                    .and_then(|squad| world.executed_order(squad))
-                    .is_some_and(|order| {
-                        matches!(order, SquadOrder::MoveTo(_) | SquadOrder::HoldRank)
-                    });
+                && order.is_some_and(|order| {
+                    matches!(
+                        order,
+                        SquadOrder::MoveTo(_)
+                            | SquadOrder::HoldRank
+                            | SquadOrder::Advance
+                            | SquadOrder::Charge
+                    )
+                });
             if !ordered {
                 *slot = None;
                 continue;
             }
-            let anchor = squad
-                .and_then(|squad| world.squad(squad))
-                .map_or(f.pos, |squad| squad.anchor.pos);
+            // Advancing soldiers are watched against the advance
+            // destination and its field's route cost: a bank-slide
+            // chase makes no route progress and counts, a bridge
+            // detour does and does not.
+            let anchor = if advancing {
+                squad
+                    .and_then(|squad| world.advance_dest(squad))
+                    .unwrap_or(f.pos)
+            } else {
+                squad
+                    .and_then(|squad| world.squad(squad))
+                    .map_or(f.pos, |squad| squad.anchor.pos)
+            };
             if slot.is_some_and(|watched| watched.anchor != anchor) {
                 *slot = None;
             }
-            let dressed = execution::dressed_slot(world, f);
+            let dressed = if advancing {
+                anchor
+            } else {
+                execution::dressed_slot(world, f)
+            };
             let distance = f.pos.distance(dressed);
             // Progress is route cost where terrain routes him, plain
             // distance where it does not: the detour to a bridge is
             // progress, though the slot is no nearer.
-            let progress = match (&world.terrain, squad.and_then(|s| world.flow_field(s))) {
+            let field = if advancing {
+                squad.and_then(|s| world.advance_field(s))
+            } else {
+                squad.and_then(|s| world.flow_field(s))
+            };
+            let progress = match (&world.terrain, field) {
                 (Some(terrain), Some(field)) => field
                     .cost_at(terrain, f.pos)
                     .map_or(distance, |cost| cost + distance.min(terrain.tile_metres())),
                 _ => distance,
             };
-            if distance <= DRESSED_METRES {
+            if distance <= if advancing { 6.0 } else { DRESSED_METRES } {
                 // Dressed: the clock resets, but a soldier counted
                 // stuck on the way stays counted for the battle.
                 if let Some(watched) = slot {
