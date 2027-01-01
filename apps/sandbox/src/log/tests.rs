@@ -859,7 +859,7 @@ fn an_army_battle_replays_with_its_orders() {
             assert!(world.issue_squad_order(squads[1], SquadOrder::Advance));
         }
         let possessed = driver.possessed;
-        session.commanders_decide(&mut world, possessed);
+        session.commanders_decide(&mut world, possessed, false);
         let mut events = Vec::new();
         driver.step(&mut world, Command::default(), &mut events);
         book.step(&world, possessed, Command::default(), &events);

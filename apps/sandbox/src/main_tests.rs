@@ -1121,6 +1121,10 @@ fn a_shot_stops_at_its_step_and_writes_the_picture() -> Result<(), String> {
     let shot = Shot {
         path: path.clone(),
         step: 5,
+        every: 12,
+        count: 1,
+        taken: 0,
+        waiting: false,
     };
     shot::clear(&shot)?;
     let mut app = sandbox()?;
@@ -1144,7 +1148,14 @@ fn a_shot_stops_at_its_step_and_writes_the_picture() -> Result<(), String> {
             });
         frame(&mut app);
     }
-    assert_eq!(you(&app), stood, "the held key moved the fighter");
+    // The held key is ignored; the AI stand-in walks at the enemy
+    // instead, so the fighter moves east, not north with the W key.
+    let (stood, now) = (stood.expect("fighter"), you(&app).expect("fighter"));
+    assert_eq!(now.y, stood.y, "the held key moved the fighter");
+    assert!(
+        now.x > stood.x,
+        "the stand-in stood still: {stood} to {now}"
+    );
     assert_eq!(frame(&mut app), 5, "not held at the asked step");
     let world = app.world_mut();
     let mut asked = world.query_filtered::<Entity, With<Screenshot>>();
@@ -1175,7 +1186,11 @@ fn the_arguments_say_what_to_play_and_what_to_picture() {
             scenario: Some("duel".to_owned()),
             shot: Some(Shot {
                 path: "out.png".into(),
-                step: 90
+                step: 90,
+                every: 12,
+                count: 1,
+                taken: 0,
+                waiting: false,
             }),
             tab: Tab::RunMany,
             // A fine-tuned tab implies --debug.
@@ -1188,10 +1203,22 @@ fn the_arguments_say_what_to_play_and_what_to_picture() {
         "--debug is the fine-tuned controls"
     );
     assert_eq!(read("duel").map(|args| args.debug), Ok(false));
+    let sequence = read("--shot frame.png --at-step 600 --shot-every 12 --shot-count 24 duel")
+        .ok()
+        .and_then(|args| args.shot);
+    assert_eq!(
+        sequence
+            .as_ref()
+            .map(|shot| (shot.due(), shot.frame_path(3))),
+        Some((Some(600), "frame-003.png".into())),
+        "a sequence numbers its frames from the asked step"
+    );
     for wrong in [
         "--shot",
         "--at-step 3",
         "--shot a.png --at-step soon",
+        "--shot-count 24 duel",
+        "--shot a.png --shot-count 0 duel",
         "--panel tools",
         "duel crowd-500",
         "--sho a.png",
