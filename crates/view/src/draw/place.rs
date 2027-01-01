@@ -1,7 +1,7 @@
 //! Placing every part of every fighter for one drawn frame.
 
 use bevy::prelude::*;
-use sim::fighter::{AttackKind, Fighter, Stance};
+use sim::fighter::{AttackKind, Fighter, Side, Stance};
 use sim::troops::TroopKind;
 
 use super::sprites::{Art, Part, Picture, Piece};
@@ -34,6 +34,9 @@ pub(crate) fn fighters(
         zoom,
         alpha,
         depths: &depths,
+        // Asking looks for a survivor on each side, so once a frame and not
+        // once for each part of everyone.
+        winner: sim.world.winner(),
     };
     for (piece, mut sprite, mut transform, mut visibility) in &mut pieces {
         frame.place(
@@ -54,6 +57,7 @@ struct PieceFrame<'a> {
     zoom: Zoom,
     alpha: f32,
     depths: &'a [f32],
+    winner: Option<Side>,
 }
 
 /// Where one fighter is in this frame, for placing its parts.
@@ -164,7 +168,7 @@ impl PieceFrame<'_> {
         let at = self.standing_at(f, sight, piece.part, sprite);
         // Victors hop; shadow and ring stay on the ground (`at`),
         // body and held gear ride the hop (`hand`, body below).
-        let hop = cheer_hop(sim.world.winner(), f, sim.world.tick);
+        let hop = cheer_hop(self.winner, f, sim.world.tick);
         let hand = at + Vec2::new(0.0, AIM_HEIGHT + hop);
         let hold = figure::hold(&f.stance, tuning);
         let (angle, up) = facing(f);

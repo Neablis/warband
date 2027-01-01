@@ -88,12 +88,18 @@ fn stepped(sim: Res<SimState>, mut last: Local<u32>) -> bool {
     std::mem::replace(&mut *last, sim.world.tick) != sim.world.tick
 }
 
+/// The most fight time one drawn frame may make up, a little over two steps. A
+/// fight the computer cannot keep up with then runs slow. Left to catch up in full,
+/// each slow frame would ask more steps of the next, until the picture froze.
+const MOST_A_FRAME: Duration = Duration::from_millis(35);
+
 /// Draws `SimState` and fills `input::InputLatch`.
 pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Time::<Fixed>::from_hz(f64::from(STEPS_PER_SECOND)))
+            .insert_resource(Time::<Virtual>::from_max_delta(MOST_A_FRAME))
             .init_resource::<input::InputLatch>()
             .init_resource::<input::PointerOverPanel>()
             .init_resource::<feel::Flashes>()
@@ -187,6 +193,18 @@ mod tests {
             "a blocked blow's breath tell would never show"
         );
         Ok(())
+    }
+
+    /// Bevy's own limit is a quarter of a second, 15 steps: on a fight whose steps
+    /// are slower than real time, that is a frame of half a second or more.
+    #[test]
+    fn a_slow_frame_makes_up_two_steps_and_no_more() {
+        let mut app = App::new();
+        app.add_plugins((bevy::time::TimePlugin, ViewPlugin));
+        let step = app.world().resource::<Time<Fixed>>().timestep();
+        let most = app.world().resource::<Time<Virtual>>().max_delta();
+        assert!(most >= step * 2, "a 30 a second screen runs slow: {most:?}");
+        assert!(most < step * 3, "up to {most:?} made up in one frame");
     }
 
     #[test]

@@ -16,6 +16,9 @@ const SETTLE_FRAMES: u32 = 20;
 /// The longest a picture is waited for.
 const GIVE_UP: Duration = Duration::from_secs(600);
 
+/// The most fight time made up in one frame on the way to the picture.
+const CATCH_UP: Duration = Duration::from_millis(250);
+
 /// The picture asked for.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Shot {
@@ -39,6 +42,8 @@ pub fn take(
         error!("no picture after {} s", GIVE_UP.as_secs());
         exit.write(AppExit::error());
     }
+    // Nobody is playing, so a slow machine may take many steps a frame to get there.
+    clock.set_max_delta(CATCH_UP);
     if sim.world.tick < shot.step || many.running() {
         return;
     }
