@@ -100,7 +100,7 @@ fn a_wound_alone_restarts_the_quiet_clock() {
 /// Longer than 20 seconds, with blows all the way.
 #[test]
 fn a_long_fight_with_blows_is_not_cut_short() {
-    let scenario = by_name("champion-v-twenty").expect("built in");
+    let scenario = by_name("champion-v-ten").expect("built in");
     let result = fight::run(&scenario, &Tuning::default(), 1, fight::MAX_STEPS, None);
     // 844 steps at M7 close: warrior pace 4.0 (was 3.0) closes it
     // faster than M6 close (904), which ordered advance and verb

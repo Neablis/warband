@@ -14,7 +14,7 @@ scenario exists to test has vanished.
 | chain-1-hold-the-ring | 60 | fine |
 | chain-2-guard-the-archers | 85 | hard for red, playable |
 | chain-3-the-army | 0 -> 50 | tweaked 90->81 red |
-| champion-v-twenty | 0 -> 15 | tweaked 20->10 recruits |
+| champion-v-ten | 0 -> 15 | tweaked 20->10 recruits |
 | champions | 49 | fine |
 | company-archers-hold | 25 | hold loses, command decides: intended |
 | company-commander-synergy | 78 | ordered vs unordered: intended |
@@ -76,6 +76,6 @@ scenario exists to test has vanished.
 Counts/levels only, comments updated, filenames stable:
 company-mixed + naive baseline 19->26, company-shield-archer
 12->17, company-guards-archers 24->31, chain-3 red warrior
-groups 16->13 (90->81 red), champion-v-twenty 20->10,
+groups 16->13 (90->81 red), champion-v-ten 20->10,
 one-v-three blue level 5, deadeye-v-skirmisher 2v5.
 Each verified at the counts above before applying.

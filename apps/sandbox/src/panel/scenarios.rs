@@ -42,7 +42,7 @@ pub(crate) const SCENARIO_GROUPS: [(&str, bool, &[&str]); 8] = [
             "duel-master",
             "champions",
             "one-v-three",
-            "champion-v-twenty",
+            "champion-v-ten",
             "archer-mirror",
         ],
     ),

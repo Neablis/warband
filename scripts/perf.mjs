@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 /** Few fights to count, as callgrind is slow; many to time, so a run can be measured. */
 const FIGHTS = [
   { scenario: "duel", count: 40, time: 4000 },
-  { scenario: "champion-v-twenty", count: 4, time: 400 },
+  { scenario: "champion-v-ten", count: 4, time: 400 },
 ];
 /** Counts closer than this are the same: program start and file reading move a little. */
 const SAME = 0.005;

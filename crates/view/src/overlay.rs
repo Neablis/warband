@@ -292,7 +292,7 @@ fn pc_routing_warning(sim: &SimState) -> Option<String> {
             .filter_map(|m| sim.world.fighters.iter().find(|f| f.id == *m))
             .filter(|f| f.routed && f.stance != Stance::Down)
             .count();
-        (routed > 0).then(|| format!("! your squad is routing ({routed}) — you stand"))
+        (routed > 0).then(|| format!("! your squad is routing ({routed}) - you stand"))
     })
 }
 

@@ -46,7 +46,7 @@ You control one body: its feet, its facing, its guard. Here a level 9 champion i
 They are not politely taking turns. They hang back because they are afraid.
 
 ```sh
-make play SCENARIO=champion-v-twenty    # the name is older than the head count
+make play SCENARIO=champion-v-ten
 ```
 
 ### 2. Inside a squad

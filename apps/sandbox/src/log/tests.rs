@@ -52,10 +52,10 @@ fn record(
     world
 }
 
-/// A recruit of `champion-v-twenty` who walks at the champion until they
+/// A recruit of `champion-v-ten` who walks at the champion until they
 /// fall, and then stands. Returns the world, and who woke.
 fn fall_and_wake(book: &mut LogBook, seed: u64) -> (World, Option<FighterId>) {
-    let scenario = by_name("champion-v-twenty").unwrap();
+    let scenario = by_name("champion-v-ten").unwrap();
     let mut session = Session::new(scenario, Tuning::default(), seed);
     let (mut world, mut driver) = session.restart();
     session.possess_next(&world, &mut driver);

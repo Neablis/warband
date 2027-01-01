@@ -30,7 +30,7 @@ test("the shipped chain parses, overwhelms and escalates", () => {
     [
       [6, 14],
       [18, 36],
-      [46, 90],
+      [46, 81],
     ],
   );
   for (const s of scenarios) assert.equal(s.objective.kind, "HoldGround");

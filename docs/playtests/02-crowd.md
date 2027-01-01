@@ -3,7 +3,7 @@
 M2's playtest and the first stop rule.
 
 **Build:** 7d49695, the top part (PR #24), CI green (Actions run 52697023000). The game is the same as f5b9abd; 7d49695 adds a test and docs. From a checkout of that
-sha, run `make play SCENARIO=champion-v-twenty`, and change the name for another scenario.
+sha, run `make play SCENARIO=champion-v-ten`, and change the name for another scenario.
 
 **Known to be unfinished:** a lone fighter rarely has a chance against three (KI-20261229-g), a champion
 almost always falls to twenty (KI-20261229-h), and health bar rules wait for a later redesign.
@@ -12,7 +12,7 @@ almost always falls to twenty (KI-20261229-h), and health bar rules wait for a l
 
 1. `duel`, the ordinary soldier, then `duel-veteran`, which is the opponent from M1
 2. `one-v-three`
-3. `champion-v-twenty` as the champion, then Tab to a recruit
+3. `champion-v-ten` as the champion, then Tab to a recruit
 4. `champions`
 5. `crowd-500`
 
