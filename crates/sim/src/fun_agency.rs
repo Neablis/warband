@@ -199,6 +199,8 @@ pub(super) fn involves(event: Event, who: FighterId) -> bool {
         | Event::TooTired { who: a }
         | Event::Feinted { who: a }
         | Event::Shot { who: a, .. } => a == who,
-        Event::Routed { who: a } | Event::Rallied { who: a } => a == who,
+        Event::Routed { who: a, .. } | Event::Escaped { who: a } | Event::Rallied { who: a } => {
+            a == who
+        }
     }
 }

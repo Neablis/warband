@@ -15,6 +15,7 @@
 //! makes where you stand a way to win.
 
 use crate::bodies::Grid;
+use crate::casualties::RoutCause;
 use crate::combat::Event;
 use crate::company::AuraField;
 use crate::fighter::{Fighter, FighterId, Side, Stance};
@@ -43,7 +44,7 @@ pub fn update(world: &mut World, events: &mut Vec<Event>) {
     // literals here used to carry.
     let nerve = world.tuning.nerve;
     let snapshot = engagement(world);
-    escape(world);
+    escape(world, events);
     // Aura fields are the world's (M6 parts 4-5): sources, stacking
     // and the source-loss dip/spike live there; nerve recovery here
     // reads the nerve channel. Ablation off reads neutral.
@@ -127,7 +128,10 @@ fn break_losers(world: &mut World, events: &mut Vec<Event>) {
                 f.stance = Stance::Ready;
             }
             f.remembered = None;
-            events.push(Event::Routed { who: f.id });
+            events.push(Event::Routed {
+                who: f.id,
+                cause: RoutCause::Defeat,
+            });
         }
     }
 }
@@ -136,8 +140,13 @@ fn break_losers(world: &mut World, events: &mut Vec<Event>) {
 /// enemy, routed long enough, or home with the enemy well away.
 /// Escaped fighters are down for standing and targeting, alive for
 /// the casualty count, and nobody chases them.
-fn escape(world: &mut World) {
+///
+/// Once the battle is lost, distance and home end nothing: the beaten run
+/// until they are off the field, or for `rout_escape_steps` where it has
+/// no edge or the ground is in the way.
+fn escape(world: &mut World, events: &mut Vec<Event>) {
     let nerve = world.tuning.nerve;
+    let winner = world.winner();
     let positions: Vec<(Side, glam::Vec2, bool)> = world
         .fighters
         .iter()
@@ -149,21 +158,29 @@ fn escape(world: &mut World) {
             continue;
         }
         f.routed_steps = f.routed_steps.saturating_add(1);
-        let nearest = positions
-            .iter()
-            .filter(|(side, _, up)| *up && *side != f.side)
-            .map(|(_, pos, _)| pos.distance(f.pos))
-            .fold(f32::MAX, f32::min);
-        let home = f.pos.distance(f.home) <= nerve.rout_home_metres
-            && nearest >= nerve.rout_escape_metres * 0.5;
-        if nearest >= nerve.rout_escape_metres || f.routed_steps >= nerve.rout_escape_steps || home
-        {
+        let clear = if winner.is_some_and(|side| side != f.side) {
+            world
+                .terrain
+                .as_ref()
+                .is_some_and(|terrain| terrain.clamp_inside(f.pos, 0.0) != f.pos)
+        } else {
+            let nearest = positions
+                .iter()
+                .filter(|(side, _, up)| *up && *side != f.side)
+                .map(|(_, pos, _)| pos.distance(f.pos))
+                .fold(f32::MAX, f32::min);
+            let home = f.pos.distance(f.home) <= nerve.rout_home_metres
+                && nearest >= nerve.rout_escape_metres * 0.5;
+            nearest >= nerve.rout_escape_metres || home
+        };
+        if clear || f.routed_steps >= nerve.rout_escape_steps {
             f.escaped = true;
             f.stance = Stance::Down;
             f.engaged = false;
             f.order_buff = false;
             f.remembered = None;
             f.pinned_left = 0;
+            events.push(Event::Escaped { who: f.id });
         }
     }
 }
@@ -393,7 +410,10 @@ fn rout_or_rally(
             f.stance = Stance::Ready;
         }
         f.remembered = None;
-        events.push(Event::Routed { who: f.id });
+        events.push(Event::Routed {
+            who: f.id,
+            cause: RoutCause::Nerve,
+        });
     } else if f.routed && rally_conditions(nerve, f, local, field) {
         f.routed = false;
         f.routed_steps = 0;
@@ -569,7 +589,7 @@ mod tests {
         assert!(
             !events
                 .iter()
-                .any(|e| matches!(e, Event::Routed { who } if *who == world.fighters[0].id)),
+                .any(|e| matches!(e, Event::Routed { who, .. } if *who == world.fighters[0].id)),
             "no Routed event for the person"
         );
     }

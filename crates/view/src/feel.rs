@@ -13,7 +13,10 @@ use crate::sound::{Sound, Wanted};
 /// Metres within which a heavy being drawn back is heard.
 const EARSHOT: f32 = 6.0;
 
-/// Something that lights up for a moment.
+/// Steps one who got away takes to run out of sight.
+pub(crate) const AWAY_STEPS: u8 = 60;
+
+/// Something shown for a moment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Flash {
     /// The one hurt, white.
@@ -26,6 +29,8 @@ pub enum Flash {
     Stamina(FighterId),
     /// The grey puff at one who could not be pinned again yet.
     Puff(FighterId),
+    /// One who got away, still to be seen running out of sight.
+    Away(FighterId),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -79,6 +84,8 @@ pub fn reaction(event: &Event, player: Option<FighterId>) -> Reaction {
         // The ring at its feet shows a pin for as long as it lasts.
         Event::Pinned { .. } => (None, (0, 0.0), Some(Sound::Thump)),
         Event::ShoveResisted { who, .. } => (Some(Flash::Puff(who)), (0, 0.0), None),
+        // No sound: a beaten army gets away by the dozen.
+        Event::Escaped { who } => (Some(Flash::Away(who)), (0, 0.0), None),
         Event::Shot { .. } | Event::Routed { .. } | Event::Rallied { .. } => {
             (None, (0, 0.0), Some(Sound::Whoosh))
         }
@@ -102,6 +109,7 @@ fn length(flash: Flash) -> u8 {
         Flash::Broke(_) => 12,
         Flash::Stamina(_) => 20,
         Flash::Puff(_) => 18,
+        Flash::Away(_) => AWAY_STEPS,
     }
 }
 

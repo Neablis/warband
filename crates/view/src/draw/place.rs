@@ -11,8 +11,11 @@ use super::{
     snapped, speck, to_pixels, turn_of,
 };
 use crate::SimState;
-use crate::feel::{Flash, Flashes};
+use crate::feel::{AWAY_STEPS, Flash, Flashes};
 use crate::figure::{self, BowState, Look};
+
+/// How far one who got away is seen to run before they are out of sight.
+const AWAY_METRES: f32 = 4.0;
 
 pub(crate) fn fighters(
     sim: Res<SimState>,
@@ -65,7 +68,56 @@ struct Spot {
     down: bool,
 }
 
+/// How much of a fighter there is to see.
+#[derive(Clone, Copy, PartialEq)]
+enum Sight {
+    Here,
+    /// Got away, and this share of the way out of sight.
+    Leaving(f32),
+    Gone,
+}
+
 impl PieceFrame<'_> {
+    /// Away alive is no body on the ground: they run out of sight with empty
+    /// hands, and then there is nothing of them to draw.
+    fn sight(&self, f: &Fighter, part: Part) -> Sight {
+        if !f.escaped {
+            return Sight::Here;
+        }
+        match self.flashes.age(Flash::Away(f.id)) {
+            Some(age) if matches!(part, Part::Shadow | Part::Body) => {
+                Sight::Leaving((f32::from(age) + self.alpha) / f32::from(AWAY_STEPS))
+            }
+            Some(_) | None => Sight::Gone,
+        }
+    }
+
+    fn depth_of(&self, f: &Fighter) -> f32 {
+        let depth = usize::try_from(f.id.0)
+            .ok()
+            .and_then(|i| self.depths.get(i));
+        depth.copied().unwrap_or_default()
+    }
+
+    /// Where the feet are on screen. One on the way out is carried on past
+    /// where the fight left them, and fades.
+    fn standing_at(&self, f: &Fighter, sight: Sight, part: Part, sprite: &mut Mut<Sprite>) -> Vec2 {
+        let gone = match sight {
+            Sight::Here => 0.0,
+            Sight::Leaving(share) => share,
+            Sight::Gone => 1.0,
+        };
+        // Sparks and clods are coloured by their own kind.
+        if matches!(part, Part::Shadow | Part::Body) {
+            sprite
+                .reborrow()
+                .map_unchanged(|s| &mut s.color)
+                .set_if_neq(Color::WHITE.with_alpha(1.0 - gone));
+        }
+        let run = to_pixels(f.facing * AWAY_METRES * gone);
+        snapped(feet(f, self.alpha) + run, self.zoom)
+    }
+
     /// Places one sprite part of one fighter for this frame.
     fn place(
         &self,
@@ -76,40 +128,40 @@ impl PieceFrame<'_> {
         art: &mut Art,
         images: &mut Assets<Image>,
     ) {
-        let (sim, flashes, zoom, alpha, depths) =
-            (self.sim, self.flashes, self.zoom, self.alpha, self.depths);
+        let (sim, flashes) = (self.sim, self.flashes);
         let tuning = &sim.world.tuning;
         let Some(f) = fighter(&sim.world, piece.who) else {
             visibility.set_if_neq(Visibility::Hidden);
             return;
         };
-        let depth = usize::try_from(f.id.0).ok().and_then(|i| depths.get(i));
-        let depth = depth.copied().unwrap_or_default();
-        let down = f.stance == Stance::Down;
+        let sight = self.sight(f, piece.part);
+        let depth = self.depth_of(f);
+        let down = f.stance == Stance::Down && !f.escaped;
         // Steps since the shove that is pinning it landed.
         let shoved =
             (!down && f.pinned_left > 0).then(|| tuning.pin_steps.saturating_sub(f.pinned_left));
         let dust = shoved.is_some_and(|age| age < DUST_STEPS) && f.knock != Vec2::ZERO;
         // Almost every spark, ring and puff is out of sight, so none of one is
         // worked out.
-        let unseen = match piece.part {
-            Part::Spark(_) => down || !(flashes.shows(Flash::Shield(f.id)) || dust),
-            Part::Burst => shoved.is_none_or(|age| age >= BURST_STEPS),
-            Part::Ring => down || f.pinned_left == 0,
-            Part::Puff => flashes.age(Flash::Puff(f.id)).is_none(),
-            Part::Shadow
-            | Part::Body
-            | Part::Weapon
-            | Part::Shield
-            | Part::Swoosh(_)
-            | Part::Arrow => false,
-        };
+        let unseen = sight == Sight::Gone
+            || match piece.part {
+                Part::Spark(_) => down || !(flashes.shows(Flash::Shield(f.id)) || dust),
+                Part::Burst => shoved.is_none_or(|age| age >= BURST_STEPS),
+                Part::Ring => down || f.pinned_left == 0,
+                Part::Puff => flashes.age(Flash::Puff(f.id)).is_none(),
+                Part::Shadow
+                | Part::Body
+                | Part::Weapon
+                | Part::Shield
+                | Part::Swoosh(_)
+                | Part::Arrow => false,
+            };
         if unseen {
             visibility.set_if_neq(Visibility::Hidden);
             return;
         }
         let look = Look::new(f.side, f.level >= CHAMPION, f.troop);
-        let at = snapped(feet(f, alpha), zoom);
+        let at = self.standing_at(f, sight, piece.part, sprite);
         // Victors hop; shadow and ring stay on the ground (`at`),
         // body and held gear ride the hop (`hand`, body below).
         let hop = cheer_hop(sim.world.winner(), f, sim.world.tick);
@@ -162,9 +214,9 @@ impl PieceFrame<'_> {
                 (at + Vec2::new(0.0, ARROW_HEIGHT_OVER), z)
             }
             Part::Body => {
-                let moving = f.prev_pos.distance_squared(f.pos) > 1e-6;
+                let moving = f.escaped || f.prev_pos.distance_squared(f.pos) > 1e-6;
                 let pose = pose(
-                    f.stance,
+                    if f.escaped { Stance::Ready } else { f.stance },
                     f.pinned_left > 0,
                     moving,
                     sim.world.tick,

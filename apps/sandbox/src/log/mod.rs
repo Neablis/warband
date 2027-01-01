@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sim::casualties::{GivenOrder, SoldierRecord};
 use sim::combat::Event;
 use sim::command::Command;
 use sim::fighter::FighterId;
@@ -83,6 +84,13 @@ pub(super) enum Line {
         step: u32,
         tuning: Box<Tuning>,
     },
+    /// An order to a squad that came with no command: from the command seat, a
+    /// placement before the battle, or an AI commander.
+    Order {
+        /// The step it was given before.
+        step: u32,
+        given: GivenOrder,
+    },
     Step {
         step: u32,
         possessed: Option<FighterId>,
@@ -92,6 +100,9 @@ pub(super) enum Line {
     End {
         why: Why,
         hash: u64,
+        /// What had become of every soldier. Older logs leave it out.
+        #[serde(default)]
+        soldiers: Vec<SoldierRecord>,
     },
 }
 
@@ -105,6 +116,8 @@ struct Fight {
     file: Option<File>,
     /// Button changes from before the first step.
     early: Vec<Line>,
+    /// How many of the world's given orders are written down.
+    orders: usize,
     ended: bool,
 }
 
@@ -137,6 +150,7 @@ impl LogBook {
             tuning: tuning.clone(),
             file: None,
             early: Vec::new(),
+            orders: 0,
             ended: false,
         });
     }
@@ -203,6 +217,16 @@ impl LogBook {
         if let Some(tune) = tune {
             self.write(&tune);
         }
+        // Given before the step was taken, so written before it.
+        let given = self.fight.as_mut().map_or(&[][..], |fight| {
+            let all = world.given_orders();
+            let new = all.get(fight.orders..).unwrap_or_default();
+            fight.orders = all.len();
+            new
+        });
+        for &given in given {
+            self.write(&Line::Order { step, given });
+        }
         self.write(&Line::Step {
             step,
             possessed,
@@ -226,6 +250,7 @@ impl LogBook {
         self.write(&Line::End {
             why,
             hash: world.state_hash(),
+            soldiers: world.soldier_records(),
         });
     }
 
@@ -357,6 +382,7 @@ pub fn read(path: &Path) -> Result<String, String> {
 }
 
 /// What running the recorded commands again came to.
+mod muster;
 mod narrate;
 mod replay;
 

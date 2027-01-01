@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use sim::casualties::{Decision, GivenOrder};
 use sim::combat::{Caught, Event};
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 
@@ -10,7 +11,7 @@ use super::replay::{
     Change, Step, counted, folded, held, held_steps, nothing_because, owner, replay, seconds,
     source,
 };
-use super::{Button, Device, Line, Why};
+use super::{Button, Device, Line, Why, muster};
 
 /// The readable account: every attack and click of the person's, every blow to
 /// or from them, and how it ended.
@@ -28,6 +29,7 @@ pub(super) fn account(lines: &[Line]) -> Result<String, String> {
     let collected = collect(lines, &replayed, tuning);
     let (mut told, quicks, heavies, fell) = tell(&collected, &replayed);
     let (steps, changes, end) = (&collected.steps, &collected.changes, collected.end);
+    told.extend(muster::orders(&collected.orders, &replayed.world));
     told.sort_by_key(|(step, _)| *step);
 
     let mut out = String::new();
@@ -69,8 +71,16 @@ pub(super) fn account(lines: &[Line]) -> Result<String, String> {
         .last()
         .and_then(|s| s.possessed)
         .and_then(|you| world.fighters.iter().find(|f| f.id == you));
-    let ended = ended(end, yours, world.winner(), fell);
+    let ended = ended(end, yours, world.winner(), world.decided_by(), fell);
     writeln!(out, "\nEnded: {ended}").map_err(|why| why.to_string())?;
+    let written = lines.iter().rev().find_map(|line| match line {
+        Line::End { soldiers, .. } if !soldiers.is_empty() => Some(soldiers.clone()),
+        _ => None,
+    });
+    // As written at the time, whether or not this build still replays it.
+    let soldiers = written.unwrap_or_else(|| world.soldier_records());
+    let soldiers = muster::soldiers(&soldiers).map_err(|why| why.to_string())?;
+    out.push_str(&soldiers);
     Ok(out)
 }
 
@@ -81,6 +91,7 @@ struct Collected<'a> {
     end: Option<Why>,
     tuned: Vec<(u32, u16)>,
     lost: Vec<u32>,
+    orders: Vec<(u32, GivenOrder)>,
 }
 
 fn collect<'a>(
@@ -91,10 +102,11 @@ fn collect<'a>(
     let mut windup = tuning.quick.windup;
     let mut memory = tuning.press_memory_steps;
     let (mut steps, mut changes, mut end) = (Vec::new(), Vec::new(), None);
-    let (mut tuned, mut lost) = (Vec::new(), Vec::new());
+    let (mut tuned, mut lost, mut orders) = (Vec::new(), Vec::new(), Vec::new());
     for line in lines {
         match line {
             Line::Start { .. } => {}
+            Line::Order { step, given } => orders.push((*step, *given)),
             Line::PadLost { step, .. } => lost.push(*step),
             Line::Tune { step, tuning } => {
                 windup = tuning.quick.windup;
@@ -140,6 +152,7 @@ fn collect<'a>(
         end,
         tuned,
         lost,
+        orders,
     }
 }
 
@@ -263,6 +276,7 @@ pub(super) fn ended(
     end: Option<Why>,
     yours: Option<&Fighter>,
     winner: Option<Side>,
+    decided_by: Option<Decision>,
     fell: Option<Side>,
 ) -> &'static str {
     match end {
@@ -278,7 +292,11 @@ pub(super) fn ended(
             "you won"
         }
         Some(Why::Over) if fell.is_some() => "you fell",
-        Some(Why::Over) => "one side had no one left",
+        Some(Why::Over) => match decided_by {
+            Some(Decision::HeldGround) => "one side held the ground for long enough",
+            Some(Decision::Broke) => "one side broke and ran",
+            Some(Decision::LastStanding) | None => "one side had no one left",
+        },
         Some(Why::Restarted) => "restarted before it was over",
         Some(Why::Quit) => "the sandbox was closed before it was over",
         None => "the log stops here: the sandbox was closed, or is still running",
@@ -333,6 +351,7 @@ fn attack(
                 | Event::ShoveResisted { .. }
                 | Event::Shot { .. }
                 | Event::Routed { .. }
+                | Event::Escaped { .. }
                 | Event::Rallied { .. } => {}
             }
         }
@@ -487,6 +506,7 @@ pub(super) fn blow(event: &Event, you: FighterId) -> Option<String> {
         | Event::ShoveResisted { .. }
         | Event::Shot { .. }
         | Event::Routed { .. }
+        | Event::Escaped { .. }
         | Event::Rallied { .. } => None,
     }
 }

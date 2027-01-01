@@ -116,7 +116,7 @@ fn falling_and_then_tabbing_to_the_enemy_is_not_winning() {
         (Some(Side::Red), "you won"),
         (Some(Side::Blue), "you fell"),
     ] {
-        let said = ended(Some(Why::Over), red, Some(Side::Red), fell);
+        let said = ended(Some(Why::Over), red, Some(Side::Red), None, fell);
         assert_eq!(said, told, "fell: {fell:?}");
     }
 }
@@ -820,4 +820,83 @@ fn a_log_with_no_saved_lineup_replays_the_one_it_was_fought_with() {
 fn a_checkout_with_no_fights_says_so() {
     let why = latest(&folder("never-made")).unwrap_err();
     assert!(why.ends_with("no fight logs yet"), "{why}");
+}
+
+/// An army battle is fought by orders that ride on no command: placements
+/// before it, the command seat's, and the AI commander's. Without them in the
+/// log, nobody in a replay ever leaves their line.
+#[test]
+fn an_army_battle_replays_with_its_orders() {
+    use sim::company::{Anchor, Formation, SquadOrder};
+    let folder = folder("army");
+    let mut book = LogBook::new(Some(folder.clone()));
+    let text = include_str!("../../../../content/scenarios/terrain-forest.ron");
+    let mut scenario = sim::scenario_file::ScenarioFile::from_ron(text)
+        .unwrap()
+        .expand(1);
+    // The commander is given to fights by name.
+    scenario.name = "terrain-forest".to_owned();
+    let mut session = Session::new(scenario, Tuning::default(), 1);
+    let (mut world, mut driver) = session.restart();
+    book.begin(&session.scenario, 1, &world.tuning);
+    let squads: Vec<_> = world
+        .squads()
+        .iter()
+        .filter(|s| s.side == Side::Blue)
+        .map(|s| s.id)
+        .collect();
+    assert!(world.place_squad_before_battle(
+        squads[0],
+        Anchor {
+            pos: [-12.0, 4.0].into(),
+            facing: [1.0, 0.0].into(),
+            width: 4.0,
+            shape: Formation::default(),
+        }
+    ));
+    while !world.is_over() && world.tick < 2400 {
+        if world.tick == 120 {
+            assert!(world.issue_squad_order(squads[1], SquadOrder::Advance));
+        }
+        let possessed = driver.possessed;
+        session.commanders_decide(&mut world, possessed);
+        let mut events = Vec::new();
+        driver.step(&mut world, Command::default(), &mut events);
+        book.step(&world, possessed, Command::default(), &events);
+    }
+    book.end(&world, Why::Quit);
+    let hurt = world.soldier_records().iter().any(|r| r.hits_taken > 0);
+    assert!(hurt, "the armies never met, so this proves nothing");
+    let path = latest(&folder).unwrap();
+    let lines = parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let replayed = replay(&lines).unwrap();
+    assert!(replayed.same, "the army's log does not replay");
+    assert_eq!(replayed.world.state_hash(), world.state_hash());
+    assert_eq!(
+        replayed.world.soldier_records(),
+        world.soldier_records(),
+        "the replay lost track of a soldier"
+    );
+    let account = read(&path).unwrap();
+    for said in [
+        "blue squad 0 placed at (-12.0, 4.0)",
+        "ordered to advance",
+        "red squad",
+        "Soldiers, as the steps stopped:",
+    ] {
+        assert!(account.contains(said), "no `{said}` in {account}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_line_from_before_soldiers_and_causes_still_reads() {
+    let lines = parse(
+        "Step(step:3,possessed:None,command:(mv:(0.0,0.0),face:(0.0,0.0),attack_pressed:false,\
+         attack_held:false,guard:false,dodge_pressed:false,shove_pressed:false,\
+         shoot_pressed:false,shoot_held:false,arcing:false,aim:(0.0,0.0)),events:[Routed(who:(4))])\n\
+         End(why:Over,hash:7)\n",
+    )
+    .unwrap();
+    assert!(matches!(&lines[1], Line::End { soldiers, .. } if soldiers.is_empty()));
 }

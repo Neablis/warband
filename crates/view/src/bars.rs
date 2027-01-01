@@ -101,6 +101,7 @@ pub(crate) fn mark(sim: Res<SimState>, mut hits: ResMut<Hits>) {
             | Event::ShoveResisted { .. }
             | Event::Shot { .. }
             | Event::Routed { .. }
+            | Event::Escaped { .. }
             | Event::Rallied { .. } => {}
         }
     }
