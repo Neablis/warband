@@ -80,6 +80,27 @@ pub(crate) struct Stage<'w> {
 
 impl Stage<'_> {
     pub(crate) fn act(&mut self, action: Action) {
+        // While Run many simulates, the battle does not start,
+        // restart or change scenario: it would run badly against
+        // the batch threads. Cancel the run to play.
+        if self.many.running()
+            && matches!(
+                action,
+                Action::Restart
+                    | Action::NewSeed
+                    | Action::Seed(_)
+                    | Action::Scenario(_)
+                    | Action::Start
+                    | Action::PlayDraft
+                    | Action::DiscardDraft
+                    | Action::Load { .. }
+            )
+        {
+            return;
+        }
+        if self.many.running() && matches!(action, Action::Pause) && self.game.0.paused {
+            return;
+        }
         let session = &mut self.game.0;
         match action {
             Action::Restart => self.start_again(),
@@ -173,6 +194,11 @@ impl Stage<'_> {
             Action::Run(count) => {
                 let file = self.draft.pruned();
                 self.many.start(file, session.tuning.clone(), count);
+                if self.many.running() {
+                    // The batch gets the cores; the battle waits.
+                    session.paused = true;
+                    self.reblend();
+                }
             }
             Action::CancelRun => self.many.cancel(),
             Action::Load { seed, watch } => self.load(seed, watch),
@@ -227,6 +253,9 @@ impl Stage<'_> {
     /// The file in play has changed on disk. The fight starts again from it,
     /// unless it says the same as what is being played or was last read.
     pub(crate) fn take_in(&mut self, file: ScenarioFile) {
+        if self.many.running() {
+            return;
+        }
         if self.draft.is_on_disk(&file) {
             return;
         }

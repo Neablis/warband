@@ -20,10 +20,14 @@ use crate::session::{Gate, SPEEDS, Session};
 use crate::stage::Action;
 use crate::{LEFT_WIDTH, TABS, Tab, controls};
 
+mod cards;
+mod layout;
 mod notice;
 mod scenarios;
 
-use notice::{banner, notice, orders, outcome};
+use layout::panel_layout;
+pub(crate) use layout::scenario_panel_shown;
+use notice::{notice, orders, outcome};
 use scenarios::{grouped, scenario_label};
 
 /// Everything the panels may read, and nothing they may change.
@@ -57,10 +61,14 @@ pub(crate) fn draw(
     right_window(context, view, frames_told, &mut actions);
     outcome(context, view);
     notice(context, view);
-    banner(context, view);
-    start_battle(context, view, &mut actions);
+    // Run many lock overlay; the cards banner owns Start now.
+    notice::run_many_lock(context, view, &mut actions);
     orders(context, view);
     examine_window(context, view);
+    // Last, so the bottom strip (paused/running banner over the
+    // squad cards) is the topmost thing along the bottom edge and
+    // its cards take the click.
+    cards::draw(context, view, &mut actions);
     actions
 }
 
@@ -75,10 +83,10 @@ fn left_window(
     // Collapsed to a slim strip on request, and by default on a
     // narrow (laptop) window: the fight gets the screen, the panel
     // is one click away. Compact width and smaller type otherwise.
-    let screen = context.content_rect().width();
+    let rect = context.content_rect();
+    let layout = panel_layout(rect.width(), rect.height());
     let collapsed_id = egui::Id::new("left-collapsed");
-    let mut collapsed =
-        context.data_mut(|d| *d.get_persisted_mut_or(collapsed_id, screen < 1000.0));
+    let mut collapsed = context.data_mut(|d| *d.get_persisted_mut_or(collapsed_id, layout.small));
     if collapsed {
         egui::Window::new("left-collapsed")
             .title_bar(false)
@@ -95,10 +103,10 @@ fn left_window(
     egui::Window::new("left")
         .title_bar(false)
         .anchor(egui::Align2::LEFT_TOP, [8.0, 8.0])
-        .default_height(context.content_rect().height())
+        .max_height(layout.max_height)
         .resizable(false)
         .show(context, |ui| {
-            ui.set_width(LEFT_WIDTH.min(screen * 0.32));
+            ui.set_width(layout.left_width.min(LEFT_WIDTH));
             for style in ui.style_mut().text_styles.values_mut() {
                 style.size = (style.size * 0.85).max(10.0);
             }
@@ -112,13 +120,13 @@ fn left_window(
             ui.separator();
             match *tab {
                 Tab::Controls => {
-                    let most = ui.ctx().content_rect().height() - 90.0;
+                    let most = layout.scroll_height;
                     egui::ScrollArea::vertical()
                         .max_height(most.max(100.0))
                         .show(ui, |ui| controls(ui, view));
                 }
                 Tab::Editor => {
-                    let most = ui.ctx().content_rect().height() - 70.0;
+                    let most = layout.scroll_height;
                     let area = egui::ScrollArea::vertical().max_height(most.max(100.0));
                     area.show(ui, |ui| {
                         let why = view.watch_error;
@@ -131,7 +139,7 @@ fn left_window(
                     });
                 }
                 Tab::RunMany => {
-                    let most = ui.ctx().content_rect().height() - 70.0;
+                    let most = layout.scroll_height;
                     let area = egui::ScrollArea::vertical().max_height(most.max(100.0));
                     area.show(ui, |ui| {
                         let file = draft.pruned();
@@ -150,20 +158,6 @@ fn left_window(
     context.data_mut(|d| d.insert_persisted(collapsed_id, collapsed));
 }
 
-/// Whether the scenario/tools panel is shown in full: before the
-/// battle (waiting/paused, the home state) and after it, but not
-/// while it runs, when it crowds the fight. `expanded` is the
-/// person's mid-fight override; it is forgotten when the fight stops
-/// running, so the next fight auto-hides again.
-pub(crate) fn scenario_panel_shown(
-    waiting: bool,
-    paused: bool,
-    winner: bool,
-    expanded: bool,
-) -> bool {
-    waiting || paused || winner || expanded
-}
-
 /// The right window: frame times, messages, and the tools. While the
 /// battle runs it collapses to a slim strip (one click brings it
 /// back); paused or waiting at home it is shown in full.
@@ -173,15 +167,21 @@ fn right_window(
     frames_told: &str,
     actions: &mut Vec<Action>,
 ) {
+    let rect = context.content_rect();
+    let layout = panel_layout(rect.width(), rect.height());
     let expanded_id = egui::Id::new("right-expanded-while-running");
     let mut expanded = context.data_mut(|d| *d.get_persisted_mut_or(expanded_id, false));
+    // On a laptop the scenario panel starts as the slim strip even
+    // at home; one click opens it, capped and scrolling.
+    let open_id = egui::Id::new("right-open");
+    let mut open = context.data_mut(|d| *d.get_persisted_mut_or(open_id, !layout.small));
     let shown = scenario_panel_shown(
         view.waiting.waiting(),
         view.session.paused,
         view.sim.world.winner().is_some(),
         expanded,
     );
-    if !shown {
+    if !shown || !open {
         egui::Window::new("right-collapsed")
             .title_bar(false)
             .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
@@ -193,10 +193,12 @@ fn right_window(
                     .clicked()
                 {
                     expanded = true;
+                    open = true;
                 }
                 ui.weak(frames_told);
             });
         context.data_mut(|d| d.insert_persisted(expanded_id, expanded));
+        context.data_mut(|d| d.insert_persisted(open_id, open));
         return;
     }
     if view.waiting.waiting() || view.session.paused || view.sim.world.winner().is_some() {
@@ -206,51 +208,33 @@ fn right_window(
     }
     egui::Window::new("Sandbox")
         .anchor(egui::Align2::RIGHT_TOP, [-8.0, 8.0])
+        .max_height(layout.max_height)
         .resizable(false)
         .show(context, |ui| {
-            ui.label(frames_told);
+            ui.set_width(layout.right_width);
+            if layout.small {
+                for style in ui.style_mut().text_styles.values_mut() {
+                    style.size = (style.size * 0.85).max(10.0);
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui.button("»").on_hover_text("Hide scenarios").clicked() {
+                    open = false;
+                }
+                ui.label(frames_told);
+            });
             if let Some(message) = &view.session.message {
                 ui.colored_label(egui::Color32::RED, message);
             }
             if let Some(why) = view.watch_error {
                 ui.colored_label(egui::Color32::RED, why);
             }
-            let most = ui.ctx().content_rect().height() - 60.0 - ui.min_rect().height();
+            let most = layout.scroll_height;
             egui::ScrollArea::vertical()
                 .max_height(most.max(100.0))
                 .show(ui, |ui| tools(ui, view, actions));
         });
-}
-
-/// Home/start flow: before the fight or while pause-planning, one
-/// obvious button starts it. No hunting for P.
-fn start_battle(context: &egui::Context, view: &PanelView<'_>, actions: &mut Vec<Action>) {
-    if !(view.waiting.waiting() || view.session.paused) || view.sim.world.winner().is_some() {
-        return;
-    }
-    egui::Area::new(egui::Id::new("start-battle"))
-        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -110.0])
-        .show(context, |ui| {
-            let label = if view.waiting.waiting() {
-                "▶  Start battle"
-            } else {
-                "▶  Start battle (unpause)"
-            };
-            if ui
-                .add_sized(
-                    [240.0, 44.0],
-                    egui::Button::new(egui::RichText::new(label).size(20.0).strong()),
-                )
-                .clicked()
-            {
-                actions.push(if view.waiting.waiting() {
-                    Action::Start
-                } else {
-                    Action::Pause
-                });
-            }
-            ui.weak("Place squads first if you like — orders given while paused execute on start.");
-        });
+    context.data_mut(|d| d.insert_persisted(open_id, open));
 }
 
 /// The paused character examine panel: who you are holding, proxies with
@@ -270,11 +254,14 @@ fn examine_window(context: &egui::Context, view: &PanelView<'_>) {
         return;
     };
     let panel = sim::stats::examine(me, &sim.world.tuning);
+    let rect = context.content_rect();
+    let layout = panel_layout(rect.width(), rect.height());
     egui::Window::new("Character")
         .anchor(egui::Align2::RIGHT_CENTER, [-8.0, 0.0])
+        .max_height(layout.max_height)
         .resizable(false)
         .show(context, |ui| {
-            ui.set_width(320.0);
+            ui.set_width(layout.examine_width);
             ui.strong(&panel.title);
             ui.label(format!("Skills: {}", panel.skills));
             ui.label(&panel.current);
@@ -290,7 +277,7 @@ fn examine_window(context: &egui::Context, view: &PanelView<'_>) {
                     ui.weak(proxy.moves);
                 });
             }
-            let most = ui.ctx().content_rect().height() - 320.0;
+            let most = layout.scroll_height - 160.0;
             egui::ScrollArea::vertical()
                 .max_height(most.max(140.0))
                 .show(ui, |ui| {
@@ -361,7 +348,14 @@ fn controls(ui: &mut egui::Ui, view: &PanelView<'_>) {
         commanding: sim.driver.possessed.is_none(),
     };
     ui.strong(controls::heading(&shown));
-    ui.label("Touch the other device and this page follows it.");
+    if !panel_layout(
+        ui.ctx().content_rect().width(),
+        ui.ctx().content_rect().height(),
+    )
+    .small
+    {
+        ui.label("Touch the other device and this page follows it.");
+    }
     for group in controls::groups(&shown) {
         ui.separator();
         ui.strong(&group.title);
@@ -397,10 +391,10 @@ fn scenario_picker(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Ac
             .show(ui, |ui| {
                 for file in files {
                     let chosen = file.name == view.session.scenario.name;
-                    if ui
-                        .selectable_label(chosen, scenario_label(&file.name))
-                        .clicked()
-                    {
+                    let label = egui::Button::new(scenario_label(&file.name))
+                        .selected(chosen)
+                        .frame(false);
+                    if ui.add_enabled(!view.many.running(), label).clicked() {
                         actions.push(Action::Scenario(file.clone()));
                     }
                 }
@@ -423,15 +417,26 @@ fn declutter_toggles(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<
         actions.push(Action::AllBars);
     }
     let mut arrows = view.overlays.ground_arrows;
-    if ui.checkbox(&mut arrows, "Squad ground arrows").changed() {
+    if ui
+        .checkbox(&mut arrows, "Squad arrows + summary pips")
+        .on_hover_text("Faint squad arrows and each squad's aggregated pips; the selected squad's pips always show")
+        .changed()
+    {
         actions.push(Action::GroundArrows);
     }
+    ui.weak("Squad pips, top to bottom: HP (red) · nerve (purple, red = routed) · obeying (gold; dim = order still landing). A hold-ground ring's arcs are each side's banked time, blue inside, red outside.");
 }
 
 /// The tools panel. It only says what was asked for; `Stage::act` does it.
 fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
     let session = view.session;
     ui.strong("Scenario");
+    if view.many.running() {
+        ui.colored_label(
+            egui::Color32::from_rgb(0xff, 0xc8, 0x5a),
+            "Run many is simulating: battle paused, picks off. Cancel it to play.",
+        );
+    }
     if view.draft_dirty {
         ui.colored_label(
             egui::Color32::from_rgb(0xff, 0xc8, 0x5a),
@@ -439,22 +444,37 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
         );
     }
     scenario_picker(ui, view, actions);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label("Seed");
         let mut seed = session.seed;
-        if ui.add(egui::DragValue::new(&mut seed)).changed() {
+        if ui
+            .add_enabled(!view.many.running(), egui::DragValue::new(&mut seed))
+            .changed()
+        {
             actions.push(Action::Seed(seed));
         }
-        if ui.button("Restart").clicked() {
+        if ui
+            .add_enabled(!view.many.running(), egui::Button::new("Restart"))
+            .clicked()
+        {
             actions.push(Action::Restart);
         }
-        if ui.button("New seed").clicked() {
+        if ui
+            .add_enabled(!view.many.running(), egui::Button::new("New seed"))
+            .clicked()
+        {
             actions.push(Action::NewSeed);
         }
     });
     ui.horizontal(|ui| {
         let pause = if session.paused { "Go on" } else { "Pause" };
-        if ui.button(pause).clicked() {
+        if ui
+            .add_enabled(
+                !view.many.running() || !session.paused,
+                egui::Button::new(pause),
+            )
+            .clicked()
+        {
             actions.push(Action::Pause);
         }
         if ui.button("Step").clicked() {
@@ -467,22 +487,24 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
             }
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.button("Next fighter").clicked() {
             actions.push(Action::NextFighter);
         }
         if ui.button("Watch").clicked() {
             actions.push(Action::Watch);
         }
-        declutter_toggles(ui, view, actions);
-        let mut examine = view.examine;
-        if ui
-            .checkbox(&mut examine, "Character when paused (C while paused)")
-            .changed()
-        {
-            actions.push(Action::Examine);
-        }
     });
+    // Toggles stack, never one wide row: that row once stretched
+    // this window across half a laptop screen.
+    declutter_toggles(ui, view, actions);
+    let mut examine = view.examine;
+    if ui
+        .checkbox(&mut examine, "Character when paused (C while paused)")
+        .changed()
+    {
+        actions.push(Action::Examine);
+    }
     let mut wake = session.wake_as_ally;
     if ui
         .checkbox(&mut wake, "Wake as an ally when you fall")
@@ -491,7 +513,7 @@ fn tools(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<Action>) {
         actions.push(Action::WakeAsAlly(wake));
     }
     let mut feel = view.feel;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut feel.shake, "Shake");
         ui.checkbox(&mut feel.pause, "Hit pause");
         ui.add(egui::Slider::new(&mut feel.volume, 0.0..=1.0).text("volume"));

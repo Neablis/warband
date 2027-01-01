@@ -115,6 +115,13 @@ pub struct World {
     /// Arrows loosed so far; part of each arrow's dice seed.
     pub(crate) shots: u64,
     pub line_fight: bool,
+    /// The fighter a person is holding, set by the driver each step
+    /// (`None` in AI fights and for an AI stand-in). The possessed
+    /// never rout (Mitchell, M7 playtest): their squad can break
+    /// around them, but suddenly being unable to fight with no
+    /// readable cause is confusion, not a decision. This is a
+    /// deliberate, named exception to invariant 3.
+    pub possessed: Option<FighterId>,
     pub objective: Objective,
     pub hold_ticks: [u32; 2],
     pub objective_winner: Option<Side>,
@@ -245,6 +252,7 @@ impl World {
             company_touched: false,
             shots: 0,
             line_fight,
+            possessed: None,
             objective: scenario.objective,
             hold_ticks: [0; 2],
             objective_winner: None,
@@ -430,30 +438,6 @@ impl World {
         }
     }
 
-    /// The side still standing once the other has no one. `None` while both
-    /// stand, and when neither does.
-    pub fn winner(&self) -> Option<Side> {
-        if let Some(w) = self.objective_winner.or(self.rout_winner) {
-            return Some(w);
-        }
-        match (self.stands(Side::Blue), self.stands(Side::Red)) {
-            (true, false) => Some(Side::Blue),
-            (false, true) => Some(Side::Red),
-            (true, true) | (false, false) => None,
-        }
-    }
-
-    /// True once either side, or both, has no one standing.
-    pub fn is_over(&self) -> bool {
-        self.winner().is_some() || !(self.stands(Side::Blue) && self.stands(Side::Red))
-    }
-
-    fn stands(&self, side: Side) -> bool {
-        self.fighters
-            .iter()
-            .any(|f| f.side == side && f.stance != Stance::Down)
-    }
-
     /// Equal for two fights in the same state on the same build.
     pub fn state_hash(&self) -> u64 {
         // Naming every field means a new one does not compile until it is hashed or
@@ -488,6 +472,7 @@ impl World {
             objective_winner,
             rout_winner,
             commands_snapshot: _,
+            possessed: _,
         } = self;
         let mut hasher = DefaultHasher::new();
         tick.hash(&mut hasher);
@@ -575,10 +560,7 @@ impl World {
         // Verb bookkeeping and source-loss shocks change what can
         // happen next, so they hash when there is any. Aura fields and
         // sources follow from the fighters and tuning hashed above.
-        if verb_states
-            .iter()
-            .any(|state| *state != VerbState::default())
-        {
+        if verb_states.iter().any(|state| *state != VerbState::default()) {
             for state in verb_states {
                 hash_verb_state(state, &mut hasher);
             }

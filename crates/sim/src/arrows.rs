@@ -508,8 +508,21 @@ fn land(
             arrow.start,
             combat::guard_arc(target, tuning),
         );
+    // Armor, per class and directional: the shot's source in the
+    // facing hemisphere (dot > 0) is the front, flank and rear the
+    // other row. Health only; a guard-stopped arrow returned above.
+    let to_source = (incoming - target.pos)
+        .try_normalize()
+        .unwrap_or(Vec2::ZERO);
+    let class = tuning.class(target.troop);
+    let armor = if to_source.dot(target.facing) > 0.0 {
+        class.arrow_mult_front
+    } else {
+        class.arrow_mult_flank
+    };
     let amount = arrow.damage
         * arrow.damage_mult
+        * armor
         * if stops { arrow.pierce_share } else { 1.0 }
         * share
         * broken
@@ -773,6 +786,106 @@ mod tests {
             assert_eq!(world.fighters[0].arrows_left, 20 - wanted, "ammo per arrow");
             assert!(world.fighters[0].stamina < stamina, "arc costs stamina");
             assert!(world.fighters[0].arc_left > 0, "arc cooldown set");
+        }
+    }
+
+    /// Health a plain 25-damage arrow takes from a ready (not guarding)
+    /// target at (10, 0), shot from `from_offset` relative to it.
+    fn arrow_health_lost(
+        kind: crate::troops::TroopKind,
+        health: f32,
+        facing: Vec2,
+        from_offset: Vec2,
+    ) -> f32 {
+        let scenario = by_name("duel").expect("scenario");
+        let mut world = World::new(&scenario, Tuning::default(), 7);
+        world.fighters[1].troop = kind;
+        world.fighters[1].pos = Vec2::new(10.0, 0.0);
+        world.fighters[1].facing = facing;
+        world.fighters[1].stance = Stance::Ready;
+        world.fighters[1].health = health;
+        let start = world.fighters[1].pos + from_offset;
+        let who = world.fighters[1].id;
+        let arrow = Projectile {
+            by: world.fighters[0].id,
+            side: world.fighters[0].side,
+            pos: world.fighters[1].pos,
+            height: 1.2,
+            vel: (world.fighters[1].pos - start).normalize() * 30.0,
+            arcing: false,
+            landing: start,
+            start,
+            left: 10,
+            flight: 10,
+            level: 1,
+            damage_mult: 1.0,
+            damage: 25.0,
+            guard_damage: 5.0,
+            pierce_share: 0.0,
+            stamina_refund: 0.0,
+        };
+        let tuning = world.tuning.clone();
+        let rows = tuning.verbs;
+        let mut events = Vec::new();
+        land(
+            &mut world,
+            &tuning,
+            VerbBook {
+                states: &[],
+                rows: &rows,
+            },
+            &arrow,
+            who,
+            &mut events,
+        );
+        health - world.fighters[1].health
+    }
+
+    #[test]
+    fn armor_is_per_class_and_a_shield_only_plinks_from_the_front() {
+        use crate::troops::TroopKind;
+        // Light armor: a warrior facing the shot takes near a one-shot.
+        let warrior =
+            arrow_health_lost(TroopKind::Warrior, 100.0, Vec2::NEG_X, Vec2::new(-5.0, 0.0));
+        assert!((warrior - 100.0).abs() < 0.01, "warrior front {warrior}");
+        // Light armor: an archer facing the shot is nearly as exposed.
+        let archer = arrow_health_lost(TroopKind::Archer, 80.0, Vec2::NEG_X, Vec2::new(-5.0, 0.0));
+        assert!((archer - 60.0).abs() < 0.01, "archer front {archer}");
+        // Heavy shield, not guarding: the front plinks, the flank is real.
+        let shield_front =
+            arrow_health_lost(TroopKind::Shield, 100.0, Vec2::NEG_X, Vec2::new(-5.0, 0.0));
+        assert!(
+            (shield_front - 8.75).abs() < 0.01,
+            "shield front {shield_front}"
+        );
+        let shield_flank =
+            arrow_health_lost(TroopKind::Shield, 100.0, Vec2::NEG_X, Vec2::new(0.0, 5.0));
+        assert!(
+            (shield_flank - 30.0).abs() < 0.01,
+            "shield flank {shield_flank}"
+        );
+        assert!(shield_flank > shield_front * 3.0);
+        // The rear takes the flank row too.
+        let shield_rear =
+            arrow_health_lost(TroopKind::Shield, 100.0, Vec2::NEG_X, Vec2::new(5.0, 0.0));
+        assert!(
+            (shield_rear - shield_flank).abs() < 0.01,
+            "shield rear {shield_rear}"
+        );
+    }
+
+    #[test]
+    fn old_tuning_without_armor_rows_loads_neutral() {
+        let text = Tuning::default()
+            .to_ron()
+            .lines()
+            .filter(|line| !line.contains("arrow_mult_"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let tuning = Tuning::from_ron(&text).expect("old tuning loads");
+        for kind in crate::troops::TroopKind::ALL {
+            assert_eq!(tuning.class(kind).arrow_mult_front, 1.0);
+            assert_eq!(tuning.class(kind).arrow_mult_flank, 1.0);
         }
     }
 }

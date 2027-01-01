@@ -139,16 +139,22 @@ pub fn groups(shown: &Shown) -> Vec<Group> {
     let archer = shown.fighter == Some(TroopKind::Archer);
     let watching = shown.fighter.is_none();
     let picked = kind_name(shown.picked);
-    let orders_now = format!(
-        "{} are {} · {}",
-        picked,
-        order_name(shown.order),
-        if shown.fire_anyway {
-            "firing anyway"
-        } else {
-            "holding fire when a friend is at risk"
-        }
-    );
+    // Fire state is only written for archers: warriors and shields
+    // have no fire to hold, and claiming one for them was noise.
+    let orders_now = if shown.picked == TroopKind::Archer {
+        format!(
+            "{} are {} · {}",
+            picked,
+            order_name(shown.order),
+            if shown.fire_anyway {
+                "firing anyway"
+            } else {
+                "holding fire when a friend is at risk"
+            }
+        )
+    } else {
+        format!("{} are {}", picked, order_name(shown.order))
+    };
     match shown.device {
         Device::Desk => desk_groups(archer, watching, &orders_now, shown.commanding),
         Device::Pad(kind) => pad_groups(kind, archer, watching, &orders_now, shown.commanding),
@@ -194,22 +200,42 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
             "Command squads · start here",
             vec![
                 (
+                    "Click the order buttons",
+                    "under the banner: Hold / Advance / Fall back / Charge, the formation, and the toggles this squad can use. The lit button is the order it is following; … means ordered, still landing. No keys to memorise — the keys below are shortcuts, named on the buttons",
+                ),
+                (
                     "Q",
                     "leave your soldier and command squads; Q again goes back into him. Orders stand while you are away",
                 ),
                 (
                     "E",
-                    "select the next squad (Shift+E: previous). The banner at the top names the selected squad",
+                    "select the next squad (Shift+E: previous). The banner names the selected squad and what it is following",
+                ),
+                ("Click a squad", "select it only, without moving it"),
+                (
+                    "Right-click ground",
+                    "selected squad goes to that place; right-clicking another squad selects it instead",
                 ),
                 (
-                    "Click anywhere",
-                    "open ground places the selected squad centred there; clicking a squad selects it only, without moving it",
+                    "Left-drag anywhere",
+                    "draw the formation line: press and release are its ends (place, width, facing)",
                 ),
                 (
-                    "Drag anywhere",
-                    "draw the combat line: press and release are its ends (place, width, facing)",
+                    "X / C / B",
+                    "shortcut for the Advance / Fall back / Charge buttons; press again to hold rank",
                 ),
-                ("Right-click a squad", "select it only, without moving it"),
+                (
+                    "F",
+                    "cycle formation, or click Line / Wedge / Column under the banner",
+                ),
+                (
+                    "G",
+                    "fire at will / hold fire. The button only appears for squads it applies to (archers); warriors are never offered it",
+                ),
+                (
+                    "H",
+                    "shield wall on or off. The button only appears for squads it applies to (shields)",
+                ),
                 (
                     "P + click/drag",
                     "pause-plan with ghost lines; drawn line auto-faces, Z anchors",
@@ -218,12 +244,6 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                     "1 / 2 / 3",
                     "select a shield / warrior / archer squad; press again for the next squad of that type",
                 ),
-                (
-                    "Z / X / C / B",
-                    "selected squad: hold rank / advance / fall back / charge",
-                ),
-                ("G", "selected squad: fire at will, or hold fire"),
-                ("H", "selected squad: shield wall on or off"),
                 ("7 / 8 / 9", "presets: mixed, shield-archer, archers hold"),
                 ("Enter", "possess the selected squad's next soldier"),
                 ("Alt+click", "possess the soldier clicked, either side"),
@@ -254,7 +274,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                 ("Z", "the picked type holds here"),
                 ("X", "the picked type advances"),
                 ("C", "the picked type falls back"),
-                ("G", "the picked type fires anyway, or holds fire again"),
+                ("G", "archers only: fire anyway, or hold fire again"),
                 (
                     "Note",
                     "for one squad only, use the command seat (Q) instead",
@@ -362,7 +382,11 @@ fn pad_groups(
                 ),
                 (b.bottom, "place squad at ghost"),
                 (b.right, "cycle order: hold, advance, fall back, charge"),
-                (b.view, "fire at will / hold fire"),
+                (b.view, "fire at will / hold fire (archer squads only)"),
+                (
+                    "Banner",
+                    "the lit order button is what the selected squad is following; … is still landing. Formation buttons are clicked with the mouse",
+                ),
             ],
         ),
         group(
@@ -457,12 +481,43 @@ mod tests {
         for said in [
             "Command squads",
             "E select the next squad",
-            "Click anywhere",
-            "draw the combat line",
+            "Left-drag anywhere",
+            "draw the formation line",
+            "Right-click",
+            "goes to that place",
             "presets: mixed, shield-archer, archers hold",
             "possess the soldier clicked",
             "Orders stand while you are away",
             "debug helpers",
+        ] {
+            assert!(all.contains(said), "missing {said:?}:\n{all}");
+        }
+    }
+
+    #[test]
+    fn fire_state_is_only_written_for_archers() {
+        // Picked warriors have no fire to hold: the orders heading
+        // must not claim a fire state for them.
+        let mut s = shown(Device::Desk, Some(TroopKind::Warrior));
+        s.picked = TroopKind::Warrior;
+        let all = text(&groups(&s));
+        assert!(all.contains("warrior are advancing"), "no state:\n{all}");
+        assert!(
+            !all.contains("holding fire when a friend is at risk"),
+            "fire state for warriors:\n{all}"
+        );
+    }
+
+    #[test]
+    fn the_command_seat_leads_with_clickable_buttons() {
+        let mut s = shown(Device::Desk, None);
+        s.commanding = true;
+        let all = text(&groups(&s));
+        for said in [
+            "Click the order buttons",
+            "lit button is the order it is following",
+            "click Line / Wedge / Column",
+            "only appears for squads it applies to",
         ] {
             assert!(all.contains(said), "missing {said:?}:\n{all}");
         }

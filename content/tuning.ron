@@ -98,6 +98,8 @@
             quick_guard: 20.0,
             heavy_health: 25.0,
             heavy_guard: 35.0,
+            arrow_mult_front: 0.35,
+            arrow_mult_flank: 1.2,
             bow: (
                 draw_steps: 75,
                 recover_steps: 75,
@@ -117,11 +119,13 @@
             health: 100.0,
             guard: 100.0,
             guard_arc_deg: 120.0,
-            walk_speed: 3.0,
+            walk_speed: 4.0,
             quick_health: 25.0,
             quick_guard: 25.0,
             heavy_health: 50.0,
             heavy_guard: 60.0,
+            arrow_mult_front: 4.0,
+            arrow_mult_flank: 4.0,
             bow: (
                 draw_steps: 75,
                 recover_steps: 75,
@@ -146,6 +150,8 @@
             quick_guard: 15.0,
             heavy_health: 15.0,
             heavy_guard: 15.0,
+            arrow_mult_front: 2.4,
+            arrow_mult_flank: 2.4,
             bow: (
                 draw_steps: 75,
                 recover_steps: 75,

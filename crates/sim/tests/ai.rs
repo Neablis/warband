@@ -2118,6 +2118,7 @@ fn survivors_redress_to_the_ordered_width_faster_inside_an_aura() {
             pos: Vec2::ZERO,
             facing: Vec2::X,
             width: 4.8,
+            shape: Default::default(),
         };
         assert!(w.issue_squad_order(squad, sim::company::SquadOrder::MoveTo(anchor)));
         let mut driver = Driver::new(&w, 11);

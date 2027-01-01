@@ -7,8 +7,8 @@ use sim::troops::TroopKind;
 use super::sprites::{Art, Part, Picture, Piece};
 use super::{
     AIM_HEIGHT, ARROW_HEIGHT_OVER, BURST_STEPS, CHAMPION, DUST_STEPS, RANK_DEPTH, SPARKS,
-    SWOOSH_DOTS, Zoom, facing, feet, fighter, layers_of, pose, shield_from_hand, show, snapped,
-    speck, to_pixels, turn_of,
+    SWOOSH_DOTS, Zoom, cheer_hop, facing, feet, fighter, layers_of, pose, shield_from_hand, show,
+    snapped, speck, to_pixels, turn_of,
 };
 use crate::SimState;
 use crate::feel::{Flash, Flashes};
@@ -114,7 +114,10 @@ impl PieceFrame<'_> {
             troop: f.troop,
         };
         let at = snapped(feet(f, alpha), zoom);
-        let hand = at + Vec2::new(0.0, AIM_HEIGHT);
+        // Victors hop; shadow and ring stay on the ground (`at`),
+        // body and held gear ride the hop (`hand`, body below).
+        let hop = cheer_hop(sim.world.winner(), f, sim.world.tick);
+        let hand = at + Vec2::new(0.0, AIM_HEIGHT + hop);
         let hold = figure::hold(&f.stance, tuning);
         let (angle, up) = facing(f);
         // Held things go behind a body that faces away.
@@ -171,7 +174,7 @@ impl PieceFrame<'_> {
                     .reborrow()
                     .map_unchanged(|s| &mut s.flip_x)
                     .set_if_neq(up < 0.0);
-                (at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE), depth)
+                (at + Vec2::new(0.0, figure::FEET_BELOW_CENTRE + hop), depth)
             }
             Part::Weapon | Part::Shield => {
                 let (position, z, is_shown) =

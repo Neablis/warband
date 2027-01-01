@@ -126,5 +126,8 @@
         (name: "company-naive-baseline", reason: "M6 part 7 naive arm: a measuring baseline for batch --gate, not a fight anyone plays."),
         (name: "company-commander-synergy", reason: "M6 orders-reward measure: same company both sides, read by its compliance tests and batch, not the five alarms."),
         (name: "company-practice", reason: "M6 practice: the red dummies hold rank until ordered at, so there is no fight for the five alarms to read."),
+        (name: "chain-1-hold-the-ring", reason: "M7 chain battle: overwhelming odds by design, measured by scripts/chain-measure.mjs (batch --gate arms), not the five alarms."),
+        (name: "chain-2-guard-the-archers", reason: "M7 chain battle: overwhelming odds by design, measured by scripts/chain-measure.mjs (batch --gate arms), not the five alarms."),
+        (name: "chain-3-the-army", reason: "M7 chain battle: overwhelming odds by design, measured by scripts/chain-measure.mjs (batch --gate arms), not the five alarms."),
     ],
 )

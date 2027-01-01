@@ -37,6 +37,7 @@ pub(super) fn group_squads(
                         Side::Red => Vec2::NEG_X,
                     },
                     width: 0.0,
+                    shape: Default::default(),
                 };
                 squads.push(Squad::new(id, spawn.side, Vec::new(), anchor));
                 squad_extra.push(SquadExtra {

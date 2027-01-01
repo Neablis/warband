@@ -410,6 +410,7 @@ fn step(
         let playing = driver.possessed;
         impact.player = playing;
         events.clear();
+        game.0.commanders_decide(world, playing);
         driver.step(world, command, events);
         latch.settle(playing.and_then(|you| world.fighters.iter().find(|f| f.id == you)));
         records.logs.0.step(world, playing, command, events);
@@ -527,6 +528,29 @@ fn panel_system(
     };
     let told = frames.told();
     let actions = panel::draw(context, &view, &mut stage.draft, &mut tab, &told);
+    if let Some(id) = stage.game.0.take_select_squad_request() {
+        let standing = stage
+            .sim
+            .world
+            .squads()
+            .iter()
+            .any(|s| {
+                s.id == id
+                    && s.members.iter().any(|m| {
+                        stage
+                            .sim
+                            .world
+                            .fighters
+                            .iter()
+                            .any(|f| f.id == *m && f.health > 0.0)
+                    })
+            });
+        if standing {
+            if let Some(ui) = &mut stage.command {
+                ui.selected = Some(id);
+            }
+        }
+    }
     over_panel.0 = panel::pointer_is_the_panels(context);
     typing.0 = panel::is_typing(context);
     for action in actions {

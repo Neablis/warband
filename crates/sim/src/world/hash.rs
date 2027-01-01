@@ -204,6 +204,7 @@ pub(super) fn hash_squad_order(order: SquadOrder, hasher: &mut DefaultHasher) {
             hash_vector(anchor.pos, hasher);
             hash_vector(anchor.facing, hasher);
             anchor.width.to_bits().hash(hasher);
+            anchor.shape.hash(hasher);
         }
         SquadOrder::ShieldWall(locked) => locked.hash(hasher),
         SquadOrder::HoldRank

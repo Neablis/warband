@@ -564,7 +564,7 @@ fn finish_the_run(app: &mut App) -> Result<(), String> {
 }
 
 #[test]
-fn the_fight_goes_on_during_a_run_and_cancel_ends_it() -> Result<(), String> {
+fn the_fight_waits_during_a_run_and_cancel_ends_it() -> Result<(), String> {
     let mut app = sandbox()?;
     start(&mut app);
     act(&mut app, Action::Run(20_000))?;
@@ -576,7 +576,15 @@ fn the_fight_goes_on_during_a_run_and_cancel_ends_it() -> Result<(), String> {
         app.world().resource::<Many>().running(),
         "the run was over before the frames had passed"
     );
-    assert!(frame(&mut app) > before + 20, "the fight stood still");
+    assert_eq!(frame(&mut app), before, "the fight ran against the batch");
+    // Starting, unpausing and restarting are refused while it runs.
+    act(&mut app, Action::Start)?;
+    act(&mut app, Action::Pause)?;
+    act(&mut app, Action::Restart)?;
+    for _ in 0..30 {
+        frame(&mut app);
+    }
+    assert_eq!(frame(&mut app), before, "a refused start let the fight go");
     act(&mut app, Action::CancelRun)?;
     finish_the_run(&mut app)?;
     let many = app.world().resource::<Many>();

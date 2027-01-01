@@ -62,6 +62,7 @@ fn a_new_squad_holds_rank_under_the_default_policy() {
         pos: Vec2::new(3.0, 4.0),
         facing: Vec2::new(1.0, 0.0),
         width: 6.0,
+        shape: Default::default(),
     };
     let squad = Squad::new(
         SquadId(2),
@@ -85,6 +86,7 @@ fn anchor_width_and_count_decide_the_depth() {
         pos: Vec2::ZERO,
         facing: Vec2::X,
         width,
+        shape: Default::default(),
     };
     // Narrow drag, many troops: deep ranks behind the facing.
     assert_eq!(anchor(2.4).files(12), 3);
@@ -160,6 +162,7 @@ fn a_drawn_line_turns_to_face_threat_but_hold_rank_anchors() {
             pos: Vec2::new(-3.8, 0.0),
             facing: Vec2::X,
             width: 8.4,
+            shape: Default::default(),
         })
     ));
     let mut events = Vec::new();
@@ -186,4 +189,24 @@ fn a_drawn_line_turns_to_face_threat_but_hold_rank_anchors() {
         driver.step(&mut world, crate::command::Command::default(), &mut events);
     }
     assert_eq!(world.squad(shields).expect("squad").anchor.facing, held);
+}
+
+#[test]
+fn wedge_and_column_dress_differently_from_line() {
+    let anchor = |shape| Anchor {
+        pos: Vec2::ZERO,
+        facing: Vec2::X,
+        width: 6.0,
+        shape,
+    };
+    let wedge = anchor(Formation::Wedge).dressed_slots(6);
+    assert_eq!(wedge[0], Vec2::ZERO);
+    assert!(wedge[1].x < 0.0 && wedge[2].x < 0.0);
+    assert!(wedge[3].x < wedge[1].x);
+    assert!(wedge[3].y < wedge[4].y && wedge[4].y < wedge[5].y);
+    let column = anchor(Formation::Column).dressed_slots(6);
+    assert!(column.iter().all(|slot| slot.y.abs() <= 0.6));
+    assert!(column[5].x < column[1].x);
+    assert_eq!(Formation::Line.next(), Formation::Wedge);
+    assert_eq!(Formation::Column.next(), Formation::Line);
 }

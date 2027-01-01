@@ -298,6 +298,7 @@ fn a_routed_troop_ignores_squad_orders_until_rallied() {
         pos: vec2(25.0, 0.0),
         facing: Vec2::X,
         width: 6.0,
+        shape: Default::default(),
     };
     assert!(world.issue_squad_order(squad, SquadOrder::MoveTo(anchor)));
     for _ in 0..400 {
@@ -417,5 +418,45 @@ fn rally_needs_time_clear_ground_and_nerve() {
     assert!(
         !world.fighters[0].routed,
         "never rallies when conditions met"
+    );
+}
+
+#[test]
+fn when_the_battle_is_decided_the_losers_break_and_run() {
+    let mut spawns = Vec::new();
+    for i in 0..4 {
+        spawns.push(spawn(Side::Blue, TroopKind::Shield, vec2(0.0, i as f32)));
+        spawns.push(spawn(Side::Red, TroopKind::Warrior, vec2(6.0, i as f32)));
+    }
+    let mut world = world_of(spawns);
+    world.objective_winner = Some(Side::Blue);
+    let start: Vec<Vec2> = world.fighters.iter().map(|f| f.pos).collect();
+    let mut driver = Driver::new(&world, 7);
+    let mut events = Vec::new();
+    for _ in 0..360 {
+        driver.step(&mut world, Command::default(), &mut events);
+    }
+    for f in &world.fighters {
+        if f.side == Side::Red && f.stance != Stance::Down {
+            assert!(f.routed || f.escaped, "loser {f:?} did not break");
+        }
+        if f.side == Side::Blue {
+            assert!(!f.routed, "victor routed");
+        }
+    }
+    let fled: f32 = world
+        .fighters
+        .iter()
+        .filter(|f| f.side == Side::Red)
+        .map(|f| f.pos.distance(start[f.id.0 as usize]))
+        .sum();
+    let escaped = world
+        .fighters
+        .iter()
+        .filter(|f| f.side == Side::Red && f.escaped)
+        .count();
+    assert!(
+        fled > 3.0 || escaped > 0,
+        "losers barely moved: {fled}, escaped {escaped}"
     );
 }

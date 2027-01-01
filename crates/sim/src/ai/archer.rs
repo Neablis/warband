@@ -186,7 +186,12 @@ pub(super) fn scavenge_command(
             .map(|f| at.distance(f.pos))
             .fold(f32::MAX, f32::min)
     };
-    if nearest_enemy(own.pos) <= rows.scavenge_safe_enemy_metres {
+    // An empty quiver overrides the safety gate (Mitchell,
+    // 2026-12-31: commanded archers never picked arrows up): she
+    // has no shot to protect, and standing empty under orders is
+    // the worse outcome. The source rule below still keeps her
+    // from walking toward the enemy to fetch.
+    if own.arrows_left > 0 && nearest_enemy(own.pos) <= rows.scavenge_safe_enemy_metres {
         return None;
     }
     // Candidates within reach, pickup already imminent excluded:
@@ -221,7 +226,10 @@ pub(super) fn scavenge_command(
     }
     let slot = execution::dressed_slot(world, own);
     candidates.retain(|(_, _, at)| {
-        nearest_enemy(*at) > rows.scavenge_source_safe_enemy_metres
+        (nearest_enemy(*at) > rows.scavenge_source_safe_enemy_metres
+            // Empty: a source no closer to the enemy than she is
+            // already stands is safe enough to fetch.
+            || (own.arrows_left == 0 && nearest_enemy(*at) >= nearest_enemy(own.pos)))
             // Holding archers scavenge around their placed line,
             // not across the field from it.
             && (purpose != Purpose::Hold

@@ -676,6 +676,7 @@ fn split_and_merge_keep_membership_anchor_and_order() {
         pos: vec2(-12.0, 3.0),
         facing: Vec2::X,
         width: 6.0,
+        shape: Default::default(),
     };
     w.issue_squad_order(archers, SquadOrder::MoveTo(anchor));
     let commit = w.squad(archers).expect("squad").commitment_until;
@@ -714,6 +715,7 @@ fn move_to_dresses_members_along_the_anchor_width() {
         pos: vec2(-6.0, 0.0),
         facing: Vec2::X,
         width: 4.0,
+        shape: Default::default(),
     };
     w.issue_squad_order(warriors, SquadOrder::MoveTo(anchor));
     let commit = w.squad(warriors).expect("squad").commitment_until;
@@ -814,4 +816,20 @@ fn adoption_ablation_turns_off_claims_and_events() {
     assert!(w.set_target_policy(squad, TargetPolicy::Focus(FighterId(7))));
     assert_eq!(w.policy_target(squad, FighterId(1)), Some(FighterId(7)));
     let _ = SquadId(0);
+}
+
+#[test]
+fn nonsensical_orders_are_refused_per_troop_type() {
+    let mut w = world_of(vec![
+        typed(Side::Blue, TroopKind::Warrior, vec2(-5.0, 0.0)),
+        typed(Side::Blue, TroopKind::Shield, vec2(-8.0, 0.0)),
+        typed(Side::Red, TroopKind::Archer, vec2(5.0, 0.0)),
+    ]);
+    let warriors = w.squad_of(FighterId(0)).expect("squad");
+    let shields = w.squad_of(FighterId(1)).expect("squad");
+    assert!(!w.issue_squad_order(warriors, SquadOrder::HoldFire));
+    assert!(!w.issue_squad_order(warriors, SquadOrder::ShieldWall(true)));
+    assert!(!w.issue_squad_order(shields, SquadOrder::HoldFire));
+    assert!(w.issue_squad_order(shields, SquadOrder::ShieldWall(true)));
+    assert!(w.issue_squad_order(warriors, SquadOrder::Charge));
 }

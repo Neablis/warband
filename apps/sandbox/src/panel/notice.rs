@@ -3,18 +3,22 @@
 //! Split from `panel.rs` for the code-size cap; same read-only view.
 
 use bevy_egui::egui;
+use sim::company::{Anchor, CompanySnapshot, Formation, SquadId, SquadOrder};
 use sim::fighter::Side;
-use view::overlay::squad_label;
+use view::input::queue_panel_order;
 
 use super::PanelView;
 use crate::PAD_LOST;
+use crate::stage::Action;
 
 /// Popups over the fight keep a readable width: without a floor egui
 /// can shrink an anchored Area to one character per line (the giant
 /// vertical "Selected: ..." column of 2026-12-31).
 fn popup_width(ui: &mut egui::Ui) {
-    ui.set_min_width(320.0);
-    ui.set_max_width(680.0);
+    let rect = ui.ctx().content_rect();
+    let layout = super::layout::panel_layout(rect.width(), rect.height());
+    ui.set_min_width(layout.popup_min_width);
+    ui.set_max_width(layout.popup_max_width);
 }
 
 /// The battle is over: banner, orders and overlays stop, only the
@@ -29,7 +33,55 @@ fn outcome_headline(winner: Side, ours: Side) -> &'static str {
     if winner == ours { "Victory" } else { "Defeat" }
 }
 
-/// Who won, over the middle of the fight.
+/// One army's end-of-battle tally, read off the final world:
+/// who stands, who fell, who ran, and how much health the
+/// standing have left. Kills are the other side's fallen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct ArmyStats {
+    total: usize,
+    standing: usize,
+    fallen: usize,
+    fled: usize,
+    health_left: f32,
+}
+
+impl ArmyStats {
+    fn of(world: &sim::world::World, side: Side) -> ArmyStats {
+        let mut stats = ArmyStats::default();
+        let mut health = 0.0;
+        let mut most = 0.0;
+        for f in world.fighters.iter().filter(|f| f.side == side) {
+            stats.total += 1;
+            if f.escaped {
+                stats.fled += 1;
+            } else if f.stance == sim::fighter::Stance::Down {
+                stats.fallen += 1;
+            } else {
+                stats.standing += 1;
+                if f.routed {
+                    stats.fled += 1;
+                }
+                health += f.health.max(0.0);
+                most += f.stats.max_health;
+            }
+        }
+        stats.health_left = if most > 0.0 { health / most } else { 0.0 };
+        stats
+    }
+
+    fn line(self, name: &str) -> String {
+        format!(
+            "{name}: {}/{} standing · {} fallen · {} fled · health {:.0}%",
+            self.standing,
+            self.total,
+            self.fallen,
+            self.fled,
+            self.health_left * 100.0
+        )
+    }
+}
+
+/// Who won, over the middle of the fight, with how each army did.
 pub(crate) fn outcome(context: &egui::Context, view: &PanelView<'_>) {
     let sim = view.sim;
     let winner = sim.world.winner().filter(|_| view.fallen.is_none());
@@ -50,6 +102,32 @@ pub(crate) fn outcome(context: &egui::Context, view: &PanelView<'_>) {
                     ui.vertical_centered(|ui| {
                         let white = egui::Color32::WHITE;
                         ui.label(egui::RichText::new(headline).size(24.0).color(white));
+                        let theirs = match ours {
+                            Side::Blue => Side::Red,
+                            Side::Red => Side::Blue,
+                        };
+                        let mine = ArmyStats::of(&sim.world, ours);
+                        let enemy = ArmyStats::of(&sim.world, theirs);
+                        ui.label(egui::RichText::new(mine.line("Your army")).color(white));
+                        ui.label(egui::RichText::new(enemy.line("Enemy")).color(white));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Kills {} · losses {} · battle {:.0}s",
+                                enemy.fallen,
+                                mine.fallen,
+                                sim.world.tick as f32 / 60.0
+                            ))
+                            .color(white),
+                        );
+                        if !view.session.decision_log.is_empty() {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "AI commander orders: {}",
+                                    view.session.decision_log.len()
+                                ))
+                                .color(white),
+                            );
+                        }
                         if !sim.world.friendly_hits.is_empty() {
                             ui.label(
                                 egui::RichText::new(format!(
@@ -71,15 +149,49 @@ pub(crate) fn outcome(context: &egui::Context, view: &PanelView<'_>) {
     }
 }
 
+/// While Run many simulates: battle paused and locked, progress
+/// and Cancel in plain sight. True when it drew (and start is off).
+pub(crate) fn run_many_lock(
+    context: &egui::Context,
+    view: &PanelView<'_>,
+    actions: &mut Vec<Action>,
+) -> bool {
+    if !view.many.running() {
+        return false;
+    }
+    let (done, count) = view.many.progress().unwrap_or((0, 0));
+    egui::Area::new(egui::Id::new("run-many-lock"))
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -110.0])
+        .show(context, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.strong(format!(
+                        "Simulating run many: {done} of {count} — battle paused"
+                    ));
+                    ui.weak("Starting and scenario picks are off until it finishes.");
+                    if ui
+                        .add_sized([240.0, 36.0], egui::Button::new("Cancel run and play"))
+                        .clicked()
+                    {
+                        actions.push(Action::CancelRun);
+                    }
+                });
+            });
+        });
+    true
+}
+
 /// Why the fight is waiting, when it is.
 pub(crate) fn notice(context: &egui::Context, view: &PanelView<'_>) {
     let waiting = view.waiting;
-    let notice = if waiting.waiting() && view.session.message.as_deref() == Some(PAD_LOST) {
+    // No generic waiting notice: the Start battle button at the
+    // top says it, and this popup used to sit behind the cards.
+    let notice = if battle_over(view) {
+        None
+    } else if waiting.waiting() && view.session.message.as_deref() == Some(PAD_LOST) {
         Some(PAD_LOST)
     } else if waiting.waiting() {
-        Some(
-            "Press a key, a click or a controller button to start. That press only starts the fight.",
-        )
+        None
     } else if waiting.paused() {
         Some("Paused while the window is not in front")
     } else if view.session.paused && view.latch.on_pad() {
@@ -91,7 +203,7 @@ pub(crate) fn notice(context: &egui::Context, view: &PanelView<'_>) {
     };
     if let Some(notice) = notice {
         egui::Area::new(egui::Id::new("notice"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -60.0])
+            .anchor(egui::Align2::CENTER_TOP, [0.0, 58.0])
             .interactable(false)
             .show(context, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -103,66 +215,243 @@ pub(crate) fn notice(context: &egui::Context, view: &PanelView<'_>) {
     }
 }
 
-/// Which seat you are in and which squad is selected, at the top:
-/// the one thing Q and E change, always said in plain words. While
-/// possessed it names your own squad only (your personal order);
-/// in the command seat, the selected squad and the order keys.
-pub(crate) fn banner(context: &egui::Context, view: &PanelView<'_>) {
-    if battle_over(view) {
-        return;
+/// One squad's order state as the banner shows it: the order in
+/// force, the last one issued (still landing when they differ), the
+/// standing toggles, and which toggles this squad can use at all.
+/// Plain data, so the buttons can be tested without a window.
+#[derive(Clone, Copy, Debug)]
+struct OrdersShown {
+    executing: SquadOrder,
+    ordered: SquadOrder,
+    hold_fire: bool,
+    shield_wall: bool,
+    can_fire: bool,
+    can_wall: bool,
+    anchor: Anchor,
+}
+
+/// Whether a button is the state in force, ordered and still
+/// landing, or simply available.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ButtonState {
+    Active,
+    Landing,
+    Idle,
+}
+
+/// One clickable order: its words, its key hint (empty when the
+/// button is the way, or a cycle key covers the row), the order a
+/// click queues, and its state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct OrderButton {
+    label: &'static str,
+    key: &'static str,
+    order: SquadOrder,
+    state: ButtonState,
+}
+
+/// A captioned row of order buttons.
+struct ButtonRow {
+    caption: &'static str,
+    buttons: Vec<OrderButton>,
+}
+
+fn state(active: bool, landing: bool) -> ButtonState {
+    if active {
+        ButtonState::Active
+    } else if landing {
+        ButtonState::Landing
+    } else {
+        ButtonState::Idle
     }
-    let sim = view.sim;
-    let snapshot = sim.world.company_snapshot();
-    if snapshot.squads.is_empty() {
-        return;
-    }
-    let practice = view.session.scenario.name == "company-practice";
-    let (headline, hint) = match sim.driver.possessed {
-        Some(who) => {
-            let me = sim.world.fighters.iter().find(|f| f.id == who);
-            let kind = me.map_or("soldier", |f| sim::troops::troop(f.troop).name);
-            let own = sim
-                .world
-                .squad_of(who)
-                .and_then(|id| squad_label(&snapshot, &sim.world.fighters, id));
-            let headline = match own {
-                Some(label) => format!("You are a {kind} · your squad: {label}"),
-                None => format!("You are a {kind}"),
-            };
-            let hint = if kind == "warrior" {
-                "Q: command seat · E: pick squad · warriors lunge on their own when their squad charges (B in command seat) — no lunge key"
-            } else {
-                "Q: command seat · E: pick the squad you will command"
-            };
-            (headline, hint.to_owned())
-        }
-        None => {
-            let selected = view
-                .selected
-                .and_then(|id| squad_label(&snapshot, &sim.world.fighters, id));
-            let headline = match selected {
-                Some(label) => format!("COMMAND · {label}"),
-                None => "COMMAND SEAT · no squad selected — press E or click one".to_owned(),
-            };
-            (headline, "Orders: Z hold rank · X advance · C fall back · B charge · G fire toggle · H shield wall  |  E squad · click/drag place · Enter possess · Q soldier".to_owned())
-        }
-    };
-    egui::Area::new(egui::Id::new("seat-banner"))
-        .anchor(egui::Align2::CENTER_TOP, [0.0, 8.0])
-        .interactable(false)
-        .show(context, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                popup_width(ui);
-                ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new(headline).size(16.0).strong().color(egui::Color32::WHITE));
-                    if sim.driver.possessed.is_none() && let Some(id)=view.selected { let hf=sim.world.hold_fire(id); ui.label(egui::RichText::new(if hf {"Fire: HOLD FIRE  (G: fire at will)"} else {"Fire: FIRE AT WILL  (G: hold fire)"}).size(13.0).strong().color(egui::Color32::from_rgb(255,224,150))); }
-                    ui.label(egui::RichText::new(hint).size(12.0).color(egui::Color32::from_rgb(210, 220, 235)));
-                    if practice {
-                        ui.label(egui::RichText::new("Practice: 1) Q to command  2) E to change squad  3) drag a squad to place it  4) X advance / B charge toward the red dummies  5) Q back into a soldier, Enter to possess the selected squad").size(12.0).color(egui::Color32::from_rgb(255, 224, 150)));
-                    }
-                });
-            });
+}
+
+/// The order buttons for a squad, filtered to what it can use: a
+/// warrior squad is offered no hold fire and no shield wall, a
+/// mixed squad keeps every order any standing member can use (the
+/// sim's own `order_applies` decides, read into `can_fire` and
+/// `can_wall` by the caller).
+fn order_buttons(shown: &OrdersShown) -> Vec<ButtonRow> {
+    let movement = [
+        ("Hold", "", SquadOrder::HoldRank),
+        ("Advance", "X", SquadOrder::Advance),
+        ("Fall back", "C", SquadOrder::FallBack),
+        ("Charge", "B", SquadOrder::Charge),
+    ]
+    .into_iter()
+    .map(|(label, key, order)| OrderButton {
+        label,
+        key,
+        order,
+        state: state(
+            shown.executing == order,
+            shown.ordered == order && shown.executing != order,
+        ),
+    })
+    .collect();
+    let formation = [Formation::Line, Formation::Wedge, Formation::Column]
+        .into_iter()
+        .map(|shape| OrderButton {
+            label: match shape {
+                Formation::Line => "Line",
+                Formation::Wedge => "Wedge",
+                Formation::Column => "Column",
+            },
+            key: "",
+            order: SquadOrder::MoveTo(Anchor {
+                shape,
+                ..shown.anchor
+            }),
+            state: state(
+                shown.anchor.shape == shape,
+                matches!(shown.ordered, SquadOrder::MoveTo(a) if a.shape == shape)
+                    && shown.anchor.shape != shape,
+            ),
+        })
+        .collect();
+    let mut rows = vec![
+        ButtonRow {
+            caption: "Order",
+            buttons: movement,
+        },
+        ButtonRow {
+            caption: "Formation (F cycles)",
+            buttons: formation,
+        },
+    ];
+    if shown.can_fire {
+        rows.push(ButtonRow {
+            caption: "Fire (archers)",
+            buttons: vec![
+                OrderButton {
+                    label: "Fire at will",
+                    key: "G",
+                    order: SquadOrder::FireAtWill,
+                    state: state(
+                        !shown.hold_fire,
+                        shown.ordered == SquadOrder::FireAtWill && shown.hold_fire,
+                    ),
+                },
+                OrderButton {
+                    label: "Hold fire",
+                    key: "G",
+                    order: SquadOrder::HoldFire,
+                    state: state(
+                        shown.hold_fire,
+                        shown.ordered == SquadOrder::HoldFire && !shown.hold_fire,
+                    ),
+                },
+            ],
         });
+    }
+    if shown.can_wall {
+        rows.push(ButtonRow {
+            caption: "Shields",
+            buttons: vec![
+                OrderButton {
+                    label: "Shield wall",
+                    key: "H",
+                    order: SquadOrder::ShieldWall(true),
+                    state: state(
+                        shown.shield_wall,
+                        shown.ordered == SquadOrder::ShieldWall(true) && !shown.shield_wall,
+                    ),
+                },
+                OrderButton {
+                    label: "Wall loose",
+                    key: "H",
+                    order: SquadOrder::ShieldWall(false),
+                    state: state(
+                        !shown.shield_wall,
+                        shown.ordered == SquadOrder::ShieldWall(false) && shown.shield_wall,
+                    ),
+                },
+            ],
+        });
+    }
+    rows
+}
+
+/// Whether clicking this button queues anything. Clicking the
+/// movement order in force toggles back to hold rank (the keys'
+/// behaviour); clicking a toggle or formation already in force is
+/// a no-op, not a re-issued order the squad must adopt again.
+fn click_queues(button: &OrderButton) -> bool {
+    button.state != ButtonState::Active
+        || matches!(
+            button.order,
+            SquadOrder::Advance | SquadOrder::FallBack | SquadOrder::Charge
+        )
+}
+
+/// Reads one squad's order state for the banner, or `None` when it
+/// is gone from the snapshot.
+fn orders_shown(
+    view: &PanelView<'_>,
+    snapshot: &CompanySnapshot,
+    id: SquadId,
+) -> Option<OrdersShown> {
+    let squad = snapshot.squads.iter().find(|s| s.id == id)?;
+    let world = &view.sim.world;
+    Some(OrdersShown {
+        executing: world.executed_order(id)?,
+        ordered: squad.order,
+        hold_fire: world.hold_fire(id),
+        shield_wall: world.shield_wall(id),
+        can_fire: world.order_applies(id, SquadOrder::HoldFire),
+        can_wall: world.order_applies(id, SquadOrder::ShieldWall(true)),
+        anchor: squad.anchor,
+    })
+}
+
+/// The selected squad's order buttons, drawn inside the bottom
+/// card strip (Mitchell, 2026-12-31): no top banner, no headline,
+/// no following line, no hint row. The cards say who and how they
+/// are; these buttons say what they can be told. Lit is in force,
+/// `…` is ordered and still landing, only usable toggles offered.
+/// Possessed: nothing — your squad's card names its order.
+pub(crate) fn order_strip(ui: &mut egui::Ui, view: &PanelView<'_>) {
+    if battle_over(view) || view.sim.driver.possessed.is_some() {
+        return;
+    }
+    let snapshot = view.sim.world.company_snapshot();
+    let Some(id) = view.selected else { return };
+    let Some(shown) = orders_shown(view, &snapshot, id) else {
+        return;
+    };
+    for row in order_buttons(&shown) {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(row.caption);
+            for button in row.buttons {
+                let mut text = button.label.to_owned();
+                if !button.key.is_empty() {
+                    text.push_str(&format!(" ({})", button.key));
+                }
+                if button.state == ButtonState::Landing {
+                    text.push_str(" …");
+                }
+                if ui
+                    .add(egui::Button::selectable(
+                        button.state == ButtonState::Active,
+                        text,
+                    ))
+                    .clicked()
+                    && click_queues(&button)
+                {
+                    queue_panel_order(id, button.order);
+                }
+            }
+        });
+    }
+    if view.session.scenario.name == "company-practice" {
+        ui.label(
+            egui::RichText::new(
+                "Practice: E change squad · drag to place · Advance or Charge · Q back into a soldier",
+            )
+            .size(12.0)
+            .color(egui::Color32::from_rgb(255, 224, 150)),
+        );
+    }
 }
 
 /// Whether the bottom orders strip has anything to say: only while
@@ -197,7 +486,7 @@ pub(crate) fn orders(context: &egui::Context, view: &PanelView<'_>) {
             .show(context, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     popup_width(ui);
-                    ui.weak(format!("Whole-type orders (1/2/3, Z/X/C): {picked}s"));
+                    ui.weak(format!("Whole-type orders (1/2/3, X/C toggles): {picked}s"));
                     // Quiver count for the archer in hand: a number, not
                     // just a bar, with low and empty called out in colour.
                     if let Some(me) = sim
@@ -239,6 +528,7 @@ pub(crate) fn orders(context: &egui::Context, view: &PanelView<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::company::{Anchor, Formation, SquadOrder};
 
     #[test]
     fn the_bottom_strip_is_not_an_empty_black_bar_in_the_command_seat() {
@@ -246,6 +536,143 @@ mod tests {
         assert!(!orders_strip_shown(false));
         // Possessed: the strip names the pick (and the quiver).
         assert!(orders_strip_shown(true));
+    }
+
+    fn labels(rows: &[ButtonRow]) -> Vec<&'static str> {
+        rows.iter()
+            .flat_map(|row| row.buttons.iter().map(|b| b.label))
+            .collect()
+    }
+
+    #[test]
+    fn warrior_buttons_offer_no_fire_or_wall() {
+        // A warrior squad: orders and formations only. No hold-fire
+        // button it cannot use, no shield wall it has no shields for.
+        let rows = order_buttons(&OrdersShown {
+            executing: SquadOrder::Advance,
+            ordered: SquadOrder::Advance,
+            hold_fire: false,
+            shield_wall: false,
+            can_fire: false,
+            can_wall: false,
+            anchor: Anchor::default(),
+        });
+        assert_eq!(
+            labels(&rows),
+            [
+                "Hold",
+                "Advance",
+                "Fall back",
+                "Charge",
+                "Line",
+                "Wedge",
+                "Column"
+            ]
+        );
+        let advance = &rows[0].buttons[1];
+        assert_eq!(advance.state, ButtonState::Active);
+        assert_eq!(advance.key, "X");
+        assert_eq!(rows[0].buttons[0].state, ButtonState::Idle);
+    }
+
+    #[test]
+    fn archer_and_shield_buttons_show_their_toggle_state() {
+        let rows = order_buttons(&OrdersShown {
+            executing: SquadOrder::HoldRank,
+            ordered: SquadOrder::HoldFire,
+            hold_fire: false,
+            shield_wall: true,
+            can_fire: true,
+            can_wall: true,
+            anchor: Anchor {
+                shape: Formation::Wedge,
+                ..Anchor::default()
+            },
+        });
+        let all = labels(&rows);
+        for want in ["Fire at will", "Hold fire", "Shield wall", "Wall loose"] {
+            assert!(all.contains(&want), "missing {want}: {all:?}");
+        }
+        let find = |label: &str| {
+            rows.iter()
+                .flat_map(|row| &row.buttons)
+                .find(|b| b.label == label)
+                .unwrap_or_else(|| panic!("no {label} button"))
+        };
+        // Fire at will is in force; hold fire is ordered, still landing.
+        assert_eq!(find("Fire at will").state, ButtonState::Active);
+        assert_eq!(find("Hold fire").state, ButtonState::Landing);
+        assert_eq!(find("Shield wall").state, ButtonState::Active);
+        assert_eq!(find("Wall loose").state, ButtonState::Idle);
+        assert_eq!(find("Wedge").state, ButtonState::Active);
+        assert_eq!(find("Line").state, ButtonState::Idle);
+        assert_eq!(find("Hold").state, ButtonState::Active);
+    }
+
+    #[test]
+    fn clicking_what_is_in_force_only_toggles_movement() {
+        let button = |order, state| OrderButton {
+            label: "",
+            key: "",
+            order,
+            state,
+        };
+        assert!(click_queues(&button(
+            SquadOrder::Advance,
+            ButtonState::Active
+        )));
+        assert!(!click_queues(&button(
+            SquadOrder::HoldRank,
+            ButtonState::Active
+        )));
+        assert!(!click_queues(&button(
+            SquadOrder::HoldFire,
+            ButtonState::Active
+        )));
+        assert!(click_queues(&button(
+            SquadOrder::HoldFire,
+            ButtonState::Idle
+        )));
+    }
+
+    #[test]
+    fn army_stats_tally_standing_fallen_and_fled() {
+        use bevy::prelude::Vec2;
+        use sim::fighter::Stance;
+        use sim::scenario::{Objective, Scenario, Spawn};
+        use sim::troops::TroopKind;
+        let spawn = |x: f32| Spawn {
+            side: Side::Blue,
+            level: 1,
+            ai_skill: 0.5,
+            pos: Vec2::new(x, 0.0),
+            stands: false,
+            troop: TroopKind::Warrior,
+            order: None,
+            fire_anyway: false,
+            arrows: None,
+            skills: Vec::new(),
+            abilities: None,
+            modifiers: Vec::new(),
+        };
+        let scenario = Scenario {
+            name: "stats".into(),
+            spawns: vec![spawn(0.0), spawn(1.0), spawn(2.0)],
+            player: None,
+            stalemate_draw: true,
+            line_fight: true,
+            objective: Objective::None,
+        };
+        let mut world = sim::world::World::new(&scenario, sim::tuning::Tuning::default(), 7);
+        world.fighters[1].stance = Stance::Down;
+        world.fighters[2].stance = Stance::Down;
+        world.fighters[2].escaped = true;
+        let stats = ArmyStats::of(&world, Side::Blue);
+        assert_eq!(
+            (stats.total, stats.standing, stats.fallen, stats.fled),
+            (3, 1, 1, 1)
+        );
+        assert!(stats.line("Your army").contains("1/3 standing"));
     }
 
     #[test]

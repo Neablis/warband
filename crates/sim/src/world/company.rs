@@ -150,6 +150,28 @@ impl World {
         latency
     }
 
+    /// Whether an order makes sense for who is standing in the squad:
+    /// fire orders need a shooter, shield wall needs a shield. Mixed
+    /// squads keep every order any standing member can use. Movement
+    /// and formation orders always apply.
+    pub fn order_applies(&self, id: SquadId, order: SquadOrder) -> bool {
+        let Some(at) = self.squad_at(id) else {
+            return false;
+        };
+        let has = |kind: TroopKind| {
+            self.squads[at].members.iter().any(|member| {
+                self.fighters
+                    .get(usize::try_from(member.0).unwrap_or(usize::MAX))
+                    .is_some_and(|f| f.stance != Stance::Down && f.troop == kind)
+            })
+        };
+        match order {
+            SquadOrder::FireAtWill | SquadOrder::HoldFire => has(TroopKind::Archer),
+            SquadOrder::ShieldWall(_) => has(TroopKind::Shield),
+            _ => true,
+        }
+    }
+
     /// Issues an order to a squad. It is adopted wholesale: the squad
     /// executes its current order until the commitment tick, then this
     /// one, and nothing countermands it. Re-issuing a different order
@@ -164,7 +186,7 @@ impl World {
         let Some(at) = self.squad_at(id) else {
             return false;
         };
-        if self.standing_at(at) == 0 {
+        if self.standing_at(at) == 0 || !self.order_applies(id, order) {
             return false;
         }
         if let SquadOrder::MoveTo(anchor) = order

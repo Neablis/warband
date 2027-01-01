@@ -20,7 +20,7 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
    ("the controls are getting pretty good"). Open boxes carried honestly
    (contact agency proxies, adoption ablation, 500 perf, presets,
    controller untested, both-seats verdict) are in
-   `docs/milestones/M6-the-company.md`. Next: plan M7 First command.
+   `docs/milestones/M6-the-company.md`. M7 First command plan drafted 2026-12-31 (`docs/milestones/M7-first-command.md`, `docs/plans/2026-12-31-m7-first-command.md`), awaiting Mitchell's review and decisions; building not authorized yet.
    M4/M5 boxes stay open.
 4. Guard and movement: the design is merged (PR #39) and is part of M5. Mitchell's earlier design input is in
    `docs/plans/2026-12-30-decisions-while-away.md`.
