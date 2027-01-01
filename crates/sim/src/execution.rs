@@ -69,21 +69,24 @@ pub fn dressed_slot(world: &World, own: &Fighter) -> Vec2 {
     // The routed dress nowhere: they are out of the line until they
     // rally, so the survivors close up without them and a routed
     // soldier's own slot is home, where the rout is taking him.
-    let standing: Vec<FighterId> = squad
-        .members
-        .iter()
-        .copied()
-        .filter(|id| {
-            world
-                .fighters
-                .get(usize::try_from(id.0).unwrap_or(usize::MAX))
-                .is_some_and(|f| f.stance != Stance::Down && !f.routed)
-        })
-        .collect();
-    let Some(index) = standing.iter().position(|id| *id == own.id) else {
+    let mut standing = 0;
+    let mut index = None;
+    for id in &squad.members {
+        let dresses = world
+            .fighters
+            .get(usize::try_from(id.0).unwrap_or(usize::MAX))
+            .is_some_and(|f| !f.is_down() && !f.routed);
+        if dresses {
+            if *id == own.id {
+                index = index.or(Some(standing));
+            }
+            standing += 1;
+        }
+    }
+    let Some(index) = index else {
         return passable(world, own.home);
     };
-    passable(world, squad.anchor.dressed_slot(index, standing.len()))
+    passable(world, squad.anchor.dressed_slot(index, standing))
 }
 
 /// A slot on passable ground: itself on flat ground or passable
@@ -146,7 +149,7 @@ fn way_on(world: &World, own: &Fighter, slot: Vec2) -> Vec2 {
     // answers, and only then routes on the spot: rarer, and never
     // wrong.
     if !own.routed
-        && own.stance != Stance::Down
+        && !own.is_down()
         && let Some(squad_id) = world.squad_of(own.id)
         && let Some(squad) = world.squad(squad_id)
         && squad.members.contains(&own.id)
@@ -204,7 +207,7 @@ pub fn spacing_on(world: &World, own: &Fighter, grid: Option<&Grid>) -> Vec2 {
                 if let Some(f) = world
                     .fighters
                     .get(usize::try_from(id.0).unwrap_or(usize::MAX))
-                    .filter(|f| f.side == own.side && f.id != own.id && f.stance != Stance::Down)
+                    .filter(|f| f.side == own.side && f.id != own.id && !f.is_down())
                 {
                     add(f);
                 }
@@ -214,7 +217,7 @@ pub fn spacing_on(world: &World, own: &Fighter, grid: Option<&Grid>) -> Vec2 {
             for f in world
                 .fighters
                 .iter()
-                .filter(|f| f.side == own.side && f.id != own.id && f.stance != Stance::Down)
+                .filter(|f| f.side == own.side && f.id != own.id && !f.is_down())
             {
                 add(f);
             }
@@ -290,8 +293,7 @@ pub fn bow_target_shootable(
     let Some(bow) = world.tuning.bow(own.troop) else {
         return false;
     };
-    if target.side == own.side || target.stance == Stance::Down || (target.routed && !chase_routed)
-    {
+    if target.side == own.side || target.is_down() || (target.routed && !chase_routed) {
         return false;
     }
     let distance = own.pos.distance(target.pos);
@@ -300,18 +302,35 @@ pub fn bow_target_shootable(
         return false;
     }
     let rows = world.tuning.archery;
-    let anyway = world.fire_anyway(own.side, own.troop);
-    let friend_in_lane = world.fighters.iter().any(|f| {
-        f.side == own.side
-            && f.id != own.id
-            && f.stance != Stance::Down
-            && in_lane_width(own.pos, target.pos, f.pos, rows.lane_width_metres)
-    });
+    // This is asked of every enemy by every bow on every step, and
+    // looking for a friend in the way asks everyone again. So the
+    // cheap questions come first, and the search runs only where its
+    // answer still decides something.
+    let anyway = || world.fire_anyway(own.side, own.troop);
+    let friend = |f: &Fighter| f.side == own.side && f.id != own.id && !f.is_down();
+    let friend_in_lane = || {
+        world
+            .fighters
+            .iter()
+            .any(|f| friend(f) && in_lane_width(own.pos, target.pos, f.pos, rows.lane_width_metres))
+    };
     if distance <= own.stats.arrow_range * range_mult
-        && (!friend_in_lane || anyway)
         && flat_shot_clear(world, own.pos, target.pos)
+        && (!friend_in_lane() || anyway())
     {
         return true;
+    }
+    let arc_cost = rows.arc_stamina
+        * world
+            .tuning
+            .orders
+            .stamina_share(own.order_buff, own.squad_coherence);
+    if own.arc_left > 0
+        || own.stamina < arc_cost
+        || distance < bow.arc_min_range
+        || !arc_shot_clear(world, own.pos, target.pos)
+    {
+        return false;
     }
     let scatter_mult = if own.order_buff {
         world.tuning.orders.archer_volley_scatter_mult
@@ -325,21 +344,9 @@ pub fn bow_target_shootable(
         0.012,
     );
     let friend_at_risk = world.fighters.iter().any(|f| {
-        f.side == own.side
-            && f.id != own.id
-            && f.stance != Stance::Down
-            && f.pos.distance(target.pos) <= rows.friend_risk_scatter_share * scatter
+        friend(f) && f.pos.distance(target.pos) <= rows.friend_risk_scatter_share * scatter
     });
-    let arc_cost = rows.arc_stamina
-        * world
-            .tuning
-            .orders
-            .stamina_share(own.order_buff, own.squad_coherence);
-    distance >= bow.arc_min_range
-        && arc_shot_clear(world, own.pos, target.pos)
-        && (!friend_at_risk || anyway)
-        && own.arc_left == 0
-        && own.stamina >= arc_cost
+    !friend_at_risk || anyway()
 }
 
 /// The local target choice within policy. `policy` is the squad's
@@ -420,7 +427,7 @@ pub fn verb_for(
                 .iter()
                 .filter(|f| {
                     f.side != own.side
-                        && f.stance != Stance::Down
+                        && !f.is_down()
                         && own.pos.distance(f.pos) <= reach
                         && crate::combat::within_arc(own.pos, toward, f.pos, rows.lane_arc_deg)
                 })

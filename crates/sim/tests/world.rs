@@ -694,6 +694,8 @@ fn split_and_merge_keep_membership_anchor_and_order() {
         .split_squad(archers, &[FighterId(2)])
         .expect("split off one archer");
     assert_eq!(w.squad(split).expect("squad").members, vec![FighterId(2)]);
+    assert_eq!(w.squad_of(FighterId(2)), Some(split));
+    assert_eq!(w.squad_of(FighterId(0)), Some(archers));
     assert_eq!(w.squad(split).expect("squad").anchor, held);
     assert_eq!(w.executed_order(split), Some(SquadOrder::MoveTo(anchor)));
     // No member in two squads.

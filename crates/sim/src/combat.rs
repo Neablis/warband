@@ -138,9 +138,9 @@ pub(crate) fn apply_commands(
         // A compliant warrior's quick steps in as a lunge when the
         // enemy is just past reach; worked out before the mutable
         // borrow, applied by `start_attack`.
-        let lunge = lunge_step(fighters, at, tuning);
+        let command = command::of(commands, fighters[at].id);
+        let lunge = lunge_step(fighters, at, &command, tuning);
         let f = &mut fighters[at];
-        let command = command::of(commands, f.id);
         let new_guard = command.guard && !f.guard_was_held;
         f.guard_was_held = command.guard;
         if f.stance == Stance::Down {

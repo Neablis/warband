@@ -24,7 +24,7 @@ impl World {
         self.aura_sources = self
             .fighters
             .iter()
-            .filter(|f| f.stance != Stance::Down)
+            .filter(|f| !f.is_down())
             .filter_map(|f| {
                 aura_source_for(
                     AuraSourceId(f.id.0),
@@ -46,7 +46,7 @@ impl World {
         let troops: Vec<_> = self
             .fighters
             .iter()
-            .filter(|f| f.stance != Stance::Down)
+            .filter(|f| !f.is_down())
             .map(|f| (f.id, f.pos, f.side))
             .collect();
         let update = self
@@ -69,7 +69,7 @@ impl World {
             if let Some(f) = self
                 .fighters
                 .get_mut(usize::try_from(who.0).unwrap_or(usize::MAX))
-                && f.stance != Stance::Down
+                && !f.is_down()
             {
                 f.nerve = (f.nerve - dip).max(0.0);
             }
@@ -121,7 +121,7 @@ impl World {
         let mut effective = std::mem::take(&mut self.commands_snapshot);
         let decided = self.is_over();
         for f in &self.fighters {
-            if f.stance == Stance::Down {
+            if f.is_down() {
                 continue;
             }
             let index = usize::try_from(f.id.0).unwrap_or(usize::MAX);
@@ -220,11 +220,11 @@ impl World {
                 let claimer_stands = self
                     .fighters
                     .get(usize::try_from(claimer.0).unwrap_or(usize::MAX))
-                    .is_some_and(|f| f.stance != Stance::Down && !f.routed);
+                    .is_some_and(|f| !f.is_down() && !f.routed);
                 let target_stands = self
                     .fighters
                     .get(usize::try_from(target.0).unwrap_or(usize::MAX))
-                    .is_some_and(|f| f.stance != Stance::Down && (charge || !f.routed));
+                    .is_some_and(|f| !f.is_down() && (charge || !f.routed));
                 claimer_stands && target_stands
             });
         }
@@ -251,9 +251,13 @@ impl World {
     }
 
     fn stands(&self, side: Side) -> bool {
-        self.fighters
-            .iter()
-            .any(|f| f.side == side && f.stance != Stance::Down)
+        let up = |f: &Fighter| f.side == side && !f.is_down();
+        // Blue is spawned first and Red last, so each is looked for from its
+        // own end. Every soldier asks this every step.
+        match side {
+            Side::Blue => self.fighters.iter().any(up),
+            Side::Red => self.fighters.iter().rev().any(up),
+        }
     }
 }
 

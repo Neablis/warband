@@ -42,7 +42,7 @@ pub(super) fn routed_command(
     let nearest_enemy = world
         .fighters
         .iter()
-        .filter(|f| f.side != own.side && f.stance != Stance::Down)
+        .filter(|f| f.side != own.side && !f.is_down())
         .min_by(|a, b| own.pos.distance(a.pos).total_cmp(&own.pos.distance(b.pos)));
     let mv = if world.winner().is_some_and(|side| side != own.side) {
         off_the_field(own, nearest_enemy)
@@ -135,7 +135,7 @@ pub(super) fn nearest_if_needed(
             .fighters
             .get(usize::try_from(id.0).unwrap_or(usize::MAX))
             .is_some_and(|f| {
-                f.id == id && f.stance != Stance::Down && (!f.routed || purpose == Purpose::Charge)
+                f.id == id && !f.is_down() && (!f.routed || purpose == Purpose::Charge)
             })
     });
     let need = think_due || !kept_target_ok || troop(own.troop).has_bow;
@@ -169,32 +169,35 @@ pub(super) fn validity_pick(
             && world.fighters.iter().any(|f| {
                 Some(f.id) != except
                     && f.side != own.side
-                    && f.stance != Stance::Down
+                    && !f.is_down()
                     && (chase_routed || !f.routed)
                     && execution::bow_target_shootable(world, own, f, chase_routed)
             })
     };
-    let stale = mind.target.is_some_and(|id| {
-        let Some(target) = world.fighters.iter().find(|f| f.id == id) else {
+    // Whether anyone at all can be shot, where the held target has
+    // already settled it: asking every enemy is dear, so once is enough.
+    let mut anyone = None;
+    if let Some(id) = mind.target {
+        let Some(target) = world.fighter(id) else {
             return true;
         };
-        if target.stance == Stance::Down || (target.routed && !chase_routed) {
+        if target.is_down() || (target.routed && !chase_routed) {
             return true;
         }
-        troop(own.troop).has_bow
-            && !execution::bow_target_shootable(world, own, target, chase_routed)
-            && shootable_alternative(Some(id))
-    });
-    stale
-        || (nearest.is_some_and(|enemy| {
-            world
-                .fighters
-                .iter()
-                .find(|f| f.id == enemy.id)
-                .is_some_and(|target| {
-                    !execution::bow_target_shootable(world, own, target, chase_routed)
-                })
-        }) && shootable_alternative(None))
+        if troop(own.troop).has_bow {
+            let held = execution::bow_target_shootable(world, own, target, chase_routed);
+            if !held && shootable_alternative(Some(id)) {
+                return true;
+            }
+            // Either the held one, or neither that one nor any other.
+            anyone = Some(held);
+        }
+    }
+    nearest.is_some_and(|enemy| {
+        world.fighter(enemy.id).is_some_and(|target| {
+            !execution::bow_target_shootable(world, own, target, chase_routed)
+        })
+    }) && anyone.unwrap_or_else(|| shootable_alternative(None))
 }
 
 /// The nearest enemy this soldier would go at, stickiness and
@@ -213,41 +216,40 @@ pub(super) fn nearest_enemy(
         at.and_then(|i| places.get(i)).copied().unwrap_or(0)
     };
     // Each with whether it is full: a feared one with no place left for `own`.
-    let mut nearest: Option<(bool, Enemy)> = None;
-    let mut kept: Option<(bool, Enemy)> = None;
+    // Only how far off everyone is, until the one wanted is known.
+    let mut nearest: Option<(bool, f32, &Fighter)> = None;
+    let mut kept: Option<(bool, f32, &Fighter)> = None;
     for f in world.fighters.iter().filter(|f| f.side != own.side) {
         // Fleeing ends the chase and the shooting, even when
         // everyone left is fleeing: only a charge pursues a rout.
         if f.routed && !chase_routed {
             continue;
         }
-        let Some(enemy) = seen_enemy(world, own, f, delay) else {
+        let Some(pos) = seen_at(world, f, delay) else {
             continue;
         };
+        let distance = own.pos.distance(pos);
         // The cheap tests first: almost no one is taken, and `feared` is not free.
-        let full = margin > 0.0
-            && taken(enemy.id) >= PLACES
-            && engaging != Some(enemy.id)
-            && feared(own, &enemy);
-        if own.target == Some(enemy.id) {
-            kept = Some((full, enemy));
+        let full =
+            margin > 0.0 && taken(f.id) >= PLACES && engaging != Some(f.id) && feared(own, f.level);
+        if own.target == Some(f.id) {
+            kept = Some((full, distance, f));
         }
         // The first of equals, so the lowest id.
-        if nearest.is_none_or(|(was_full, was)| {
-            full.cmp(&was_full)
-                .then(enemy.distance.total_cmp(&was.distance))
-                .is_lt()
+        if nearest.is_none_or(|(was_full, was, _)| {
+            full.cmp(&was_full).then(distance.total_cmp(&was)).is_lt()
         }) {
-            nearest = Some((full, enemy));
+            nearest = Some((full, distance, f));
         }
     }
-    let (full, nearest) = nearest?;
-    match kept {
-        Some((kept_full, kept))
-            if margin > 0.0 && kept_full == full && kept.distance <= nearest.distance + margin =>
+    let (full, distance, nearest) = nearest?;
+    let wanted = match kept {
+        Some((kept_full, kept_distance, kept))
+            if margin > 0.0 && kept_full == full && kept_distance <= distance + margin =>
         {
-            Some(kept)
+            kept
         }
-        _ => Some(nearest),
-    }
+        _ => nearest,
+    };
+    seen_enemy(world, own, wanted, delay)
 }

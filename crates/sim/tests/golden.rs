@@ -93,6 +93,28 @@ fn the_same_fights_end_in_the_same_state() {
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
+/// Companies with bows, kept apart from the table above, which is the fights built
+/// into the program and has almost no archers. Who a bow may shoot, and past whom,
+/// is where speeding `sim` up is likeliest to change a fight.
+#[test]
+fn companies_with_archers_end_in_the_same_state() {
+    let tuning = Tuning::from_ron(include_str!("../../../content/tuning.ron"))
+        .expect("the shipped tuning loads");
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+    for (name, steps, hash) in [
+        ("company-mixed", 1193, "f71508a1bf440480"),
+        ("company-archers-hold", 1374, "2a938eb617167948"),
+    ] {
+        let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
+        let (took, end) = end_of(&file.expand(SEED), tuning.clone());
+        assert_eq!(
+            (took, format!("{end:016x}").as_str()),
+            (steps, hash),
+            "{name}"
+        );
+    }
+}
+
 /// The eight above come out the same with the system's maths library as with
 /// `libm`, on Linux at least. A turn rate of 700 does not: its turn per step is
 /// an angle the two round differently, so this one notices if glam loses its

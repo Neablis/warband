@@ -20,8 +20,17 @@ pub(crate) fn separate(
     terrain: Option<(&Terrain, &TerrainTuning)>,
     buffers: &mut Buffers,
 ) {
+    // Wide enough to see an enemy at a locked wall's full reach,
+    // whichever side of it a fighter stands.
+    let reach = 2.0 * radius + 2.0 * WALL_EXTRA_RADIUS;
+    // How much nearer two bodies can have come since neighbours were listed.
+    let mut closed = f32::INFINITY;
     for _ in 0..PASSES {
-        push_apart(fighters, radius, terrain, buffers);
+        if closed > SLACK {
+            buffers.list_neighbours(fighters, reach);
+            closed = 0.0;
+        }
+        closed += 2.0 * push_apart(fighters, radius, reach, terrain, buffers);
     }
     if let Some((terrain, rows)) = terrain {
         // The backstop: whatever else moved a soldier this step,
@@ -36,6 +45,55 @@ pub(crate) fn separate(
             if !f.routed {
                 f.pos = terrain.clamp_inside(f.pos, radius);
             }
+        }
+    }
+}
+
+/// Metres beyond reach within which neighbours are listed, so that one list
+/// serves every pass: none can come into reach from outside it until bodies have
+/// closed by this much, and then the list is made again. So it bears on speed
+/// only, and no fight changes with it.
+const SLACK: f32 = 0.4;
+
+/// Who is near whom, listed once for several passes.
+#[derive(Default)]
+pub(crate) struct Neighbours {
+    /// Places in the list of fighters, each fighter's neighbours end to end and
+    /// in id order.
+    near: Vec<usize>,
+    /// Where each fighter's run in `near` stops.
+    ends: Vec<usize>,
+}
+
+impl Buffers {
+    /// Lists everyone's neighbours within `reach`, and a little further.
+    fn list_neighbours(&mut self, fighters: &[Fighter], reach: f32) {
+        let Buffers {
+            grid,
+            found,
+            neighbours: Neighbours { near, ends },
+            ..
+        } = self;
+        // A hair over, as adding up how far bodies closed rounds.
+        let wide = reach + SLACK + 1e-3;
+        grid.rebuild(fighters, wide);
+        near.clear();
+        ends.clear();
+        for f in fighters {
+            if f.stance != Stance::Down {
+                grid.within(f.pos, wide, found);
+                near.extend(found.iter().filter(|(id, _)| *id != f.id).filter_map(
+                    // Ids are spawn order, so the slot is the fighter;
+                    // the search only covers a list built some other way.
+                    |(id, _)| {
+                        usize::try_from(id.0)
+                            .ok()
+                            .filter(|at| fighters.get(*at).is_some_and(|o| o.id == *id))
+                            .or_else(|| fighters.iter().position(|o| o.id == *id))
+                    },
+                ));
+            }
+            ends.push(near.len());
         }
     }
 }
@@ -71,44 +129,41 @@ fn anchored(f: &Fighter) -> bool {
 /// two anchored shields meeting still share the push, or neither
 /// would ever give. A locked wall also stands wider against enemies
 /// (`WALL_EXTRA_RADIUS` a shield), closing the gaps in the line.
+///
+/// Reads the neighbours last listed. Returns the furthest anyone was moved.
 fn push_apart(
     fighters: &mut [Fighter],
     radius: f32,
+    reach: f32,
     terrain: Option<(&Terrain, &TerrainTuning)>,
     buffers: &mut Buffers,
-) {
+) -> f32 {
     let apart = 2.0 * radius;
     let Buffers {
-        grid,
-        found,
+        neighbours: Neighbours { near, ends },
         pushes,
         ..
     } = buffers;
-    grid.rebuild(fighters, apart);
+    let mut start = 0;
     // Every push is worked out before any is made, so list order favours no one.
     pushes.clear();
-    pushes.extend(fighters.iter().map(|f| {
+    pushes.extend(fighters.iter().zip(ends.iter()).map(|(f, &end)| {
+        let mine = near.get(start..end).unwrap_or_default();
+        start = end;
         if f.stance == Stance::Down {
             return Vec2::ZERO;
         }
         let f_anchored = anchored(f);
         let f_wall = f_anchored && f.shield_wall_locked;
-        // Wide enough to see an enemy at a locked wall's full reach,
-        // whichever side of it this fighter stands.
-        grid.within(f.pos, apart + 2.0 * WALL_EXTRA_RADIUS, found);
-        let (sum, count) = found
+        let (sum, count) = mine
             .iter()
-            .copied()
-            .filter_map(|(other, pos)| {
-                if other == f.id {
+            .filter_map(|&at| {
+                let o = fighters.get(at)?;
+                let gap = f.pos - o.pos;
+                let distance = gap.length();
+                if distance > reach {
                     return None;
                 }
-                // Ids are spawn order, so the slot is the fighter;
-                // the search only covers a list built some other way.
-                let o = fighters
-                    .get(usize::try_from(other.0).unwrap_or(usize::MAX))
-                    .filter(|o| o.id == other)
-                    .or_else(|| fighters.iter().find(|o| o.id == other))?;
                 let enemy = o.side != f.side;
                 let o_anchored = anchored(o);
                 let mut pair_apart = apart;
@@ -120,8 +175,6 @@ fn push_apart(
                         pair_apart += WALL_EXTRA_RADIUS;
                     }
                 }
-                let gap = f.pos - pos;
-                let distance = gap.length();
                 // Those only touching ask nothing, and would water down the mean.
                 if distance >= pair_apart {
                     return None;
@@ -140,7 +193,7 @@ fn push_apart(
                 let away = if distance > 1e-6 {
                     gap / distance
                 } else {
-                    out_of_one_spot(f.id, other)
+                    out_of_one_spot(f.id, o.id)
                 };
                 Some(away * (pair_apart - distance) * share)
             })
@@ -149,14 +202,18 @@ fn push_apart(
             });
         if count > 0.0 { sum / count } else { sum }
     }));
+    let mut furthest = 0.0f32;
     for (f, &push) in fighters.iter_mut().zip(pushes.iter()) {
         // A crowd on a bridge shuffles along it, never off it into
         // deep water (M8 part 2).
-        f.pos += match terrain {
+        let moved = match terrain {
             Some((terrain, rows)) => pathing::slide(terrain, rows, f.pos, push),
             None => push,
         };
+        f.pos += moved;
+        furthest = furthest.max(moved.length());
     }
+    furthest
 }
 
 /// Which way `me` leaves a spot shared exactly with `other`. `other` goes the opposite way.
@@ -297,5 +354,33 @@ mod tests {
         );
         assert!(shield.x < -0.1, "friends share the push: {}", shield.x);
         assert!(friend.x > apart - 0.3, "and the friend gives ground too");
+    }
+
+    /// A row of pairs, two to a spot, each pair just out of every other's reach, so that the
+    /// first push throws them into others nobody had listed as near.
+    #[test]
+    fn listing_neighbours_once_moves_no_one_differently() {
+        let scenario = crate::scenario::by_name("crowd-500").expect("built in");
+        // Wider than the shipped body, which is too slight to be thrown that far.
+        let radius = 0.6;
+        let reach = 2.0 * (radius + WALL_EXTRA_RADIUS);
+        let spaced = reach + SLACK + 0.01;
+        let mut heap = World::new(&scenario, Tuning::default(), 1).fighters;
+        for (f, at) in heap.iter_mut().zip(0u16..) {
+            // A hair either side of the spot, so that they part along the row.
+            let side = if at % 2 == 0 { -1e-3 } else { 1e-3 };
+            f.pos = Vec2::new(f32::from(at / 2) * spaced + side, 0.0);
+            f.prev_pos = f.pos;
+        }
+        let mut afresh = heap.clone();
+
+        separate(&mut heap, radius, None, &mut Buffers::default());
+
+        let mut buffers = Buffers::default();
+        for _ in 0..PASSES {
+            buffers.list_neighbours(&afresh, reach);
+            push_apart(&mut afresh, radius, reach, None, &mut buffers);
+        }
+        assert!(heap.iter().map(|f| f.pos).eq(afresh.iter().map(|f| f.pos)));
     }
 }
