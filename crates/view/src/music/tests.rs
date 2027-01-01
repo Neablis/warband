@@ -171,31 +171,25 @@ fn watched_duel() -> Result<App, &'static str> {
 }
 
 #[test]
-fn a_fall_leaves_the_person_on_their_own_side() -> Result<(), &'static str> {
-    // Red's fighter falls, which ends the fight.
-    let end = |left_first: bool| {
+fn the_end_is_good_or_bad_news_by_the_side_told() -> Result<(), &'static str> {
+    for (side, news) in [
+        (None, Moment::Victory),
+        (Some(Side::Blue), Moment::Victory),
+        (Some(Side::Red), Moment::Defeat),
+    ] {
         let mut app = watched_duel()?;
+        app.world_mut().resource_mut::<Setting>().side = side;
         let mut sim = app.world_mut().resource_mut::<SimState>();
         sim.world.tick = 1;
-        let red = sim.world.fighters.iter().find(|f| f.side == Side::Red);
-        let red = red.ok_or("no red")?.id;
-        sim.driver.possessed = Some(red);
-        app.update();
-        if left_first {
-            app.world_mut().resource_mut::<SimState>().driver.possessed = None;
-            app.update();
-        }
-        let mut sim = app.world_mut().resource_mut::<SimState>();
-        sim.driver.possessed = None;
-        for fighter in sim.world.fighters.iter_mut().filter(|f| f.id == red) {
-            fighter.stance = Stance::Down;
+        for red in sim.world.fighters.iter_mut() {
+            if red.side == Side::Red {
+                red.stance = Stance::Down;
+            }
         }
         app.update();
-        Ok::<_, &'static str>(app.world().resource::<Director>().moment)
-    };
-    assert_eq!(end(false)?, Some(Moment::Defeat));
-    // Back in the command seat before it fell, they are Blue.
-    assert_eq!(end(true)?, Some(Moment::Victory));
+        let moment = app.world().resource::<Director>().moment;
+        assert_eq!(moment, Some(news), "{side:?}");
+    }
     Ok(())
 }
 
@@ -215,6 +209,14 @@ fn another_fight_drops_the_last_ones_moment() -> Result<(), String> {
     let director = app.world().resource::<Director>();
     assert_eq!(director.moment, Some(Moment::Approach));
     assert_eq!(director.fight, 1, "the mixer is not told of a new fight");
+    // Back to planning, and then another picked before it begins.
+    for _ in 0..2 {
+        app.world_mut().resource_mut::<SimState>().world.tick = 0;
+        app.update();
+    }
+    let director = app.world().resource::<Director>();
+    assert_eq!(director.moment, Some(Moment::Planning));
+    assert_eq!(director.fight, 2, "planning started its music again");
     Ok(())
 }
 
@@ -432,6 +434,12 @@ fn a_file_bevy_cannot_play_is_refused() {
         let why = decodes(bytes).err();
         assert!(why.is_some_and(|w| w.starts_with("not an Ogg Vorbis file")));
     }
+    // All of its headers, and none of its sound: the third page is the first with any.
+    let whole = std::fs::read(Path::new(SHIPPED).join("battle.ogg")).unwrap_or_default();
+    let pages = whole.windows(4).enumerate().filter(|(_, w)| *w == b"OggS");
+    let sound = pages.map(|(at, _)| at).nth(2).unwrap_or_default();
+    let why = decodes(whole.get(..sound).unwrap_or_default()).err();
+    assert_eq!(why.as_deref(), Some("there is no sound in it"));
     let entry = TrackEntry {
         file: "music.ron".to_owned(),
         ..track(&[Moment::Battle], &[]).entry

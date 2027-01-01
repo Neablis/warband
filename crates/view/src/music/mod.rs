@@ -10,6 +10,7 @@
 //! changes the fight.
 
 use bevy::prelude::*;
+use sim::fighter::Side;
 
 use crate::{Stepping, stepped};
 
@@ -27,6 +28,8 @@ pub struct Setting {
     /// They are the names tracks give in `music.ron`; one no track gives is
     /// passed over.
     pub places: Vec<String>,
+    /// The side whose winning is good news. Blue, unless told.
+    pub side: Option<Side>,
     /// The fight is stopped while the person thinks.
     pub held: bool,
     /// The window is not in front.

@@ -32,6 +32,7 @@ pub(crate) fn set_the_scene(
     let told = Setting {
         // Once a battlefield knows its ground, its names go after this one.
         places: place.0.iter().cloned().collect(),
+        side: Some(game.0.side(&sim.world, &sim.driver)),
         held: game.0.paused && sim.world.tick > 0,
         away: !window.focused,
     };

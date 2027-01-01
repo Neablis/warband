@@ -1596,5 +1596,15 @@ fn the_music_is_told_where_the_fight_is_and_when_it_is_held() -> Result<(), Stri
     app.world_mut().resource_mut::<SimState>().world.tick = 1;
     app.update();
     assert!(app.world().resource::<view::music::Setting>().held);
+    let mut sim = app.world_mut().resource_mut::<SimState>();
+    let red = sim
+        .world
+        .fighters
+        .iter()
+        .find(|f| f.side == sim::fighter::Side::Red);
+    sim.driver.possessed = Some(red.ok_or("no red")?.id);
+    app.update();
+    let told = app.world().resource::<view::music::Setting>();
+    assert_eq!(told.side, Some(sim::fighter::Side::Red));
     Ok(())
 }

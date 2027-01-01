@@ -174,11 +174,17 @@ fn at_least_nothing(given: f32) -> bool {
 }
 
 /// Whether Bevy can play this, asked of the decoder it uses: it ends the program
-/// on a file it cannot.
+/// on a file without Vorbis headers. The first sound is looked for too, but not
+/// the rest, which would hold up every start.
 pub(super) fn decodes(bytes: &[u8]) -> Result<(), String> {
-    OggStreamReader::new(Cursor::new(bytes))
-        .map(|_| ())
-        .map_err(|e| format!("not an Ogg Vorbis file: {e}"))
+    let not_vorbis = |e| format!("not an Ogg Vorbis file: {e}");
+    let mut reader = OggStreamReader::new(Cursor::new(bytes)).map_err(not_vorbis)?;
+    while let Some(samples) = reader.read_dec_packet_itl().map_err(not_vorbis)? {
+        if !samples.is_empty() {
+            return Ok(());
+        }
+    }
+    Err("there is no sound in it".to_owned())
 }
 
 impl Track {

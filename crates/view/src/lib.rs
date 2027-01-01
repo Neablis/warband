@@ -6,7 +6,6 @@ use bevy::input::InputSystems;
 use bevy::prelude::*;
 use sim::combat::Event;
 use sim::driver::Driver;
-use sim::fighter::Side;
 use sim::world::{STEPS_PER_SECOND, World as Fight};
 
 pub mod bars;
@@ -26,16 +25,6 @@ pub struct SimState {
     pub driver: Driver,
     /// What happened in the latest step.
     pub events: Vec<Event>,
-}
-
-impl SimState {
-    /// The side the person is on: their fighter's, or Blue in the command seat.
-    pub fn our_side(&self) -> Side {
-        self.driver
-            .possessed
-            .and_then(|id| self.world.fighters.iter().find(|f| f.id == id))
-            .map_or(Side::Blue, |f| f.side)
-    }
 }
 
 /// The `FixedUpdate` set the program steps the fight in; the view reacts after it.

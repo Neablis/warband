@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use serde::Deserialize;
 use sim::combat::Event;
-use sim::fighter::{FighterId, Side, Stance};
+use sim::fighter::{Side, Stance};
 use sim::world::{STEPS_PER_SECOND, World as Fight};
 
 use super::Setting;
@@ -192,30 +192,18 @@ pub(crate) struct Director {
     /// `None` is silence.
     pub(super) moment: Option<Moment>,
     pub(super) places: Vec<String>,
-    /// Goes up with every new fight, whose music starts from the top.
+    /// Goes up when a fight that had begun gives way to another, whose music
+    /// starts from the top. Swapping one not yet begun does not count: the person
+    /// is still planning, and that music plays on.
     pub(super) fight: u32,
     /// Seconds the moment has lasted.
     held: f32,
     /// Where else the program has said the fight is, and for how many seconds.
     heading: Vec<String>,
     elsewhere: f32,
-    /// The fighter the person plays, or played until it fell.
-    body: Option<FighterId>,
 }
 
 impl Director {
-    /// The side the person is on. A fall takes their fighter from them but not
-    /// their side; leaving one that still stands puts them in Blue's command seat.
-    fn side(&mut self, sim: &SimState) -> Side {
-        let find = |id| sim.world.fighters.iter().find(|f| Some(f.id) == id);
-        if sim.driver.possessed.is_some() {
-            self.body = sim.driver.possessed;
-        } else if find(self.body).is_some_and(|f| f.stance != Stance::Down) {
-            self.body = None;
-        }
-        find(self.body).map_or(Side::Blue, |f| f.side)
-    }
-
     /// Takes in the fight, `seconds` on from the last look.
     pub(super) fn follow(&mut self, scene: Scene, seconds: f32) -> Option<Moment> {
         self.held += seconds;
@@ -308,11 +296,10 @@ pub(super) fn direct(
     if tick < std::mem::replace(&mut *last, tick) {
         *heat = Heat::default();
         director.moment = None;
-        director.body = None;
         director.fight = director.fight.wrapping_add(1);
     }
     // Before the moment, so that a fight starts where it is.
     director.arrive(&setting.places, time.delta_secs());
-    let scene = Scene::of(&sim.world, director.side(&sim), heat.met);
+    let scene = Scene::of(&sim.world, setting.side.unwrap_or(Side::Blue), heat.met);
     director.follow(scene, time.delta_secs());
 }

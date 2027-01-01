@@ -85,7 +85,7 @@ impl ArmyStats {
 pub(crate) fn outcome(context: &egui::Context, view: &PanelView<'_>) {
     let sim = view.sim;
     let winner = sim.world.winner().filter(|_| view.fallen.is_none());
-    let ours = sim.our_side();
+    let ours = view.session.side(&sim.world, &sim.driver);
     let won = winner.map(|side| outcome_headline(side, ours));
     let headline = view.fallen.or(won);
     if let Some(headline) = headline {
