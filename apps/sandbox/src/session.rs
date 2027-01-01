@@ -263,6 +263,14 @@ impl Session {
         self.seat = Seat::Command;
     }
 
+    /// Forgets the fallen body once the person has another. Q changes seats in the
+    /// view, and does so while paused, when no step is there to notice.
+    pub fn settle_seat(&mut self, driver: &Driver) {
+        if driver.possessed.is_some() {
+            self.fell = None;
+        }
+    }
+
     /// The side the person is on: their fighter's, even once it has fallen, or
     /// Blue in the command seat.
     pub fn side(&self, world: &World, driver: &Driver) -> Side {

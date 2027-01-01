@@ -24,11 +24,12 @@ pub(crate) struct Soundtrack<'w> {
 /// Keeps the music told of what it cannot read from the fight.
 pub(crate) fn set_the_scene(
     window: Single<&Window, With<PrimaryWindow>>,
-    game: Res<Game>,
+    mut game: ResMut<Game>,
     sim: Res<SimState>,
     place: Res<Place>,
     mut setting: ResMut<Setting>,
 ) {
+    game.0.settle_seat(&sim.driver);
     let told = Setting {
         // Once a battlefield knows its ground, its names go after this one.
         places: place.0.iter().cloned().collect(),

@@ -1608,3 +1608,40 @@ fn the_music_is_told_where_the_fight_is_and_when_it_is_held() -> Result<(), Stri
     assert_eq!(told.side, Some(sim::fighter::Side::Red));
     Ok(())
 }
+
+#[test]
+fn a_seat_swapped_while_paused_leaves_the_fallen_body_behind() -> Result<(), String> {
+    let mut app = sandbox()?;
+    app.world_mut().resource_mut::<Game>().0.paused = true;
+    let side = |app: &App| app.world().resource::<view::music::Setting>().side;
+    let mut sim = app.world_mut().resource_mut::<SimState>();
+    let red = sim
+        .world
+        .fighters
+        .iter_mut()
+        .find(|f| f.side == sim::fighter::Side::Red);
+    let red = red.ok_or("no red")?;
+    red.stance = sim::fighter::Stance::Down;
+    let red = red.id;
+    let blue = sim
+        .world
+        .fighters
+        .iter()
+        .find(|f| f.side == sim::fighter::Side::Blue);
+    let blue = blue.ok_or("no blue")?.id;
+    sim.driver.possessed = Some(red);
+    app.world_mut()
+        .resource_scope(|world, mut game: Mut<Game>| {
+            let sim = &mut *world.resource_mut::<SimState>();
+            game.0.after_step(&sim.world, &mut sim.driver);
+        });
+    app.update();
+    assert_eq!(side(&app), Some(sim::fighter::Side::Red));
+    // Q, as the view does it: into a fighter, and out again.
+    for seat in [Some(blue), None] {
+        app.world_mut().resource_mut::<SimState>().driver.possessed = seat;
+        app.update();
+    }
+    assert_eq!(side(&app), Some(sim::fighter::Side::Blue));
+    Ok(())
+}
