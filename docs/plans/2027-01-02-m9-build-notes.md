@@ -751,3 +751,19 @@ live numbers on arrows, dashes and lane shoves).
 
 So: when a skill, a number or a piece of gear is proposed, say what primitive it is, what it is priced at,
 what counters it, which breakpoints it crosses (hits to kill), and how it will be measured.
+- "I kinda want to go deeper on this after we finish the current work since we are getting near session max."
+  Pick it up after M9's build. Where it got to: every balance measure has to be a fight code can run (a duel,
+  3 and 8 recruits, archers closing from 20 m, 12 against 12), giving a row per skill or item, not one number.
+  Code cannot judge fun, timing skills the computer uses badly, or ground no test fight has. Not yet a proposal.
+
+## In flight when Mitchell said the session was near its limit (2027-01-02)
+
+Three helpers, nothing of theirs verified yet. If this session ends first, check each branch on the remote:
+
+| Helper | Branch | Was at | Doing |
+|---|---|---|---|
+| part 11 aiming | `claude/m9-part11-aiming` (new, base part 3) | not pushed | aim at 9% a point |
+| part 4 into the stack | `claude/m9-part4-named-squads` | 8db37c3 | merge part 3, fire-anyway fix, PR #86 onto part 3 |
+| part 3 curve | `claude/m9-part3-attributes` | 5896518 | plan's "Steeper at the top" (Mitchell: "Do both") |
+
+Then: merge part 3 up into 11, 4, 5 and 7 (part 11 into 4, 5, 7), review 11 and the curve, then part 6.
