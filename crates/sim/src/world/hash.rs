@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::breath::VerbState;
+use crate::library::LiveSheet;
 
 pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     // Naming every field means a new one does not compile until it is hashed.
@@ -67,6 +68,9 @@ pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         arc_left: _,
         routed_steps: _,
         escaped: _,
+        // Who they are is given, like the tuning, and no rule reads it.
+        identity: _,
+        live,
     } = fighter;
     // Only when there is one, so that a fight without stickiness hashes as it did.
     if let Some(target) = target {
@@ -106,6 +110,10 @@ pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         (nerve.to_bits(), routed, engaged, opportunity_left).hash(hasher);
     }
     hash_orders_state(fighter, hasher);
+    // Only once a skill acts, so that a fight with none hashes as it did.
+    if *live != LiveSheet::default() {
+        hash_live(live, hasher);
+    }
     hash_vector(*knock, hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);
     if *troop == TroopKind::Shield && (*guard_age > 0 || *guard_cooldown_left > 0) {
@@ -143,6 +151,33 @@ fn hash_stance(stance: &Stance, hasher: &mut DefaultHasher) {
             (left, arcing, drawn, held).hash(hasher);
             hash_vector(aim, hasher);
         }
+    }
+}
+
+fn hash_live(live: &LiveSheet, hasher: &mut DefaultHasher) {
+    let LiveSheet {
+        arrow_taken,
+        guard_regen,
+        guard_walk,
+        stamina_regen,
+        no_heavy_stagger,
+        no_shove,
+        guard_to_stamina,
+        next_blow,
+    } = *live;
+    for share in [arrow_taken, guard_regen, guard_walk, stamina_regen] {
+        share.to_bits().hash(hasher);
+    }
+    let paid = guard_to_stamina.map(f32::to_bits);
+    (no_heavy_stagger, no_shove, paid).hash(hasher);
+    if let Some(blow) = next_blow {
+        (
+            blow.guard.to_bits(),
+            blow.windup.to_bits(),
+            blow.pin,
+            blow.within,
+        )
+            .hash(hasher);
     }
 }
 

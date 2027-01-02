@@ -257,6 +257,8 @@ impl World {
                     arc_left: 0,
                     routed_steps: 0,
                     escaped: false,
+                    identity: spawn.identity.clone(),
+                    live: Default::default(),
                 }
             })
             .collect();

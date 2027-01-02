@@ -1,0 +1,93 @@
+// Skills as data. A skill is a tree, a tier and a list of effects; no code knows
+// any of them by name. Steps are 60 a second. Loaded at compile time as the
+// default, and a broken row is refused by its key.
+(
+    // `hold`: how long an AI archer of one tree holds a draw, as
+    // draw * times / over + plus steps.
+    trees: [
+        (key: "Reaper", name: "Reaper", gear: Some(Warrior)),
+        (key: "Breaker", name: "Breaker", gear: Some(Warrior)),
+        (key: "Wall", name: "Wall", gear: Some(Shield)),
+        (key: "Protector", name: "Protector", gear: Some(Shield)),
+        (key: "Deadeye", name: "Deadeye", gear: Some(Archer), hold: (times: 1, over: 1, plus: 4)),
+        (key: "Skirmisher", name: "Skirmisher", gear: Some(Archer), hold: (times: 3, over: 5, plus: 0)),
+    ],
+    // The bow's six come first, in this order: the state hash reads their places.
+    skills: [
+        (
+            key: "SteadyHands", name: "Steady Hands", tree: "Deadeye", tier: 3,
+            stage: Experimental, worth: 1.08,
+            text: "Holding a draw costs about a third of the stamina. Arrows fly much truer. Drawing takes a little less time.",
+            effects: [
+                Always(Bow(HoldDrain, Times(0.35))),
+                Always(Bow(Spread, Times(0.18))),
+                Always(Bow(ArcScatter, Times(0.45))),
+                Always(Bow(ArcSweep, Set(165))),
+                Always(Bow(Draw, Set(72))),
+            ],
+        ),
+        (
+            key: "QuickFingers", name: "Quick Fingers", tree: "Skirmisher", tier: 3,
+            stage: Experimental, worth: 1.08,
+            text: "Draws and reloads much faster. A half-drawn arrow hits harder. A full draw does much less damage.",
+            effects: [
+                Always(Bow(PartialFloor, Set(0.68))),
+                Always(Bow(Draw, Set(52))),
+                Always(Bow(Recover, Set(46))),
+                Always(Bow(FullDamage, Times(0.58))),
+                Always(Bow(ArcScatter, Times(1.15))),
+                Always(Bow(ArcSweep, Set(105))),
+            ],
+        ),
+        (
+            key: "PiercingShot", name: "Piercing Shot", tree: "Deadeye", tier: 5,
+            stage: Experimental, worth: 1.12,
+            text: "Arrows pass partly through a guard that stops them and do much more damage. Carries 12 arrows and moves slowly while drawing.",
+            effects: [
+                Always(Bow(Pierce, Set(0.55))),
+                Always(Bow(FullDamage, Times(1.65))),
+                Always(Bow(Draw, AtLeast(78))),
+                Always(Bow(Arrows, Set(12))),
+                Always(Bow(MoveShare, Set(0.08))),
+            ],
+        ),
+        (
+            key: "MovingDraw", name: "Moving Draw", tree: "Skirmisher", tier: 5,
+            stage: Experimental, worth: 1.12,
+            text: "Keeps most of the walking pace while drawing. Draws and reloads fast. Does less damage.",
+            effects: [
+                Always(Bow(MoveShare, Set(0.78))),
+                Always(Bow(ArcSweep, AtMost(90))),
+                Always(Bow(Draw, AtMost(42))),
+                Always(Bow(Recover, AtMost(30))),
+                Always(Bow(FullDamage, Times(0.82))),
+            ],
+        ),
+        (
+            key: "Patience", name: "Patience", tree: "Deadeye", tier: 7,
+            stage: Experimental, worth: 1.15,
+            text: "Arrows do far more damage and a held draw costs less. Carries 8 arrows.",
+            effects: [
+                Always(Bow(FullDamage, Times(1.9))),
+                Always(Bow(HoldDrain, Times(0.45))),
+                Always(Bow(ArcScatter, Times(0.7))),
+                Always(Bow(ArcSweep, AtLeast(180))),
+                Always(Bow(Arrows, Set(8))),
+                Always(Bow(Recover, Set(58))),
+            ],
+        ),
+        (
+            key: "Rhythm", name: "Rhythm", tree: "Skirmisher", tier: 7,
+            stage: Experimental, worth: 1.15,
+            text: "Each hit gives back 9 stamina. Reloads fast and carries 40 arrows. Does a little less damage.",
+            effects: [
+                Always(Bow(StaminaRefund, Set(9))),
+                Always(Bow(Recover, Set(34))),
+                Always(Bow(Arrows, Set(40))),
+                Always(Bow(FullDamage, Times(0.9))),
+            ],
+        ),
+    ],
+    // An archer with skills from both trees, and what keeping to one pays.
+    mixing: (synergy: 0.82, damage: 0.88, refire: 1.18, focus: 0.08),
+)

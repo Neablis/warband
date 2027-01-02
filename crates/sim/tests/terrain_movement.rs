@@ -12,6 +12,7 @@ use sim::fighter::{FighterId, Side, Stance};
 use sim::pathing::{FlowField, StuckMeasure};
 use sim::scenario::{Scenario, Spawn};
 use sim::scenario_file::ScenarioFile;
+use sim::soldier::Identity;
 use sim::terrain::{Terrain, TerrainKind};
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
@@ -31,6 +32,7 @@ fn spawn(side: Side, troop: TroopKind, pos: Vec2) -> Spawn {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }
 }
 

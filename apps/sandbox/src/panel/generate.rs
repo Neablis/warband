@@ -163,6 +163,9 @@ impl Generate {
                     skills: Vec::new(),
                     abilities: None,
                     modifiers: Vec::new(),
+                    squad: None,
+                    race: None,
+                    names: Vec::new(),
                 });
             }
         }

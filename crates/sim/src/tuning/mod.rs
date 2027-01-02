@@ -2,8 +2,12 @@
 //!
 //! Distances are metres, durations are steps (60 a second), rates are per second.
 
+use std::sync::Arc;
+
 use ron::ser::PrettyConfig;
 use serde::{Deserialize, Serialize};
+
+use crate::library::Library;
 
 mod classes;
 mod fields;
@@ -200,6 +204,10 @@ pub struct Tuning {
     /// as data. Flat scenarios never read them.
     #[serde(default)]
     pub terrain: TerrainTuning,
+    /// The skill book and growth rows. They have files of their own, so the
+    /// tuning file leaves them out and a loaded tuning has the shipped ones.
+    #[serde(skip, default = "Library::shipped")]
+    pub library: Arc<Library>,
 }
 
 /// The M6 gate's bars and scripted arms, as tweakable data.
@@ -491,6 +499,7 @@ impl Default for Tuning {
             archery: ArcheryTuning::default(),
             gate: GateTuning::default(),
             terrain: default_terrain(),
+            library: Library::shipped(),
         }
     }
 }

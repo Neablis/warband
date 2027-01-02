@@ -1,4 +1,5 @@
 use sim::company::SquadOrder;
+use sim::soldier::Identity;
 
 use super::*;
 
@@ -89,6 +90,7 @@ fn quiet_scenario(objective: Objective, blue_at: Vec2) -> Scenario {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     };
     Scenario {
         name: "quiet".to_owned(),

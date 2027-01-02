@@ -6,6 +6,7 @@ use glam::Vec2;
 
 use crate::fighter::Side;
 use crate::scenario::{Scenario, Spawn};
+use crate::soldier::Identity;
 
 /// An ordinary soldier's skill at that time.
 const ORDINARY_SKILL: f32 = 0.2;
@@ -40,6 +41,7 @@ fn duel(name: &str, level: u8, blue_skill: f32, red_skill: f32) -> Scenario {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     };
     Scenario {
         name: name.to_owned(),
@@ -71,6 +73,7 @@ fn against_three(name: &str, stands: bool) -> Scenario {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }];
     spawns.extend([-1.5, 0.0, 1.5].map(|y| recruit(Vec2::new(3.0, y))));
     Scenario {
@@ -99,6 +102,7 @@ fn champion_against(name: &str, recruits: u16) -> Scenario {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }];
     spawns.extend((0..recruits).map(|i| {
         let (rank, place) = (f32::from(i / 5), f32::from(i % 5));
@@ -142,6 +146,7 @@ fn crowd(name: &str) -> Scenario {
                     skills: Vec::new(),
                     abilities: None,
                     modifiers: Vec::new(),
+                    identity: Identity::default(),
                 });
             }
         }
@@ -171,6 +176,7 @@ fn recruit(pos: Vec2) -> Spawn {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }
 }
 

@@ -20,6 +20,7 @@ use sim::driver::Driver;
 use sim::fighter::Side;
 use sim::pathing::StuckMeasure;
 use sim::scenario::{Objective, Scenario, Spawn};
+use sim::soldier::Identity;
 use sim::troops::{Order, TroopKind};
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -293,6 +294,7 @@ fn archetype_scenario(
                     skills: Vec::new(),
                     abilities: None,
                     modifiers: Vec::new(),
+                    identity: Identity::default(),
                 });
             }
         }

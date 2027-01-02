@@ -10,6 +10,7 @@ use sim::commander::AiCommander;
 use sim::driver::Driver;
 use sim::fighter::Side;
 use sim::scenario::{Objective, Scenario, Spawn};
+use sim::soldier::Identity;
 use sim::troops::{Order, TroopKind};
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -57,6 +58,7 @@ pub(super) fn perf_500(tuning: &Tuning) -> Perf {
                     skills: Vec::new(),
                     abilities: None,
                     modifiers: Vec::new(),
+                    identity: Identity::default(),
                 });
             }
         }

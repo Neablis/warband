@@ -10,6 +10,7 @@ use sim::company::Verb;
 use sim::dice::Dice;
 use sim::fighter::{AttackKind, FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
+use sim::soldier::Identity;
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -76,6 +77,7 @@ fn world_of(fighters: &[(Side, u8, Vec2)]) -> World {
             skills: Vec::new(),
             abilities: None,
             modifiers: Vec::new(),
+            identity: Identity::default(),
         })
         .collect();
     let scenario = Scenario {
@@ -1724,6 +1726,7 @@ fn verb_world(fighters: &[(Side, TroopKind, Vec2)]) -> World {
             skills: Vec::new(),
             abilities: None,
             modifiers: Vec::new(),
+            identity: Identity::default(),
         })
         .collect();
     let scenario = Scenario {

@@ -6,6 +6,7 @@ use sim::command::Command;
 use sim::driver::Driver;
 use sim::fighter::{FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
+use sim::soldier::Identity;
 use sim::troops::{Order, TroopKind, troop};
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -24,6 +25,7 @@ fn spawn(side: Side, kind: TroopKind, x: f32, y: f32) -> Spawn {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }
 }
 
