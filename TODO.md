@@ -79,7 +79,7 @@ nothing below is approved to build until it is planned.
   → `docs/milestones/M8-terrain.md`, plan `docs/plans/2026-12-31-m8-terrain.md`
 - [ ] **M9 Abilities, stats and leveling:** one battle, a level-up screen, and the same battle again.
   Experience by enemy worth, levels that are only attributes, race growth, auto level, titles,
-  weapons that can change, skills as data with live reload, twelve skills for sword and shield, and
+  weapons that can change, stats reworked 2027-01-02, skills as data with live reload, twelve skills for sword and shield, and
   aiming for bows (added 2027-01-02). Planned and approved to build 2027-01-01
   → `docs/milestones/M9-leveling.md`, plan `docs/plans/2027-01-01-m9-leveling.md`
 - [ ] **M10 Races:** how elves, orcs and others look, built the way gear will be: one shared body
@@ -88,7 +88,9 @@ nothing below is approved to build until it is planned.
 - [ ] **M11 Gear:** the gear system end to end: gear as data that changes looks, equipping troops, and
   auto-upgrading a troop's gear from a pool (after-battle loot, or an inventory shaped by what the
   troop has become), with manual equipping for troops the player wants to shape; one relic; race gear
-  fit rides on the same system. Deep dive before mages and clerics so every class, including the
+  fit rides on the same system. **Gear can require an attribute:** below it, a soldier cannot use that piece
+  (a giant sword needs the STR). Each piece has its own factor in what a soldier is worth. Early on, gear
+  should count for more than levels, so the old "power 8 is one level" needs a new number. Deep dive before mages and clerics so every class, including the
   support classes, equips the same way
 - [ ] **M12 Career and the overworld:** traveling the world, hiring troops (race hiring pools by region,
   Charisma limiting how many), and setting troops into squads; overworld tiles supply the battlefield

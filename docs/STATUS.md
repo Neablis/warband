@@ -33,7 +33,8 @@ The current milestone is now M4, the first three troops: `docs/milestones/M4-fir
    **M9, Abilities, stats and leveling, is approved to build (2027-01-01):**
    `docs/milestones/M9-leveling.md`, plan `docs/plans/2027-01-01-m9-leveling.md`. Aiming for bows was
    added on 2027-01-02 as parts 11 (rules, right after part 3 in the stack) and 12 (drawing it, which
-   waits for Mitchell to approve the picture). Roadmap revised
+   waits for Mitchell to approve the picture). The stat rework of the same day replaces part 3's rules (plan,
+   part 3) before anything more is built on it. Roadmap revised
    2027-01-01: races get their own milestone (M10), then gear M11, career M12, the lines M13 and quick
    battles M14.
 4. Guard and movement: the design is merged (PR #39) and is part of M5. Mitchell's earlier design input is in

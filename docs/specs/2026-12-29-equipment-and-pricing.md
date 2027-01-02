@@ -123,3 +123,7 @@ items worth <1 alone, priced by substitution? 4. Stamina draught exists at all?
   +3/+3 stat-levels. Gear amplifies a person; it never substitutes for one.
 - **Role pricing accepted:** items like the war bow and tower shield may declare points
   below 1.0 alone and are judged by substitution tests in line battles, not duels.
+- **2027-01-02 (Mitchell, M9 stat rework):** levels are much smaller (`docs/plans/2027-01-01-m9-leveling.md`,
+  part 3), and gear should count for more than levels early on. So every "equivalent level" above is out of
+  date. Worth stays offence × durability × gear. M11 sets gear's numbers again.
+- **2027-01-02:** gear can require a minimum attribute. A soldier below it cannot use the piece.

@@ -111,25 +111,24 @@ Legacy is built first, because taking over any person is the hard part.
 ## 3. Power, classes and gear
 
 ### Power curve
-Point value doubles every two levels: `points = 2^((level - 1) / 2)`.
+Revised by Mitchell 2027-01-02 (M9): growth is small and even, gear counts for more than levels early on, and levels show at high ones. What a soldier is worth is a fixed sum: **damage × speed × staying power × gear**, each from attributes where 10 is ordinary. For an ordinary soldier of a level that is `points = (1 + 0.04 × (level - 1))²`.
 
 | Level | Who | Points |
 |---|---|---|
-| 1 | Recruit | 1 |
-| 5 | Veteran | 4 |
-| 9 | Famous champion | about 8, as measured with the ground rules on |
-| 13 | Hero of the realm | 64 |
-| 17 | Archmage, ancient vampire | 256 |
-| 20 | Near-god | about 700 |
+| 1 | Recruit | 1.00 |
+| 5 | Veteran | 1.35 |
+| 9 | Famous champion | 1.74 |
+| 12 | The end of practice | 2.07 |
 
-The other rows are the formula's. At level 9 it gives 16; simulated fights against recruits put a champion's worth at about 8 since the M5 ground rules (a champion's stamina does not grow with level, so recruits' blocked blows cost it breath; measured break-even just past nine), and the game still computes 16 (`crates/sim/src/power.rs`).
+The most attributes alone can give is about 15 (all at the cap of 99), and about 8 for a sword with 99 STR and CON. **Open, for Mitchell:** heroes, archmages and near-gods (13, 17 and 20; once 64, 256 and 700 points) have to get the rest from skills, magic and gear.
 
-Points are a prediction of worth, not a stat. As a first guess, offense and durability each grow by the **square root** of points, so a level 9 champion is about 4x a recruit in each, not 16x. Automatic battles then correct the guess.
+Points are a prediction of worth, not a stat. Automatic battles then correct the guess.
 
 ### Growth
 - Revised by Mitchell 2027-01-01 (ADR-005, M9). **Experience comes from what the enemy was worth,** not from using a skill. Half goes to whoever did the damage, half is the player's to hand out.
 - **A level is only attributes.** Some come by nature, some are placed. Two soldiers with the same attributes, gear and skills fight the same at any level.
-- Each level needs much more than the last. Easy opponents teach little.
+- A level costs twice what the soldier is worth, so each costs a little more than the last. Weak opponents teach less.
+- Attributes start at 10 for everyone and stop at 99. STR is melee damage, DEX bow damage and speed of hand, CON health and guard, CHA morale, the aura and following orders. INT and WIS are for magic, which any class may learn some of.
 - Support actions earn growth when they matter: healing a real wound, or a rally that stops a rout.
 - Any person can enter any tree. Neighboring trees have synergies; the strongest skills need deep commitment. A skill may need its gear in hand.
 - Nobody selects an archetype. Auto leveling keeps building what a soldier already is, and their title comes from their skills and attributes.
@@ -143,7 +142,8 @@ A class is what someone holds and has learned, not a fixed label: give a swordsm
 ### Gear
 `power (0-10) = place (0-4) + craft (0-3) + owner's standing (0-2) + luck (-1 to +1)`
 
-- Each power step multiplies strength, matching the character curve. Legendary items can exceed 10.
+- Each power step multiplies strength, and counts for more than a level early on (numbers in M11). Legendary items can exceed 10.
+- **Gear can require an attribute.** A soldier below it cannot use that piece: a giant sword needs the strength to swing it. Today's sword, shield and bow require nothing.
 - Power is a budget spent on damage, protection, weight and traits. Culture and environment decide the spending and the look.
 - Gear exists before it is looted: its owner fights with it.
 - Troops can be equipped by the player, or paid to choose for themselves.
@@ -163,7 +163,7 @@ This is the riskiest part of the game, and the reason the sandbox comes first.
 | Situation | How the same rules play out |
 |---|---|
 | Equals dueling | Breaking guard takes about four quick blows or two heavy ones, so timing, spacing, feints and stamina decide it |
-| Champion against recruits | One blow breaks a recruit's guard, and one quick blow fells a recruit who isn't guarding, so they plow through until tired or surrounded |
+| Champion (STR and CON near 99) against recruits | One heavy blow breaks a recruit's guard, and one fells a recruit who isn't guarding, so they plow through until tired or surrounded |
 | One against several equals | Guard covers only the front, so movement matters more than swordplay |
 | In a line | Neighbors cover your sides; you exploit openings others create, and make openings for them |
 

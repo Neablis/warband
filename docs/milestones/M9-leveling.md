@@ -8,7 +8,8 @@ Screens: `docs/specs/assets/2027-01-01-m9-level-up-mockup.html`,
 `docs/specs/assets/2027-01-01-m9-skills-mockup.html`. Why it works this way:
 `docs/architecture/ADR-005-a-level-is-only-attributes.md`.
 **Status: approved to build as planned, Mitchell, 2027-01-01.** Aiming was added by Mitchell on
-2027-01-02 ("Add aiming to M9"); how it looks still needs his approval before it is drawn. Merging and the playtest verdict stay
+2027-01-02 ("Add aiming to M9"), and the stat rework the same day (decisions 14 to 20).
+How aiming looks still needs his approval before it is drawn. Merging and the playtest verdict stay
 Mitchell's.
 
 Mitchell, 2027-01-01: "the goal of a milestone is to refine a gameplay mechanic". So this is one
@@ -70,9 +71,27 @@ Mitchell, 2027-01-01:
     characters wide and shrinks while held. A direct shot starts at about 30 degrees and gets down to
     about 5. The arrow can go anywhere inside. Higher levels need less time.
 
+
+Mitchell, 2027-01-02, the stat rework:
+
+14. "The weapon shouldn't decide the stats, the stats decide the weapons impact." Everyone starts at 10 in
+    all six. Races differ by how they grow.
+15. "Scaling should be smaller": gear counts for more than levels early on, skills are the real impact at
+    early levels, and levels show at high ones. A straight line, no doubling: STR +2% melee damage, DEX +2%
+    bow damage and +1% draw, aim and swing speed, CON +2% health and guard, for each point.
+16. The cap is 99. (Decision 4's 999 was an example of the same rule.)
+17. INT and WIS do nothing yet and are kept for magic, which will not be only for mages and clerics:
+    "maybe warriors get a flame strike".
+18. Stats stay out of the game's inner workings: no score changes target picking, reaction time, walking,
+    turning, arrow speed, splash, or an arrow's spread except through aim time. INT's extra arrow becomes a skill.
+19. CHA is morale, the aura, and following orders better, "like shield wall".
+20. What a soldier is worth, and what a level costs, come from a fixed sum of attributes and gear, and are as
+    flat as the new strength. Gear can require an attribute (built with gear, M11).
+
 Shown to Mitchell with decision 13: 30 and 5 degrees are the whole cone; the circle is that wide at
 middle range, grows with distance and ends about 1 body wide; aim time comes from DEX, about 3 s at
-level 1, 2 s at level 5 and 1.2 s at level 9; holding costs stamina as now; he sees a picture before the
+level 1, 2 s at level 5 and 1.2 s at level 9 (**decision 15's 1% a point gives 3.0, 2.8 and 2.6: he has to
+pick**, plan part 11); holding costs stamina as now; he sees a picture before the
 cone is drawn in the game.
 
 My calls on aiming, **not yet confirmed by Mitchell:**
@@ -80,24 +99,35 @@ My calls on aiming, **not yet confirmed by Mitchell:**
 | Call | Why |
 |---|---|
 | The fully aimed cone is the same at every level; only the time changes | His words for levels were about time. At the same hold, a trained archer is still far more accurate |
-| DEX no longer narrows a shot by itself | It would count twice, and DEX may already be worth too much |
 | The cone tightens fast at first, then slowly | Loosing early is a real choice up close. Otherwise a full aim is always best |
 | Steady Hands halves the full cone (its number was 0.18, now 0.5) | At 0.18 it would undo the change at level 3 |
 | An enemy within 7 m adds 10 degrees; walking at full draw slows aiming to the walking share | An archer should lose up close. Moving Draw keeps its point |
 | A fully aimed arc hits someone standing still every time, more than today | It follows from a circle 1 body wide. Measured; if arcs got stronger, 3 bodies wide is the fix |
 
-My calls, approved with the plan:
+My calls in the stat rework, **not yet confirmed by Mitchell:**
+
+| Call | Why |
+|---|---|
+| A veteran in an old scenario pays for their Charisma out of their own 4 points a level | The aura stays, and nobody has more points than a soldier you could raise. Level 9 is STR 21, CON 21, CHA 20 |
+| Worth is damage × speed × staying power. CHA, INT, WIS and skills add nothing to it | What Charisma does is for others and is not measured yet. A commander with high CHA is therefore cheap for now |
+| A bow's reload gets 1% a point with the draw | It is the bow's version of recovering from a swing |
+| Nerve stays at 3% a point of CHA, and the aura still runs from 12 to 20 | He named no new number |
+| The bow kit keeps its 80 health, where a sword has 100 | It is the light kit, not the person. Taking a bow still lowers health |
+| Fear still needs 4 times the worth, so no one is feared for their level | Champions in old tests get 99 STR and 99 CON, worth 7.7 recruits |
+| INT's extra arrow waits in `docs/candidates.md` | Both bow trees are full at levels 3, 5 and 7. It needs no code: one row in the skills file |
+
+My calls, approved with the plan. Where decisions 14 to 20 changed one, it says so:
 
 | Call | Why |
 |---|---|
 | Every race gains 4 points a level: human 1 CON by nature + 3 placed, elf 3 DEX + 1, orc 3 STR + 1 | Equal totals keep races fair. Each can reach something the others cannot: only an elf can gain 4 DEX a level |
 | "Dex to an elf scales better" means an elf **gains** more DEX. One point of DEX does the same for everyone | Otherwise two soldiers with 999 DEX would shoot differently (decision 4) |
-| 8 points double what an attribute controls: STR melee damage, CON health and guard, DEX arrow damage | With 2 STR and 2 CON a level this is exactly today's strength at every level. CON no longer raises stamina |
-| One rule everywhere, so about 19 old scenarios with trained archers change | DEX speeds up the bow as well. Measured before and after; anything one-sided is retuned |
+| ~~8 points double what an attribute controls~~ **Replaced by decision 15** | CON still does not raise stamina |
+| One rule everywhere, so every old scenario with anyone above level 1 changes (was: about 19, with trained archers) | Growth is smaller for everyone. Measured before and after; anything one-sided is retuned |
 | The aura comes from Charisma only. Veterans already placed in scenarios get enough to keep theirs | Level 5 giving an aura would be level doing something by itself |
 | You can command as many soldiers as your Charisma score | Shown as a fact on the screen; nothing uses it until recruiting |
 | A skill pick at levels 3, 5 and 7. Each pick is the next untaken step for the weapon in hand | Someone new to the bow starts with its first skill |
-| Reaching the next level costs twice what the soldier is worth now: 2 at level 1, 8 at level 5. Growth stops at 12 | About one level a fight early on, slowing after |
+| Reaching the next level costs twice what the soldier is worth now: 2.00 at level 1, 2.69 at level 5 (was 8), 3.92 at level 11. Growth stops at 12 | Decision 20. About two thirds of a level for a won fight against your own level, at any level |
 | Experience counts win or lose | A lost fight still taught them something |
 | Auto level is on for everyone at the start | The player turns it off for those they care about |
 | Title = a word for the attribute that grew most + a word for the skills that work now: "Mighty Reaper" | Until something has grown, "Recruit" |
@@ -106,9 +136,9 @@ My calls, approved with the plan:
 ## Regression guard
 
 - Skills moving to data changes nothing: same fights, same hashes, proven before any number moves.
-- Scenarios with only swords and shields keep their results, except where a veteran's Charisma
-  changes nerve or an aura. Each one that moves is listed with its reason.
-- Aiming changes only fights with a bow in them. The eight built-in fights keep their hashes.
+- A fight where everyone is level 1 keeps its hash through the stat rework. Every fight with someone higher
+  moves, and is listed with its reason.
+- Aiming changes only fights with a bow in them: no built-in fight's hash moves for it.
 - No soldier's numbers are worked out again during a step. Large battles get no slower.
 
 ## Exit gate
@@ -141,3 +171,14 @@ My calls, approved with the plan:
   as one squad.
 - [ ] `long-battle-500` and `crowd-500` are no slower than `main`, measured alone on one machine.
 - [ ] CI green on the top part.
+
+**Boxes the stat rework touches.** Only Mitchell changes a box, so they stand as written:
+
+- *Each attribute is worth placing for at least one build* cannot pass for INT and WIS, which do nothing
+  until magic. Proposed: say STR, DEX, CON and CHA.
+- *None that was winnable for both sides has become impossible for one* will fail at first for old battles
+  where a few high levels held off many recruits (plan, part 3). He picks: fewer enemies, or accept it.
+- *At the same short hold a higher level hits more often* holds, but only just: 33% against 29% at 10 m. His
+  answer on aim time decides it.
+- M2's and M5's ticked boxes about a level 9 champion beating five recruits, and matching about eight, will
+  not hold for level 9. A champion with 99 STR and CON should meet them (worth 7.7), which part 3 measures.

@@ -39,3 +39,7 @@ sentence "M<n>'s gate deletes this entry" and closing that milestone removes it.
   commands, local AI, and veteran logic compose and iterate in a future milestone instead.
   Strategy: `docs/specs/2026-12-30-ai-iteration-strategy.md`. Now M6, The company.
   M6's gate deletes this entry.
+- **A skill for an extra arrow** (2027-01-02)
+  It was INT's (one more arrow a shot for every 6 points) until the M9 stat rework. Mitchell agreed it should
+  be a skill. It is one row in `content/skills.ron` (`MultishotCount` +1); what it needs is a place, since
+  both bow trees have a skill at levels 3, 5 and 7.
