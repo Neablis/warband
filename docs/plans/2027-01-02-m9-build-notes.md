@@ -767,3 +767,9 @@ Three helpers, nothing of theirs verified yet. If this session ends first, check
 | part 3 curve | `claude/m9-part3-attributes` | 5896518 | plan's "Steeper at the top" (Mitchell: "Do both") |
 
 Then: merge part 3 up into 11, 4, 5 and 7 (part 11 into 4, 5, 7), review 11 and the curve, then part 6.
+
+**Part 3 curve reported done** (pushed 008eb6e, PR #89): builder ran sim, 625 passed, 1 failed (the orders
+test); sim clippy, fmt, lint clean; champion 388/400 v 5, 213/400 v 8. Not run: workspace check, view tests.
+Left: `crates/view/src/bars.rs:129` still uses 2% a point, so a soldier with CON above 43 shows full bars
+too long; use `sim::attributes::might` and change the test at bars.rs:401 (CON 60 is now x2.374). Not
+reviewed.
