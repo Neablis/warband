@@ -120,7 +120,7 @@ pub(crate) fn terrain_report(
         let naive = take(false)?;
         rows.push((archetype.name, commanded, naive));
     }
-    let perf = perf_500(tuning);
+    let perf = perf_500(tuning)?;
     Ok(match format {
         Format::Json => json(&validity, &rows, &perf, fights, seed),
         Format::Text => text(&validity, &rows, &perf, fights, seed),

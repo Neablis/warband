@@ -33,13 +33,14 @@ pub(super) struct StepTimes {
 /// against the same spawns flat, first 600 steps (10 seconds:
 /// the armies meet and the overlay starts filling). Step cost includes commander
 /// cadence decisions, flow fields, blood overlay and the step.
-pub(super) fn perf_500(tuning: &Tuning) -> Perf {
+pub(super) fn perf_500(tuning: &Tuning) -> Result<Perf, String> {
     // Companies deploy in the generator's zones: the river's
     // seed-placed column need not leave the old authored spawn
     // lines dry, and the measure is step cost, not spawn luck.
     let mut spec = ARCHETYPES[0].spec(7);
     spec.size = (120.0, 80.0);
-    let field = generate(&spec, &tuning.terrain).expect("perf field generates");
+    let field = generate(&spec, &tuning.terrain)
+        .map_err(|why| format!("terrain perf: perf field: {why}"))?;
     let mut spawns = Vec::new();
     for (side, zone) in [(Side::Blue, field.deploy_a), (Side::Red, field.deploy_b)] {
         let front = if zone.center.x <= 0.0 { 1.0f32 } else { -1.0 };
@@ -81,11 +82,11 @@ pub(super) fn perf_500(tuning: &Tuning) -> Perf {
     with_terrain.battlefield = Some(spec);
     let (flat, _) = timed(&base, tuning);
     let (terrain, overlay_entries) = timed(&with_terrain, tuning);
-    Perf {
+    Ok(Perf {
         flat,
         terrain,
         overlay_entries,
-    }
+    })
 }
 
 fn timed(scenario: &Scenario, tuning: &Tuning) -> (StepTimes, usize) {
