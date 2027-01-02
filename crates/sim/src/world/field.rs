@@ -31,7 +31,6 @@ impl World {
                     AuraSourceId(f.id.0),
                     f.id,
                     f.abilities,
-                    f.level,
                     Known {
                         book: &self.tuning.library.skills,
                         ids: &f.skills,
@@ -271,7 +270,6 @@ impl World {
         for f in &mut self.fighters {
             f.stats = stats::derive(
                 f.troop,
-                f.level,
                 f.ai_skill,
                 &f.skills,
                 f.abilities,

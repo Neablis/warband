@@ -1100,7 +1100,8 @@ fn stamina_never_goes_negative() {
             .filter(|e| matches!(e, Event::TooTired { .. }))
             .count();
         for f in &mut w.fighters {
-            let mult = sim::power::stat_mult(f.level);
+            let grown = f.abilities.con - sim::stats::class_base(f.troop).con;
+            let mult = sim::attributes::doubling(grown);
             assert!(
                 (0.0..=100.0).contains(&f.stamina),
                 "step {step}: {}",

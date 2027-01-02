@@ -48,10 +48,14 @@ const GOLDEN: [(&str, u32, u64); 8] = [
     ("duel-veteran", 1060, 0xa4bf_605d_8638_0fb9),
     ("duel-master", 871, 0x00e4_c6e6_f7dc_094e),
     ("champions", 621, 0x7f6e_d4b7_dc07_2379),
-    ("one-v-three", 306, 0x1dd0_3820_561f_2c70),
+    // M9 part 3: the level 5 soldier's aura is Charisma 14 now (0.25 of full), where
+    // the level aura gave 0.2. Nothing else about this fight moved.
+    ("one-v-three", 306, 0x389c_d85d_86af_eeb8),
     ("champion-v-ten", 844, 0xa8f3_34f1_69ff_6b6b),
     ("still-v-three", 149, 0x5da9_649c_3c59_396c),
-    ("crowd-500", 118, 0x53d3_6f78_b062_bc44),
+    // M9 part 3: the level 9 champions have the Charisma 20 that carries their
+    // aura, so their nerve and command radius are higher than at Charisma 12.
+    ("crowd-500", 117, 0x27ec_3da1_61ad_0c82),
 ];
 
 /// Steps taken and `state_hash` when the fight is over or out of time.
@@ -103,8 +107,11 @@ fn companies_with_archers_end_in_the_same_state() {
         .expect("the shipped tuning loads");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
     for (name, steps, hash) in [
-        ("company-mixed", 1410, "c92a9aa45edb700e"),
-        ("company-archers-hold", 1060, "6d9b01ed98dbe9d8"),
+        // M9 part 3: level 3 bows have DEX 20 and so draw and move faster, bow melee
+        // no longer grows with level, and level 5 soldiers' auras are Charisma's.
+        ("company-mixed", 1993, "b9c8d2d7227dee9a"),
+        // M9 part 3: the same, for its level 3 bows and level 5 shields.
+        ("company-archers-hold", 1148, "8b211162950d6ce1"),
     ] {
         let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
         let (took, end) = end_of(&file.expand(SEED), tuning.clone());

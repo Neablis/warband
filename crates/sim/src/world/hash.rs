@@ -1,6 +1,7 @@
 //! State hashing, split from `world.rs` for the code-size cap.
 
 use super::*;
+use crate::attributes;
 use crate::breath::VerbState;
 use crate::library::LiveSheet;
 
@@ -89,9 +90,9 @@ pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     if !skills.is_empty() {
         skills.hash(hasher);
     }
-    // Only off the class base, so a default fight hashes as it did before
-    // stats existed. The derived sheet follows from these and the tuning.
-    if *abilities != class_base(*troop) || !modifiers.is_empty() {
+    // Only off what the level places, so a fighter given no scores hashes as it
+    // did before it had any. The derived sheet follows from these and the tuning.
+    if *abilities != attributes::placed(*troop, *level) || !modifiers.is_empty() {
         abilities.hash(hasher);
         for m in modifiers {
             m.field.hash(hasher);

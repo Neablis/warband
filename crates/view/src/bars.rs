@@ -6,9 +6,10 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use sim::attributes::doubling;
 use sim::combat::Event;
 use sim::fighter::{Fighter, FighterId, Stance};
-use sim::power::stat_mult;
+use sim::stats::class_base;
 use sim::world::STEPS_PER_SECOND;
 
 use crate::SimState;
@@ -124,6 +125,12 @@ fn moving_fast(f: &Fighter, tuning: &sim::tuning::Tuning) -> bool {
     f.move_speed > tuning.recovery_max_speed_share * f.stats.walk_speed
 }
 
+/// How much longer than the tuning's pool this fighter's full health and guard
+/// bars stand for: what their CON multiplies them by.
+fn sturdiness(f: &Fighter) -> f32 {
+    doubling(f.abilities.con - class_base(f.troop).con)
+}
+
 /// Whole pixels of a bar to fill. Anything left at all shows one.
 fn filled(value: f32, max: f32) -> f32 {
     if value <= 0.0 || max <= 0.0 {
@@ -142,7 +149,7 @@ fn bar_of(
     hits: &Hits,
 ) -> (Color, f32, f32, f32) {
     let tuning = &sim.world.tuning;
-    let mult = stat_mult(f.level);
+    let mult = sturdiness(f);
     match bar {
         Bar::Back => (Color::srgb_u8(24, 16, 28), LENGTH + 2.0, 9.0, 6.0),
         Bar::Health => (

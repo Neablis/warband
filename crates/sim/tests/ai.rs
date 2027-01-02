@@ -1902,10 +1902,9 @@ fn breath_world(distance: f32, foe_level: u8) -> World {
     w.fighters[1].level = foe_level;
     w.fighters[1].stats = sim::stats::derive(
         w.fighters[1].troop,
-        foe_level,
         0.5,
         &[],
-        sim::stats::class_base(w.fighters[1].troop),
+        sim::attributes::placed(w.fighters[1].troop, foe_level),
         &[],
         &w.tuning,
     );

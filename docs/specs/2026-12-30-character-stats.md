@@ -11,7 +11,7 @@ multishot (count/spread). And a paused character examine panel.
 `crates/sim/src/stats.rs` owns it. A fighter carries `abilities` (the six
 proxies), `modifiers` (gear-shaped deltas), and `stats: DerivedStats` —
 the real sheet combat, bodies, arrows and the AI read. The sheet is
-derived at spawn from class base + level + skills + abilities +
+derived at spawn from class base + skills + abilities +
 modifiers + the tuning in force, and re-derived if the tuning changes
 mid-fight (sandbox sliders keep working live; current health/guard/
 stamina are kept, capped at new maxima).
@@ -47,17 +47,17 @@ Class bases (distinct, so the sheet reads as the troop):
 
 ## Proxy mapping (per point above/below class base)
 
-- **STR** melee health/guard damage +3%, splash share +0.02, splash radius +2%.
-- **DEX** walk/turn +1.5%; quick/heavy windup & recovery steps ÷(1+2%/pt);
+- **STR** melee health/guard damage doubles per 8 points, splash share +0.02, splash radius +2%.
+- **DEX** arrow health/guard damage doubles per 8 points; walk/turn +1.5%; quick/heavy windup & recovery steps ÷(1+2%/pt);
   draw/refire ÷(1+3%/pt); flat spread ÷(1+4%/pt); arrow speed +1%.
-- **CON** max health +3%, max guard +2%, max stamina +3%.
+- **CON** max health and guard double per 8 points.
 - **INT** targeting steps ÷(1+5%/pt); multishot spread ÷(1+3%/pt);
   +1 multishot arrow per full +6.
 - **WIS** reaction steps and arc scatter ÷(1+4%/pt); guard arc +1°; nerve +2%.
 - **CHA** nerve +3%; command radius +5% (base 10 m; derived and shown,
   no rule spends it yet — the placeholder a command system will use).
 
-Level scaling is unchanged (`power::stat_mult` on health/guard/damage).
+A level is only attributes (ADR-005, `attributes`): nothing here reads one.
 
 ## Splash: the answer, then the stats
 
@@ -103,7 +103,7 @@ idea is a new `StatField` (invariant 5).
 - **Per scenario group** (optional RON fields, old files untouched):
   `abilities: Some((str: 18, dex: 12, con: 14, int: 10, wis: 10, cha: 12))`
   and `modifiers: [(field: MultishotCount, add: 2.0, mult: 1.0), …]`.
-  Scores validate 1..30, modifier adds ±1000, mults 0..4.
+  Scores validate 1..999, modifier adds ±1000, mults 0..4.
 - **Per fighter in code**: `Spawn.abilities` / `Spawn.modifiers`.
 - **Not yet**: gear as named items (the scenario `gear:` list still
   refuses, as before), command radius as a rule. The modifier primitive

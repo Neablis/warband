@@ -69,7 +69,7 @@ pub fn sheet_lines(f: &Fighter) -> Vec<String> {
 pub struct ProxyLine {
     pub name: &'static str,
     pub score: i16,
-    /// 0..1 of the 1..30 scale, for a bar.
+    /// 0..1 of the 1..30 scale, for a bar. A higher score fills it.
     pub fill: f32,
     pub moves: &'static str,
 }
@@ -178,7 +178,7 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
     let proxy = |name, score, moves| ProxyLine {
         name,
         score,
-        fill: f32::from(score) / 30.0,
+        fill: (f32::from(score) / 30.0).min(1.0),
         moves,
     };
     let skills = if f.skills.is_empty() {
@@ -216,8 +216,8 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
         ),
         proxies: vec![
             proxy("STR", a.str_, "melee damage, splash"),
-            proxy("DEX", a.dex, "speed, draw, refire, spread"),
-            proxy("CON", a.con, "health, guard, stamina"),
+            proxy("DEX", a.dex, "arrow damage, speed, draw, spread"),
+            proxy("CON", a.con, "health, guard"),
             proxy("INT", a.int, "targeting, multishot"),
             proxy("WIS", a.wis, "reaction, arc accuracy, nerve"),
             proxy("CHA", a.cha, "nerve, command radius"),

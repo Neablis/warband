@@ -47,7 +47,7 @@ fn class_base_abilities_are_neutral_and_reproduce_current_numbers() {
     let tuning = Tuning::default();
     for kind in TroopKind::ALL {
         let base = class_base(kind);
-        let d = derive(kind, 1, 0.2, &[], base, &[], &tuning);
+        let d = derive(kind, 0.2, &[], base, &[], &tuning);
         let row = tuning.class(kind);
         assert_eq!(d.max_health, row.health, "{kind:?} health");
         assert_eq!(d.max_guard, row.guard, "{kind:?} guard");
@@ -74,7 +74,6 @@ fn class_base_abilities_are_neutral_and_reproduce_current_numbers() {
     }
     let archer = derive(
         TroopKind::Archer,
-        1,
         0.2,
         &[],
         class_base(TroopKind::Archer),
@@ -109,7 +108,6 @@ fn abilities_move_the_derived_stats_they_claim_to() {
     let base = class_base(TroopKind::Warrior);
     let strong = derive(
         TroopKind::Warrior,
-        1,
         0.2,
         &[],
         Abilities {
@@ -119,14 +117,13 @@ fn abilities_move_the_derived_stats_they_claim_to() {
         &[],
         &tuning,
     );
-    let plain = derive(TroopKind::Warrior, 1, 0.2, &[], base, &[], &tuning);
+    let plain = derive(TroopKind::Warrior, 0.2, &[], base, &[], &tuning);
     assert!(strong.quick_health_damage > plain.quick_health_damage);
     assert!(strong.heavy_splash_radius > plain.heavy_splash_radius);
 
     let abase = class_base(TroopKind::Archer);
     let deft = derive(
         TroopKind::Archer,
-        1,
         0.2,
         &[],
         Abilities {
@@ -138,7 +135,7 @@ fn abilities_move_the_derived_stats_they_claim_to() {
         &[],
         &tuning,
     );
-    let aplain = derive(TroopKind::Archer, 1, 0.2, &[], abase, &[], &tuning);
+    let aplain = derive(TroopKind::Archer, 0.2, &[], abase, &[], &tuning);
     assert!(deft.draw_steps < aplain.draw_steps, "DEX draws faster");
     assert!(
         deft.refire_steps < aplain.refire_steps,
@@ -186,7 +183,7 @@ fn gear_modifiers_add_then_multiply_with_a_total_cap() {
             mult: 1.0,
         },
     ];
-    let d = derive(TroopKind::Warrior, 1, 0.2, &[], base, &mods, &tuning);
+    let d = derive(TroopKind::Warrior, 0.2, &[], base, &mods, &tuning);
     // (100 + 20) * clamp(3 * 3, 0.5, 2.0) = 240, not 1080.
     assert_eq!(d.max_health, 240.0);
     assert_eq!(d.multishot_count, 5, "counts are capped");
@@ -385,7 +382,7 @@ fn a_scenario_group_may_carry_abilities_and_modifiers() {
     assert_eq!(w.fighters[1].abilities, class_base(TroopKind::Warrior));
     assert!(w.fighters[1].modifiers.is_empty());
     // Out-of-range scores are refused by name.
-    let bad = text.replace("dex: 22", "dex: 99");
+    let bad = text.replace("dex: 22", "dex: 1000");
     let error = ScenarioFile::from_ron(&bad).unwrap_err();
     assert!(error.contains("abilities.dex"), "{error}");
 }
@@ -405,25 +402,20 @@ fn aura_sources_derive_through_stats_and_feed_examine_and_overlay() {
     };
     let tuning = AuraTuning::default();
     let base = class_base(TroopKind::Warrior);
-    // Ordinary rookie: no source. Veteran, charismatic rookie, banner:
-    // same field schema, different rows.
-    assert!(aura_source_for(AuraSourceId(1), FighterId(1), base, 1, none, &tuning).is_none());
-    let veteran = aura_source_for(AuraSourceId(1), FighterId(1), base, 9, none, &tuning)
-        .expect("level recipe");
-    assert_eq!(veteran.kind, AuraSourceKind::Level);
+    // Ordinary soldier: no source. Charismatic one and banner: same field
+    // schema, different rows.
+    assert!(aura_source_for(AuraSourceId(1), FighterId(1), base, none, &tuning).is_none());
     let charismatic = aura_source_for(
         AuraSourceId(2),
         FighterId(2),
         Abilities { cha: 20, ..base },
-        5,
         none,
         &tuning,
     )
     .expect("charisma recipe");
     assert_eq!(charismatic.kind, AuraSourceKind::Charisma);
-    assert_eq!(charismatic.channels, veteran.channels);
     let sources = vec![ResolvedAura {
-        source: veteran,
+        source: charismatic,
         pos: vec2(0.0, 0.0),
         side: Side::Blue,
     }];
@@ -434,7 +426,7 @@ fn aura_sources_derive_through_stats_and_feed_examine_and_overlay() {
     let examine = aura::examine(&affected[0], &sources, vec2(2.0, 0.0), &tuning);
     assert_eq!(examine.latency_ticks, 24);
     assert_eq!(examine.rookie_latency_ticks, 72);
-    assert_eq!(examine.sources[0].kind, AuraSourceKind::Level);
+    assert_eq!(examine.sources[0].kind, AuraSourceKind::Charisma);
 }
 
 fn line_world(leader_level: u8) -> World {
