@@ -67,6 +67,8 @@ pub(super) fn fill_sealed_pockets(
                 } else {
                     match neighbour {
                         Some(TerrainKind::Building) => TerrainKind::Building,
+                        Some(TerrainKind::StoneHall) => TerrainKind::StoneHall,
+                        Some(TerrainKind::Lava) => TerrainKind::Lava,
                         Some(TerrainKind::Deep) => TerrainKind::Deep,
                         Some(TerrainKind::LowWall | TerrainKind::HighWall) => TerrainKind::HighWall,
                         _ => TerrainKind::Rock,
@@ -121,6 +123,8 @@ pub(super) fn road(canvas: &mut Canvas, dice: &mut Dice, anchors: &Anchors, has_
             }
             TerrainKind::Rock
             | TerrainKind::Building
+            | TerrainKind::StoneHall
+            | TerrainKind::Lava
             | TerrainKind::LowWall
             | TerrainKind::HighWall
             | TerrainKind::CavernWall => {
@@ -133,27 +137,37 @@ pub(super) fn road(canvas: &mut Canvas, dice: &mut Dice, anchors: &Anchors, has_
 }
 
 /// Spawn ground: a cleared disc a squad can form on, whatever the
-/// features painted there. Road and bridge through it stay.
+/// features painted there. Road and bridge through it stay. The
+/// company footprint reaches past the disc (archers 4.5 m back, a
+/// 12-wide warrior line 6.6 m to each flank), so blocking kinds in
+/// that rectangle clear too — passable ground there is left as
+/// painted, so a forest deployment still deploys in trees.
 pub(super) fn clear_spawn(canvas: &mut Canvas, at: (i32, i32), ask: &Ask) {
-    let ground = if ask.interior {
-        TerrainKind::CavernFloor
-    } else if ask.town > 0.03 {
-        TerrainKind::Town
-    } else {
-        TerrainKind::Grass
-    };
-    for y in at.1 - 3..=at.1 + 3 {
+    let ground = ask.clear_ground();
+    for y in at.1 - 4..=at.1 + 4 {
         for x in at.0 - 3..=at.0 + 3 {
             let (dx, dy) = (x - at.0, y - at.1);
-            if dx * dx + dy * dy <= 9 {
-                match canvas.get(x, y) {
-                    Some(TerrainKind::Road | TerrainKind::Bridge) => {}
-                    Some(_) => {
-                        canvas.set(x, y, ground);
-                        canvas.set_height(x, y, 0);
-                    }
-                    None => {}
+            let disc = dx * dx + dy * dy <= 9;
+            match canvas.get(x, y) {
+                Some(TerrainKind::Road | TerrainKind::Bridge) => {}
+                Some(kind)
+                    if disc
+                        || matches!(
+                            kind,
+                            TerrainKind::Deep
+                                | TerrainKind::Lava
+                                | TerrainKind::Rock
+                                | TerrainKind::Building
+                                | TerrainKind::StoneHall
+                                | TerrainKind::LowWall
+                                | TerrainKind::HighWall
+                                | TerrainKind::CavernWall
+                        ) =>
+                {
+                    canvas.set(x, y, ground);
+                    canvas.set_height(x, y, 0);
                 }
+                _ => {}
             }
         }
     }
@@ -172,21 +186,17 @@ pub(super) fn clear_objective(canvas: &mut Canvas, at: (i32, i32), ask: &Ask) {
                 canvas.get(x, y),
                 Some(
                     TerrainKind::Building
+                        | TerrainKind::StoneHall
                         | TerrainKind::Rock
                         | TerrainKind::LowWall
                         | TerrainKind::HighWall
                         | TerrainKind::CavernWall
                 )
             ) {
-                canvas.set(
-                    x,
-                    y,
-                    if ask.interior {
-                        TerrainKind::CavernFloor
-                    } else {
-                        TerrainKind::Grass
-                    },
-                );
+                // The locale's floor, or grass/cavern floor as
+                // before locales. Lava, like deep water, is not
+                // cleared: an objective in it is refused by name.
+                canvas.set(x, y, ask.floor);
                 canvas.set_height(x, y, 0);
             }
         }
@@ -201,9 +211,21 @@ mod tests {
     fn ask() -> Ask {
         Ask {
             interior: false,
+            layout: super::super::locale::Layout::Centre,
+            base: TerrainKind::Grass,
+            floor: TerrainKind::Grass,
+            patch: TerrainKind::Mud,
+            cover_kind: TerrainKind::Forest,
             forest: 0.0,
             mountain: 0.0,
             town: 0.0,
+            town_ground: TerrainKind::Town,
+            building: TerrainKind::Building,
+            road: false,
+            walls: false,
+            river: None,
+            scatter: &[],
+            channels: None,
         }
     }
 

@@ -1,10 +1,13 @@
 //! Battlefield generation from attributes (M8 part 3, on part 1's
 //! contracts). A `BattlefieldSpec` is the shape a future overworld
 //! tile will one day supply (M11); M8 hand-authors specs in scenario
-//! files and picks from the archetype table below. `generate` paints
-//! the asked features — river with bridge or ford, mountain ridge
-//! with a pass, forest, town, walls with gaps, cavern chambers with
-//! mouths, a winding road from edge to feature to edge — then judges
+//! files and picks from the archetype table below. A spec may also
+//! ask for a `Locale` — a beach, a dwarf city, a canyon — which is a
+//! recipe row of generic generator parameters (`locale`), never
+//! private code. `generate` paints the asked features — river with
+//! bridge or ford, mountain ridge with a pass, forest, town, walls
+//! with gaps, cavern chambers with mouths, a winding road from edge
+//! to feature to edge, and the coast/ledge/canyon layouts — then judges
 //! the roll: deployments and objective reachable, crossings present
 //! and wide enough, spawn ground legal, road connected, nothing
 //! sealed. A refused roll is re-rolled with the next seed, bounded,
@@ -16,62 +19,22 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-use crate::terrain::{Terrain, TerrainKind};
+use crate::terrain::Terrain;
 use crate::tuning::TerrainTuning;
 
+mod archetypes;
 mod features;
-mod hand;
-
-pub use hand::{SPECIALS, special};
 mod finish;
+mod hand;
+mod locale;
 mod paint;
 mod startup;
 mod validity;
 
+pub use archetypes::{ARCHETYPES, BattlefieldArchetype, archetype};
+pub use hand::{SPECIALS, special};
+pub use locale::{Biome, Locale};
 pub use startup::startup;
-
-/// The ground a battlefield is mostly made of. Identity only: which
-/// kind fills the grid is the one row of data each biome carries, and
-/// features (river, town, walls) paint over it. A new biome is a
-/// variant plus its base kind — the rules never match on it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Biome {
-    #[default]
-    Grassland,
-    Forest,
-    Town,
-    Mountain,
-    Cavern,
-}
-
-impl Biome {
-    pub const ALL: [Biome; 5] = [
-        Biome::Grassland,
-        Biome::Forest,
-        Biome::Town,
-        Biome::Mountain,
-        Biome::Cavern,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Biome::Grassland => "grassland",
-            Biome::Forest => "forest",
-            Biome::Town => "town",
-            Biome::Mountain => "mountain",
-            Biome::Cavern => "cavern",
-        }
-    }
-
-    /// The kind the generator fills the grid with before features.
-    pub fn base_kind(self) -> TerrainKind {
-        match self {
-            Biome::Grassland | Biome::Forest | Biome::Mountain => TerrainKind::Grass,
-            Biome::Town => TerrainKind::Town,
-            Biome::Cavern => TerrainKind::CavernFloor,
-        }
-    }
-}
 
 /// A river across the field, and how it may be crossed. At least one
 /// crossing is the generator's validity bar, not the spec's: a spec
@@ -118,7 +81,9 @@ fn default_size() -> (f32, f32) {
 /// should feel authored. Legend: `.` grass, `,` mud, `~` shallow,
 /// `#` deep water, `T` forest, `^` rock, `=` road, `B` bridge,
 /// `:` town ground, `H` building, `w` low wall, `W` high wall,
-/// `c` cavern floor, `C` cavern wall. Deployments are the west
+/// `c` cavern floor, `C` cavern wall, `s` sand, `*` snow,
+/// `%` marsh, `L` lava, `r` ruin, `A` ancient forest, `D` stone
+/// hall. Deployments are the west
 /// and east centres, the objective the middle, and the same
 /// validity checks judge it as a generated roll.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -143,6 +108,11 @@ pub struct BattlefieldSpec {
     pub size: (f32, f32),
     #[serde(default)]
     pub biome: Biome,
+    /// The place asked for, as a recipe of generator parameters.
+    /// `None` is the field the spec's own numbers describe, exactly
+    /// as before locales; old scenario files load unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<Locale>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub river: Option<RiverSpec>,
     /// Mountain ridge prominence: 0 none, 1 a pass through rock.
@@ -178,6 +148,7 @@ impl Default for BattlefieldSpec {
             seed: 0,
             size: default_size(),
             biome: Biome::default(),
+            locale: None,
             river: None,
             mountain: 0.0,
             forest_density: 0.0,
@@ -356,137 +327,6 @@ pub struct GeneratedBattlefield {
     pub deploy_b: DeployZone,
     pub objective: Vec2,
     pub report: GenerationReport,
-}
-
-/// One named battlefield shape, as data: a spec with the seed left
-/// to the caller. Archetypes carry no code of their own (invariant
-/// 5) — a new one is a row here, and the generator treats every row
-/// through the same painting and validity rules. The seven the M8
-/// plan recommends ship; combinations are specs, not archetypes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct BattlefieldArchetype {
-    pub name: &'static str,
-    pub spec: BattlefieldSpec,
-}
-
-impl BattlefieldArchetype {
-    /// This archetype's spec at a seed.
-    pub fn spec(&self, seed: u64) -> BattlefieldSpec {
-        BattlefieldSpec {
-            seed,
-            ..self.spec.clone()
-        }
-    }
-
-    /// This archetype sized for the armies that will fight on it:
-    /// the same attributes, a field that fits them.
-    pub fn spec_for(&self, seed: u64, army_total: usize, objective_radius: f32) -> BattlefieldSpec {
-        BattlefieldSpec {
-            seed,
-            size: (0.0, 0.0),
-            ..self.spec.clone()
-        }
-        .sized_for(army_total, objective_radius)
-    }
-}
-
-/// The ground every archetype starts from; a row names only what
-/// makes it itself.
-const PLAIN: BattlefieldSpec = BattlefieldSpec {
-    seed: 0,
-    size: (80.0, 80.0),
-    biome: Biome::Grassland,
-    river: None,
-    mountain: 0.0,
-    forest_density: 0.0,
-    town: 0.0,
-    road: false,
-    walls: false,
-    interior: false,
-    hand: None,
-};
-
-const BRIDGE: Option<RiverSpec> = Some(RiverSpec {
-    bridge: true,
-    ford: false,
-    width_metres: 6.0,
-});
-const FORD: Option<RiverSpec> = Some(RiverSpec {
-    bridge: false,
-    ford: true,
-    width_metres: 8.0,
-});
-
-/// The archetype table, in picker order.
-pub const ARCHETYPES: [BattlefieldArchetype; 7] = [
-    BattlefieldArchetype {
-        name: "river_bridge",
-        spec: BattlefieldSpec {
-            river: BRIDGE,
-            forest_density: 0.12,
-            road: true,
-            ..PLAIN
-        },
-    },
-    BattlefieldArchetype {
-        name: "river_ford",
-        spec: BattlefieldSpec {
-            river: FORD,
-            forest_density: 0.15,
-            ..PLAIN
-        },
-    },
-    BattlefieldArchetype {
-        name: "forest",
-        spec: BattlefieldSpec {
-            biome: Biome::Forest,
-            forest_density: 0.45,
-            road: true,
-            ..PLAIN
-        },
-    },
-    BattlefieldArchetype {
-        name: "town",
-        spec: BattlefieldSpec {
-            biome: Biome::Town,
-            forest_density: 0.05,
-            town: 0.6,
-            road: true,
-            ..PLAIN
-        },
-    },
-    BattlefieldArchetype {
-        name: "mountain_pass",
-        spec: BattlefieldSpec {
-            biome: Biome::Mountain,
-            mountain: 0.8,
-            forest_density: 0.15,
-            road: true,
-            ..PLAIN
-        },
-    },
-    BattlefieldArchetype {
-        name: "cavern",
-        spec: BattlefieldSpec {
-            biome: Biome::Cavern,
-            interior: true,
-            ..PLAIN
-        },
-    },
-    BattlefieldArchetype {
-        name: "walled_field",
-        spec: BattlefieldSpec {
-            forest_density: 0.12,
-            road: true,
-            walls: true,
-            ..PLAIN
-        },
-    },
-];
-
-/// An archetype by name, for scenario tooling and the picker.
-pub fn archetype(name: &str) -> Option<&'static BattlefieldArchetype> {
-    ARCHETYPES.iter().find(|archetype| archetype.name == name)
 }
 
 /// Rolls a spec may take before `generate` names it unmakeable.

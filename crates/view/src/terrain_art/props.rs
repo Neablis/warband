@@ -7,12 +7,13 @@ use sim::terrain::TerrainKind;
 
 use super::{Canvas, EAST, NORTH, OUTLINE, Rng, SOUTH, WEST, hash, kind_seed, palette};
 
+mod locales;
 mod masses;
 
+use masses::{ancient_canopy, ancient_tree, house, seal_edges, stone_hall, tree};
 pub use masses::{building_variants, canopy_alpha};
-use masses::{house, seal_edges, tree};
 
-/// Whether this tile carries a prop. Walls, houses, trees and the
+/// Whether this tile carries a prop. Walls, houses, halls, trees and the
 /// bridge rail always stand — a forest tile without its floor and
 /// canopy would show as a bright square in the wood; the rest is
 /// dressing, sparse by hash
@@ -23,9 +24,15 @@ pub fn prop_present(kind: TerrainKind, x: usize, y: usize) -> bool {
         | TerrainKind::LowWall
         | TerrainKind::HighWall
         | TerrainKind::CavernWall
-        | TerrainKind::Bridge => 100,
-        TerrainKind::Forest => 100,
+        | TerrainKind::Bridge
+        | TerrainKind::StoneHall => 100,
+        TerrainKind::Forest | TerrainKind::AncientForest => 100,
         TerrainKind::Rock => 72,
+        TerrainKind::Ruin => 46,
+        TerrainKind::Marsh => 58,
+        TerrainKind::Lava => 34,
+        TerrainKind::Snow => 24,
+        TerrainKind::Sand => 18,
         TerrainKind::Shallow => 34,
         TerrainKind::Mud => 20,
         TerrainKind::Town => 18,
@@ -48,9 +55,14 @@ pub fn prop_size(kind: TerrainKind, px: u32) -> (u32, u32) {
     let tall = matches!(
         kind,
         TerrainKind::Forest
+            | TerrainKind::AncientForest
             | TerrainKind::Building
+            | TerrainKind::StoneHall
             | TerrainKind::HighWall
             | TerrainKind::CavernWall
+            | TerrainKind::Sand
+            | TerrainKind::Snow
+            | TerrainKind::Ruin
     );
     (side, if tall { side * 3 / 2 } else { side })
 }
@@ -66,7 +78,8 @@ pub fn prop(kind: TerrainKind, variant: u16, same: u8, px: u32) -> (u32, u32, Ve
     );
     let mut canvas = Canvas::new(side, height);
     let small = (variant & 0xff) as u8;
-    let mut rng = Rng(u32::from(variant) * 104729 + kind_seed(kind));
+    // A packed building variant is wide; wrap, never overflow.
+    let mut rng = Rng(u32::from(variant).wrapping_mul(104729) + kind_seed(kind));
     match kind {
         TerrainKind::Forest => tree(&mut canvas, &mut rng, small, same),
         TerrainKind::Building => house(&mut canvas, variant, same),
@@ -81,6 +94,13 @@ pub fn prop(kind: TerrainKind, variant: u16, same: u8, px: u32) -> (u32, u32, Ve
         TerrainKind::Town => town_dressing(&mut canvas, small),
         TerrainKind::Road => milestone(&mut canvas),
         TerrainKind::CavernFloor => crystals(&mut canvas, &mut rng),
+        TerrainKind::Sand => locales::palm(&mut canvas, &mut rng, small, same),
+        TerrainKind::Snow => locales::snow_pine(&mut canvas, &mut rng, small, same),
+        TerrainKind::Marsh => locales::marsh_reeds(&mut canvas, &mut rng, small, same),
+        TerrainKind::Lava => locales::lava_spire(&mut canvas, &mut rng, small, same),
+        TerrainKind::Ruin => locales::ruin_columns(&mut canvas, &mut rng, small, same),
+        TerrainKind::AncientForest => ancient_tree(&mut canvas, &mut rng, small, same),
+        TerrainKind::StoneHall => stone_hall(&mut canvas, variant, same),
     }
     (
         u32::try_from(side).unwrap_or(32),
@@ -94,14 +114,26 @@ pub fn prop(kind: TerrainKind, variant: u16, same: u8, px: u32) -> (u32, u32, Ve
 /// stack into one wood. Faded by `canopy_alpha` where troops
 /// stand, so the fight under the leaves stays readable.
 pub fn canopy(variant: u8, same: u8, px: u32) -> (u32, u32, Vec<u8>) {
+    canopy_for(TerrainKind::Forest, variant, same, px)
+}
+
+/// The canopy over one wooded tile, by kind: the common wood's
+/// green crowns or the ancient wood's silver-gold. Other kinds
+/// have no canopy and paint the common wood's, which no caller
+/// asks for — the draw layer only spawns canopy over woods.
+pub fn canopy_for(kind: TerrainKind, variant: u8, same: u8, px: u32) -> (u32, u32, Vec<u8>) {
     let (side, height) = prop_size(TerrainKind::Forest, px);
     let (side, height) = (
         i32::try_from(side).unwrap_or(32),
         i32::try_from(height).unwrap_or(48),
     );
     let mut canvas = Canvas::new(side, height);
-    let mut rng = Rng(u32::from(variant) * 104729 + kind_seed(TerrainKind::Forest) + 0xca40);
-    masses::canopy(&mut canvas, &mut rng, variant, same);
+    let mut rng = Rng(u32::from(variant) * 104729 + kind_seed(kind) + 0xca40);
+    if kind == TerrainKind::AncientForest {
+        ancient_canopy(&mut canvas, &mut rng, variant, same);
+    } else {
+        masses::canopy(&mut canvas, &mut rng, variant, same);
+    }
     (
         u32::try_from(side).unwrap_or(32),
         u32::try_from(height).unwrap_or(48),

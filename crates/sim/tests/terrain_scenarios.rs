@@ -13,7 +13,7 @@ use sim::scenario_file::ScenarioFile;
 use sim::tuning::Tuning;
 use sim::world::World;
 
-const NAMES: [&str; 7] = [
+const NAMES: [&str; 18] = [
     "terrain-river-bridge",
     "terrain-river-ford",
     "terrain-forest",
@@ -21,6 +21,17 @@ const NAMES: [&str; 7] = [
     "terrain-mountain-pass",
     "terrain-cavern",
     "terrain-walled-field",
+    "terrain-beach",
+    "terrain-cliff-race",
+    "terrain-dwarf-city",
+    "terrain-elf-forest",
+    "terrain-marsh-crossing",
+    "terrain-snow-pass",
+    "terrain-desert-ruins",
+    "terrain-volcanic-field",
+    "terrain-harbor-town",
+    "terrain-canyon",
+    "terrain-demon-volcanic",
 ];
 
 #[test]

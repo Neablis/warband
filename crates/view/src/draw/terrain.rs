@@ -134,17 +134,33 @@ pub(crate) fn sync(
                 }
             }
             Some(terrain) => {
-                // Underground, the grass beyond the cavern is not grass.
-                let underground = terrain
-                    .tiles()
+                // Underground, the grass beyond the cavern is not grass;
+                // a snowfield, beach or volcanic field likewise runs
+                // to its own horizon, not a green one.
+                let tiles = terrain.tiles();
+                let share = |wanted: TerrainKind| {
+                    tiles.iter().filter(|kind| **kind == wanted).count() as f32
+                        / tiles.len().max(1) as f32
+                };
+                let underground = tiles
                     .iter()
                     .any(|kind| matches!(kind, TerrainKind::CavernFloor | TerrainKind::CavernWall));
+                let surround_colour = if underground {
+                    Color::srgb(0.13, 0.12, 0.18)
+                } else if share(TerrainKind::Lava) > 0.08 {
+                    // Demon-volcanic: blackened ground to the horizon.
+                    Color::srgb(0.16, 0.13, 0.14)
+                } else if share(TerrainKind::Snow) > 0.4 {
+                    Color::srgb(0.88, 0.91, 0.95)
+                } else if share(TerrainKind::Sand) > 0.4 {
+                    Color::srgb(0.85, 0.75, 0.55)
+                } else if share(TerrainKind::Marsh) > 0.4 {
+                    Color::srgb(0.36, 0.42, 0.26)
+                } else {
+                    Color::WHITE
+                };
                 for mut sprite in &mut surround {
-                    sprite.color = if underground {
-                        Color::srgb(0.13, 0.12, 0.18)
-                    } else {
-                        Color::WHITE
-                    };
+                    sprite.color = surround_colour;
                 }
                 spawn_tiles(terrain, *zoom, &mut commands, &mut art, &mut images);
             }
@@ -348,6 +364,10 @@ fn spawn_tiles(
     let building_variants = terrain_art::building_variants(width, height, |x, y| {
         terrain.at_tile(x, y) == Some(TerrainKind::Building)
     });
+    // Stone halls pack the same way: one facade per joined hall.
+    let hall_variants = terrain_art::building_variants(width, height, |x, y| {
+        terrain.at_tile(x, y) == Some(TerrainKind::StoneHall)
+    });
     for y in 0..height {
         for x in 0..width {
             let Some(kind) = terrain.at_tile(x, y) else {
@@ -400,10 +420,10 @@ fn spawn_tiles(
             .iter()
             .filter(|(_, neighbour)| *neighbour == Some(kind))
             .fold(0u8, |mask, (bit, _)| mask | bit);
-            let variant = if kind == TerrainKind::Building {
-                building_variants[y * width + x]
-            } else {
-                u16::from(look.variant)
+            let variant = match kind {
+                TerrainKind::Building => building_variants[y * width + x],
+                TerrainKind::StoneHall => hall_variants[y * width + x],
+                _ => u16::from(look.variant),
             };
             let picture = Picture::Prop(kind, variant, same, painted);
             let (prop_w, prop_h) = picture.prop_size();
@@ -430,8 +450,8 @@ fn spawn_tiles(
             // stand. Its own component, so the fade touches only
             // canopy sprites; a TerrainPiece too, so a new field
             // clears it with the rest of the ground.
-            if kind == TerrainKind::Forest {
-                let picture = Picture::Canopy(look.variant, same, painted);
+            if matches!(kind, TerrainKind::Forest | TerrainKind::AncientForest) {
+                let picture = Picture::Canopy(kind, look.variant, same, painted);
                 let mut canopy_sprite = Sprite::from_image(art.get(picture, images));
                 canopy_sprite.custom_size = Some(Vec2::new(
                     side_px * prop_w as f32 / f32::from(painted),

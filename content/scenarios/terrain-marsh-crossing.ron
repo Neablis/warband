@@ -1,0 +1,18 @@
+// Marsh crossing — a ford and a causeway through ground that swallows a charge. Slow going off the road; the crossing is the battle.
+// Symmetric companies, level 3: 4 shields, 8 warriors, 6 archers a
+// side. You command blue; red is under its AI commander. Hold the
+// ring uncontested for 30 seconds, or break them.
+(
+    version: 1, line_fight: true,
+    objective: HoldGround(center: (-3.0, -5.0), radius: 6.0, hold_steps: 1800),
+    battlefield: Some((seed: 7, biome: Marshland, locale: Some(MarshCrossing), river: Some((bridge: true, ford: false, width_metres: 6.0)), forest_density: 0.15, road: true)),
+    groups: [
+        (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (-21.0, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors", side: Blue, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (-24.0, 1.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-27.5, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-shields", side: Red, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (21.0, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-warriors", side: Red, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (24.0, 1.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (27.5, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-warriors", slot: 0)),
+)

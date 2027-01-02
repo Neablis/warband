@@ -1,4 +1,4 @@
-//! The grown and built masses (autotiling): a forest and a house,
+//! The grown and built masses (autotiling): forests, a house, a stone hall,
 //! each painted from its neighbour mask so joined tiles form one
 //! wood or one building instead of a grid of stamps. Painted by
 //! `terrain_art`'s canvas and palette.
@@ -18,8 +18,10 @@
 
 mod forest;
 mod house;
+mod stone_hall;
 
 pub use forest::canopy_alpha;
-pub(crate) use forest::{canopy, seal_edges, tree};
+pub(crate) use forest::{ancient_canopy, ancient_tree, canopy, seal_edges, tree};
 pub use house::building_variants;
 pub(crate) use house::house;
+pub(crate) use stone_hall::stone_hall;

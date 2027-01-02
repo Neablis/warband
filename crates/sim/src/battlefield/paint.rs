@@ -1,8 +1,10 @@
 //! Painting one roll of a battlefield (M8 part 3): features laid
-//! down in a fixed order over the biome's base, each from the spec's
-//! numbers and the roll's dice — river with its crossings, mountain
-//! ridge with its pass, forest, town, walls with gaps, cavern
-//! chambers with mouths, and a winding road edge to feature to edge.
+//! down in a fixed order over the biome's or locale recipe's base,
+//! each from the spec's numbers and the roll's dice — river with its
+//! crossings, mountain ridge with its pass, forest, town, walls with
+//! gaps, cavern chambers with mouths, scatter, lava channels, the
+//! coast/ledge/canyon layouts, and a winding road edge to feature
+//! to edge.
 //! Validity is not assumed here; `validity` judges the roll and
 //! `generate` re-rolls a refused one. Construction aims to make
 //! refusal rare: crossings clear their approaches, wall lines carry
@@ -12,10 +14,14 @@
 
 use glam::Vec2;
 
-use super::{BattlefieldSpec, Biome, DeployZone};
+mod ask;
+
+use super::locale::Layout;
+use super::{BattlefieldSpec, DeployZone};
 use crate::dice::Dice;
 use crate::terrain::{Terrain, TerrainKind};
 use crate::tuning::TerrainTuning;
+pub(super) use ask::Ask;
 
 /// One painted roll, before validity judges it.
 pub(super) struct Painted {
@@ -104,7 +110,15 @@ impl Canvas {
 pub(super) fn open_ground(kind: TerrainKind) -> bool {
     matches!(
         kind,
-        TerrainKind::Grass | TerrainKind::Mud | TerrainKind::Forest | TerrainKind::Town
+        TerrainKind::Grass
+            | TerrainKind::Mud
+            | TerrainKind::Forest
+            | TerrainKind::Town
+            | TerrainKind::Sand
+            | TerrainKind::Snow
+            | TerrainKind::Marsh
+            | TerrainKind::Ruin
+            | TerrainKind::AncientForest
     )
 }
 
@@ -204,37 +218,6 @@ pub(super) fn path_tiles(
     out
 }
 
-/// What one roll asks for, with biome implications folded in: a
-/// forest biome is forested even at density 0, a cavern biome is
-/// interior. The spec's own numbers only ever raise these floors.
-pub(super) struct Ask {
-    pub(super) interior: bool,
-    pub(super) forest: f32,
-    pub(super) mountain: f32,
-    pub(super) town: f32,
-}
-
-impl Ask {
-    fn of(spec: &BattlefieldSpec) -> Ask {
-        Ask {
-            interior: spec.interior || spec.biome == Biome::Cavern,
-            forest: spec.forest_density.max(if spec.biome == Biome::Forest {
-                0.35
-            } else {
-                0.0
-            }),
-            mountain: spec.mountain.max(if spec.biome == Biome::Mountain {
-                0.6
-            } else {
-                0.0
-            }),
-            town: spec
-                .town
-                .max(if spec.biome == Biome::Town { 0.55 } else { 0.0 }),
-        }
-    }
-}
-
 /// Where one roll's features sit, decided before any painting, in a
 /// fixed dice order: crossings, pass, town, deployments, objective.
 pub(super) struct Anchors {
@@ -249,10 +232,13 @@ pub(super) struct Anchors {
     pub(super) deploy_a: (i32, i32),
     pub(super) deploy_b: (i32, i32),
     pub(super) objective: (i32, i32),
+    /// Coast layout: which flank the water holds, and the nominal
+    /// shoreline column the beach band follows.
+    pub(super) water_west: bool,
+    pub(super) shore_x: f32,
 }
 
 fn anchors(
-    spec: &BattlefieldSpec,
     rows: &TerrainTuning,
     ask: &Ask,
     width: usize,
@@ -265,29 +251,29 @@ fn anchors(
     let margin = (h * 0.18).clamp(2.0, h * 0.4);
     let bridge_y = between(dice, h * 0.38, h * 0.62);
     let ford_side = if dice.chance(0.5) { 1.0 } else { -1.0 };
-    let ford_y = if spec.river.is_some_and(|r| r.bridge && r.ford) {
+    let ford_y = if ask.river.is_some_and(|r| r.bridge && r.ford) {
         (bridge_y + ford_side * h * 0.28).clamp(margin, h - margin)
     } else {
         between(dice, h * 0.38, h * 0.62)
     };
     // The pass meets the crossing, so a river through a ridge can
     // still be crossed where the road goes.
-    let pass_y = match spec.river {
+    let pass_y = match ask.river {
         Some(river) if river.bridge => bridge_y,
         Some(river) if river.ford => ford_y,
         _ => between(dice, h * 0.38, h * 0.62),
     };
     let town_radius = (0.16 + 0.22 * ask.town) * w.min(h);
     let town_side = if dice.chance(0.5) { 1.0 } else { -1.0 };
-    let river_half = spec
+    let river_half = ask
         .river
         .map_or(0.0, |r| (r.width_metres / rows.tile_metres) / 2.0);
-    let town_cx = if spec.river.is_some() {
+    let town_cx = if ask.river.is_some() {
         (w / 2.0 + town_side * (river_half + town_radius * 0.75 + 2.0)).clamp(3.0, w - 4.0)
     } else {
         (w / 2.0 + between(dice, -w * 0.1, w * 0.1)).clamp(3.0, w - 4.0)
     };
-    let town_center = (
+    let mut town_center = (
         town_cx,
         (h / 2.0 + between(dice, -h * 0.14, h * 0.14)).clamp(3.0, h - 4.0),
     );
@@ -295,7 +281,7 @@ fn anchors(
     // river's reach; the objective is the feature worth holding.
     let mut deploy_a = ((w * 0.22) as i32, (h / 2.0) as i32);
     let mut deploy_b = ((w * 0.78) as i32, (h / 2.0) as i32);
-    if spec.river.is_some() {
+    if ask.river.is_some() {
         let west_bank = (0..height)
             .map(|y| river_line.at(y as f32))
             .fold(w, f32::min)
@@ -307,7 +293,7 @@ fn anchors(
         deploy_a.0 = deploy_a.0.min(west_bank as i32 - 4).max(2);
         deploy_b.0 = deploy_b.0.max(east_bank as i32 + 4).min(width as i32 - 3);
     }
-    let objective = match spec.river {
+    let mut objective = match ask.river {
         Some(river) if river.bridge => (river_line.at(bridge_y) as i32, bridge_y as i32),
         Some(river) if river.ford => (river_line.at(ford_y) as i32, ford_y as i32),
         _ if ask.town > 0.03 => (town_center.0 as i32, town_center.1 as i32),
@@ -317,6 +303,50 @@ fn anchors(
             (h / 2.0 + between(dice, -h * 0.1, h * 0.1)) as i32,
         ),
     };
+    // Layouts place deployments and the objective by their ground.
+    // Centre spends no dice here, so old fields anchor as before.
+    let mut water_west = true;
+    let shore_x = w * 0.20;
+    match ask.layout {
+        Layout::Centre => {}
+        Layout::Coast => {
+            water_west = dice.chance(0.5);
+            let inland = |from_shore: f32| {
+                if water_west {
+                    shore_x + from_shore
+                } else {
+                    w - 1.0 - shore_x - from_shore
+                }
+            };
+            deploy_a = (inland(5.0) as i32, (h / 2.0) as i32);
+            deploy_b = (
+                if water_west { w * 0.82 } else { w * 0.18 } as i32,
+                (h / 2.0) as i32,
+            );
+            if ask.town > 0.03 {
+                town_center.0 = inland(town_radius * 0.75).clamp(3.0, w - 4.0);
+                objective = (town_center.0 as i32, town_center.1 as i32);
+            } else {
+                objective = (inland(w * 0.20) as i32, (h / 2.0) as i32);
+            }
+        }
+        Layout::Ledge => {
+            deploy_a = ((w * 0.22) as i32, (h * 0.32) as i32);
+            deploy_b = ((w * 0.78) as i32, (h * 0.32) as i32);
+            objective = ((w / 2.0) as i32, (h * 0.80) as i32);
+            if ask.town > 0.03 {
+                town_center = (objective.0 as f32, objective.1 as f32);
+            }
+        }
+        Layout::Canyon => {
+            deploy_a = ((w * 0.14) as i32, (h / 2.0) as i32);
+            deploy_b = ((w * 0.86) as i32, (h / 2.0) as i32);
+            objective = ((w / 2.0) as i32, (h / 2.0) as i32);
+            if ask.town > 0.03 {
+                town_center = (w / 2.0, h / 2.0);
+            }
+        }
+    }
     Anchors {
         river_line,
         ridge_line,
@@ -329,24 +359,26 @@ fn anchors(
         deploy_a,
         deploy_b,
         objective,
+        water_west,
+        shore_x,
     }
 }
 
 /// Paints one roll. Deterministic in `seed` and `spec`.
 pub(super) fn paint(spec: &BattlefieldSpec, rows: &TerrainTuning, seed: u64) -> Painted {
     let (width, height) = spec.tile_dims(rows);
-    let ask = Ask::of(spec);
+    let ask = Ask::of(spec, rows);
     let mut dice = Dice::new(seed);
     let base = if ask.interior {
         TerrainKind::CavernWall
     } else {
-        spec.biome.base_kind()
+        ask.base
     };
     let mut canvas = Canvas::new(width, height, base);
-    let mut anchors = anchors(spec, rows, &ask, width, height, &mut dice);
-    paint_features(&mut canvas, &mut dice, spec, &ask, &mut anchors);
+    let mut anchors = anchors(rows, &ask, width, height, &mut dice);
+    paint_features(&mut canvas, &mut dice, &ask, &mut anchors);
     super::finish::fill_sealed_pockets(&mut canvas, rows, &anchors, ask.interior);
-    if spec.road {
+    if ask.road {
         super::finish::road(&mut canvas, &mut dice, &anchors, ask.town > 0.03);
     }
     super::finish::clear_spawn(&mut canvas, anchors.deploy_a, &ask);
@@ -381,13 +413,7 @@ pub(super) fn paint(spec: &BattlefieldSpec, rows: &TerrainTuning, seed: u64) -> 
 /// The feature order: ground and cover first, then the river cuts
 /// through, crossings restore it, walls last among obstacles. The
 /// road and the clearing run after, in `finish`.
-fn paint_features(
-    canvas: &mut Canvas,
-    dice: &mut Dice,
-    spec: &BattlefieldSpec,
-    ask: &Ask,
-    anchors: &mut Anchors,
-) {
+fn paint_features(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &mut Anchors) {
     let small = (canvas.width as f32).min(canvas.height as f32);
     if ask.interior {
         let chambers =
@@ -396,20 +422,23 @@ fn paint_features(
         anchors.deploy_b = chambers.1;
         anchors.objective = chambers.2;
         if ask.forest > 0.0 {
-            super::features::forest(canvas, dice, ask.forest, true);
+            super::features::forest(canvas, dice, ask.forest, ask.cover_kind, true);
         }
         if ask.town > 0.03 {
             let centre = (anchors.objective.0 as f32, anchors.objective.1 as f32);
             let radius = anchors.town_radius.min(small * 0.22);
-            super::features::town(canvas, dice, centre, radius, ask.town, anchors);
+            super::features::town(canvas, dice, centre, radius, ask.town, ask, anchors);
         }
         if ask.mountain > 0.05 {
             super::features::rock_pillars(canvas, dice, ask.mountain);
         }
     } else {
-        super::features::mud_patches(canvas, dice);
+        super::features::mud_patches(canvas, dice, ask.patch);
+        for &(kind, density) in ask.scatter {
+            super::features::scatter(canvas, dice, kind, density);
+        }
         if ask.forest > 0.0 {
-            super::features::forest(canvas, dice, ask.forest, false);
+            super::features::forest(canvas, dice, ask.forest, ask.cover_kind, false);
         }
         if ask.mountain > 0.05 {
             super::features::mountain(
@@ -418,7 +447,17 @@ fn paint_features(
                 &anchors.ridge_line,
                 anchors.pass_y,
                 ask.mountain,
+                ask.floor,
             );
+        }
+        match ask.layout {
+            Layout::Centre => {}
+            Layout::Coast => super::features::coast(canvas, dice, anchors),
+            Layout::Ledge => super::features::ledge(canvas, dice, ask.floor),
+            Layout::Canyon => super::features::canyon(canvas, dice),
+        }
+        if let Some((kind, count)) = ask.channels {
+            super::features::channels(canvas, dice, kind, count, anchors.objective.1);
         }
         if ask.town > 0.03 {
             super::features::town(
@@ -427,11 +466,12 @@ fn paint_features(
                 anchors.town_center,
                 anchors.town_radius,
                 ask.town,
+                ask,
                 anchors,
             );
         }
     }
-    if let Some(river) = &spec.river {
+    if let Some(river) = &ask.river {
         super::features::river_paint(
             canvas,
             &anchors.river_line,
@@ -461,7 +501,7 @@ fn paint_features(
             );
         }
     }
-    if spec.walls {
-        super::features::walls(canvas, dice, spec, ask, anchors);
+    if ask.walls {
+        super::features::walls(canvas, dice, ask, anchors);
     }
 }

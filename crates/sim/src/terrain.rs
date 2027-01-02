@@ -17,8 +17,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::tuning::{TerrainKindRow, TerrainTuning};
 
+mod kind;
 mod overlay;
 
+pub use kind::TerrainKind;
 pub use overlay::{OverlayEntry, OverlayKind, OverlayRow};
 
 /// Metres one discrete elevation level stands for (M8 decision 2's
@@ -46,78 +48,6 @@ pub const HEIGHT_RANGE_SHARE_PER_LEVEL: f32 = 0.10;
 /// and a pit is not disarmed.
 pub fn height_range_mult(levels_above: f32) -> f32 {
     (1.0 + levels_above * HEIGHT_RANGE_SHARE_PER_LEVEL).clamp(0.5, 1.5)
-}
-
-/// One kind of ground. Identity only: the numbers live in its
-/// `TerrainKindRow`, and rules read the row, never the variant. A new
-/// biome or obstacle is a variant here plus a row there.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum TerrainKind {
-    #[default]
-    Grass,
-    Mud,
-    /// Shallow water: a ford.
-    Shallow,
-    /// Deep water.
-    Deep,
-    Forest,
-    /// Rock and mountain ground.
-    Rock,
-    Road,
-    Bridge,
-    /// Town ground between buildings.
-    Town,
-    Building,
-    LowWall,
-    HighWall,
-    CavernFloor,
-    CavernWall,
-}
-
-impl TerrainKind {
-    /// Every kind, in tuning-file order.
-    pub const ALL: [TerrainKind; 14] = [
-        TerrainKind::Grass,
-        TerrainKind::Mud,
-        TerrainKind::Shallow,
-        TerrainKind::Deep,
-        TerrainKind::Forest,
-        TerrainKind::Rock,
-        TerrainKind::Road,
-        TerrainKind::Bridge,
-        TerrainKind::Town,
-        TerrainKind::Building,
-        TerrainKind::LowWall,
-        TerrainKind::HighWall,
-        TerrainKind::CavernFloor,
-        TerrainKind::CavernWall,
-    ];
-
-    /// As written in tuning names, scenario tooling and the view.
-    pub fn name(self) -> &'static str {
-        match self {
-            TerrainKind::Grass => "grass",
-            TerrainKind::Mud => "mud",
-            TerrainKind::Shallow => "shallow",
-            TerrainKind::Deep => "deep",
-            TerrainKind::Forest => "forest",
-            TerrainKind::Rock => "rock",
-            TerrainKind::Road => "road",
-            TerrainKind::Bridge => "bridge",
-            TerrainKind::Town => "town",
-            TerrainKind::Building => "building",
-            TerrainKind::LowWall => "low_wall",
-            TerrainKind::HighWall => "high_wall",
-            TerrainKind::CavernFloor => "cavern_floor",
-            TerrainKind::CavernWall => "cavern_wall",
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<TerrainKind> {
-        TerrainKind::ALL
-            .into_iter()
-            .find(|kind| kind.name() == name)
-    }
 }
 
 /// A tile grid under a battle. Tiles are row-major, `y` rows of

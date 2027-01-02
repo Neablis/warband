@@ -29,9 +29,10 @@ pub(crate) enum Picture {
     /// size. A building's variant packs its whole building, so
     /// joined tiles sample one big house.
     Prop(TerrainKind, u16, u8, u16),
-    /// One forest tile's canopy: variant, neighbour mask, pixel
-    /// size. Drawn over the fighters, faded where they stand.
-    Canopy(u8, u8, u16),
+    /// One wooded tile's canopy: kind (common or ancient wood),
+    /// variant, neighbour mask, pixel size. Drawn over the
+    /// fighters, faded where they stand.
+    Canopy(TerrainKind, u8, u8, u16),
     /// One dynamic overlay tile: kind, strength bucket, variant,
     /// blood joins by direction, pixel size (blood, churned
     /// ground, a placed deck).
@@ -63,7 +64,7 @@ impl Picture {
     pub(super) fn prop_size(self) -> (u32, u32) {
         match self {
             Picture::Prop(kind, _, _, px) => terrain_art::prop_size(kind, u32::from(px)),
-            Picture::Canopy(_, _, px) => terrain_art::prop_size(TerrainKind::Forest, u32::from(px)),
+            Picture::Canopy(kind, _, _, px) => terrain_art::prop_size(kind, u32::from(px)),
             _ => (0, 0),
         }
     }
@@ -120,7 +121,9 @@ fn paint(picture: Picture) -> Image {
         Picture::Prop(kind, variant, same, px) => {
             terrain_art::prop(kind, variant, same, u32::from(px))
         }
-        Picture::Canopy(variant, same, px) => terrain_art::canopy(variant, same, u32::from(px)),
+        Picture::Canopy(kind, variant, same, px) => {
+            terrain_art::canopy_for(kind, variant, same, u32::from(px))
+        }
         Picture::Overlay(kind, bucket, variant, joins, px) => {
             let px = u32::from(px);
             (

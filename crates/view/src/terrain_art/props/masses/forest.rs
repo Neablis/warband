@@ -29,13 +29,30 @@ pub fn canopy_alpha(nearest_metres: f32) -> f32 {
 /// they move over. Exposed south edges get the big trunks; inside
 /// the wood the trunks are slimmer and the undergrowth thicker.
 pub(crate) fn tree(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
+    tree_kind(canvas, rng, variant, same, false);
+}
+
+/// The ancient wood's floor: the same grown mass, silver-barked
+/// and taller-feeling — pale straight trunks, gold ferns, motes
+/// of light. Elf forest, not a recoloured copse: the bark, the
+/// litter and the canopy above all change together.
+pub(crate) fn ancient_tree(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
+    tree_kind(canvas, rng, variant, same, true);
+}
+
+fn tree_kind(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8, ancient: bool) {
     let (w, h) = (canvas.width, canvas.height);
     let joined = same.count_ones();
+    let pick = |common: Rgb, ancient_colour: Rgb| [common, ancient_colour][usize::from(ancient)];
+    let bark = pick([96, 64, 36], [166, 176, 170]);
+    let bark_lit = pick([128, 90, 52], [204, 214, 206]);
+    let bark_dark = pick([66, 42, 24], [128, 138, 136]);
+    let shade_pool = pick([22, 36, 18], [18, 40, 34]);
     // Dappled shade pools on the floor, heavier inside the wood.
     let shade = if joined >= 4 { 7 } else { 4 };
     for _ in 0..shade {
         let (x, y) = (rng.below(w), h / 3 + rng.below(2 * h / 3));
-        canvas.ellipse_alpha(x, y, 5 + rng.below(6), 2 + rng.below(2), [22, 36, 18], 90);
+        canvas.ellipse_alpha(x, y, 5 + rng.below(6), 2 + rng.below(2), shade_pool, 90);
     }
     // A fallen log on some tiles, mossy side up.
     if variant % 5 == 2 {
@@ -52,7 +69,7 @@ pub(crate) fn tree(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
     // Trunks: two or three a tile, placed by variant so a wood is
     // not a plantation grid. Each stands on roots with a lit west
     // face; the south row of the wood grows the thick ones.
-    let thick = if same & SOUTH == 0 { 4 } else { 3 };
+    let thick = if same & SOUTH == 0 { 4 } else { 3 } + i32::from(ancient);
     let trunks = 2 + i32::from(variant % 2);
     for i in 0..trunks {
         let tx = 4 + rng.below(w - 8);
@@ -60,21 +77,21 @@ pub(crate) fn tree(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
         let top = foot - h / 2 - rng.below(h / 4);
         let tw = thick - i32::from(i == trunks - 1 && joined > 0);
         canvas.ellipse_alpha(tx + 2, foot, 6, 2, [20, 32, 16], 110);
-        canvas.rect(tx - tw / 2, top, tw, foot - top, [96, 64, 36]);
-        canvas.rect(tx - tw / 2, top, 1, foot - top, [128, 90, 52]);
-        canvas.rect(tx + tw / 2 - 1, top, 1, foot - top, [66, 42, 24]);
+        canvas.rect(tx - tw / 2, top, tw, foot - top, bark);
+        canvas.rect(tx - tw / 2, top, 1, foot - top, bark_lit);
+        canvas.rect(tx + tw / 2 - 1, top, 1, foot - top, bark_dark);
         // Bark furrows and a root flare at the foot.
         for y in (top + 3..foot - 2).step_by(4) {
-            canvas.put(tx, y, [70, 46, 26]);
+            canvas.put(tx, y, bark_dark);
         }
-        canvas.rect(tx - tw / 2 - 2, foot - 2, tw + 4, 2, [84, 56, 32]);
-        canvas.put(tx - tw / 2 - 3, foot - 1, [84, 56, 32]);
-        canvas.put(tx + tw / 2 + 2, foot - 1, [84, 56, 32]);
+        canvas.rect(tx - tw / 2 - 2, foot - 2, tw + 4, 2, bark_dark);
+        canvas.put(tx - tw / 2 - 3, foot - 1, bark_dark);
+        canvas.put(tx + tw / 2 + 2, foot - 1, bark_dark);
         // A low branch stub reaching out of the trunk.
         if rng.below(2) == 0 {
             let dir = if i % 2 == 0 { 1 } else { -1 };
             for step in 0..5 {
-                canvas.put(tx + dir * (tw / 2 + step), top + 6 - step / 2, [84, 56, 32]);
+                canvas.put(tx + dir * (tw / 2 + step), top + 6 - step / 2, bark_dark);
             }
         }
     }
@@ -83,22 +100,29 @@ pub(crate) fn tree(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
     for _ in 0..6 {
         let (x, y) = (2 + rng.below(w - 4), h / 2 + rng.below(h / 2 - 2));
         for (dx, dy) in [(-3, 0), (-2, -2), (0, -3), (2, -2), (3, 0), (0, -1)] {
-            canvas.put(x + dx, y + dy, [58, 104, 44]);
+            canvas.put(x + dx, y + dy, pick([58, 104, 44], [150, 164, 84]));
         }
-        canvas.put(x, y, [40, 76, 32]);
+        canvas.put(x, y, pick([40, 76, 32], [104, 138, 76]));
     }
     if variant % 3 == 0 {
         // A sapling: thin stem, small bright crown at knee height
         // in picture terms — under the canopy layer, over nothing.
         let x = 4 + rng.below(w - 8);
         let foot = h - 4 - rng.below(6);
-        canvas.rect(x, foot - 9, 2, 9, [96, 64, 36]);
-        canvas.ellipse(x + 1, foot - 12, 5, 4, [66, 118, 48]);
-        canvas.ellipse(x - 1, foot - 14, 3, 2, [92, 146, 62]);
+        canvas.rect(x, foot - 9, 2, 9, bark);
+        canvas.ellipse(x + 1, foot - 12, 5, 4, pick([66, 118, 48], [120, 168, 128]));
+        canvas.ellipse(x - 1, foot - 14, 3, 2, pick([92, 146, 62], [216, 196, 120]));
     }
     // Leaf litter flecks where the light gets in.
     for _ in 0..10 {
-        canvas.put(rng.below(w), h / 3 + rng.below(2 * h / 3), [140, 112, 62]);
+        let litter = pick([140, 112, 62], [216, 196, 120]);
+        canvas.put(rng.below(w), h / 3 + rng.below(2 * h / 3), litter);
+    }
+    if ancient {
+        // Motes drifting in the light between the trunks.
+        for _ in 0..8 {
+            canvas.put(rng.below(w), rng.below(h), [248, 232, 170]);
+        }
     }
 }
 
@@ -110,6 +134,16 @@ pub(crate) fn tree(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
 /// across the seam; the fade, not opacity, is what keeps troops
 /// inside it readable.
 pub fn canopy(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
+    canopy_kind(canvas, rng, variant, same, false);
+}
+
+/// The ancient canopy: silver-green crowns with gold clusters,
+/// the same joined mass and light gaps as the common wood.
+pub fn ancient_canopy(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
+    canopy_kind(canvas, rng, variant, same, true);
+}
+
+fn canopy_kind(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8, ancient: bool) {
     let (w, h) = (canvas.width, canvas.height);
     let joined = same.count_ones();
     // Crowns: one main crown offset by variant, companions beside
@@ -188,7 +222,7 @@ pub fn canopy(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
         crowns.iter().any(|e| in_ellipse(x, y, e, pad))
             && !gaps.iter().any(|e| in_ellipse(x, y, e, -pad))
     };
-    let base: Rgb = [49, 95, 39];
+    let base: Rgb = [[49, 95, 39], [62, 116, 86]][usize::from(ancient)];
     for y in 0..h {
         for x in 0..w {
             if !inside(x, y, 0) {
@@ -220,6 +254,9 @@ pub fn canopy(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
             let lit = x < cx && y < cy;
             canvas.put(x, y, scale(base, if lit { 1.5 } else { 1.22 }));
         }
+    }
+    if ancient {
+        ancient_clusters(canvas, rng, &inside);
     }
     for _ in 0..5 {
         let (bx, by) = (rng.below(w), rng.below(h));
@@ -264,6 +301,20 @@ pub(crate) fn seal_edges(canvas: &mut Canvas, same: u8, colour: Rgb) {
     if same & WEST != 0 {
         for y in 0..h {
             seal(canvas, 0, y);
+        }
+    }
+}
+
+/// Gold blossom clusters and silvered leaf tips in the ancient
+/// canopy, only where leaves already are.
+fn ancient_clusters(canvas: &mut Canvas, rng: &mut Rng, inside: &impl Fn(i32, i32, i32) -> bool) {
+    let (w, h) = (canvas.width, canvas.height);
+    for (count, colour) in [(22, [232, 198, 104]), (14, [206, 226, 206])] {
+        for _ in 0..count {
+            let (x, y) = (rng.below(w), rng.below(h));
+            if inside(x, y, 0) {
+                canvas.put(x, y, colour);
+            }
         }
     }
 }

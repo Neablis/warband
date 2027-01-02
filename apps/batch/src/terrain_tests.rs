@@ -151,3 +151,18 @@ fn the_quiet_cutoff_does_not_stop_an_objective_capture() {
     assert_eq!(stalemate.winner, None);
     assert_eq!(stalemate.steps, QUIET_STEPS);
 }
+
+/// The measure reads the archetype table, not a list of its own:
+/// every archetype in the table — the locale rows included, as
+/// they land — makes a measured scenario under its own name, so
+/// a new archetype is measured without touching this file.
+#[test]
+fn every_archetype_makes_a_measured_scenario() {
+    let tuning = Tuning::default();
+    for archetype in ARCHETYPES {
+        let scenario = archetype_scenario(&archetype, &tuning, 7)
+            .unwrap_or_else(|why| panic!("{}: {why}", archetype.name));
+        assert_eq!(scenario.name, format!("terrain-{}", archetype.name));
+        assert_eq!(scenario.spawns.len(), 44, "{} companies", archetype.name);
+    }
+}

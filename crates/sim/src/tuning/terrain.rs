@@ -89,6 +89,16 @@ pub struct TerrainTuning {
     pub high_wall: TerrainKindRow,
     pub cavern_floor: TerrainKindRow,
     pub cavern_wall: TerrainKindRow,
+    pub sand: TerrainKindRow,
+    pub snow: TerrainKindRow,
+    pub marsh: TerrainKindRow,
+    /// Blocks movement only; lava damage is a future primitive.
+    pub lava: TerrainKindRow,
+    pub ruin: TerrainKindRow,
+    /// The forest row's values: identity differs, numbers do not.
+    pub ancient_forest: TerrainKindRow,
+    /// The building row's values: identity differs, numbers do not.
+    pub stone_hall: TerrainKindRow,
 }
 
 impl Default for TerrainTuning {
@@ -117,6 +127,13 @@ pub(super) fn default_terrain() -> TerrainTuning {
         high_wall: TerrainKindRow::new(0.0, true, true, true, 0.6, 3.0),
         cavern_floor: TerrainKindRow::new(1.0, false, false, false, 0.0, 0.0),
         cavern_wall: TerrainKindRow::new(0.0, true, true, true, 0.6, 4.0),
+        sand: TerrainKindRow::new(0.85, false, false, false, 0.0, 0.0),
+        snow: TerrainKindRow::new(0.7, false, false, false, 0.0, 0.0),
+        marsh: TerrainKindRow::new(0.45, false, false, false, 0.2, 0.0),
+        lava: TerrainKindRow::new(0.0, true, false, false, 0.0, 0.0),
+        ruin: TerrainKindRow::new(0.7, false, false, false, 0.35, 0.0),
+        ancient_forest: TerrainKindRow::new(0.75, false, false, false, 0.4, 0.0),
+        stone_hall: TerrainKindRow::new(0.0, true, true, true, 0.6, 4.0),
     }
 }
 
@@ -139,6 +156,13 @@ impl TerrainTuning {
             TerrainKind::HighWall => &self.high_wall,
             TerrainKind::CavernFloor => &self.cavern_floor,
             TerrainKind::CavernWall => &self.cavern_wall,
+            TerrainKind::Sand => &self.sand,
+            TerrainKind::Snow => &self.snow,
+            TerrainKind::Marsh => &self.marsh,
+            TerrainKind::Lava => &self.lava,
+            TerrainKind::Ruin => &self.ruin,
+            TerrainKind::AncientForest => &self.ancient_forest,
+            TerrainKind::StoneHall => &self.stone_hall,
         }
     }
 
@@ -173,7 +197,7 @@ impl TerrainTuning {
 /// table by `fields`. The three numbers of each kind have sliders;
 /// the three blocking flags are shape, not numbers, and have none
 /// (the aura banner flag's precedent).
-pub(super) static TERRAIN_FIELDS: [Field; 43] = [
+pub(super) static TERRAIN_FIELDS: [Field; 64] = [
     real!(0.5, 10.0, terrain.tile_metres),
     real!(0.0, 3.0, terrain.grass.move_mult),
     real!(0.0, 1.0, terrain.grass.cover),
@@ -217,4 +241,25 @@ pub(super) static TERRAIN_FIELDS: [Field; 43] = [
     real!(0.0, 3.0, terrain.cavern_wall.move_mult),
     real!(0.0, 1.0, terrain.cavern_wall.cover),
     real!(0.0, 20.0, terrain.cavern_wall.height),
+    real!(0.0, 3.0, terrain.sand.move_mult),
+    real!(0.0, 1.0, terrain.sand.cover),
+    real!(0.0, 20.0, terrain.sand.height),
+    real!(0.0, 3.0, terrain.snow.move_mult),
+    real!(0.0, 1.0, terrain.snow.cover),
+    real!(0.0, 20.0, terrain.snow.height),
+    real!(0.0, 3.0, terrain.marsh.move_mult),
+    real!(0.0, 1.0, terrain.marsh.cover),
+    real!(0.0, 20.0, terrain.marsh.height),
+    real!(0.0, 3.0, terrain.lava.move_mult),
+    real!(0.0, 1.0, terrain.lava.cover),
+    real!(0.0, 20.0, terrain.lava.height),
+    real!(0.0, 3.0, terrain.ruin.move_mult),
+    real!(0.0, 1.0, terrain.ruin.cover),
+    real!(0.0, 20.0, terrain.ruin.height),
+    real!(0.0, 3.0, terrain.ancient_forest.move_mult),
+    real!(0.0, 1.0, terrain.ancient_forest.cover),
+    real!(0.0, 20.0, terrain.ancient_forest.height),
+    real!(0.0, 3.0, terrain.stone_hall.move_mult),
+    real!(0.0, 1.0, terrain.stone_hall.cover),
+    real!(0.0, 20.0, terrain.stone_hall.height),
 ];

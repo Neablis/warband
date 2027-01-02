@@ -15,11 +15,15 @@ use sim::terrain::TerrainKind;
 
 use crate::figure::Rgb;
 
+mod locales;
 mod overlay;
 mod props;
+mod textures;
 
 pub use overlay::{JOIN_DIRS, POOL_JOIN_BUCKET, bucket as overlay_bucket, overlay};
-pub use props::{building_variants, canopy, canopy_alpha, prop, prop_present, prop_size};
+pub use props::{
+    building_variants, canopy, canopy_alpha, canopy_for, prop, prop_present, prop_size,
+};
 
 /// How many texture variants one kind cycles through across a field,
 /// so a meadow is not one stamp repeated.
@@ -100,6 +104,31 @@ fn palette(kind: TerrainKind) -> Palette {
         TerrainKind::HighWall => ([112, 106, 98], [86, 80, 74], [140, 134, 124], [66, 62, 58]),
         TerrainKind::CavernFloor => ([76, 72, 86], [56, 52, 68], [98, 94, 110], [122, 222, 222]),
         TerrainKind::CavernWall => ([54, 50, 64], [38, 36, 48], [76, 72, 90], [28, 26, 36]),
+        // Locale kinds (terrain locales): each place keeps its
+        // own ground, so a beach, a snow pass and a dwarf hall
+        // never read as recoloured grass, rock or town.
+        TerrainKind::Sand => (
+            [222, 196, 140],
+            [196, 164, 104],
+            [244, 226, 178],
+            [250, 240, 226],
+        ),
+        TerrainKind::Snow => (
+            [230, 237, 244],
+            [194, 208, 226],
+            [250, 252, 255],
+            [164, 194, 224],
+        ),
+        TerrainKind::Marsh => ([92, 104, 62], [62, 74, 42], [124, 136, 84], [70, 128, 122]),
+        TerrainKind::Lava => ([50, 40, 42], [26, 24, 32], [80, 62, 64], [255, 122, 36]),
+        TerrainKind::Ruin => (
+            [140, 132, 114],
+            [102, 96, 80],
+            [170, 162, 142],
+            [96, 128, 72],
+        ),
+        TerrainKind::AncientForest => ([44, 74, 60], [30, 56, 44], [74, 112, 88], [216, 184, 96]),
+        TerrainKind::StoneHall => ([80, 86, 100], [52, 58, 72], [112, 120, 136], [232, 176, 72]),
     };
     Palette {
         base,
@@ -171,190 +200,28 @@ fn texture(canvas: &mut Canvas, look: TileLook, pal: Palette) {
     }
     let mut rng = Rng(seed);
     match look.kind {
-        TerrainKind::Grass | TerrainKind::Forest => tufts(canvas, look, pal, &mut rng),
-        TerrainKind::Mud => mud_texture(canvas, look, pal, &mut rng),
-        TerrainKind::Shallow | TerrainKind::Deep => water_texture(canvas, look, pal, &mut rng),
-        TerrainKind::Rock | TerrainKind::CavernWall => strata(canvas, look, pal, &mut rng),
-        TerrainKind::Road => road_texture(canvas, look, pal, &mut rng),
-        TerrainKind::Bridge => bridge_texture(canvas, look, pal, &mut rng),
-        TerrainKind::Town | TerrainKind::Building => cobbles(canvas, look, pal, &mut rng),
-        TerrainKind::LowWall | TerrainKind::HighWall => wall_foot(canvas, look, pal, &mut rng),
-        TerrainKind::CavernFloor => cavern_floor_texture(canvas, look, pal, &mut rng),
-    }
-}
-
-fn tufts(canvas: &mut Canvas, look: TileLook, pal: Palette, rng: &mut Rng) {
-    let side = canvas.width;
-    for _ in 0..14 {
-        let (x, y) = (rng.below(side - 2), rng.below(side - 2) + 1);
-        canvas.put(x, y, pal.light);
-        canvas.put(x + 1, y, pal.light);
-        canvas.put(x, y - 1, pal.light);
-    }
-    if look.kind == TerrainKind::Forest {
-        // Leaf litter under the trees.
-        for _ in 0..8 {
-            let (x, y) = (rng.below(side - 3), rng.below(side - 1));
-            canvas.rect(x, y, 3, 1, pal.accent);
+        TerrainKind::Grass | TerrainKind::Forest => textures::tufts(canvas, look, pal, &mut rng),
+        TerrainKind::Mud => textures::mud_texture(canvas, look, pal, &mut rng),
+        TerrainKind::Shallow | TerrainKind::Deep => {
+            textures::water_texture(canvas, look, pal, &mut rng)
         }
-    } else {
-        // Worn patches and the odd flower, sparse enough to
-        // stay grass.
-        for _ in 0..3 {
-            let (x, y) = (rng.below(side), rng.below(side));
-            canvas.ellipse(x, y, 4, 2, pal.dark);
+        TerrainKind::Rock | TerrainKind::CavernWall => {
+            textures::strata(canvas, look, pal, &mut rng)
         }
-        for _ in 0..3 {
-            let (x, y) = (rng.below(side), rng.below(side));
-            canvas.put(x, y, pal.accent);
+        TerrainKind::Road => textures::road_texture(canvas, look, pal, &mut rng),
+        TerrainKind::Bridge => textures::bridge_texture(canvas, look, pal, &mut rng),
+        TerrainKind::Town | TerrainKind::Building => textures::cobbles(canvas, look, pal, &mut rng),
+        TerrainKind::LowWall | TerrainKind::HighWall => {
+            textures::wall_foot(canvas, look, pal, &mut rng)
         }
-    }
-}
-
-fn mud_texture(canvas: &mut Canvas, _look: TileLook, pal: Palette, rng: &mut Rng) {
-    let side = canvas.width;
-    for _ in 0..5 {
-        let (x, y) = (rng.below(side), rng.below(side));
-        canvas.ellipse(x, y, 4 + rng.below(4), 2 + rng.below(2), pal.dark);
-    }
-    // One puddle catching the sky.
-    let (x, y) = (6 + rng.below(side - 12), 6 + rng.below(side - 12));
-    canvas.ellipse(x, y, 5, 3, pal.accent);
-    canvas.ellipse(x - 1, y - 1, 2, 1, [168, 196, 204]);
-}
-
-fn water_texture(canvas: &mut Canvas, look: TileLook, pal: Palette, rng: &mut Rng) {
-    let side = canvas.width;
-    // Wave dashes, staggered by row so the water moves
-    // sideways in the eye even standing still.
-    let rows = if look.kind == TerrainKind::Shallow {
-        5
-    } else {
-        4
-    };
-    for row in 0..rows {
-        let y = 3 + row * (side - 6) / rows.max(1);
-        let start = rng.below(10);
-        let mut x = start;
-        while x < side - 4 {
-            canvas.rect(x, y, 4, 1, pal.light);
-            x += 9 + rng.below(6);
-        }
-    }
-    if look.kind == TerrainKind::Deep {
-        for _ in 0..3 {
-            let (x, y) = (rng.below(side), rng.below(side));
-            canvas.put(x, y, pal.accent);
-        }
-    }
-}
-
-fn strata(canvas: &mut Canvas, _look: TileLook, pal: Palette, rng: &mut Rng) {
-    let side = canvas.width;
-    // Strata bands at fixed heights, so courses line up across
-    // tile seams, and a crack or two for variation.
-    for y in [6, 13, 20, 27] {
-        if y < side {
-            canvas.rect(0, y, side, 1, pal.dark);
-        }
-    }
-    for _ in 0..2 {
-        let (mut x, mut y) = (rng.below(side), 0);
-        while y < side {
-            canvas.put(x, y, pal.accent);
-            x = (x + rng.below(3) - 1).clamp(0, side - 1);
-            y += 1;
-        }
-    }
-    canvas.rect(0, 0, side, 2, pal.light);
-}
-
-fn road_texture(canvas: &mut Canvas, look: TileLook, pal: Palette, rng: &mut Rng) {
-    let side = canvas.width;
-    // Wheel ruts along the road's own direction, read from
-    // where the road continues; a crossroads gets neither.
-    let along_x = matches!(look.edges[1], Some(TerrainKind::Road))
-        || matches!(look.edges[3], Some(TerrainKind::Road));
-    let along_y = matches!(look.edges[0], Some(TerrainKind::Road))
-        || matches!(look.edges[2], Some(TerrainKind::Road));
-    if along_x != along_y {
-        for off in [side / 3, 2 * side / 3] {
-            if along_x {
-                canvas.rect(0, off, side, 2, pal.dark);
-            } else {
-                canvas.rect(off, 0, 2, side, pal.dark);
-            }
-        }
-    }
-    for _ in 0..6 {
-        let (x, y) = (rng.below(side - 1), rng.below(side - 1));
-        canvas.rect(x, y, 2, 1, pal.accent);
-    }
-}
-
-fn bridge_texture(canvas: &mut Canvas, look: TileLook, pal: Palette, rng: &mut Rng) {
-    let side = canvas.width;
-    // Planks across the crossing: seams run across the way
-    // over, so the deck itself points across the river.
-    let along_x = matches!(look.edges[1], Some(TerrainKind::Bridge))
-        || matches!(look.edges[3], Some(TerrainKind::Bridge));
-    let mut at = 3;
-    while at < side {
-        if along_x {
-            canvas.rect(at, 0, 1, side, pal.dark);
-        } else {
-            canvas.rect(0, at, side, 1, pal.dark);
-        }
-        at += 5;
-    }
-    for _ in 0..8 {
-        let (x, y) = (rng.below(side), rng.below(side));
-        canvas.put(x, y, pal.accent);
-    }
-}
-
-fn cobbles(canvas: &mut Canvas, _look: TileLook, pal: Palette, _rng: &mut Rng) {
-    let side = canvas.width;
-    // Cobbles in offset courses.
-    let course = (side / 6).max(3);
-    let mut y = 0;
-    let mut row = 0;
-    while y < side {
-        canvas.rect(0, y, side, 1, pal.dark);
-        let mut x = if row % 2 == 0 { 0 } else { course / 2 };
-        while x < side {
-            canvas.rect(x, y, 1, course, pal.dark);
-            x += course;
-        }
-        y += course;
-        row += 1;
-    }
-}
-
-fn wall_foot(canvas: &mut Canvas, _look: TileLook, pal: Palette, rng: &mut Rng) {
-    let side = canvas.width;
-    // Trodden dirt at the wall's foot; the wall is the prop.
-    for _ in 0..6 {
-        let (x, y) = (rng.below(side), rng.below(side));
-        canvas.ellipse(x, y, 3, 2, pal.dark);
-    }
-}
-
-fn cavern_floor_texture(canvas: &mut Canvas, look: TileLook, pal: Palette, rng: &mut Rng) {
-    let side = canvas.width;
-    for _ in 0..2 {
-        let (mut x, mut y) = (rng.below(side), rng.below(side / 2));
-        for _ in 0..10 {
-            canvas.put(x, y, pal.dark);
-            x = (x + rng.below(3) - 1).clamp(0, side - 1);
-            y = (y + 1).min(side - 1);
-        }
-    }
-    if look.variant == 3 {
-        // A crystal glint in the floor.
-        let (x, y) = (rng.below(side), rng.below(side));
-        canvas.put(x, y, pal.accent);
-        canvas.put(x + 1, y, pal.accent);
+        TerrainKind::CavernFloor => textures::cavern_floor_texture(canvas, look, pal, &mut rng),
+        TerrainKind::Sand => locales::sand_texture(canvas, look, pal, &mut rng),
+        TerrainKind::Snow => locales::snow_texture(canvas, look, pal, &mut rng),
+        TerrainKind::Marsh => locales::marsh_texture(canvas, look, pal, &mut rng),
+        TerrainKind::Lava => locales::lava_texture(canvas, look, pal, &mut rng),
+        TerrainKind::Ruin => locales::ruin_texture(canvas, look, pal, &mut rng),
+        TerrainKind::AncientForest => locales::ancient_forest_texture(canvas, look, pal, &mut rng),
+        TerrainKind::StoneHall => locales::stone_hall_texture(canvas, look, pal, &mut rng),
     }
 }
 
@@ -418,6 +285,27 @@ fn meeting(kind: TerrainKind, other: TerrainKind) -> (Rgb, Option<Rgb>) {
         && !matches!(other, TerrainKind::Road | TerrainKind::Bridge)
     {
         // A road keeps its edge against the field.
+        (palette(other).base, Some(palette(kind).dark))
+    } else if kind == TerrainKind::Sand && is_water(other) {
+        // Wet sand darkens toward the waterline.
+        ([198, 168, 112], Some([240, 248, 244]))
+    } else if kind == TerrainKind::Lava && other != TerrainKind::Lava {
+        // Cooled black crust where the flow stops, with a last
+        // glow in the seam.
+        (palette(kind).dark, Some(palette(kind).accent))
+    } else if other == TerrainKind::Lava {
+        // Scorched ground at the flow's edge.
+        ([74, 58, 48], None)
+    } else if kind == TerrainKind::Snow && other != TerrainKind::Snow {
+        // Snow thins and dirties at its edge.
+        ([206, 216, 228], None)
+    } else if kind == TerrainKind::Marsh && is_water(other) {
+        // The marsh pools into open water.
+        (palette(kind).accent, Some([170, 214, 204]))
+    } else if matches!(kind, TerrainKind::StoneHall | TerrainKind::Ruin)
+        && !matches!(other, TerrainKind::StoneHall | TerrainKind::Ruin)
+    {
+        // Built stone keeps a shadowed foot against open ground.
         (palette(other).base, Some(palette(kind).dark))
     } else if kind == TerrainKind::CavernFloor && other == TerrainKind::CavernWall {
         // Shadow pooled at the cavern wall's foot.
@@ -723,6 +611,8 @@ mod tests {
             TerrainKind::HighWall,
             TerrainKind::CavernWall,
             TerrainKind::Bridge,
+            TerrainKind::StoneHall,
+            TerrainKind::AncientForest,
         ] {
             assert_eq!(count(kind), 1600, "{kind:?} sometimes missing");
         }
@@ -731,6 +621,18 @@ mod tests {
             assert!((40..480).contains(&n), "{kind:?} dressing on {n}/1600");
         }
         assert!(count(TerrainKind::Forest) > 1200, "forest without trees");
+        // Locale dressing: palms and pines sparse, reeds and
+        // ruin columns common, never a solid stamp.
+        for (kind, low, high) in [
+            (TerrainKind::Sand, 100, 600),
+            (TerrainKind::Snow, 150, 700),
+            (TerrainKind::Marsh, 500, 1300),
+            (TerrainKind::Lava, 250, 900),
+            (TerrainKind::Ruin, 700, 1400),
+        ] {
+            let n = count(kind);
+            assert!((low..high).contains(&n), "{kind:?} dressing on {n}/1600");
+        }
     }
 
     fn pixel(data: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
@@ -883,6 +785,130 @@ mod tests {
         // width, with no per-tile gable peaks breaking it.
         let ridge_gaps = (8..gw - 8).filter(|&x| sheet[3 * gw + x][3] == 0).count();
         assert_eq!(ridge_gaps, 0, "the roof breaks at tile seams");
+    }
+
+    #[test]
+    fn locale_kinds_carry_their_signatures() {
+        let has = |data: &[u8], colour: [u8; 4]| data.chunks(4).any(|p| p == colour);
+        // Lava glows from its cracks; obsidian spires stand on it.
+        let lava = tile(look(TerrainKind::Lava), 32);
+        assert!(has(&lava, [255, 205, 80, 255]), "lava has no hot heart");
+        assert!(has(&lava, [255, 150, 48, 255]), "lava cracks do not glow");
+        let spire = prop(TerrainKind::Lava, 1, EAST | WEST, 32).2;
+        assert!(has(&spire, [52, 54, 68, 255]), "no obsidian facet");
+        // Snow is bright with blue shadow; sand carries shells.
+        let snow = tile(look(TerrainKind::Snow), 32);
+        assert!(has(&snow, [255, 255, 255, 255]), "snow has no lit drift");
+        let sand = tile(look(TerrainKind::Sand), 32);
+        assert!(has(&sand, [250, 240, 226, 255]), "sand has no shells");
+        // Wet sand against water differs from dry dune sand.
+        let mut wet = look(TerrainKind::Sand);
+        wet.edges[3] = Some(TerrainKind::Deep);
+        assert_ne!(sand, tile(wet, 32), "shore sand is dune sand");
+        // Marsh pools; ruin is mossy broken stone.
+        let marsh = tile(look(TerrainKind::Marsh), 32);
+        assert!(has(&marsh, [70, 128, 122, 255]), "marsh has no pools");
+        let ruin = prop(TerrainKind::Ruin, 0, EAST | WEST, 32).2;
+        assert!(painted(&ruin) > 200, "ruin columns are wisps");
+        // The ancient wood is silver and gold, over and under:
+        // floor trunks pale, canopy unlike the common wood's.
+        let floor = prop(TerrainKind::AncientForest, 1, EAST | WEST, 32).2;
+        assert!(has(&floor, [166, 176, 170, 255]), "no silver bark");
+        let all = NORTH | EAST | SOUTH | WEST | NORTH_EAST | SOUTH_EAST | SOUTH_WEST | NORTH_WEST;
+        let ancient = canopy_for(TerrainKind::AncientForest, 5, all, 32);
+        let common = canopy(5, all, 32);
+        assert_ne!(ancient.2, common.2, "ancient canopy is common canopy");
+        assert!(
+            has(&ancient.2, [232, 198, 104, 255]),
+            "ancient canopy has no gold"
+        );
+        // Joined ancient canopy seals its edges like the wood.
+        let (cw, ch) = (ancient.0 as usize, ancient.1 as usize);
+        for (x, y) in [(0, ch / 2), (cw - 1, ch / 2), (cw / 2, 0)] {
+            assert_eq!(
+                pixel(&ancient.2, cw, x, y)[3],
+                255,
+                "ancient canopy gap {x},{y}"
+            );
+        }
+        // Tall locale props stand over their tile.
+        for kind in [
+            TerrainKind::Sand,
+            TerrainKind::Snow,
+            TerrainKind::Ruin,
+            TerrainKind::AncientForest,
+            TerrainKind::StoneHall,
+        ] {
+            assert_eq!(prop(kind, 0, 0, 32).1, 48, "{kind:?} is not tall");
+        }
+        assert_eq!(prop(TerrainKind::Marsh, 0, 0, 32).1, 32);
+        assert_eq!(prop(TerrainKind::Lava, 0, 0, 32).1, 32);
+        // Neighbour masks change the locale props: a palm leans,
+        // reeds reach, spires join, columns continue.
+        for kind in [
+            TerrainKind::Sand,
+            TerrainKind::Marsh,
+            TerrainKind::Lava,
+            TerrainKind::Ruin,
+        ] {
+            assert_ne!(
+                prop(kind, 1, 0, 32).2,
+                prop(kind, 1, EAST, 32).2,
+                "{kind:?} ignores its neighbours"
+            );
+        }
+    }
+
+    #[test]
+    fn a_joined_stone_hall_paints_as_one_fortress() {
+        // A 3x2 hall composited as the game stacks it: one great
+        // door near the centre, rune-gold on the facade, and a
+        // parapet crest continuous across the seams.
+        let variants = building_variants(3, 2, |_, _| true);
+        let (tw, th) = (32usize, 48usize);
+        let (gw, gh) = (3 * tw, 2 * tw + th - tw);
+        let mut sheet = vec![[0u8; 4]; gw * gh];
+        for row in 0..2 {
+            for col in 0..3 {
+                let same = NORTH | EAST | SOUTH | WEST;
+                let (_, _, data) = prop(TerrainKind::StoneHall, variants[row * 3 + col], same, 32);
+                let top = (1 - row) * tw;
+                for y in 0..th {
+                    for x in 0..tw {
+                        let px = pixel(&data, tw, x, y);
+                        if px[3] == 255 {
+                            sheet[(top + y) * gw + col * tw + x] = px;
+                        }
+                    }
+                }
+            }
+        }
+        let door = [46, 40, 44, 255];
+        let door_cols: Vec<usize> = (0..gw)
+            .filter(|&x| (gh - 12..gh - 3).any(|y| sheet[y * gw + x] == door))
+            .collect();
+        assert!(!door_cols.is_empty(), "the hall has no great door");
+        let span = door_cols.last().unwrap() - door_cols.first().unwrap();
+        assert!(span <= 18, "doors span {span} columns: a terrace of halls");
+        let centre = (door_cols.first().unwrap() + door_cols.last().unwrap()) / 2;
+        assert!(
+            centre.abs_diff(gw / 2) <= 6,
+            "door at {centre}, hall centre {}",
+            gw / 2
+        );
+        let runes = sheet
+            .iter()
+            .filter(|p| **p == [255, 150, 60, 255] || **p == [238, 186, 84, 255])
+            .count();
+        assert!(runes >= 8, "only {runes} rune pixels on the facade");
+        // The facade reaches both joined edges without a seam gap.
+        let mid = gh - 10;
+        // The facade stands inside a small margin, then runs
+        // unbroken across every tile seam to the far margin.
+        assert_eq!(sheet[mid * gw + 2][3], 255, "hall west edge gap");
+        assert_eq!(sheet[mid * gw + gw - 3][3], 255, "hall east edge gap");
+        let facade_gaps = (2..gw - 2).filter(|&x| sheet[mid * gw + x][3] == 0).count();
+        assert_eq!(facade_gaps, 0, "the facade breaks at tile seams");
     }
 
     #[test]
