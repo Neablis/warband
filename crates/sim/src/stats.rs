@@ -63,7 +63,7 @@ pub fn aura_source_for(
     aura::troop_source(id, fighter, abilities.cha, known, tuning)
 }
 
-/// The six proxies. Scores run 1..=999 as written in a scenario file.
+/// The six proxies. Scores run 1..=99 as written in a scenario file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Abilities {
@@ -118,9 +118,9 @@ impl Abilities {
             ("wis", self.wis),
             ("cha", self.cha),
         ] {
-            if !(1..=999).contains(&score) {
+            if !(1..=99).contains(&score) {
                 return Err(format!(
-                    "abilities.{name} is {score}, but must be from 1 to 999"
+                    "abilities.{name} is {score}, but must be from 1 to 99"
                 ));
             }
         }

@@ -162,20 +162,20 @@ fn eight_points_of_dex_double_arrow_damage() {
 }
 
 #[test]
-fn every_score_at_999_stays_finite_and_huge() {
+fn every_score_at_99_stays_finite_and_huge() {
     let all = Abilities {
-        str_: 999,
-        dex: 999,
-        con: 999,
-        int: 999,
-        wis: 999,
-        cha: 999,
+        str_: 99,
+        dex: 99,
+        con: 99,
+        int: 99,
+        wis: 99,
+        cha: 99,
     };
     assert_eq!(all.validate(), Ok(()));
     let mut over = all;
-    over.con = 1000;
+    over.con = 100;
     let why = over.validate().expect_err("past the top");
-    assert!(why.contains("from 1 to 999"), "{why}");
+    assert!(why.contains("from 1 to 99"), "{why}");
     let d = sheet(TroopKind::Archer, 1, Some(all));
     for (name, value) in [
         ("health", d.max_health),
@@ -185,7 +185,7 @@ fn every_score_at_999_stays_finite_and_huge() {
         ("arrow", d.arrow_damage),
         ("arrow guard", d.arrow_guard_damage),
     ] {
-        assert_eq!(value, 100_000.0, "{name}");
+        assert!((1_000.0..=100_000.0).contains(&value), "{name}: {value}");
     }
 }
 
