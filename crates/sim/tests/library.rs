@@ -281,6 +281,9 @@ fn more_skills_than_an_id_can_count_are_refused() {
     let rows = vec![row("many", "T", 3, "1", FINE); usize::from(u16::MAX) + 1];
     let why = refusal(&rows);
     assert!(why.contains("too many skills"), "{why}");
+    // One fewer gets past the count, to the next thing wrong with these rows.
+    let why = refusal(&rows[1..]);
+    assert!(why.contains("two skills have the key"), "{why}");
 }
 
 #[test]
