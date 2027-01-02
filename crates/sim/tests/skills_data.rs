@@ -56,11 +56,19 @@ fn scenario(spawns: Vec<Spawn>) -> Scenario {
 
 /// The step an AI archer with Steady Hands first looses on, under this book.
 fn first_shot(book: SkillBook) -> u32 {
+    first_shot_at(book, Abilities::START).0
+}
+
+/// The same for an archer of these scores, and her steps to a full aim.
+fn first_shot_at(book: SkillBook, abilities: Abilities) -> (u32, u16) {
     let mut tuning = Tuning::default();
     Arc::make_mut(&mut tuning.library).skills = book;
     let hands = skills(&["SteadyHands"]);
     let fight = scenario(vec![
-        spawn(Side::Blue, TroopKind::Archer, -8.0, &hands),
+        Spawn {
+            abilities: Some(abilities),
+            ..spawn(Side::Blue, TroopKind::Archer, -8.0, &hands)
+        },
         spawn(Side::Red, TroopKind::Shield, 4.0, &[]),
     ]);
     let mut world = World::new(&fight, tuning, 3);
@@ -70,7 +78,7 @@ fn first_shot(book: SkillBook) -> u32 {
         driver.step(&mut world, Command::default(), &mut events);
     }
     assert!(!world.projectiles.is_empty(), "nothing was loosed");
-    world.tick
+    (world.tick, world.fighters[0].stats.aim_steps)
 }
 
 #[test]
@@ -190,13 +198,24 @@ fn a_trees_hold_in_the_book_keeps_the_ai_at_full_draw() {
 }
 
 #[test]
-fn a_trees_hold_multiplies_the_draw() {
+fn a_trees_hold_multiplies_the_aim_time() {
     let longer = SKILLS_FILE.replace("times: 1, over: 1, plus: 4", "times: 3, over: 1, plus: 4");
     assert_ne!(longer, SKILLS_FILE);
-    let shipped = first_shot(SkillBook::from_ron(SKILLS_FILE).expect("shipped"));
-    let held = first_shot(SkillBook::from_ron(&longer).expect("edited"));
-    // Steady Hands draws in 72 steps, so three draws are 144 more than one.
-    assert_eq!(held, shipped + 144, "shipped {shipped}, held {held}");
+    // A quick aim, so three of them end before she lets go by herself, 240
+    // steps past a full draw.
+    let quick = Abilities {
+        dex: 20,
+        ..Abilities::START
+    };
+    let book = |text: &str| SkillBook::from_ron(text).expect("reads");
+    let (shipped, aim) = first_shot_at(book(SKILLS_FILE), quick);
+    let (held, _) = first_shot_at(book(&longer), quick);
+    // Three aim times are two more than one.
+    assert_eq!(
+        held,
+        shipped + 2 * u32::from(aim),
+        "shipped {shipped}, held {held}"
+    );
 }
 
 #[test]

@@ -201,12 +201,26 @@ fn worth_follows_the_plans_table() {
     }
 }
 
+/// Above 43 a point of STR, CON or a bow's DEX is worth 4.2%, and up to 43 the
+/// straight 2%.
+#[test]
+fn the_curve_steepens_above_43() {
+    for (score, health, quick, value) in [(43, 166.0, 41.5, 2.7556), (99, 401.2, 100.3, 16.10)] {
+        let soldier = scores(score, 10, score);
+        let d = sheet(TroopKind::Warrior, 1, Some(soldier));
+        near(d.max_health, health, 0.001, "health");
+        near(d.max_guard, health, 0.001, "guard");
+        near(d.quick_health_damage, quick, 0.001, "quick");
+        near(worth(TroopKind::Warrior, soldier), value, 0.005, "worth");
+    }
+}
+
 #[test]
 fn worth_comes_from_scores_and_is_on_the_sheet() {
     let mighty = scores(99, 10, 99);
     near(
         worth(TroopKind::Warrior, mighty),
-        7.73,
+        16.10,
         0.005,
         "STR and CON 99",
     );
@@ -220,7 +234,7 @@ fn worth_comes_from_scores_and_is_on_the_sheet() {
     };
     near(
         worth(TroopKind::Warrior, all),
-        14.61,
+        30.42,
         0.005,
         "every score 99",
     );
@@ -235,17 +249,17 @@ fn worth_comes_from_scores_and_is_on_the_sheet() {
     }
     for level in [1, 20] {
         let d = sheet(TroopKind::Warrior, level, Some(mighty));
-        near(d.worth, 7.73, 0.005, &format!("sheet at level {level}"));
+        near(d.worth, 16.10, 0.005, &format!("sheet at level {level}"));
     }
 }
 
 #[test]
-fn str_and_con_move_damage_and_pools_by_2_percent_a_point() {
+fn str_and_con_move_damage_and_pools() {
     let nine = sheet(TroopKind::Warrior, 9, None);
     near(nine.max_health, 122.0, 0.001, "health");
     near(nine.max_guard, 122.0, 0.001, "guard");
     near(nine.quick_health_damage, 30.5, 0.001, "quick");
-    for (str_, quick) in [(1, 20.5), (99, 69.5)] {
+    for (str_, quick) in [(1, 20.5), (99, 100.3)] {
         let d = sheet(TroopKind::Warrior, 1, Some(scores(str_, 10, 10)));
         near(d.quick_health_damage, quick, 0.001, "quick");
     }
@@ -256,7 +270,7 @@ fn str_and_con_move_damage_and_pools_by_2_percent_a_point() {
         (strong.heavy_health_damage, plain.heavy_health_damage),
         (strong.heavy_guard_damage, plain.heavy_guard_damage),
     ] {
-        near(got, was * 2.78, 0.001, "melee");
+        near(got, was * 4.012, 0.001, "melee");
     }
     assert_eq!(
         (strong.quick_splash_share, strong.quick_splash_radius),
@@ -267,8 +281,8 @@ fn str_and_con_move_damage_and_pools_by_2_percent_a_point() {
         (plain.heavy_splash_share, plain.heavy_splash_radius)
     );
     let stout = sheet(TroopKind::Warrior, 1, Some(scores(10, 10, 99)));
-    near(stout.max_health, plain.max_health * 2.78, 0.001, "health");
-    near(stout.max_guard, plain.max_guard * 2.78, 0.001, "guard");
+    near(stout.max_health, plain.max_health * 4.012, 0.001, "health");
+    near(stout.max_guard, plain.max_guard * 4.012, 0.001, "guard");
     assert_eq!(stout.max_stamina, plain.max_stamina);
 }
 
@@ -279,10 +293,10 @@ fn dex_moves_speed_and_arrows_and_nothing_about_movement_or_aim() {
     let clumsy = sheet(TroopKind::Archer, 1, Some(scores(10, 1, 10)));
     assert_eq!((deft.quick_windup, deft.heavy_windup), (7, 22));
     assert_eq!((deft.draw_steps, clumsy.draw_steps), (40, 82));
-    near(deft.arrow_damage, 69.5, 0.001, "arrow");
+    near(deft.arrow_damage, 100.3, 0.001, "arrow");
     near(
         deft.arrow_guard_damage,
-        plain.arrow_guard_damage * 2.78,
+        plain.arrow_guard_damage * 4.012,
         0.001,
         "guard",
     );

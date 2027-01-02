@@ -397,8 +397,8 @@ fn champion_has_the_health_of_his_con_but_equal_stamina() {
         ..spawn(Side::Blue, 9, Vec2::ZERO)
     }]);
     let champion = &w.fighters[0];
-    assert!((champion.health - 278.0).abs() < 1e-2);
-    assert!((champion.guard - 278.0).abs() < 1e-2);
+    assert!((champion.health - 401.2).abs() < 1e-2);
+    assert!((champion.guard - 401.2).abs() < 1e-2);
     assert_eq!(champion.stamina, 100.0);
 }
 

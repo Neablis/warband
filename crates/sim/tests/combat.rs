@@ -337,11 +337,19 @@ fn recruit_cannot_stagger_a_champion() {
     assert!(staggers(&heavy).is_empty());
 }
 
+/// By 0.3: 100.3 against 100 health.
+#[test]
+fn champion_quick_fells_an_unguarded_recruit() {
+    let mut w = duel_of(9, 1, 1.2);
+    a_clicks(&mut w, 30, |_| IDLE);
+    assert_eq!(w.winner(), Some(Side::Blue));
+}
+
 #[test]
 fn champion_heavy_fells_an_unguarded_recruit() {
     let mut w = duel_of(9, 1, 1.2);
     let events = a_holds(&mut w, 50, |_| IDLE);
-    assert_eq!(hurts(&events), [(42, B, A, 139.0, Caught::Open)]);
+    assert_eq!(hurts(&events), [(42, B, A, 200.6, Caught::Open)]);
     let fell = steps_of(
         &events,
         |e| matches!(e, Event::Fell { who, .. } if *who == B),
@@ -761,10 +769,10 @@ fn equals_break_guard_in_four_quick_blows() {
 #[test]
 fn champion_breaks_a_recruit_in_one() {
     let mut w = duel_of(9, 1, 1.2);
-    let events = a_holds(&mut w, 43, |_| GUARD);
+    let events = a_clicks(&mut w, 15, |_| GUARD);
     assert_eq!(
         steps_of(&events, |e| matches!(e, Event::GuardBroke { .. })),
-        [42]
+        [14]
     );
     assert!(hurts(&events).is_empty());
     assert_eq!(w.fighters[1].guard, 0.0);
@@ -958,7 +966,7 @@ fn broken_fighter_takes_double_and_cannot_act() {
 
 #[test]
 fn guard_returns_to_half_after_breaking() {
-    for (level, half) in [(1, 50.0), (9, 139.0)] {
+    for (level, half) in [(1, 50.0), (9, 200.6)] {
         let mut w = duel_of(1, level, 1.2);
         w.fighters[1].guard = 25.0;
         a_clicks(&mut w, 74, |_| GUARD);
@@ -1109,7 +1117,7 @@ fn stamina_never_goes_negative() {
             .filter(|e| matches!(e, Event::TooTired { .. }))
             .count();
         for f in &mut w.fighters {
-            let mult = sim::attributes::straight(f.abilities.con, 0.02);
+            let mult = sim::attributes::might(f.abilities.con);
             assert!(
                 (0.0..=100.0).contains(&f.stamina),
                 "step {step}: {}",
@@ -1192,7 +1200,7 @@ fn shove_pins_a_guarding_champion() {
     let mut w = duel_of(1, 9, 1.2);
     let events = a_shoves(&mut w, LANDS + 1, |_| GUARD);
     assert_eq!(pins(&events), [(LANDS, B, A)]);
-    assert_eq!(w.fighters[1].guard, 278.0);
+    assert_eq!(w.fighters[1].guard, 401.2);
 }
 
 #[test]

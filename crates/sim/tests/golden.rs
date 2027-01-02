@@ -53,9 +53,10 @@ const GOLDEN: [(&str, u32, u64); 8] = [
     // M9 part 3: slower growth and no fear. The placed level 5 has STR 16, CON 16 and
     // CHA 14, and is no longer worth four of the three it faces.
     ("one-v-three", 236, 0x305e_b86b_da78_d6f4),
-    // M9 part 3: the champion is written with STR 99, CON 99 and CHA 20, worth 7.73
+    // M9 part 3: the champion is written with STR 99, CON 99 and CHA 20, and a point
+    // above 43 is worth 4.2%: 401 health and guard, a 100 quick, worth 16.10
     // recruits, where its level made it worth sixteen.
-    ("champion-v-ten", 829, 0x21ac_ce92_d8f3_1a3c),
+    ("champion-v-ten", 844, 0xc864_6cad_94df_e7d4),
     ("still-v-three", 149, 0x5da9_649c_3c59_396c),
     // M9 part 3: slower growth and less fear, from level 2 up.
     ("crowd-500", 119, 0x5fef_f8e9_f140_c5a1),
@@ -142,7 +143,7 @@ fn a_fight_the_system_maths_would_change_ends_in_the_same_state() {
     assert_eq!(
         (steps, format!("{hash:016x}")),
         // Rebaked at M9 part 3: its champion is written with STR 99, CON 99 and CHA 20
-        // where it had a level.
-        (813, "d42b5a408ef7a3a7".to_string())
+        // where it had a level, and a point above 43 is worth 4.2%.
+        (1010, "47da4d48327c1596".to_string())
     );
 }

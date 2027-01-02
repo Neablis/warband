@@ -8,14 +8,15 @@
 //! only attributes (ADR-005), so nothing here reads one.
 //!
 //! Neutrality is the contract: 10 in every score and no modifiers derives
-//! *exactly* the numbers of the weapon's row. Every ability formula is
-//! `attributes::straight`, which is one at 10, whatever the weapon.
+//! *exactly* the numbers of the weapon's row. Every ability formula is one at
+//! 10, whatever the weapon: `attributes::straight`, or `attributes::might` for
+//! damage, health and guard, which steepens above 43.
 //!
 //! What each score moves, per point above (or below) 10:
-//! - STR: melee health/guard damage +2%, quick and heavy.
-//! - DEX: arrow health/guard damage +2%; attack windup/recovery and draw/refire
+//! - STR: melee health/guard damage +2% (4.2% above 43), quick and heavy.
+//! - DEX: arrow health/guard damage +2% (4.2% above 43); attack windup/recovery and draw/refire
 //!   steps divided by (1 + 1% per point).
-//! - CON: max health and guard +2%.
+//! - CON: max health and guard +2% (4.2% above 43).
 //! - CHA: nerve +3%, command radius +5%, and aura source derivation
 //!   (below): charisma is one aura recipe row.
 //! - INT, WIS: nothing. Kept for magic.
@@ -29,7 +30,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::arrows::aim;
-use crate::attributes::straight;
+use crate::attributes::{might, straight};
 use crate::library::SkillId;
 use crate::power;
 use crate::skills::{self, ArcherProfile, Known};
@@ -410,9 +411,9 @@ pub fn derive(
     let bow = tuning.bow(kind);
     // A type's damage is its design row scaled by how far the tuning in
     // force sits from the warrior's design row, as combat always scaled it.
-    let melee = straight(abilities.str_, 0.02);
-    let sturdy = straight(abilities.con, 0.02);
-    let deadly = straight(abilities.dex, 0.02);
+    let melee = might(abilities.str_);
+    let sturdy = might(abilities.con);
+    let deadly = might(abilities.dex);
     let speed = straight(abilities.dex, 0.01);
     // Above or below 10 Charisma, for the command radius.
     let presence = f32::from(abilities.cha - Abilities::START.cha);

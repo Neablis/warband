@@ -310,6 +310,6 @@ fn an_entrant_is_worth_what_it_came_with() {
     let (_, trace) = Trace::of(&shipped("champion-v-ten"), &Tuning::default(), 1, 1);
     let points: Vec<f32> = trace.fighters.iter().map(Entrant::points).collect();
     // The champion's STR 99 and CON 99; ten ordinary recruits.
-    assert!((points[0] - 7.73).abs() < 0.005, "{points:?}");
+    assert!((points[0] - 16.10).abs() < 0.005, "{points:?}");
     assert_eq!(points[1..], [1.0; 10]);
 }
