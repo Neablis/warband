@@ -581,23 +581,70 @@ fn shoves_read_the_live_sheet() {
         shove(&|w| w.fighters[ME].live.next_blow = Some(long)),
         (usual + 30, None)
     );
-    // A blade's blow leaves a waiting shove alone.
+    // A blade's blow leaves a waiting shove alone, and winds up as it would.
+    let usual_windup = windup(&mut arena(&[]));
     let mut world = arena(&[]);
-    world.fighters[ME].live.next_blow = Some(long);
-    swing(&mut world, false, &[]);
+    world.fighters[ME].live.next_blow = Some(NextBlow {
+        windup: 0.5,
+        ..long
+    });
+    assert_eq!(windup(&mut world), usual_windup);
+    rest(&mut world, 30);
     assert!(world.fighters[ME].live.next_blow.is_some());
+}
+
+/// The shipped book with one more shield skill at tier 3, and nothing else.
+fn book_with(key: &str, effect: &str) -> Tuning {
+    let row = format!(
+        r#"(key: "{key}", name: "{key}", tree: "Wall", tier: 3, stage: Experimental,
+        worth: 1.0, text: "test", effects: [{effect}]),"#
+    );
+    let skills = include_str!("../../../content/skills.ron")
+        .replace("skills: [", &format!("skills: [{row}"));
+    let growth = include_str!("../../../content/growth.ron");
+    Tuning {
+        library: Arc::new(Library::from_ron(&skills, growth).expect("test book")),
+        ..Tuning::default()
+    }
+}
+
+#[test]
+fn a_trigger_on_my_own_block_fires_for_the_one_who_blocked() {
+    let tuning = book_with(
+        "Answer",
+        "When(IBlocked(Quick), Me, NextBlow((pin: Some(90), within: 60)), Every)",
+    );
+    let mut world = arena_with(tuning, &["Answer"], TroopKind::Shield, 1);
+    ahead(&mut world, 1);
+    let guard = Command {
+        guard: true,
+        ..Command::default()
+    };
+    let attack = Command {
+        guard: false,
+        attack_pressed: true,
+        ..Command::default()
+    };
+    for at in 0..60 {
+        let mut events = Vec::new();
+        let theirs = if at == 0 { attack } else { Command::default() };
+        world.step(&[guard, theirs], &mut events);
+        if events.iter().any(|e| matches!(e, Event::Blocked { .. })) {
+            let waiting = world.fighters[ME].live.next_blow.expect("a shove waits");
+            assert_eq!(waiting.pin, Some(90));
+            assert_eq!(world.fighters[1].live.next_blow, None);
+            return;
+        }
+    }
+    panic!("nothing was blocked");
 }
 
 #[test]
 fn a_while_effect_holds_only_while_its_condition_does() {
-    let skills = include_str!("../../../content/skills.ron");
-    let row = r#"(key: "Still", name: "Still", tree: "Wall", tier: 3, stage: Experimental,
-        worth: 1.0, text: "test",
-        effects: [While(StillBehindGuard(30), Me, Immune(HeavyStagger))]),"#;
-    let skills = skills.replace("skills: [", &format!("skills: [{row}"));
-    let mut tuning = Tuning::default();
-    let growth = include_str!("../../../content/growth.ron");
-    tuning.library = Arc::new(Library::from_ron(&skills, growth).expect("test book"));
+    let tuning = book_with(
+        "Still",
+        "While(StillBehindGuard(30), Me, Immune(HeavyStagger))",
+    );
     let mut world = arena_with(tuning, &["Still"], TroopKind::Shield, 1);
     let guard = Command {
         guard: true,
