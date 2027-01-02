@@ -108,6 +108,37 @@ fn the_fight_waits_for_a_press() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn a_terrain_battle_opens_for_pre_battle_commands() -> Result<(), String> {
+    let mut app = sandbox()?;
+    let terrain = ScenarioFile::find(Path::new(SCENARIOS), "terrain-river-bridge")?;
+    act(&mut app, Action::Scenario(terrain))?;
+    frame(&mut app);
+    assert!(
+        app.world().resource::<Game>().0.paused,
+        "not paused to plan"
+    );
+    assert_eq!(
+        app.world().resource::<SimState>().driver.possessed,
+        None,
+        "not in the command seat"
+    );
+    // Selecting/placing with the mouse and issuing an order key are
+    // planning, not the press that starts the battle.
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    assert_eq!(frame(&mut app), 0, "a planning click started it");
+    press(&mut app, KeyCode::KeyX);
+    assert_eq!(frame(&mut app), 0, "a planning order started it");
+    press(&mut app, KeyCode::KeyF);
+    assert_eq!(frame(&mut app), 0, "a formation change started it");
+    press(&mut app, KeyCode::KeyP);
+    frame(&mut app);
+    assert!(frame(&mut app) > 0, "P did not start the planned battle");
+    Ok(())
+}
+
 fn pad_press(app: &mut App, button: GamepadButton) {
     let world = app.world_mut();
     let mut pads = world.query::<&mut Gamepad>();
@@ -424,7 +455,7 @@ fn c_toggles_the_character_panel_without_starting_the_fight() -> Result<(), Stri
 fn a_tool_key_does_not_start_the_fight() -> Result<(), String> {
     let mut app = sandbox()?;
     frame(&mut app);
-    for key in [KeyCode::KeyP, KeyCode::KeyO, KeyCode::Tab, KeyCode::KeyP] {
+    for key in [KeyCode::KeyO, KeyCode::Tab] {
         press(&mut app, key);
         frame(&mut app);
         assert_eq!(frame(&mut app), 0, "{key:?} started the fight");

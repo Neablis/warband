@@ -369,19 +369,22 @@ fn hold(
         Res<ButtonInput<MouseButton>>,
         Query<&Gamepad>,
     ),
-    window: Single<&Window, With<PrimaryWindow>>,
-    over_panel: Res<PointerOverPanel>,
-    mut waiting: ResMut<Waiting>,
-    mut latch: ResMut<InputLatch>,
-    mut time: ResMut<Time<Virtual>>,
-    mut game: ResMut<Game>,
+    (window, over_panel): (Single<&Window, With<PrimaryWindow>>, Res<PointerOverPanel>),
+    (mut waiting, mut latch): (ResMut<Waiting>, ResMut<InputLatch>),
+    (mut time, mut game, sim): (ResMut<Time<Virtual>>, ResMut<Game>, Res<SimState>),
 ) {
-    let key = keys.get_just_pressed().any(|k| !NOT_A_START.contains(k));
-    let click = !over_panel.0 && mouse.get_just_pressed().next().is_some();
-    let button = pads
-        .iter()
-        .any(|p| p.get_just_pressed().any(|b| !PAD_NOT_A_START.contains(b)));
-    if waiting.0.frame(window.focused, key || click || button) {
+    // Command-seat planning before tick 0 is not the starting press.
+    let planning = waiting.0.waiting()
+        && sim.world.tick == 0
+        && sim.driver.possessed.is_none()
+        && (game.0.paused || sim.world.line_fight);
+    let pressed = !planning
+        && (keys.get_just_pressed().any(|k| !NOT_A_START.contains(k))
+            || (!over_panel.0 && mouse.get_just_pressed().next().is_some())
+            || pads
+                .iter()
+                .any(|p| p.get_just_pressed().any(|b| !PAD_NOT_A_START.contains(b))));
+    if waiting.0.frame(window.focused, pressed) {
         // Starting is all that the first press does.
         latch.swallow();
         game.0.message.take_if(|said| said == PAD_LOST);
@@ -511,6 +514,8 @@ fn hotkeys(
         let action = match key {
             KeyCode::KeyR => Action::Restart,
             KeyCode::KeyT => Action::NewSeed,
+            // While waiting, P is the banner's Start battle.
+            KeyCode::KeyP if stage.waiting.0.waiting() => Action::Start,
             KeyCode::KeyP => Action::Pause,
             KeyCode::KeyN => Action::Step,
             KeyCode::Minus => Action::Slower,
