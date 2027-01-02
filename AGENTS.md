@@ -49,6 +49,8 @@ docs/             design, decisions, milestones, plans, playtests, known issues
 - **A milestone is one stack of draft PRs.** The top one lands them all, after one full CI run and
   Mitchell's playtest (`docs/guidelines/stacked-prs.md`).
 - **Discuss before building.** Challenge ideas that look weak. Show anything visual as a picture.
+- **No guards for things not built.** If nothing can reach a case yet (no cleric, so no auto level
+  into WIS; no guns, so a gun skill can be bought and never works), write no code for it.
 - **A process rule should be a hook or a check**, with the outcome it should cause and a way to
   measure it. Prose is for what a machine cannot judge.
 
