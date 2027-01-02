@@ -6,9 +6,9 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
+use sim::attributes::straight;
 use sim::combat::Event;
 use sim::fighter::{Fighter, FighterId, Stance};
-use sim::power::stat_mult;
 use sim::world::STEPS_PER_SECOND;
 
 use crate::SimState;
@@ -124,6 +124,12 @@ fn moving_fast(f: &Fighter, tuning: &sim::tuning::Tuning) -> bool {
     f.move_speed > tuning.recovery_max_speed_share * f.stats.walk_speed
 }
 
+/// How much longer than the tuning's pool this fighter's full health and guard
+/// bars stand for: what their CON multiplies them by.
+fn sturdiness(f: &Fighter) -> f32 {
+    straight(f.abilities.con, 0.02)
+}
+
 /// Whole pixels of a bar to fill. Anything left at all shows one.
 fn filled(value: f32, max: f32) -> f32 {
     if value <= 0.0 || max <= 0.0 {
@@ -142,7 +148,7 @@ fn bar_of(
     hits: &Hits,
 ) -> (Color, f32, f32, f32) {
     let tuning = &sim.world.tuning;
-    let mult = stat_mult(f.level);
+    let mult = sturdiness(f);
     match bar {
         Bar::Back => (Color::srgb_u8(24, 16, 28), LENGTH + 2.0, 9.0, 6.0),
         Bar::Health => (
@@ -388,6 +394,33 @@ mod tests {
             }
             assert!(shown(&mut world, THEM, 13, &[])?, "all-bars shows none");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_sturdy_fighters_full_bars_are_full_and_half_is_half() -> Result<(), String> {
+        let red = Color::srgb_u8(216, 72, 64);
+        let mut world = duel()?;
+        let health = |world: &mut World, share: f32| -> Result<f32, String> {
+            {
+                let mut sim = world.resource_mut::<SimState>();
+                let you = &mut sim.world.fighters[0];
+                // CON 60 is twice the health and guard of 10.
+                you.abilities.con = 60;
+                you.health = 200.0 * share;
+            }
+            shown(world, YOU, 1, &[])?;
+            Ok(under(world, YOU)?
+                .into_iter()
+                .filter(|m| m.colour == red)
+                .map(|m| match m.drawn {
+                    Drawn::Block(size) => size.x,
+                    Drawn::Picture(_) => 0.0,
+                })
+                .sum())
+        };
+        assert_eq!(health(&mut world, 1.0)?, LENGTH);
+        assert_eq!(health(&mut world, 0.5)?, LENGTH / 2.0);
         Ok(())
     }
 

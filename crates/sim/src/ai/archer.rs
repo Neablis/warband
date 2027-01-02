@@ -307,7 +307,6 @@ fn archer_shoot(
     // lane, friend or enemy. The arc's stamina and cooldown gate
     // it, so arcing is a choice with a price, not the default.
     let rows = world.tuning.archery;
-    let profile = crate::skills::profile(&own.skills, own.level);
     let scatter_mult = if own.order_buff {
         world.tuning.orders.archer_volley_scatter_mult
     } else {
@@ -389,11 +388,11 @@ fn archer_shoot(
     // partials on the move; plain archers loose at full draw. An arcing
     // shot also waits for its ring to sweep out to the target: loosing
     // earlier lands near, however good the aim.
-    let path_want = match profile.path {
-        crate::skills::ArcherPath::Deadeye => own.stats.draw_steps + 4,
-        crate::skills::ArcherPath::Skirmisher => own.stats.draw_steps * 3 / 5,
-        _ => own.stats.draw_steps,
-    };
+    let hold = own.stats.archer.hold;
+    let held = u32::from(own.stats.draw_steps) * u32::from(hold.times)
+        / u32::from(hold.over.max(1))
+        + u32::from(hold.plus);
+    let path_want = u16::try_from(held).unwrap_or(u16::MAX);
     let sweep_want = if arcing {
         crate::arrows::arc_sweep_steps_to(&bow, own.stats.arc_sweep_steps, distance, arc_max_range)
     } else {
@@ -447,7 +446,7 @@ fn archer_shoot(
     };
     Some(Command {
         face: aim_at - own.pos,
-        mv: if drawing && profile.move_draw_share < 0.3 {
+        mv: if drawing && own.stats.archer.move_draw_share < 0.3 {
             Vec2::ZERO
         } else {
             mv

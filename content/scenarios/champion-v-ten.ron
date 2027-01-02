@@ -1,8 +1,10 @@
-// A level 9 champion against ten ordinary soldiers in ranks of five.
+// A champion against ten ordinary soldiers in ranks of five: STR 99, CON 99 and
+// CHA 20, worth 7.73.
 (
     version: 1,
     groups: [
-        (id: "champion", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0)),
+        (id: "champion", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0),
+         abilities: Some((str: 99, dex: 10, con: 99, int: 10, wis: 10, cha: 20))),
         (id: "recruits", side: Red, count: 10, order: Some(Advance), at: (3.0, 0.0), shape: Column(files: 5, spacing: 1.2)),
     ],
     player: Some((group: "champion", slot: 0)),

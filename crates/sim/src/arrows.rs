@@ -110,7 +110,7 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
         if !troop(f.troop).has_bow || f.stance == Stance::Down {
             continue;
         }
-        let cap = carried.max(crate::skills::profile(&f.skills, f.level).arrows);
+        let cap = carried.max(f.stats.archer.arrows);
         if f.arrows_left >= cap || f.arrows_left > low {
             continue;
         }
@@ -168,7 +168,7 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
             continue;
         }
         let command = crate::command::of(&world.commands_snapshot, world.fighters[i].id);
-        let profile = crate::skills::profile(&world.fighters[i].skills, world.fighters[i].level);
+        let profile = world.fighters[i].stats.archer;
         let full = world.fighters[i].stats.draw_steps;
         let drawn = drawn.saturating_add(1);
         let held = if drawn > full {

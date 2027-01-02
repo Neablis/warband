@@ -3,6 +3,7 @@
 //! ownership: sources, fields and shock state live on the world.
 
 use super::*;
+use crate::skills::{ArcherProfile, Known};
 
 impl World {
     /// Recomputes aura sources and fields from who stands where now.
@@ -30,8 +31,11 @@ impl World {
                     AuraSourceId(f.id.0),
                     f.id,
                     f.abilities,
-                    f.level,
-                    &f.skills,
+                    Known {
+                        book: &self.tuning.library.skills,
+                        ids: &f.skills,
+                        gear: f.troop,
+                    },
                     &self.tuning.aura,
                 )
                 .map(|source| ResolvedAura {
@@ -266,7 +270,6 @@ impl World {
         for f in &mut self.fighters {
             f.stats = stats::derive(
                 f.troop,
-                f.level,
                 f.ai_skill,
                 &f.skills,
                 f.abilities,
@@ -281,13 +284,20 @@ impl World {
 }
 
 /// Arrows a spawn starts with: its own count, else its skills'
-/// profile, else its bow's.
-pub(super) fn spawn_arrows(spawn: &crate::scenario::Spawn, tuning: &Tuning) -> u16 {
+/// profile, else its bow's. None without a bow.
+pub(super) fn spawn_arrows(
+    spawn: &crate::scenario::Spawn,
+    sheet: &ArcherProfile,
+    tuning: &Tuning,
+) -> u16 {
     spawn.arrows.unwrap_or_else(|| {
-        if spawn.skills.is_empty() {
-            tuning.bow(spawn.troop).map_or(0, |b| b.arrows)
-        } else {
-            skills::profile(&spawn.skills, spawn.level).arrows
-        }
+        let book = &tuning.library.skills;
+        let skilled = spawn
+            .skills
+            .iter()
+            .any(|&id| skills::usable(book, id, spawn.troop));
+        tuning
+            .bow(spawn.troop)
+            .map_or(0, |b| if skilled { sheet.arrows } else { b.arrows })
     })
 }

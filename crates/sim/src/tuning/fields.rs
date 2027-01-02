@@ -51,7 +51,7 @@ pub(super) fn to_count(v: f32) -> u16 {
 }
 
 // The ranges are what the sliders offer and what a file may hold.
-pub(super) static BASE_FIELDS: [Field; 329] = [
+pub(super) static BASE_FIELDS: [Field; 325] = [
     real!(1.0, 1000.0, max_health),
     real!(1.0, 1000.0, max_guard),
     real!(1.0, 1000.0, max_stamina),
@@ -445,28 +445,6 @@ pub(super) static BASE_FIELDS: [Field; 329] = [
         max: 30.0,
         get: |t| f32::from(t.aura.cha_full),
         set: |t, v| t.aura.cha_full = v.round() as i16,
-    },
-    real!(0.0, 1.0, aura.cha_level_floor),
-    Field {
-        name: "aura.cha_level_full",
-        min: 1.0,
-        max: 20.0,
-        get: |t| f32::from(t.aura.cha_level_full),
-        set: |t, v| t.aura.cha_level_full = v.round() as u8,
-    },
-    Field {
-        name: "aura.level_threshold",
-        min: 1.0,
-        max: 20.0,
-        get: |t| f32::from(t.aura.level_threshold),
-        set: |t, v| t.aura.level_threshold = v.round() as u8,
-    },
-    Field {
-        name: "aura.level_full",
-        min: 1.0,
-        max: 20.0,
-        get: |t| f32::from(t.aura.level_full),
-        set: |t, v| t.aura.level_full = v.round() as u8,
     },
     real!(0.0, 1.0, aura.second_share),
     real!(1.0, 4.0, aura.stacking_cap),

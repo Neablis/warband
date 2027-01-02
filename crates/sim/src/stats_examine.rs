@@ -69,7 +69,7 @@ pub fn sheet_lines(f: &Fighter) -> Vec<String> {
 pub struct ProxyLine {
     pub name: &'static str,
     pub score: i16,
-    /// 0..1 of the 1..30 scale, for a bar.
+    /// 0..1 of the 1..30 scale, for a bar. A higher score fills it.
     pub fill: f32,
     pub moves: &'static str,
 }
@@ -178,7 +178,7 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
     let proxy = |name, score, moves| ProxyLine {
         name,
         score,
-        fill: f32::from(score) / 30.0,
+        fill: (f32::from(score) / 30.0).min(1.0),
         moves,
     };
     let skills = if f.skills.is_empty() {
@@ -186,7 +186,8 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
     } else {
         f.skills
             .iter()
-            .map(|s| s.data().name)
+            .filter_map(|&id| tuning.library.skills.get(id))
+            .map(|s| s.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -214,12 +215,12 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
             d.nerve
         ),
         proxies: vec![
-            proxy("STR", a.str_, "melee damage, splash"),
-            proxy("DEX", a.dex, "speed, draw, refire, spread"),
-            proxy("CON", a.con, "health, guard, stamina"),
-            proxy("INT", a.int, "targeting, multishot"),
-            proxy("WIS", a.wis, "reaction, arc accuracy, nerve"),
-            proxy("CHA", a.cha, "nerve, command radius"),
+            proxy("STR", a.str_, "melee damage"),
+            proxy("DEX", a.dex, "arrow damage, blow, draw and reload speed"),
+            proxy("CON", a.con, "health, guard"),
+            proxy("INT", a.int, "nothing yet"),
+            proxy("WIS", a.wis, "nothing yet"),
+            proxy("CHA", a.cha, "nerve, aura, command radius"),
         ],
         groups: vec![
             (

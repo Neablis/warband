@@ -258,6 +258,7 @@ pub(super) fn land(
         * share
         * broken
         * effect
+        * target.live.arrow_taken
         * if guarding_open {
             tuning.arrow_vs_guard_mult
         } else {

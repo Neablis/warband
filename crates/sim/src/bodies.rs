@@ -76,14 +76,12 @@ pub(crate) fn move_fighters(
         let velocity = match f.stance {
             _ if pinned => Vec2::ZERO,
             Stance::Ready => mv * walk,
-            Stance::Guarding | Stance::WindUp { .. } => {
-                mv * (tuning.guard_speed * walk / tuning.walk_speed.max(0.1))
+            Stance::Guarding => {
+                mv * (tuning.guard_speed * walk / tuning.walk_speed.max(0.1)) * f.live.guard_walk
             }
+            Stance::WindUp { .. } => mv * (tuning.guard_speed * walk / tuning.walk_speed.max(0.1)),
             Stance::Dodging { dir, .. } => dir * tuning.dodge_speed,
-            Stance::Drawing { .. } => {
-                let share = crate::skills::profile(&f.skills, f.level).move_draw_share;
-                mv * walk * share
-            }
+            Stance::Drawing { .. } => mv * walk * f.stats.archer.move_draw_share,
             Stance::Active { .. }
             | Stance::Recovery { .. }
             | Stance::Staggered { .. }

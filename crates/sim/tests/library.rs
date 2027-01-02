@@ -1,5 +1,5 @@
 //! The skill book and the growth rows: what loads, what is refused, and that the
-//! bow's rows say what `skills.rs` says today.
+//! bow's rows hold the numbers the skills had as code.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -10,9 +10,9 @@ use sim::library::{
 };
 use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
-use sim::skills::{ArcherPath, ArcherProfile, SKILLS, Skill, profile};
+use sim::skills::{ArcherProfile, profile};
 use sim::soldier::{Identity, Roster, Soldier};
-use sim::stats::class_base;
+use sim::stats::Abilities;
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -26,27 +26,45 @@ fn the_shipped_files_load() {
     assert_eq!(*Library::shipped(), library);
 }
 
+/// Key, shown name, tier, worth and tree, as the skills were written in code.
+const BOWS_SIX: [(&str, &str, u8, f32, &str); 6] = [
+    ("SteadyHands", "Steady Hands", 3, 1.08, "Deadeye"),
+    ("QuickFingers", "Quick Fingers", 3, 1.08, "Skirmisher"),
+    ("PiercingShot", "Piercing Shot", 5, 1.12, "Deadeye"),
+    ("MovingDraw", "Moving Draw", 5, 1.12, "Skirmisher"),
+    ("Patience", "Patience", 7, 1.15, "Deadeye"),
+    ("Rhythm", "Rhythm", 7, 1.15, "Skirmisher"),
+];
+
 #[test]
-fn the_bows_six_are_first_and_hold_todays_rows() {
+fn the_bows_six_are_first_and_hold_their_rows() {
     let library = Library::shipped();
-    let rows: Vec<_> = library.skills.skills().take(SKILLS.len()).collect();
-    assert_eq!(rows.len(), SKILLS.len());
-    for ((id, row), today) in rows.into_iter().zip(SKILLS) {
-        assert_eq!(row.key, format!("{:?}", today.skill));
+    let rows: Vec<_> = library.skills.skills().take(BOWS_SIX.len()).collect();
+    assert_eq!(rows.len(), BOWS_SIX.len());
+    for ((id, row), (key, name, tier, worth, tree)) in rows.into_iter().zip(BOWS_SIX) {
+        assert_eq!(row.key, key);
         assert_eq!(library.skills.id(&row.key), Some(id));
-        assert_eq!(row.name, today.name);
-        assert_eq!(row.tier, today.tier_level, "{}", row.key);
-        assert_eq!(row.worth.to_bits(), today.points.to_bits(), "{}", row.key);
-        assert_eq!(row.tree, format!("{:?}", today.path), "{}", row.key);
-        assert_eq!(row.stage, Stage::Experimental, "{}", row.key);
+        assert_eq!(row.name, name);
+        assert_eq!(row.tier, tier, "{key}");
+        assert_eq!(row.worth.to_bits(), worth.to_bits(), "{key}");
+        assert_eq!(row.tree, tree, "{key}");
+        assert_eq!(row.stage, Stage::Experimental, "{key}");
     }
+}
+
+/// An archer of level 7 with these skills.
+fn bow(keys: &[&str]) -> ArcherProfile {
+    let book = &Library::shipped().skills;
+    let ids: Vec<SkillId> = keys.iter().filter_map(|key| book.id(key)).collect();
+    assert_eq!(ids.len(), keys.len(), "{keys:?}");
+    profile(book, &ids, 7, TroopKind::Archer)
 }
 
 /// The plain archer's numbers with the book's effects for `keys` applied in order,
 /// as `[draw, recover, damage, floor, drain, move, arrows, pierce, refund, spread,
 /// scatter, sweep]`.
 fn from_book(keys: &[&str]) -> [f32; 12] {
-    let mut numbers = of(&profile(&[], 7));
+    let mut numbers = of(&bow(&[]));
     let library = Library::shipped();
     for key in keys {
         let id = library.skills.id(key);
@@ -91,42 +109,59 @@ fn of(p: &ArcherProfile) -> [f32; 12] {
     ]
 }
 
+/// Each skill alone, as code made it, in the order of [`of`].
 #[test]
-fn each_bow_skills_effects_make_todays_numbers() {
-    for today in SKILLS {
-        let key = format!("{:?}", today.skill);
-        assert_eq!(from_book(&[&key]), of(&profile(&[today.skill], 7)), "{key}");
+fn each_bow_skill_makes_the_numbers_it_made_as_code() {
+    #[rustfmt::skip]
+    let numbers: [[f32; 12]; 6] = [
+        [72.0, 75.0, 1.0, 0.35, 0.077, 0.18, 20.0, 0.0, 0.0, 0.18, 0.45, 165.0],
+        [52.0, 46.0, 0.58, 0.68, 0.22, 0.18, 20.0, 0.0, 0.0, 1.0, 1.15, 105.0],
+        [78.0, 75.0, 1.65, 0.35, 0.22, 0.08, 12.0, 0.55, 0.0, 1.0, 1.0, 150.0],
+        [42.0, 30.0, 0.82, 0.35, 0.22, 0.78, 20.0, 0.0, 0.0, 1.0, 1.0, 90.0],
+        [75.0, 58.0, 1.9, 0.35, 0.099, 0.18, 8.0, 0.0, 0.0, 1.0, 0.7, 180.0],
+        [75.0, 34.0, 0.9, 0.35, 0.22, 0.18, 40.0, 0.0, 9.0, 1.0, 1.0, 150.0],
+    ];
+    for ((key, ..), expected) in BOWS_SIX.into_iter().zip(numbers) {
+        assert_eq!(of(&bow(&[key])), expected, "{key}");
+        assert_eq!(from_book(&[key]), expected, "{key}");
     }
 }
 
 #[test]
-fn the_mixing_numbers_are_todays() {
+fn the_mixing_numbers_are_the_books() {
     let mixing = Library::shipped().skills.mixing;
 
-    let mixed = profile(&[Skill::SteadyHands, Skill::MovingDraw], 7);
+    let mixed = bow(&["SteadyHands", "MovingDraw"]);
     let mut expected = from_book(&["SteadyHands", "MovingDraw"]);
     expected[1] = (expected[1] * mixing.refire).trunc();
     expected[2] *= mixing.damage;
     assert_eq!(of(&mixed), expected);
     assert_eq!(mixed.synergy.to_bits(), mixing.synergy.to_bits());
 
-    let focused = [Skill::SteadyHands, Skill::PiercingShot, Skill::Patience];
-    let mut expected = from_book(&["SteadyHands", "PiercingShot", "Patience"]);
+    let focused = ["SteadyHands", "PiercingShot", "Patience"];
+    let mut expected = from_book(&focused);
     expected[2] *= 1.0 + mixing.focus * 2.0;
-    assert_eq!(of(&profile(&focused, 7)), expected);
+    assert_eq!(of(&bow(&focused)), expected);
 }
 
 #[test]
-fn the_bow_trees_hold_a_draw_as_the_ai_does_today() {
+fn the_bow_trees_hold_a_draw_as_the_ai_did() {
     let library = Library::shipped();
-    let hold = |path: ArcherPath| library.skills.tree(&format!("{path:?}")).map(|t| t.hold);
+    let hold = |tree: &str| library.skills.tree(tree).map(|t| t.hold);
     let (times, over, plus) = (1, 1, 4);
-    assert_eq!(hold(ArcherPath::Deadeye), Some(Hold { times, over, plus }));
+    assert_eq!(hold("Deadeye"), Some(Hold { times, over, plus }));
     let (times, over, plus) = (3, 5, 0);
+    assert_eq!(hold("Skirmisher"), Some(Hold { times, over, plus }));
     assert_eq!(
-        hold(ArcherPath::Skirmisher),
-        Some(Hold { times, over, plus })
+        bow(&["SteadyHands"]).hold,
+        Hold {
+            times: 1,
+            over: 1,
+            plus: 4
+        }
     );
+    assert_eq!(bow(&[]).hold, Hold::default());
+    assert_eq!(bow(&["SteadyHands", "MovingDraw"]).hold, Hold::default());
 }
 
 fn hashed(value: &impl Hash) -> u64 {
@@ -135,15 +170,34 @@ fn hashed(value: &impl Hash) -> u64 {
     hasher.finish()
 }
 
+/// The fieldless enum the skills used to be: the golden hashes were taken with
+/// its hash.
+#[derive(Debug, Hash)]
+enum Old {
+    SteadyHands,
+    QuickFingers,
+    PiercingShot,
+    MovingDraw,
+    Patience,
+    Rhythm,
+}
+
 #[test]
 fn a_skill_id_hashes_as_the_old_enum_did() {
     let library = Library::shipped();
     let ids: Vec<SkillId> = library.skills.skills().map(|(id, _)| id).take(6).collect();
-    let old: Vec<Skill> = SKILLS.iter().map(|d| d.skill).collect();
+    let old = [
+        Old::SteadyHands,
+        Old::QuickFingers,
+        Old::PiercingShot,
+        Old::MovingDraw,
+        Old::Patience,
+        Old::Rhythm,
+    ];
     for (id, skill) in ids.iter().zip(&old) {
         assert_eq!(hashed(id), hashed(skill), "{skill:?}");
     }
-    assert_eq!(hashed(&ids), hashed(&old));
+    assert_eq!(hashed(&ids), hashed(&old.into_iter().collect::<Vec<_>>()));
 }
 
 const TREE: &str = r#"(key: "T", name: "T", gear: None)"#;
@@ -502,8 +556,8 @@ fn a_soldiers_skills_survive_a_row_leaving_the_book() {
         identity: Identity::default(),
         level: 5,
         experience: 0,
-        hired: class_base(TroopKind::Archer),
-        attributes: class_base(TroopKind::Archer),
+        hired: Abilities::START,
+        attributes: Abilities::START,
         skills: vec!["PiercingShot".to_owned()],
         kit: TroopKind::Archer,
         auto: false,

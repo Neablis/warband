@@ -47,11 +47,18 @@ const GOLDEN: [(&str, u32, u64); 8] = [
     ("duel", 351, 0x2ba7_57b8_981b_aec7),
     ("duel-veteran", 1060, 0xa4bf_605d_8638_0fb9),
     ("duel-master", 871, 0x00e4_c6e6_f7dc_094e),
-    ("champions", 621, 0x7f6e_d4b7_dc07_2379),
-    ("one-v-three", 306, 0x1dd0_3820_561f_2c70),
-    ("champion-v-ten", 844, 0xa8f3_34f1_69ff_6b6b),
+    // M9 part 3: slower growth. A placed level 9 has STR 21 and CON 21, not four
+    // times the health and damage.
+    ("champions", 621, 0xf573_d12a_0bcc_9e80),
+    // M9 part 3: slower growth and no fear. The placed level 5 has STR 16, CON 16 and
+    // CHA 14, and is no longer worth four of the three it faces.
+    ("one-v-three", 236, 0x305e_b86b_da78_d6f4),
+    // M9 part 3: the champion is written with STR 99, CON 99 and CHA 20, worth 7.73
+    // recruits, where its level made it worth sixteen.
+    ("champion-v-ten", 829, 0x21ac_ce92_d8f3_1a3c),
     ("still-v-three", 149, 0x5da9_649c_3c59_396c),
-    ("crowd-500", 118, 0x53d3_6f78_b062_bc44),
+    // M9 part 3: slower growth and less fear, from level 2 up.
+    ("crowd-500", 119, 0x5fef_f8e9_f140_c5a1),
 ];
 
 /// Steps taken and `state_hash` when the fight is over or out of time.
@@ -103,8 +110,11 @@ fn companies_with_archers_end_in_the_same_state() {
         .expect("the shipped tuning loads");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
     for (name, steps, hash) in [
-        ("company-mixed", 1410, "c92a9aa45edb700e"),
-        ("company-archers-hold", 1060, "6d9b01ed98dbe9d8"),
+        // M9 part 3: slower growth and less fear for its level 5s and level 3 bows,
+        // and bows no longer walk, turn and shoot faster by score.
+        ("company-mixed", 1045, "5cc28a71fe841c0f"),
+        // M9 part 3: the same, for its level 3 bows and level 5 shields.
+        ("company-archers-hold", 1082, "db037938e667faf6"),
     ] {
         let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
         let (took, end) = end_of(&file.expand(SEED), tuning.clone());
@@ -131,7 +141,8 @@ fn a_fight_the_system_maths_would_change_ends_in_the_same_state() {
     let (steps, hash) = end_of(&scenario, tuning);
     assert_eq!(
         (steps, format!("{hash:016x}")),
-        // Rebaked with the table above at M7 close, same reasons.
-        (1010, "a09864ed1f51881e".to_string())
+        // Rebaked at M9 part 3: its champion is written with STR 99, CON 99 and CHA 20
+        // where it had a level.
+        (813, "d42b5a408ef7a3a7".to_string())
     );
 }

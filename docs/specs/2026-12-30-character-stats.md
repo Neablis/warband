@@ -11,53 +11,55 @@ multishot (count/spread). And a paused character examine panel.
 `crates/sim/src/stats.rs` owns it. A fighter carries `abilities` (the six
 proxies), `modifiers` (gear-shaped deltas), and `stats: DerivedStats` —
 the real sheet combat, bodies, arrows and the AI read. The sheet is
-derived at spawn from class base + level + skills + abilities +
-modifiers + the tuning in force, and re-derived if the tuning changes
-mid-fight (sandbox sliders keep working live; current health/guard/
-stamina are kept, capped at new maxima).
+derived at spawn from the weapon's row (`tuning.ron`) + skills +
+abilities + modifiers + the tuning in force, and re-derived if the tuning
+changes mid-fight (sandbox sliders keep working live; current health/
+guard/stamina are kept, capped at new maxima).
 
-**Neutrality is the contract.** Class-base abilities and no modifiers
-derive exactly the numbers the fighter had before stats existed. Every
-ability formula is a delta from the class base, so delta zero is
-multiplier one. Evidence: the golden hashes are unchanged, and
-`crates/sim/tests/stats.rs` pins the derived sheet to the old class rows
-and tuning for all three classes.
+**Neutrality is the contract.** A score of 10 is an ordinary person and
+changes nothing: all six at 10 and no modifiers derive the weapon's row.
+`crates/sim/tests/stats.rs` pins that for all three weapons. Scores run
+from 1 to 99. The weapon does not decide scores; the scores decide what
+the weapon does.
 
-Class bases (distinct, so the sheet reads as the troop):
+A soldier written without scores gets `attributes::placed`: 10 in
+everything and 4 points a level. A veteran's Charisma comes first, out of
+those points (14, 15, 17, 18 at levels 5 to 8, 20 from 9), and the rest is
+split between CON and the weapon's score (STR, or DEX for a bow).
 
-| class   | STR | DEX | CON | INT | WIS | CHA |
-|---------|-----|-----|-----|-----|-----|-----|
-| shield  | 14  | 8   | 16  | 8   | 12  | 12  |
-| warrior | 14  | 12  | 12  | 10  | 10  | 12  |
-| archer  | 10  | 16  | 10  | 12  | 14  | 8   |
+A soldier is worth (`power::worth`) offence times durability, from scores
+and gear and never from level:
+`(1 + 0.02 x (STR or DEX - 10)) x (1 + 0.01 x (DEX - 10)) x (1 + 0.02 x (CON - 10))`.
 
 ## Audit: what was data, what was hardcoded
 
 | Number | Before | Now |
 |--------|--------|-----|
 | Global combat numbers (health/guard/stamina pools, speeds, attack timing/damage, guard, dodge, shove, arrow effects) | `content/tuning.ron`, sweepable via `Tuning::fields()` | unchanged, plus splash and multishot below |
-| Class health/guard/guard arc/walk speed/quick & heavy damage, bow (draw, recover, damage, ranges, speed, scatter, arrows) | hardcoded rows in `troops.rs` | still the class base rows, but only as *inputs* to derivation; the fight reads the derived sheet, so abilities/gear/scenario overrides move every one |
+| Class health/guard/guard arc/walk speed/quick & heavy damage, bow (draw, recover, damage, ranges, speed, scatter, arrows) | hardcoded rows in `troops.rs` | still the weapon rows, but only as *inputs* to derivation; the fight reads the derived sheet, so abilities/gear/scenario overrides move every one |
 | Archer skill profile (draw, recover, damage mult, spread, arc scatter/sweep, pierce, arrows) | hardcoded in `skills.rs` | still the profile, folded into derivation for draw/refire/spread/scatter/sweep; damage-mult/pierce/refund stay profile effects at the loose |
-| Reaction time (24→15 steps by AI skill) | formula in `ai.rs` | `stats.reaction_steps`, WIS moves it |
-| Archer target re-score interval (6 steps) | literal in `ai.rs` | `stats.targeting_steps`, INT moves it |
+| Reaction time (24→15 steps by AI skill) | formula in `ai.rs` | `stats.reaction_steps`, from AI skill alone |
+| Archer target re-score interval (6 steps) | literal in `ai.rs` | `stats.targeting_steps`, 6 for everyone |
 | Arrow damage | `tuning.quick.health_damage` read at landing | `stats.arrow_damage`, taken at the loose |
 | Nerve pool (100) and rout thresholds | literals in `line.rs` | `stats.nerve`; thresholds scale with it |
 | Melee multi-target | `max_targets` in tuning; every target full damage | splash share/radius/max targets, below |
 | Arrows per shot | always one | `stats.multishot_count`, below |
 
-## Proxy mapping (per point above/below class base)
+## Proxy mapping (per point above or below 10)
 
-- **STR** melee health/guard damage +3%, splash share +0.02, splash radius +2%.
-- **DEX** walk/turn +1.5%; quick/heavy windup & recovery steps ÷(1+2%/pt);
-  draw/refire ÷(1+3%/pt); flat spread ÷(1+4%/pt); arrow speed +1%.
-- **CON** max health +3%, max guard +2%, max stamina +3%.
-- **INT** targeting steps ÷(1+5%/pt); multishot spread ÷(1+3%/pt);
-  +1 multishot arrow per full +6.
-- **WIS** reaction steps and arc scatter ÷(1+4%/pt); guard arc +1°; nerve +2%.
+- **STR** quick and heavy health and guard damage +2%.
+- **DEX** arrow health and guard damage +2%; speed +1%, which divides the
+  windup and recovery of blows and the draw and reload of the bow.
+- **CON** max health and guard +2%.
+- **INT**, **WIS** nothing. Kept for magic.
 - **CHA** nerve +3%; command radius +5% (base 10 m; derived and shown,
-  no rule spends it yet — the placeholder a command system will use).
+  no rule spends it yet — the placeholder a command system will use). An
+  aura comes from a score above 12 and is full at 20.
 
-Level scaling is unchanged (`power::stat_mult` on health/guard/damage).
+Target picking, reaction time, walk and turn speed, arrow speed, shot
+spread, guard arc, splash and arrows a shot depend on no score.
+
+A level is only attributes (ADR-005, `attributes`): nothing here reads one.
 
 ## Splash: the answer, then the stats
 
@@ -72,7 +74,7 @@ damage; further targets within `splash_radius` of the primary take
 Defaults — share 1.0, radius 99 m (anywhere in the arc), heavy 3, quick
 1 — are the old behaviour exactly. A target outside the radius is passed
 over, not spent, so a later step of the swing can still splash them.
-STR raises share and radius; gear can move any of the three.
+Gear can move any of the three; no score does.
 
 ## Multishot
 
@@ -80,8 +82,8 @@ STR raises share and radius; gear can move any of the three.
 derived per fighter. Default 1 arrow. More looses that many arrows
 together, fanned by the spread in radians about the aim (flat) or about
 the arc centre (arcing), **each paid from the quiver**; a short quiver
-looses what it has. INT +6 over class base buys a second arrow; gear can
-add more, capped at 5.
+looses what it has. No score buys an arrow; gear can add more, capped at
+5.
 
 ## Gear modifiers: rules and caps
 
@@ -103,7 +105,7 @@ idea is a new `StatField` (invariant 5).
 - **Per scenario group** (optional RON fields, old files untouched):
   `abilities: Some((str: 18, dex: 12, con: 14, int: 10, wis: 10, cha: 12))`
   and `modifiers: [(field: MultishotCount, add: 2.0, mult: 1.0), …]`.
-  Scores validate 1..30, modifier adds ±1000, mults 0..4.
+  Scores validate 1..99, modifier adds ±1000, mults 0..4.
 - **Per fighter in code**: `Spawn.abilities` / `Spawn.modifiers`.
 - **Not yet**: gear as named items (the scenario `gear:` list still
   refuses, as before), command radius as a rule. The modifier primitive

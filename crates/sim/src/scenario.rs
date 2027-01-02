@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::battlefield::BattlefieldSpec;
 use crate::fighter::Side;
+use crate::library::SkillId;
 use crate::scenario_file::ScenarioFile;
-use crate::skills::Skill;
 use crate::soldier::Identity;
 use crate::stats::{Abilities, StatModifier};
 use crate::troops::{Order, TroopKind};
@@ -42,9 +42,13 @@ pub struct Spawn {
     /// Arrows carried, where the scenario gives fewer (or more) than the bow's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrows: Option<u16>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub skills: Vec<Skill>,
-    /// Proxy scores in place of the class base, where a scenario says so.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "crate::skills::by_key::list"
+    )]
+    pub skills: Vec<SkillId>,
+    /// Proxy scores, where a scenario says so; otherwise `attributes::placed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abilities: Option<Abilities>,
     /// Gear-shaped modifiers to the derived sheet.

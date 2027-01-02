@@ -312,7 +312,7 @@
             ],
         ),
         skills: [
-            (SteadyHands, (
+            ("SteadyHands", (
                 radius: 16.0,
                 falloff: 8.0,
                 channels: (
@@ -331,10 +331,6 @@
         ],
         cha_threshold: 12,
         cha_full: 20,
-        cha_level_floor: 0.75,
-        cha_level_full: 5,
-        level_threshold: 5,
-        level_full: 9,
         second_share: 0.25,
         stacking_cap: 1.5,
         shock_nerve_dip: 8.0,

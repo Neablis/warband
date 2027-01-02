@@ -17,6 +17,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use glam::Vec2;
 
+use crate::attributes;
 use crate::battlefield;
 use crate::bodies;
 use crate::breath::{VerbBook, VerbState, apply_verb};
@@ -32,7 +33,7 @@ use crate::pathing::{FlowCache, FlowField};
 use crate::scenario::{Objective, Scenario};
 use crate::skills;
 use crate::stats::aura::{self, AuraEngine, ResolvedAura};
-use crate::stats::{self, aura_source_for, class_base};
+use crate::stats::{self, aura_source_for};
 use crate::terrain::Terrain;
 use crate::troops::{Order, TroopKind, troop};
 use crate::tuning::Tuning;
@@ -190,10 +191,11 @@ impl World {
         let fighters: Vec<Fighter> = (0u32..)
             .zip(&scenario.spawns)
             .map(|(id, spawn)| {
-                let abilities = spawn.abilities.unwrap_or_else(|| class_base(spawn.troop));
+                let abilities = spawn
+                    .abilities
+                    .unwrap_or_else(|| attributes::placed(spawn.troop, spawn.level));
                 let stats = stats::derive(
                     spawn.troop,
-                    spawn.level,
                     spawn.ai_skill,
                     &spawn.skills,
                     abilities,
@@ -211,7 +213,7 @@ impl World {
                     facing: grouping::facing_at_start(spawn.side),
                     troop: spawn.troop,
                     home: spawn.pos,
-                    arrows_left: spawn_arrows(spawn, &tuning),
+                    arrows_left: spawn_arrows(spawn, &stats.archer, &tuning),
                     shot_left: 0,
                     arrows_replenished: 0,
                     health: stats.max_health,

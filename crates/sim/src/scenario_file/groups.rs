@@ -10,9 +10,10 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::fighter::Side;
+use crate::library::{Library, SkillId};
 use crate::maths;
 use crate::scenario::{ORDINARY_SKILL, SideData};
-use crate::skills::{self, Skill};
+use crate::skills;
 use crate::soldier::Identity;
 use crate::stats::{Abilities, StatModifier};
 use crate::troops::{Order, TroopKind};
@@ -92,8 +93,8 @@ pub struct Group {
     /// Not yet: must be empty.
     #[serde(default)]
     pub skills: Vec<String>,
-    /// Proxy scores in place of the class base, for the whole group.
-    /// Left out, the class base stands and the fight is as it was.
+    /// Proxy scores for the whole group. Left out, each member has what
+    /// `attributes::placed` gives its weapon and level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abilities: Option<Abilities>,
     /// Gear-shaped modifiers to each member's derived sheet.
@@ -284,10 +285,11 @@ pub(crate) fn check(group: &Group) -> Result<(), String> {
     if !group.gear.is_empty() {
         return Err("gear, not yet".to_owned());
     }
-    let parsed: Result<Vec<Skill>, String> = group
+    let book = &Library::shipped().skills;
+    let parsed: Result<Vec<SkillId>, String> = group
         .skills
         .iter()
-        .map(|n| Skill::from_name(n).ok_or_else(|| format!("unknown skill {n}")))
+        .map(|n| skills::from_name(book, n).ok_or_else(|| format!("unknown skill {n}")))
         .collect();
     let parsed = parsed?;
     if let Some(abilities) = &group.abilities {
@@ -296,8 +298,9 @@ pub(crate) fn check(group: &Group) -> Result<(), String> {
     for modifier in &group.modifiers {
         modifier.validate()?;
     }
-    for level in &group.levels {
-        skills::validate(&parsed, *level)?;
+    let excepted = group.except.iter().map(|e| &e.level);
+    for level in group.levels.iter().chain(excepted) {
+        skills::validate(book, &parsed, *level)?;
     }
     if group.levels.is_empty() {
         return Err("levels is empty".to_owned());
