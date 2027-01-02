@@ -56,7 +56,7 @@ pub use placement::{
     planned_marks, preset_anchors, preset_rows, preset_slots, slot_positions, standing,
     toggled_order,
 };
-pub use summary::{SquadSummary, squad_label, squad_summary};
+pub use summary::{SquadSummary, squad_label, squad_summary, weapons_standing};
 
 /// The words over one fighter's head.
 #[derive(Component)]

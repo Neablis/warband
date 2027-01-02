@@ -518,7 +518,7 @@ impl World {
             }
         }
         // Squad state is hashed once it has moved since spawn; the
-        // spawn grouping follows from the fighters hashed above, and
+        // spawn grouping is fixed by the scenario's spawns, and
         // scripted spawn orders hash through the legacy reading below,
         // so an untouched fight hashes as it did before M6.
         let legacy_orders: Vec<Option<Order>> = [Side::Blue, Side::Red]

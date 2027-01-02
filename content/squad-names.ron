@@ -1,0 +1,7 @@
+// What a squad is called when the scenario does not say (M9 part 4). The first
+// squad of a side without a name takes the first here, and so on: no dice. No
+// name is in both lists, and none is a weapon's.
+(
+    blue: ["Oak Company", "Grey Wolves", "River Guard", "The Old Guard", "Hill Rangers", "Dawn Watch"],
+    red: ["Red Boars", "Iron Crows", "Bone Pack", "The Black Hand", "Marsh Rats", "Night Dogs"],
+)

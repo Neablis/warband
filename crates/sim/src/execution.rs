@@ -311,7 +311,7 @@ pub fn bow_target_shootable(
     // looking for a friend in the way asks everyone again. So the
     // cheap questions come first, and the search runs only where its
     // answer still decides something.
-    let anyway = || world.fire_anyway(own.side, own.troop);
+    let anyway = || world.fire_anyway_for(own.id);
     let friend = |f: &Fighter| f.side == own.side && f.id != own.id && !f.is_down();
     let friend_in_lane = || {
         world

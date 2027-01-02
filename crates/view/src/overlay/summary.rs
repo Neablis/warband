@@ -4,8 +4,9 @@
 //! code-size cap; same ownership: read-only display, no rules.
 
 use bevy::prelude::*;
-use sim::company::{CompanySnapshot, SquadId};
+use sim::company::{CompanySnapshot, Squad, SquadId};
 use sim::fighter::{Fighter, Side, Stance};
+use sim::troops::TroopKind;
 
 use super::company::{MarkKind, OverlayMark};
 use super::placement::{fighter_of, order_label};
@@ -102,6 +103,20 @@ pub fn squad_summary(
         nerve,
         obey,
         at,
+    })
+}
+
+/// How many of the squad still standing hold each weapon, in the order of
+/// `TroopKind::ALL`.
+pub fn weapons_standing(fighters: &[Fighter], squad: &Squad) -> [(TroopKind, usize); 3] {
+    TroopKind::ALL.map(|kind| {
+        let holding = squad
+            .members
+            .iter()
+            .filter_map(|m| fighter_of(fighters, *m))
+            .filter(|f| f.stance != Stance::Down && f.troop == kind)
+            .count();
+        (kind, holding)
     })
 }
 
@@ -223,7 +238,7 @@ pub(crate) fn objective_shares(hold_ticks: [u32; 2], hold_steps: u32) -> (f32, f
     )
 }
 
-/// A squad in plain words: "shield squad · hold rank · 5 of 6
+/// A squad in plain words: "Ash Company · hold rank · 5 of 6
 /// standing · HP 58% · nerve 80% · obey 80% · ! ROUTED 1". The one
 /// label the banner, the ground and the controls all share, so a
 /// squad is never "S3" to the person commanding it, and the selected
@@ -235,15 +250,10 @@ pub fn squad_label(
     id: SquadId,
 ) -> Option<String> {
     let squad = snapshot.squads.iter().find(|s| s.id == id)?;
-    let kind = squad
-        .members
-        .iter()
-        .filter_map(|m| fighter_of(fighters, *m))
-        .next()
-        .map_or("squad", |f| sim::troops::troop(f.troop).name);
     let summary = squad_summary(snapshot, fighters, id)?;
     let mut label = format!(
-        "{kind} squad · {} · {} of {} standing",
+        "{} · {} · {} of {} standing",
+        squad.name,
         order_label(squad.order),
         summary.standing,
         summary.total
@@ -402,6 +412,15 @@ mod summary_tests {
         assert!(label.contains("morale 80%"), "{label}");
         assert!(label.contains("obey 80%"), "{label}");
         assert!(label.contains("ROUTED 1"), "{label}");
+    }
+
+    #[test]
+    fn a_squad_is_labelled_by_its_name_not_a_weapon() {
+        let fight = practice();
+        let snapshot = fight.company_snapshot();
+        let squad = &snapshot.squads[0];
+        let label = squad_label(&snapshot, &fight.fighters, squad.id).expect("label");
+        assert!(label.starts_with("Oak Company · hold rank · "), "{label}");
     }
 
     #[test]
