@@ -84,7 +84,8 @@ nothing below is approved to build until it is planned.
   → `docs/milestones/M9-leveling.md`, plan `docs/plans/2027-01-01-m9-leveling.md`
 - [ ] **M10 Races:** how elves, orcs and others look, built the way gear will be: one shared body
   changed by race (taller and slender, green and muscled, red), with no separate art per race and no
-  loss of speed. Starting scores too; growth by race is in M9
+  loss of speed. Starting scores too; growth by race is in M9. A name generator that uses race and
+  gender to build names (soldiers have no gender today)
 - [ ] **M11 Gear:** the gear system end to end: gear as data that changes looks, equipping troops, and
   auto-upgrading a troop's gear from a pool (after-battle loot, or an inventory shaped by what the
   troop has become), with manual equipping for troops the player wants to shape; one relic; race gear
