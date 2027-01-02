@@ -19,7 +19,7 @@ pub use events::{Caught, Event};
 pub(crate) use pins::advance_pins;
 use pins::apply_pins;
 pub(crate) use start::{lower_guard, timed_intercept};
-use start::{lunge_step, pay, raise_guard, start_attack, start_dodge};
+use start::{lunge_step, raise_guard, start_attack, start_dodge, start_draw, wind_up};
 
 /// A blow on its way, worked out before any blow of the step has had an effect.
 struct Blow {
@@ -88,45 +88,6 @@ pub(crate) fn advance_stances(
                 left => f.stance = Stance::Broken { left },
             },
         }
-    }
-}
-
-/// Carries a wind-up to `elapsed` steps: on to a heavy, into the swing, or neither.
-fn wind_up(
-    f: &mut Fighter,
-    mut kind: AttackKind,
-    elapsed: u16,
-    held: bool,
-    tuning: &Tuning,
-    events: &mut Vec<Event>,
-) {
-    // Holding on at a quick's wind-up end makes it a heavy.
-    if kind == AttackKind::Quick
-        && elapsed == f.stats.quick_windup
-        && held
-        && troop(f.troop).has_heavy
-    {
-        let difference = (tuning.heavy.stamina - tuning.quick.stamina).max(0.0)
-            * tuning.orders.stamina_share(f.order_buff, f.squad_coherence);
-        if f.stamina >= difference {
-            pay(f, difference);
-            kind = AttackKind::Heavy;
-            events.push(Event::WindUpStarted { who: f.id, kind });
-        }
-    }
-    let numbers = attack(tuning, kind);
-    if elapsed < windup_steps(f, tuning, kind) {
-        f.stance = Stance::WindUp { kind, elapsed };
-    } else {
-        f.stance = Stance::Active {
-            kind,
-            left: numbers.active,
-        };
-        f.struck.clear();
-        f.slipped.clear();
-        f.swing_primary = None;
-        f.recoil = 0;
-        events.push(Event::Swung { who: f.id, kind });
     }
 }
 
@@ -647,15 +608,6 @@ pub(crate) fn guard_arc(f: &Fighter, _tuning: &Tuning) -> f32 {
     f.stats.guard_arc_deg
 }
 
-/// Windup steps of one attack: derived, or the tuning's for a shove.
-fn windup_steps(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> u16 {
-    match kind {
-        AttackKind::Quick => f.stats.quick_windup,
-        AttackKind::Heavy => f.stats.heavy_windup,
-        AttackKind::Shove | AttackKind::Arrow => tuning.shove.windup,
-    }
-}
-
 fn recovery_steps(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> u16 {
     match kind {
         AttackKind::Quick => f.stats.quick_recovery,
@@ -680,27 +632,6 @@ fn splash(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> (f32, f32, u16) {
         // A shove pins one, as it always has.
         AttackKind::Shove | AttackKind::Arrow => (1.0, 99.0, tuning.shove.max_targets),
     }
-}
-
-fn start_draw(f: &mut Fighter, command: Command) {
-    if !troop(f.troop).has_bow {
-        return;
-    }
-    if f.arrows_left == 0 || f.shot_left > 0 {
-        return;
-    }
-    // The arc cooldown holds arcing draws only; a direct shot is
-    // always available, which is the choice the price is steering.
-    if command.arcing && f.arc_left > 0 {
-        return;
-    }
-    f.stance = Stance::Drawing {
-        left: f.stats.draw_steps,
-        arcing: command.arcing,
-        aim: command.aim,
-        drawn: 0,
-        held: 0,
-    };
 }
 
 fn recovery(left: u16) -> Stance {

@@ -21,7 +21,7 @@ export const WARN_AT = 510;
 // entry when its file shrinks; never raise one to get past a red check.
 export const GRANDFATHERED = {
   "crates/sim/src/ai.rs": 948,
-  "crates/sim/src/combat.rs": 766,
+  "crates/sim/src/combat.rs": 697,
   "crates/sim/src/fun.rs": 730,
 };
 
