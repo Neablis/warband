@@ -1,5 +1,6 @@
 # KI-20261229-h: a level 9 champion almost never beats twenty recruits
 
+- **Since M9 part 3 (2027-01-02):** a level no longer makes a champion. `champion_against` now writes STR 99, CON 99 and CHA 20, worth 7.73, and level 9 alone is worth 1.74 (`points(9)`). It is far weaker than below: with the shipped tuning, 400 fights, sides swapped, it won 356 against 2, 103 against 4, 20 against 5, 1 against 6 and none against 12 or 20. `champion_beats_a_few` and `champion_is_worth_about_eight_recruits` fail, pending Mitchell. The measures and the written worth below are the record of their day.
 - **Severity:** major. M2's gate said a champion beats five reliably and can lose to twenty. Mitchell amended it to an even match for about twelve, which holds (`champion_is_an_even_match_for_twelve`).
 - **Where:** `crates/sim/src/ai.rs` (`PLACES`, `HangBack`, the champion's own play); `crates/sim/src/power.rs`.
 - **What happens:** `scenario::champion_against`, default tuning, seeds 1 to 400. Champion wins: 399 against 5 (the gate's half, met and tested), 393 against 6, 210 against 12, 33 against 16, 5 against 20 (1.25%). Against 20 it loses the other 395; median 22 seconds.

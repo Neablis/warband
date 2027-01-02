@@ -6,7 +6,7 @@ use sim::command::{Command, orders};
 use sim::fighter::{FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
 use sim::soldier::Identity;
-use sim::stats::{Abilities, StatField, StatModifier, class_base, derive, sheet_lines};
+use sim::stats::{Abilities, StatField, StatModifier, derive, sheet_lines};
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -43,11 +43,10 @@ fn world(spawns: Vec<Spawn>, tuning: Tuning) -> World {
 }
 
 #[test]
-fn class_base_abilities_are_neutral_and_reproduce_current_numbers() {
+fn starting_scores_are_neutral_and_reproduce_the_weapon_rows() {
     let tuning = Tuning::default();
     for kind in TroopKind::ALL {
-        let base = class_base(kind);
-        let d = derive(kind, 0.2, &[], base, &[], &tuning);
+        let d = derive(kind, 0.2, &[], Abilities::START, &[], &tuning);
         let row = tuning.class(kind);
         assert_eq!(d.max_health, row.health, "{kind:?} health");
         assert_eq!(d.max_guard, row.guard, "{kind:?} guard");
@@ -72,14 +71,7 @@ fn class_base_abilities_are_neutral_and_reproduce_current_numbers() {
         assert_eq!(d.multishot_count, 1);
         assert_eq!(d.nerve, 100.0);
     }
-    let archer = derive(
-        TroopKind::Archer,
-        0.2,
-        &[],
-        class_base(TroopKind::Archer),
-        &[],
-        &tuning,
-    );
+    let archer = derive(TroopKind::Archer, 0.2, &[], Abilities::START, &[], &tuning);
     let bow = tuning.bow(TroopKind::Archer).expect("bow");
     assert_eq!(archer.draw_steps, bow.draw_steps);
     assert_eq!(archer.refire_steps, bow.recover_steps);
@@ -91,21 +83,12 @@ fn class_base_abilities_are_neutral_and_reproduce_current_numbers() {
     // Reaction at ordinary skill is what the AI has always used.
     assert_eq!(archer.reaction_steps, 22);
     assert_eq!(archer.targeting_steps, 6);
-    // The three classes really do have different proxy sheets.
-    assert_ne!(
-        class_base(TroopKind::Shield),
-        class_base(TroopKind::Warrior)
-    );
-    assert_ne!(
-        class_base(TroopKind::Warrior),
-        class_base(TroopKind::Archer)
-    );
 }
 
 #[test]
 fn abilities_move_the_derived_stats_they_claim_to() {
     let tuning = Tuning::default();
-    let base = class_base(TroopKind::Warrior);
+    let base = Abilities::START;
     let strong = derive(
         TroopKind::Warrior,
         0.2,
@@ -119,9 +102,9 @@ fn abilities_move_the_derived_stats_they_claim_to() {
     );
     let plain = derive(TroopKind::Warrior, 0.2, &[], base, &[], &tuning);
     assert!(strong.quick_health_damage > plain.quick_health_damage);
-    assert!(strong.heavy_splash_radius > plain.heavy_splash_radius);
+    assert_eq!(strong.heavy_splash_radius, plain.heavy_splash_radius);
 
-    let abase = class_base(TroopKind::Archer);
+    let abase = Abilities::START;
     let deft = derive(
         TroopKind::Archer,
         0.2,
@@ -141,26 +124,18 @@ fn abilities_move_the_derived_stats_they_claim_to() {
         deft.refire_steps < aplain.refire_steps,
         "DEX refires faster"
     );
-    assert!(deft.flat_spread_mult < aplain.flat_spread_mult);
-    assert!(
-        deft.targeting_steps < aplain.targeting_steps,
-        "INT targets faster"
-    );
-    assert_eq!(deft.multishot_count, 2, "INT +6 buys a second arrow");
-    assert!(
-        deft.reaction_steps < aplain.reaction_steps,
-        "WIS reacts faster"
-    );
-    assert!(
-        deft.arc_scatter_mult < aplain.arc_scatter_mult,
-        "WIS arcs tighter"
-    );
+    // Spread, target picking, arrows a shot and reaction no longer depend on a score.
+    assert_eq!(deft.flat_spread_mult, aplain.flat_spread_mult);
+    assert_eq!(deft.targeting_steps, aplain.targeting_steps);
+    assert_eq!(deft.multishot_count, aplain.multishot_count);
+    assert_eq!(deft.reaction_steps, aplain.reaction_steps);
+    assert_eq!(deft.arc_scatter_mult, aplain.arc_scatter_mult);
 }
 
 #[test]
 fn gear_modifiers_add_then_multiply_with_a_total_cap() {
     let tuning = Tuning::default();
-    let base = class_base(TroopKind::Warrior);
+    let base = Abilities::START;
     let mods = [
         StatModifier {
             field: StatField::MaxHealth,
@@ -375,11 +350,11 @@ fn a_scenario_group_may_carry_abilities_and_modifiers() {
     let file = ScenarioFile::from_ron(text).expect("loads");
     let scenario = file.expand(0);
     let w = World::new(&scenario, Tuning::default(), 7);
-    // INT 18 is +6 over the archer base, plus one from the modifier.
-    assert_eq!(w.fighters[0].stats.multishot_count, 3);
+    // The tuning's one arrow, plus one from the modifier. INT buys none.
+    assert_eq!(w.fighters[0].stats.multishot_count, 2);
     assert!(w.fighters[0].stats.draw_steps < 75, "DEX 22 draws faster");
     // The group without them is the class sheet, untouched.
-    assert_eq!(w.fighters[1].abilities, class_base(TroopKind::Warrior));
+    assert_eq!(w.fighters[1].abilities, Abilities::START);
     assert!(w.fighters[1].modifiers.is_empty());
     // Out-of-range scores are refused by name.
     let bad = text.replace("dex: 22", "dex: 1000");
@@ -401,7 +376,7 @@ fn aura_sources_derive_through_stats_and_feed_examine_and_overlay() {
         gear: TroopKind::Warrior,
     };
     let tuning = AuraTuning::default();
-    let base = class_base(TroopKind::Warrior);
+    let base = Abilities::START;
     // Ordinary soldier: no source. Charismatic one and banner: same field
     // schema, different rows.
     assert!(aura_source_for(AuraSourceId(1), FighterId(1), base, none, &tuning).is_none());

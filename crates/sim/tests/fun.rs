@@ -20,6 +20,7 @@ fn entrant(id: FighterId, side: Side) -> Entrant {
         id,
         side,
         level: 1,
+        worth: 1.0,
         ai_skill: 0.5,
         start: Vec2::ZERO,
         max_health: 100.0,

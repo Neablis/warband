@@ -1,15 +1,24 @@
-//! A level is only attributes (ADR-005): what the scores do to the sheet, and
-//! what a soldier with none of their own is given.
+//! A level is only attributes (ADR-005): what the scores do to the sheet, what a
+//! soldier with none of their own is given, and what a soldier is worth.
+
+use std::path::Path;
 
 use glam::vec2;
+use sim::ai::Intent;
+use sim::attributes::{placed, straight};
 use sim::command::Command;
+use sim::driver::Driver;
 use sim::fighter::{FighterId, Side};
+use sim::power::{points, worth};
 use sim::scenario::{Scenario, Spawn};
+use sim::scenario_file::ScenarioFile;
 use sim::soldier::Identity;
-use sim::stats::{Abilities, DerivedStats, StatField, StatModifier, class_base, derive};
-use sim::troops::TroopKind;
+use sim::stats::{Abilities, DerivedStats, StatField, StatModifier, derive};
+use sim::troops::{Order, TroopKind};
 use sim::tuning::Tuning;
 use sim::world::World;
+
+const START: Abilities = Abilities::START;
 
 fn spawn(kind: TroopKind, level: u8, abilities: Option<Abilities>) -> Spawn {
     Spawn {
@@ -29,23 +38,28 @@ fn spawn(kind: TroopKind, level: u8, abilities: Option<Abilities>) -> Spawn {
     }
 }
 
-#[expect(clippy::expect_used, reason = "a test helper")]
-fn world(soldier: Spawn) -> World {
-    let mut enemy = spawn(TroopKind::Warrior, 1, None);
-    enemy.side = Side::Red;
-    enemy.pos = vec2(60.0, 0.0);
-    let scenario = Scenario {
+fn battle(spawns: Vec<Spawn>) -> Scenario {
+    Scenario {
         name: "attributes".into(),
-        spawns: vec![soldier, enemy],
+        spawns,
         player: None,
         stalemate_draw: true,
         line_fight: false,
         objective: Default::default(),
         battlefield: None,
-    };
-    let tuning = Tuning::from_ron(include_str!("../../../content/tuning.ron"))
-        .expect("the shipped tuning loads");
-    World::new(&scenario, tuning, 7)
+    }
+}
+
+#[expect(clippy::expect_used, reason = "a test helper")]
+fn shipped() -> Tuning {
+    Tuning::from_ron(include_str!("../../../content/tuning.ron")).expect("the shipped tuning loads")
+}
+
+fn world(soldier: Spawn) -> World {
+    let mut enemy = spawn(TroopKind::Warrior, 1, None);
+    enemy.side = Side::Red;
+    enemy.pos = vec2(60.0, 0.0);
+    World::new(&battle(vec![soldier, enemy]), shipped(), 7)
 }
 
 fn sheet(kind: TroopKind, level: u8, abilities: Option<Abilities>) -> DerivedStats {
@@ -57,112 +71,277 @@ fn scores(str_: i16, dex: i16, con: i16) -> Abilities {
         str_,
         dex,
         con,
-        ..class_base(TroopKind::Archer)
+        ..START
     }
 }
 
-#[test]
-fn the_same_scores_at_any_level_give_the_same_sheet() {
-    for kind in TroopKind::ALL {
-        let base = Some(class_base(kind));
-        assert_eq!(sheet(kind, 1, base), sheet(kind, 20, base), "{kind:?}");
-    }
+fn near(got: f32, want: f32, off_by: f32, what: &str) {
+    assert!((got - want).abs() <= off_by, "{what}: {got}, not {want}");
 }
 
+/// The fights with only level 1s, as they ended before any of this. Never
+/// re-record one of these.
 #[test]
-fn eight_points_of_str_double_quick_and_heavy_damage() {
-    let base = class_base(TroopKind::Warrior);
-    let strong = Abilities {
-        str_: base.str_ + 8,
-        ..base
-    };
-    let plain = sheet(TroopKind::Warrior, 1, Some(base));
-    let strong = sheet(TroopKind::Warrior, 1, Some(strong));
-    assert_eq!(strong.quick_health_damage, 2.0 * plain.quick_health_damage);
-    assert_eq!(strong.quick_guard_damage, 2.0 * plain.quick_guard_damage);
-    assert_eq!(strong.heavy_health_damage, 2.0 * plain.heavy_health_damage);
-    assert_eq!(strong.heavy_guard_damage, 2.0 * plain.heavy_guard_damage);
-}
-
-#[test]
-fn eight_points_of_con_double_health_and_guard_and_leave_stamina() {
-    let base = class_base(TroopKind::Warrior);
-    let stout = Abilities {
-        con: base.con + 8,
-        ..base
-    };
-    let plain = sheet(TroopKind::Warrior, 1, Some(base));
-    let stout = sheet(TroopKind::Warrior, 1, Some(stout));
-    assert_eq!(stout.max_stamina, plain.max_stamina);
-    assert_eq!(stout.max_health, 2.0 * plain.max_health);
-    assert_eq!(stout.max_guard, 2.0 * plain.max_guard);
-}
-
-#[test]
-fn a_soldier_with_no_scores_of_their_own_has_two_a_level_placed() {
-    let nine = world(spawn(TroopKind::Warrior, 9, None));
-    let a = nine.fighters[0].abilities;
-    assert_eq!((a.str_, a.con), (30, 28));
-    assert_eq!(a.dex, class_base(TroopKind::Warrior).dex);
-    let one = sheet(TroopKind::Warrior, 1, None);
-    let nine = nine.fighters[0].stats;
-    assert_eq!(nine.max_health, 4.0 * one.max_health);
-    assert_eq!(nine.quick_health_damage, 4.0 * one.quick_health_damage);
-    assert_eq!(nine.heavy_health_damage, 4.0 * one.heavy_health_damage);
-
-    let bow = world(spawn(TroopKind::Archer, 9, None)).fighters[0].abilities;
-    let base = class_base(TroopKind::Archer);
-    assert_eq!((bow.str_, bow.dex, bow.con), (base.str_, 32, 26));
-    let shield = world(spawn(TroopKind::Shield, 9, None)).fighters[0].abilities;
-    assert_eq!((shield.str_, shield.dex, shield.con), (30, 8, 32));
-}
-
-#[test]
-fn veterans_are_given_the_charisma_their_aura_needs() {
-    for (level, cha) in [
-        (1, 12),
-        (4, 12),
-        (5, 14),
-        (6, 15),
-        (7, 17),
-        (8, 18),
-        (9, 20),
-        (20, 20),
+fn fights_with_only_level_ones_end_where_they_always_did() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
+    for (name, steps, hash) in [
+        ("duel", 351, 0x2ba7_57b8_981b_aec7_u64),
+        ("duel-veteran", 1060, 0xa4bf_605d_8638_0fb9),
+        ("duel-master", 871, 0x00e4_c6e6_f7dc_094e),
+        ("still-v-three", 149, 0x5da9_649c_3c59_396c),
     ] {
-        let given = world(spawn(TroopKind::Warrior, level, None)).fighters[0].abilities;
-        assert_eq!(given.cha, cha, "level {level}");
+        let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
+        let mut world = World::new(&file.expand(1), shipped(), 1);
+        let mut driver = Driver::new(&world, 1);
+        let mut events = Vec::new();
+        while !world.is_over() && world.tick < 7200 {
+            events.clear();
+            driver.step(&mut world, Command::default(), &mut events);
+        }
+        assert_eq!((world.tick, world.state_hash()), (steps, hash), "{name}");
     }
 }
 
 #[test]
-fn a_bows_scores_decide_its_health_and_draw() {
-    let bow = sheet(TroopKind::Archer, 1, Some(scores(20, 13, 16)));
-    assert!((bow.max_health - 134.5).abs() < 0.05, "{}", bow.max_health);
-    assert_eq!(bow.draw_steps, 82);
-    let human = sheet(TroopKind::Archer, 1, Some(scores(10, 20, 15)));
-    assert!(
-        (human.max_health - 123.0).abs() < 0.5,
-        "{}",
-        human.max_health
+fn a_point_is_the_same_step_above_and_below_ten() {
+    assert_eq!(straight(10, 0.02), 1.0);
+    near(straight(1, 0.02), 0.82, 1e-6, "at 1");
+    near(straight(99, 0.02), 2.78, 1e-6, "at 99");
+    near(straight(99, 0.01), 1.89, 1e-6, "speed at 99");
+    near(straight(1, 0.01), 0.91, 1e-6, "speed at 1");
+}
+
+#[test]
+fn the_same_scores_at_level_1_and_20_give_the_same_sheet() {
+    for kind in TroopKind::ALL {
+        for given in [START, scores(15, 14, 13)] {
+            let given = Some(given);
+            assert_eq!(sheet(kind, 1, given), sheet(kind, 20, given), "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn a_soldier_with_no_scores_has_4_points_a_level_charisma_first() {
+    // Level, CHA, the weapon's score, CON.
+    for (level, cha, arm, con) in [
+        (1, 10, 10, 10),
+        (3, 10, 14, 14),
+        (5, 14, 16, 16),
+        (6, 15, 18, 17),
+        (7, 17, 19, 18),
+        (8, 18, 20, 20),
+        (9, 20, 21, 21),
+        (12, 20, 27, 27),
+        (20, 20, 43, 43),
+        (255, 20, 99, 99),
+    ] {
+        let sword = Abilities {
+            str_: arm,
+            con,
+            cha,
+            ..START
+        };
+        let bow = Abilities {
+            dex: arm,
+            con,
+            cha,
+            ..START
+        };
+        for (kind, want) in [
+            (TroopKind::Warrior, sword),
+            (TroopKind::Shield, sword),
+            (TroopKind::Archer, bow),
+        ] {
+            assert_eq!(placed(kind, level), want, "{kind:?} level {level}");
+            assert_eq!(
+                world(spawn(kind, level, None)).fighters[0].abilities,
+                want,
+                "{kind:?} level {level} in a fight"
+            );
+        }
+    }
+}
+
+#[test]
+fn worth_follows_the_plans_table() {
+    // Level, points, a bow with 2 DEX and 2 CON a level, a placed sword and bow.
+    for (level, ordinary, grown_bow, sword, bow) in [
+        (1, 1.00, 1.00, 1.00, 1.00),
+        (3, 1.17, 1.21, 1.17, 1.21),
+        (5, 1.35, 1.45, 1.25, 1.33),
+        (6, 1.44, 1.58, 1.32, 1.43),
+        (9, 1.74, 2.02, 1.49, 1.65),
+        (12, 2.07, 2.53, 1.80, 2.10),
+    ] {
+        let grown = 10 + 2 * (i16::from(level) - 1);
+        near(points(level), ordinary, 0.005, &format!("points({level})"));
+        for (what, kind, given, want) in [
+            (
+                "grown bow",
+                TroopKind::Archer,
+                scores(10, grown, grown),
+                grown_bow,
+            ),
+            (
+                "placed sword",
+                TroopKind::Warrior,
+                placed(TroopKind::Warrior, level),
+                sword,
+            ),
+            (
+                "placed bow",
+                TroopKind::Archer,
+                placed(TroopKind::Archer, level),
+                bow,
+            ),
+        ] {
+            near(worth(kind, given), want, 0.005, &format!("{what} {level}"));
+        }
+    }
+}
+
+#[test]
+fn worth_comes_from_scores_and_is_on_the_sheet() {
+    let mighty = scores(99, 10, 99);
+    near(
+        worth(TroopKind::Warrior, mighty),
+        7.73,
+        0.005,
+        "STR and CON 99",
     );
-    assert_eq!(human.draw_steps, 67);
-}
-
-#[test]
-fn eight_points_of_dex_double_arrow_damage() {
-    let base = class_base(TroopKind::Archer);
-    let deft = Abilities {
-        dex: base.dex + 8,
-        ..base
+    let all = Abilities {
+        str_: 99,
+        dex: 99,
+        con: 99,
+        int: 99,
+        wis: 99,
+        cha: 99,
     };
-    let plain = sheet(TroopKind::Archer, 1, Some(base));
-    let deft = sheet(TroopKind::Archer, 1, Some(deft));
-    assert_eq!(deft.arrow_damage, 2.0 * plain.arrow_damage);
-    assert_eq!(deft.arrow_guard_damage, 2.0 * plain.arrow_guard_damage);
+    near(
+        worth(TroopKind::Warrior, all),
+        14.61,
+        0.005,
+        "every score 99",
+    );
+    let others = Abilities {
+        int: 99,
+        wis: 99,
+        cha: 99,
+        ..START
+    };
+    for kind in TroopKind::ALL {
+        assert_eq!(worth(kind, others), 1.0, "{kind:?}");
+    }
+    for level in [1, 20] {
+        let d = sheet(TroopKind::Warrior, level, Some(mighty));
+        near(d.worth, 7.73, 0.005, &format!("sheet at level {level}"));
+    }
 }
 
 #[test]
-fn every_score_at_99_stays_finite_and_huge() {
+fn str_and_con_move_damage_and_pools_by_2_percent_a_point() {
+    let nine = sheet(TroopKind::Warrior, 9, None);
+    near(nine.max_health, 122.0, 0.001, "health");
+    near(nine.max_guard, 122.0, 0.001, "guard");
+    near(nine.quick_health_damage, 30.5, 0.001, "quick");
+    for (str_, quick) in [(1, 20.5), (99, 69.5)] {
+        let d = sheet(TroopKind::Warrior, 1, Some(scores(str_, 10, 10)));
+        near(d.quick_health_damage, quick, 0.001, "quick");
+    }
+    let plain = sheet(TroopKind::Warrior, 1, Some(START));
+    let strong = sheet(TroopKind::Warrior, 1, Some(scores(99, 10, 10)));
+    for (got, was) in [
+        (strong.quick_guard_damage, plain.quick_guard_damage),
+        (strong.heavy_health_damage, plain.heavy_health_damage),
+        (strong.heavy_guard_damage, plain.heavy_guard_damage),
+    ] {
+        near(got, was * 2.78, 0.001, "melee");
+    }
+    assert_eq!(
+        (strong.quick_splash_share, strong.quick_splash_radius),
+        (plain.quick_splash_share, plain.quick_splash_radius)
+    );
+    assert_eq!(
+        (strong.heavy_splash_share, strong.heavy_splash_radius),
+        (plain.heavy_splash_share, plain.heavy_splash_radius)
+    );
+    let stout = sheet(TroopKind::Warrior, 1, Some(scores(10, 10, 99)));
+    near(stout.max_health, plain.max_health * 2.78, 0.001, "health");
+    near(stout.max_guard, plain.max_guard * 2.78, 0.001, "guard");
+    assert_eq!(stout.max_stamina, plain.max_stamina);
+}
+
+#[test]
+fn dex_moves_speed_and_arrows_and_nothing_about_movement_or_aim() {
+    let plain = sheet(TroopKind::Archer, 1, Some(START));
+    let deft = sheet(TroopKind::Archer, 1, Some(scores(10, 99, 10)));
+    let clumsy = sheet(TroopKind::Archer, 1, Some(scores(10, 1, 10)));
+    assert_eq!((deft.quick_windup, deft.heavy_windup), (7, 22));
+    assert_eq!((deft.draw_steps, clumsy.draw_steps), (40, 82));
+    near(deft.arrow_damage, 69.5, 0.001, "arrow");
+    near(
+        deft.arrow_guard_damage,
+        plain.arrow_guard_damage * 2.78,
+        0.001,
+        "guard",
+    );
+    assert!(deft.quick_recovery < plain.quick_recovery);
+    assert!(deft.heavy_recovery < plain.heavy_recovery);
+    assert!(deft.refire_steps < plain.refire_steps);
+    for d in [deft, clumsy] {
+        assert_eq!(d.walk_speed, plain.walk_speed);
+        assert_eq!(d.turn_rate_deg, plain.turn_rate_deg);
+        assert_eq!(d.arrow_speed, plain.arrow_speed);
+        assert_eq!(d.flat_spread_mult, plain.flat_spread_mult);
+        assert_eq!(d.arc_scatter_mult, plain.arc_scatter_mult);
+    }
+}
+
+#[test]
+fn int_and_wis_change_nothing() {
+    let wise = Abilities {
+        int: 99,
+        wis: 99,
+        ..START
+    };
+    for kind in TroopKind::ALL {
+        assert_eq!(sheet(kind, 1, Some(wise)), sheet(kind, 1, Some(START)));
+    }
+}
+
+#[test]
+fn a_bows_str_dex_and_con() {
+    let d = sheet(TroopKind::Archer, 1, Some(scores(20, 13, 16)));
+    near(d.max_health, 89.6, 0.001, "health");
+    assert_eq!(d.draw_steps, 73);
+    near(d.arrow_damage, 26.5, 0.001, "arrow");
+}
+
+/// The correction channel the soldier stands in after a step, 1 being none.
+fn correction(level: u8, cha: i16) -> f32 {
+    let mut w = world(spawn(
+        TroopKind::Warrior,
+        level,
+        Some(Abilities { cha, ..START }),
+    ));
+    let mut events = Vec::new();
+    w.step(&[Command::default(), Command::default()], &mut events);
+    w.aura_field(FighterId(0)).channels.correction
+}
+
+#[test]
+fn charisma_alone_makes_an_aura_and_moves_nerve() {
+    assert_eq!(correction(20, 12), 1.0, "a level is not an aura");
+    assert_eq!(correction(1, 20), 2.0, "full Charisma, full aura");
+    for (cha, nerve) in [(1, 73.0), (10, 100.0), (99, 367.0)] {
+        let d = sheet(TroopKind::Warrior, 1, Some(Abilities { cha, ..START }));
+        near(d.nerve, nerve, 0.001, "nerve");
+    }
+}
+
+#[test]
+fn scores_run_from_1_to_99() {
     let all = Abilities {
         str_: 99,
         dex: 99,
@@ -172,66 +351,38 @@ fn every_score_at_99_stays_finite_and_huge() {
         cha: 99,
     };
     assert_eq!(all.validate(), Ok(()));
-    let mut over = all;
-    over.con = 100;
-    let why = over.validate().expect_err("past the top");
-    assert!(why.contains("from 1 to 99"), "{why}");
-    let d = sheet(TroopKind::Archer, 1, Some(all));
-    for (name, value) in [
-        ("health", d.max_health),
-        ("guard", d.max_guard),
-        ("quick", d.quick_health_damage),
-        ("heavy", d.heavy_health_damage),
-        ("arrow", d.arrow_damage),
-        ("arrow guard", d.arrow_guard_damage),
-    ] {
-        assert!((1_000.0..=100_000.0).contains(&value), "{name}: {value}");
+    for bad in [0, 100] {
+        let mut out = all;
+        out.con = bad;
+        let why = out.validate().expect_err("out of range");
+        assert!(why.contains("from 1 to 99"), "{why}");
     }
 }
 
-/// The correction channel the soldier stands in after a step, 1 being none.
-fn correction(level: u8, cha: i16) -> f32 {
-    let base = class_base(TroopKind::Warrior);
-    let mut w = world(spawn(
-        TroopKind::Warrior,
-        level,
-        Some(Abilities { cha, ..base }),
-    ));
+/// Whether a recruit hangs back from this one, a few steps into a fight.
+fn hangs_back_from(other: Spawn) -> bool {
+    let mut recruit = spawn(TroopKind::Warrior, 1, None);
+    recruit.side = Side::Red;
+    recruit.pos = vec2(6.0, 0.0);
+    recruit.order = Some(Order::Advance);
+    let mut other = other;
+    other.stands = true;
+    let mut w = World::new(&battle(vec![other, recruit]), Tuning::default(), 3);
+    let mut driver = Driver::new(&w, 3);
     let mut events = Vec::new();
-    w.step(&[Command::default(), Command::default()], &mut events);
-    w.aura_field(FighterId(0)).channels.correction
+    for _ in 0..120 {
+        events.clear();
+        driver.step(&mut w, Command::default(), &mut events);
+    }
+    driver.minds[1].intent == Intent::HangBack
 }
 
 #[test]
-fn charisma_alone_makes_an_aura_whatever_the_level() {
-    assert_eq!(correction(20, 12), 1.0, "a level is not an aura");
-    assert_eq!(correction(1, 20), 2.0, "full Charisma, full aura");
-}
-
-#[test]
-fn the_tuned_guard_pool_wis_and_dex_still_reach_the_sheet() {
-    let base = class_base(TroopKind::Warrior);
-    let tuning = Tuning {
-        max_guard: 200.0,
-        ..Tuning::default()
-    };
-    let read = |abilities| derive(TroopKind::Warrior, 0.2, &[], abilities, &[], &tuning);
-    let plain = read(base);
-    assert_eq!(plain.max_guard, 2.0 * tuning.classes.warrior.guard);
-    let wise = read(Abilities {
-        wis: base.wis + 5,
-        ..base
-    });
-    assert_eq!(wise.guard_arc_deg, plain.guard_arc_deg + 5.0);
-    let deft = read(Abilities {
-        dex: base.dex + 25,
-        ..base
-    });
-    // 2% a point: 50% faster.
-    assert_eq!(
-        f32::from(deft.quick_recovery),
-        (f32::from(plain.quick_recovery) / 1.5).round()
-    );
+fn fear_goes_by_worth_and_never_by_level() {
+    let mighty = spawn(TroopKind::Warrior, 1, Some(scores(99, 10, 99)));
+    assert!(hangs_back_from(mighty), "STR and CON 99 is not feared");
+    let veteran = spawn(TroopKind::Warrior, 20, None);
+    assert!(!hangs_back_from(veteran), "a level 20 is feared");
 }
 
 #[test]
@@ -243,11 +394,7 @@ fn own_scores_or_gear_alone_change_the_state_hash() {
     };
     let none = hash(None, Vec::new());
     // Neither touches a pool, so only the scores and gear themselves differ.
-    let base = class_base(TroopKind::Warrior);
-    let keen = Abilities {
-        int: base.int + 1,
-        ..base
-    };
+    let keen = Abilities { int: 11, ..START };
     assert_ne!(hash(Some(keen), Vec::new()), none, "scores alone");
     let horn = StatModifier {
         field: StatField::CommandRadius,
@@ -255,4 +402,31 @@ fn own_scores_or_gear_alone_change_the_state_hash() {
         mult: 1.0,
     };
     assert_ne!(hash(None, vec![horn]), none, "gear alone");
+}
+
+#[test]
+fn a_skill_the_level_cannot_pick_is_refused_for_an_excepted_soldier() {
+    let file = |level: u8| {
+        ScenarioFile::from_ron(&format!(
+            "(version: 1, groups: [
+                (id: \"blue\", side: Blue, count: 1, class: Archer, at: (-5.0, 0.0),
+                 levels: [7], skills: [\"Patience\"],
+                 except: [(slot: 0, level: {level}, skill: (0.5, 0.5))]),
+                (id: \"red\", side: Red, count: 1, at: (5.0, 0.0)),
+            ])"
+        ))
+    };
+    assert!(file(7).is_ok(), "{:?}", file(7).err());
+    let why = file(1).expect_err("a level 1 has no such pick");
+    assert!(why.contains("needs level"), "{why}");
+}
+
+#[test]
+fn the_sheet_follows_the_tuned_guard_pool() {
+    let tuning = Tuning {
+        max_guard: 200.0,
+        ..Tuning::default()
+    };
+    let d = derive(TroopKind::Warrior, 0.2, &[], START, &[], &tuning);
+    assert_eq!(d.max_guard, 2.0 * tuning.classes.warrior.guard);
 }

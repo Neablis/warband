@@ -411,6 +411,13 @@ fn advance_does_not_repeal_fear_of_a_champion() {
     // still holds, so they ring him instead of piling in all at once.
     let mut spawns = vec![spawn(Side::Red, TroopKind::Warrior, 0.0, 0.0)];
     spawns[0].level = 9;
+    // A level alone no longer makes anyone feared.
+    spawns[0].abilities = Some(sim::stats::Abilities {
+        str_: 99,
+        con: 99,
+        cha: 20,
+        ..sim::stats::Abilities::START
+    });
     for i in 0..20 {
         let at = Vec2::from_angle(i as f32 / 20.0 * std::f32::consts::TAU) * 10.0;
         spawns.push(spawn(Side::Blue, TroopKind::Warrior, at.x, at.y));
