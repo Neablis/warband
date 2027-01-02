@@ -270,4 +270,9 @@ fn fire_anyway_is_asked_of_the_shooters_own_squad() {
         [false, true],
         "shoots, by the squad's own fire order"
     );
+    // The display's question is about the troop kind: the first squad holding
+    // it answers, until an order tells them all.
+    assert!(!world.fire_anyway(Side::Blue, TroopKind::Archer));
+    world.set_fire_anyway(Side::Blue, TroopKind::Archer, true);
+    assert!(world.fire_anyway(Side::Blue, TroopKind::Archer));
 }
