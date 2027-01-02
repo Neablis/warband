@@ -13,6 +13,7 @@ use crate::fighter::Side;
 use crate::maths;
 use crate::scenario::{ORDINARY_SKILL, SideData};
 use crate::skills::{self, Skill};
+use crate::soldier::Identity;
 use crate::stats::{Abilities, StatModifier};
 use crate::troops::{Order, TroopKind};
 use crate::tuning::Tuning;
@@ -98,6 +99,15 @@ pub struct Group {
     /// Gear-shaped modifiers to each member's derived sheet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifiers: Vec<StatModifier>,
+    /// The squad its fighters belong to, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub squad: Option<String>,
+    /// Their race, by its key in `content/growth.ron`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub race: Option<String>,
+    /// Their names, from slot 0. Those past the end of the list have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 /// Ranks run back from the enemy: towards -x for Blue and +x for Red. Files run
@@ -171,6 +181,19 @@ fn diameter() -> f32 {
 }
 
 impl Group {
+    /// Who the one at `slot` is.
+    pub(crate) fn identity(&self, slot: u16) -> Identity {
+        Identity {
+            name: self
+                .names
+                .get(usize::from(slot))
+                .cloned()
+                .unwrap_or_default(),
+            race: self.race.clone().unwrap_or_default(),
+            squad: self.squad.clone().unwrap_or_default(),
+        }
+    }
+
     pub(crate) fn place(&self, i: u16) -> Place {
         let back = match self.side {
             Side::Blue => -1.0,
@@ -254,6 +277,9 @@ pub(crate) fn too_near(one: &Place, other: &Place, room: f32) -> bool {
 pub(crate) fn check(group: &Group) -> Result<(), String> {
     if group.count == 0 {
         return Err("count is 0".to_owned());
+    }
+    if group.names.len() > usize::from(group.count) {
+        return Err("there are more names than fighters".to_owned());
     }
     if !group.gear.is_empty() {
         return Err("gear, not yet".to_owned());

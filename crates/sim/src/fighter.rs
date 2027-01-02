@@ -3,7 +3,9 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
+use crate::library::LiveSheet;
 use crate::skills::Skill;
+use crate::soldier::Identity;
 use crate::stats::{Abilities, DerivedStats, StatModifier};
 use crate::troops::TroopKind;
 
@@ -214,6 +216,10 @@ pub struct Fighter {
     pub routed_steps: u32,
     /// Fled while routed: down for standing, alive for casualties.
     pub escaped: bool,
+    /// Who this is. No fight rule reads it.
+    pub identity: Identity,
+    /// What skills change mid-fight. Neutral with none acting.
+    pub live: LiveSheet,
 }
 
 impl Fighter {

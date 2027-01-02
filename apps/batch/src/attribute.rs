@@ -513,6 +513,7 @@ mod tests {
     use super::*;
     use glam::Vec2;
     use sim::scenario::Spawn;
+    use sim::soldier::Identity;
 
     fn spawn(side: Side, troop: TroopKind, x: f32) -> Spawn {
         Spawn {
@@ -528,6 +529,7 @@ mod tests {
             skills: Vec::new(),
             abilities: None,
             modifiers: Vec::new(),
+            identity: Identity::default(),
         }
     }
 

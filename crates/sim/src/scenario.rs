@@ -7,6 +7,7 @@ use crate::battlefield::BattlefieldSpec;
 use crate::fighter::Side;
 use crate::scenario_file::ScenarioFile;
 use crate::skills::Skill;
+use crate::soldier::Identity;
 use crate::stats::{Abilities, StatModifier};
 use crate::troops::{Order, TroopKind};
 
@@ -49,6 +50,9 @@ pub struct Spawn {
     /// Gear-shaped modifiers to the derived sheet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modifiers: Vec<StatModifier>,
+    /// Who this is; empty for nobody in particular.
+    #[serde(default, skip_serializing_if = "Identity::is_empty")]
+    pub identity: Identity,
 }
 
 fn is_warrior(kind: &TroopKind) -> bool {

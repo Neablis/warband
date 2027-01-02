@@ -558,6 +558,7 @@ impl<'a> Field<'a> {
 mod tests {
     use super::*;
     use crate::scenario::{Objective, Scenario, Spawn};
+    use crate::soldier::Identity;
     use crate::troops::TroopKind;
     use crate::tuning::Tuning;
     use glam::Vec2;
@@ -576,6 +577,7 @@ mod tests {
             skills: Vec::new(),
             abilities: None,
             modifiers: Vec::new(),
+            identity: Identity::default(),
         }
     }
 

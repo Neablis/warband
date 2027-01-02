@@ -27,6 +27,7 @@ fn spawn(side: Side, level: u8, pos: Vec2) -> Spawn {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }
 }
 
@@ -505,6 +506,7 @@ fn the_hash_sees_any_change() {
 // ---- M6 part 2: orders, intent adoption, squad grouping ----
 
 use sim::company::{AdoptionKind, Anchor, SquadId, SquadOrder, TargetPolicy, Verb};
+use sim::soldier::Identity;
 use sim::troops::TroopKind;
 
 fn typed(side: Side, kind: TroopKind, pos: Vec2) -> Spawn {

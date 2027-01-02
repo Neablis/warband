@@ -10,6 +10,7 @@ use sim::driver::Driver;
 use sim::fight::{self, Control, PerSeed, Summary};
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use sim::scenario::{self, Scenario, Spawn};
+use sim::soldier::Identity;
 use sim::tuning::Tuning;
 use sim::world::World;
 
@@ -275,6 +276,7 @@ fn bout(first: Habit, second: Habit, seed: u64) -> Bout {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     };
     let scenario = Scenario {
         name: "bout".to_owned(),

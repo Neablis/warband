@@ -8,6 +8,7 @@ use sim::command::orders;
 use sim::company::{Anchor, SquadOrder, TargetPolicy};
 use sim::fighter::{FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
+use sim::soldier::Identity;
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -26,6 +27,7 @@ fn spawn(side: Side, troop: TroopKind, pos: Vec2) -> Spawn {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }
 }
 

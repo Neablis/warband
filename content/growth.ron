@@ -1,0 +1,25 @@
+// What a level adds (ADR-005). Every race gains 4 points a level.
+(
+    races: [
+        (key: "human", name: "Human", nature: (con: 1), placed: 3),
+        (key: "elf", name: "Elf", nature: (dex: 3), placed: 1),
+        (key: "orc", name: "Orc", nature: (str: 3), placed: 1),
+    ],
+    // What auto level steers towards: a share of every 4 points.
+    builds: [
+        (tree: "Reaper", share: (str: 2, con: 2)),
+        (tree: "Breaker", share: (str: 3, con: 1)),
+        (tree: "Wall", share: (str: 1, con: 3)),
+        (tree: "Protector", share: (str: 1, con: 2, cha: 1)),
+        (tree: "Deadeye", share: (dex: 2, con: 2)),
+        (tree: "Skirmisher", share: (dex: 3, con: 1)),
+    ],
+    titles: (
+        str: "Mighty", dex: "Swift", con: "Stout", int: "Keen", wis: "Watchful", cha: "Inspiring",
+        grown: 6,
+        shield: "Shieldbearer", warrior: "Swordhand", archer: "Bowhand",
+        recruit: "Recruit",
+    ),
+    // A level costs 2.00 experience times the soldier's worth: 2.00, 2.83, 4.00.
+    experience: (cost_per_worth: 2.0, earner_share: 0.5, top_level: 12),
+)

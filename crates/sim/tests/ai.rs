@@ -8,6 +8,7 @@ use sim::driver::Driver;
 use sim::fight;
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use sim::scenario::{self, Scenario, Spawn};
+use sim::soldier::Identity;
 use sim::troops::Order;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -31,6 +32,7 @@ fn world(skill: f32, distance: f32, seed: u64) -> World {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -888,6 +890,7 @@ fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     };
     let scenario = Scenario {
         name: "test".to_owned(),
@@ -992,6 +995,7 @@ fn recruits_commit_on_an_opening() {
                 skills: Vec::new(),
                 abilities: None,
                 modifiers: Vec::new(),
+                identity: Identity::default(),
             };
             let mut spawns = vec![
                 spawn(Side::Blue, 9, Vec2::ZERO, true),
@@ -1059,6 +1063,7 @@ fn counters_from_a_block_against_two() {
                 skills: Vec::new(),
                 abilities: None,
                 modifiers: Vec::new(),
+                identity: Identity::default(),
             };
             let beside = [vec2(1.3, 0.6), vec2(1.3, -0.6)];
             let scenario = Scenario {
@@ -1143,6 +1148,7 @@ fn shoves_for_an_ally_behind_the_enemy() {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     };
     // The AI in front of the enemy, and its ally at the enemy's back.
     let scenario = Scenario {
@@ -1215,6 +1221,7 @@ fn standing_at(level: u8, at: &[Vec2], stands: bool, seed: u64) -> World {
             skills: Vec::new(),
             abilities: None,
             modifiers: Vec::new(),
+            identity: Identity::default(),
         })
         .collect();
     let scenario = Scenario {
@@ -1538,6 +1545,7 @@ fn strikes_a_tired_champion_that_is_not_guarding() {
             skills: Vec::new(),
             abilities: None,
             modifiers: Vec::new(),
+            identity: Identity::default(),
         };
         let scenario = Scenario {
             name: "test".to_owned(),
@@ -1599,6 +1607,7 @@ fn shove_scene(levels: [u8; 3], at: [Vec2; 3], seed: u64) -> World {
             skills: Vec::new(),
             abilities: None,
             modifiers: Vec::new(),
+            identity: Identity::default(),
         })
         .collect();
     let scenario = Scenario {
@@ -1746,6 +1755,7 @@ fn crowd(spawns: &[(Side, u8, Vec2, bool)]) -> World {
                 skills: Vec::new(),
                 abilities: None,
                 modifiers: Vec::new(),
+                identity: Identity::default(),
             })
             .collect(),
         player: None,
@@ -1985,6 +1995,7 @@ fn company_spawn(side: Side, troop: sim::troops::TroopKind, level: u8, pos: Vec2
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }
 }
 

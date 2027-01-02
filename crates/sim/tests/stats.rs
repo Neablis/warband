@@ -5,6 +5,7 @@ use glam::{Vec2, vec2};
 use sim::command::{Command, orders};
 use sim::fighter::{FighterId, Side, Stance};
 use sim::scenario::{Scenario, Spawn};
+use sim::soldier::Identity;
 use sim::stats::{Abilities, StatField, StatModifier, class_base, derive, sheet_lines};
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
@@ -24,6 +25,7 @@ fn spawn(side: Side, kind: TroopKind, pos: Vec2) -> Spawn {
         skills: Vec::new(),
         abilities: None,
         modifiers: Vec::new(),
+        identity: Identity::default(),
     }
 }
 

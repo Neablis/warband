@@ -312,6 +312,7 @@ impl ScenarioFile {
                         .collect(),
                     abilities: group.abilities,
                     modifiers: group.modifiers.clone(),
+                    identity: group.identity(i),
                 });
             }
         }

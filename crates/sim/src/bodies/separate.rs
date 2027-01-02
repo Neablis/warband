@@ -234,6 +234,7 @@ mod tests {
     use super::*;
     use crate::fighter::Side;
     use crate::scenario::{Objective, Scenario, Spawn};
+    use crate::soldier::Identity;
     use crate::troops::TroopKind;
     use crate::tuning::Tuning;
     use crate::world::World;
@@ -260,6 +261,7 @@ mod tests {
             skills: Vec::new(),
             abilities: None,
             modifiers: Vec::new(),
+            identity: Identity::default(),
         };
         let scenario = Scenario {
             name: "bodies".into(),
