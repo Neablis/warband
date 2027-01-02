@@ -238,7 +238,7 @@
     ),
     blocked_quick_stamina: 5.0,
     blocked_heavy_stamina: 12.0,
-    backward_speed_share: 0.5,
+    backward_speed_share: 0.35,
     recovery_max_speed_share: 0.7,
     verbs: (
         dash_stamina: 18.0,

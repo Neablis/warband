@@ -14,7 +14,7 @@ use super::{
     SCROLL_NOTCH, Seen, TRIGGER_DOWN, TRIGGER_UP, pad_kind,
 };
 use crate::SimState;
-use crate::draw::{AIM_HEIGHT, Zoom, to_pixels};
+use crate::draw::{AIM_HEIGHT, Pan, Zoom, to_pixels};
 use crate::feel::Shake;
 use crate::overlay::CommandUi;
 
@@ -100,6 +100,27 @@ pub(crate) fn zoom(
     let wanted = zoom.stepped(notches);
     // Only a real change, so that the camera is left alone otherwise.
     zoom.set_if_neq(wanted);
+}
+
+/// Arrow keys pan the viewport away from the followed fighter, for
+/// looking over the field; a new fight or body recentres it.
+pub(crate) fn pan(
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time<Real>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    zoom: Res<Zoom>,
+    mut pan: ResMut<Pan>,
+) {
+    let axis = |plus: KeyCode, minus: KeyCode| {
+        f32::from(i8::from(keys.pressed(plus)) - i8::from(keys.pressed(minus)))
+    };
+    let dir = Vec2::new(
+        axis(KeyCode::ArrowRight, KeyCode::ArrowLeft),
+        axis(KeyCode::ArrowUp, KeyCode::ArrowDown),
+    );
+    if dir != Vec2::ZERO {
+        *pan = pan.moved(dir, time.delta_secs(), window.size(), *zoom);
+    }
 }
 
 /// Every controller connected, with the name the system gave it.

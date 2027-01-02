@@ -12,7 +12,7 @@ use crate::feel::Shake;
 use crate::figure::{self, Pose};
 
 /// The least and most screen pixels to one pixel of art.
-const ZOOM_LEAST: u8 = 2;
+const ZOOM_LEAST: u8 = 1;
 const ZOOM_MOST: u8 = 4;
 /// What one fighter is drawn over the next by. More than the parts of one picture
 /// are apart, and more than rounding can lose.
@@ -22,7 +22,7 @@ pub(crate) const AIM_HEIGHT: f32 = 6.0;
 /// Side of one square of grass.
 const TILE: f32 = 128.0;
 /// Squares of grass each way from the middle one: enough for a big window zoomed out.
-const TILES: i8 = 7;
+const TILES: i8 = 12;
 /// A fighter of this level or higher is drawn as a champion.
 pub(super) const CHAMPION: u8 = 9;
 /// How far the camera leans towards the cursor, and no further than `LEAN_MOST` pixels.
@@ -69,6 +69,24 @@ impl Zoom {
                 .saturating_add_signed(notches)
                 .clamp(ZOOM_LEAST, ZOOM_MOST),
         )
+    }
+}
+
+/// How far the arrow keys have panned the view from the followed
+/// fighter, in art pixels. A new fight or a new body recentres it.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pan(pub Vec2);
+
+/// Furthest a pan may stray from the followed fighter, art pixels.
+const PAN_MOST: f32 = 4096.0;
+
+impl Pan {
+    /// Panned `dir` (screen way: up is +y) for `seconds`, at most of
+    /// a window a second whatever the zoom, and no further than
+    /// `PAN_MOST` from the fighter.
+    pub(crate) fn moved(self, dir: Vec2, seconds: f32, window: Vec2, zoom: Zoom) -> Pan {
+        let speed = window.max_element() / zoom.scale() * 0.8;
+        Pan((self.0 + dir.normalize_or_zero() * speed * seconds).clamp_length_max(PAN_MOST))
     }
 }
 
@@ -282,11 +300,12 @@ pub(crate) fn camera(
     window: Single<&Window, With<PrimaryWindow>>,
     mut camera: Single<&mut Transform, (With<Camera2d>, Without<Ground>)>,
     mut grass: Query<(&Ground, &mut Transform)>,
-    (shake, mut view): (Res<Shake>, ResMut<Seen>),
+    (shake, mut view, mut pan): (Res<Shake>, ResMut<Seen>, ResMut<Pan>),
     mut seen: Local<Watched>,
 ) {
-    // A new fight is cut to, not slid to.
+    // A new fight is cut to, not slid to, and the pan recentres.
     if sim.world.tick < seen.tick {
+        *pan = Pan::default();
         *seen = Watched {
             leaning: seen.leaning,
             ..Watched::default()
@@ -308,6 +327,7 @@ pub(crate) fn camera(
     seen.leaning = lean(window.cursor_position(), window.size(), seen.leaning, zoom);
     let over = snapped(feet(f, time.overstep_fraction()), zoom) + Vec2::new(0.0, AIM_HEIGHT);
     if seen.focus.is_some() && seen.focus != focus {
+        *pan = Pan::default();
         seen.slide = seen.middle.map(|from| (from, Duration::ZERO));
     } else if let Some((_, run)) = &mut seen.slide {
         *run += real.delta();
@@ -318,7 +338,10 @@ pub(crate) fn camera(
         from.lerp(over, run.div_duration_f32(SLIDE))
     });
     seen.middle = Some(middle);
-    let at = snapped(middle + seen.leaning + to_pixels(shake.offset()), zoom);
+    let at = snapped(
+        middle + pan.0 + seen.leaning + to_pixels(shake.offset()),
+        zoom,
+    );
     camera.translation = at.extend(camera.translation.z);
     view.0 = Rect::from_center_size(at, window.size() / zoom.scale());
     let under = (at / TILE).round() * TILE;

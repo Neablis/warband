@@ -102,10 +102,10 @@ fn a_wound_alone_restarts_the_quiet_clock() {
 fn a_long_fight_with_blows_is_not_cut_short() {
     let scenario = by_name("champion-v-ten").expect("built in");
     let result = fight::run(&scenario, &Tuning::default(), 1, fight::MAX_STEPS, None);
-    // 844 steps at M7 close: warrior pace 4.0 (was 3.0) closes it
-    // faster than M6 close (904), which ordered advance and verb
-    // timing had already brought down from M5's 1507.
-    assert_eq!((result.draw, result.steps), (None, 844));
+    // 681 steps since the Jan 2 tuning call: backwards share
+    // 0.35 (was 0.5) after the straightened retreat proved too
+    // strong, so the champion closes faster than the 844 at M7.
+    assert_eq!((result.draw, result.steps), (None, 681));
 }
 
 /// Cancels the run as the fifth seed is set up.

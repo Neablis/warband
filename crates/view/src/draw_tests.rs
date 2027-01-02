@@ -186,6 +186,7 @@ fn the_burst_and_dust_start_where_the_shove_landed() -> Result<(), String> {
     world.init_resource::<FeelSettings>();
     world.init_resource::<Impact>();
     world.init_resource::<Shake>();
+    world.init_resource::<Pan>();
     world.init_resource::<Wanted>();
     world.init_resource::<Zoom>();
     world.init_resource::<Seen>();
@@ -326,6 +327,7 @@ fn drawn() -> Result<bevy::prelude::World, String> {
     world.init_resource::<Fallen>();
     world.init_resource::<Marks>();
     world.init_resource::<Shake>();
+    world.init_resource::<Pan>();
     world.init_resource::<Art>();
     world.init_resource::<Assets<Image>>();
     world.run_system_once(spawn).map_err(|e| e.to_string())?;
@@ -416,6 +418,20 @@ fn the_camera_is_brought_to_the_zoom() -> Result<(), String> {
         }
         _ => Err("no camera".to_string()),
     }
+}
+
+#[test]
+fn zoom_steps_one_further_out_and_arrows_pan() {
+    // One more zoom-out level than before: art pixel to screen pixel.
+    assert_eq!(Zoom::default().stepped(-3), Zoom(1));
+    assert_eq!(Zoom(1).stepped(-1), Zoom(1));
+    // Up pans up, at most of a window a second, and no further
+    // than the cap however long the key is held.
+    let window = Vec2::new(1600.0, 900.0);
+    let up = Pan::default().moved(Vec2::Y, 0.5, window, Zoom(2));
+    assert!(up.0.x == 0.0 && up.0.y > 0.0, "panned {up:?}");
+    let far = Pan::default().moved(Vec2::X, 60.0, window, Zoom(1));
+    assert!(far.0.length() <= PAN_MOST + 0.01, "panned {far:?}");
 }
 
 #[test]

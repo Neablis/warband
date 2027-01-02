@@ -985,7 +985,7 @@ fn whichever_controller_is_pushed_is_the_one_heard() -> Result<(), String> {
 }
 
 #[test]
-fn zoom_stays_between_two_and_four() -> Result<(), String> {
+fn zoom_stays_between_one_and_four() -> Result<(), String> {
     let mut world = World::new();
     world.init_resource::<AccumulatedMouseScroll>();
     world.init_resource::<PointerOverPanel>();
@@ -1003,17 +1003,17 @@ fn zoom_stays_between_two_and_four() -> Result<(), String> {
     assert_eq!(wheel(&mut world, line, 0.0), 4.0, "not as it was");
     assert_eq!(wheel(&mut world, line, 1.0), 4.0, "closer than four");
     assert_eq!(wheel(&mut world, line, -1.0), 3.0);
-    assert_eq!(wheel(&mut world, line, -5.0), 2.0, "further than two");
-    assert_eq!(wheel(&mut world, line, 1.0), 3.0);
+    assert_eq!(wheel(&mut world, line, -5.0), 1.0, "further than one");
+    assert_eq!(wheel(&mut world, line, 1.0), 2.0);
     // A trackpad sends a notch in pieces.
     let pixel = MouseScrollUnit::Pixel;
+    assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 2.0);
     assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 3.0);
-    assert_eq!(wheel(&mut world, pixel, SCROLL_NOTCH / 2.0), 4.0);
     world.resource_mut::<PointerOverPanel>().0 = true;
-    assert_eq!(wheel(&mut world, line, -1.0), 4.0, "scrolled a panel");
+    assert_eq!(wheel(&mut world, line, -1.0), 3.0, "scrolled a panel");
     for (button, levels) in [
-        (GamepadButton::DPadDown, [3.0, 2.0, 2.0]),
-        (GamepadButton::DPadUp, [3.0, 4.0, 4.0]),
+        (GamepadButton::DPadDown, [2.0, 1.0, 1.0]),
+        (GamepadButton::DPadUp, [2.0, 3.0, 4.0]),
     ] {
         for level in levels {
             set_down(&mut world, pad, button, false);

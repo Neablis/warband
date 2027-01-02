@@ -289,6 +289,10 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                     "debug helpers: every arc, label and bar (off by default)",
                 ),
                 ("Mouse wheel", "zoom"),
+                (
+                    "Arrow keys",
+                    "pan the view over the field (a new body recentres it)",
+                ),
                 ("R", "fight again"),
                 ("T", "fight again with a new seed"),
                 ("P", "pause (C while paused: character panel)"),

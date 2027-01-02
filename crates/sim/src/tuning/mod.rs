@@ -162,9 +162,9 @@ pub struct Tuning {
     pub blocked_quick_stamina: f32,
     #[serde(default)]
     pub blocked_heavy_stamina: f32,
-    /// Share of speed kept walking backwards: the backward component of
-    /// a walk is scaled by this, sideways is untouched, so between
-    /// sideways and backwards the speed changes smoothly. 1 is off.
+    /// Share of speed kept walking backwards: a walk's speed scales
+    /// down by how much of it runs against the facing, sideways
+    /// untouched, and the direction walked never bends. 1 is off.
     #[serde(default = "full_share")]
     pub backward_speed_share: f32,
     /// Above this share of a fighter's own walk speed, neither stamina
@@ -478,11 +478,14 @@ impl Default for Tuning {
             nerve: default_nerve(),
             engagement: default_engagement(),
             // The M5 ground rules, on: a blocked quick costs 5 breath,
-            // a blocked heavy 12; backwards is half speed; above 70% of
-            // own walk speed neither pool recovers.
+            // a blocked heavy 12; above 70% of own walk speed neither
+            // pool recovers. Backwards was half speed until Jan 2:
+            // straightening the retreat (it bent sideways) made it
+            // too strong, so the share is 0.35 and a bow carrier
+            // kiting pays breath for the ground (archery row).
             blocked_quick_stamina: 5.0,
             blocked_heavy_stamina: 12.0,
-            backward_speed_share: 0.5,
+            backward_speed_share: 0.35,
             recovery_max_speed_share: 0.7,
             verbs: crate::combat::VerbTuning::default(),
             aura: crate::stats::aura::AuraTuning::default(),

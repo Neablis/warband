@@ -115,6 +115,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<bars::Hits>()
             .init_resource::<draw::Art>()
             .init_resource::<draw::Zoom>()
+            .init_resource::<draw::Pan>()
             .init_resource::<draw::Seen>()
             .init_resource::<draw::Marks>()
             .init_resource::<draw::Layers>()
@@ -130,6 +131,7 @@ impl Plugin for ViewPlugin {
                 (
                     input::gather.in_set(Gathering),
                     input::zoom,
+                    input::pan,
                     input::light_trigger,
                 )
                     .after(InputSystems),
