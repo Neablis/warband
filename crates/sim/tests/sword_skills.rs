@@ -11,11 +11,14 @@
 use std::sync::Arc;
 
 use glam::Vec2;
-use sim::combat::Event;
+use sim::ai::{Mind, decide};
+use sim::combat::{Event, VerbState, VerbTuning, advance_verbs, apply_verb};
 use sim::command::Command;
+use sim::company::Verb;
 use sim::fighter::{AttackKind, FighterId, Stance};
 use sim::library::{Library, NextBlow};
 use sim::scenario::by_name;
+use sim::stats::examine;
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -696,4 +699,152 @@ fn every_live_share_multiplies_its_own_number() {
         (live.arrow_taken, live.guard_regen, live.guard_walk),
         (0.5, 3.0, 1.5)
     );
+}
+
+#[test]
+fn press_works_on_a_heavy_too() {
+    let mut world = arena(&["Press"]);
+    let plain = blocked(&mut arena(&[]), true);
+    blocked(&mut world, false);
+    let next = blocked(&mut world, true);
+    assert!((next - plain * 1.5).abs() < 0.001, "{plain} then {next}");
+}
+
+/// Steps from the press of a held heavy to its swing.
+fn heavy_windup(world: &mut World) -> u32 {
+    let mut command = Command {
+        attack_pressed: true,
+        attack_held: true,
+        ..Command::default()
+    };
+    for at in 0..300 {
+        let events = step(world, command, &[]);
+        if let Some(kind) = events.iter().find_map(|e| match *e {
+            Event::Swung { kind, .. } => Some(kind),
+            _ => None,
+        }) {
+            assert_eq!(kind, AttackKind::Heavy);
+            return at;
+        }
+        command.attack_pressed = false;
+    }
+    panic!("no swing");
+}
+
+#[test]
+fn follow_through_halves_a_heavy_wind_up_too() {
+    let mut world = arena(&["FollowThrough"]);
+    break_guard(&mut world);
+    place(&mut world, 1, Vec2::new(30.0, 0.0), Vec2::NEG_X);
+    world.fighters[ME].stamina = 100.0;
+    let full = f32::from(world.fighters[ME].stats.heavy_windup);
+    assert_eq!(heavy_windup(&mut world), (full * 0.5).round() as u32);
+}
+
+/// A dash-strike at a raised guard with this waiting on the next blow: what it
+/// took off the guard, and what still waits.
+fn dash_at_a_guard(waiting: Option<NextBlow>) -> (f32, Option<NextBlow>) {
+    let mut world = arena(&[]);
+    ahead(&mut world, 1);
+    world.fighters[1].stance = Stance::Guarding;
+    world.fighters[1].guard = 500.0;
+    world.fighters[ME].live.next_blow = waiting;
+    let tuning = world.tuning.clone();
+    let verbs = VerbTuning::default();
+    let mut states = vec![VerbState::default(); world.fighters.len()];
+    let mut events = Vec::new();
+    apply_verb(
+        &mut world.fighters,
+        &mut states,
+        FighterId(0),
+        Verb::DashStrike { dir: Vec2::X },
+        &tuning,
+        &verbs,
+        &mut events,
+    )
+    .expect("a dash");
+    for _ in 0..verbs.dash_steps {
+        advance_verbs(
+            &mut world.fighters,
+            &mut states,
+            &tuning,
+            &verbs,
+            None,
+            &mut events,
+        );
+    }
+    (guard_lost(&events), world.fighters[ME].live.next_blow)
+}
+
+#[test]
+fn a_dash_strike_is_the_next_blow_for_a_share_of_guard_damage() {
+    let harder = NextBlow {
+        guard: 1.5,
+        windup: 1.0,
+        pin: None,
+        within: 60,
+    };
+    let (plain, _) = dash_at_a_guard(None);
+    let (pressed, left) = dash_at_a_guard(Some(harder));
+    assert!((pressed - plain * 1.5).abs() < 0.001, "{plain} {pressed}");
+    assert_eq!(left, None);
+    // It has no wind-up, and shoves nobody: those go on waiting.
+    let quicker = NextBlow {
+        guard: 1.0,
+        windup: 0.5,
+        ..harder
+    };
+    let shove = NextBlow {
+        pin: Some(90),
+        ..harder
+    };
+    for waits in [quicker, shove] {
+        assert_eq!(dash_at_a_guard(Some(waits)), (plain, Some(waits)));
+    }
+}
+
+#[test]
+fn the_ai_starts_no_heavy_it_cannot_pay_for_with_wide_swing() {
+    // The stamina it has when it first holds an attack for a heavy.
+    let starts_at = |skills: &[&str], stamina: f32| {
+        let mut world = arena(skills);
+        // A small pool, so that the least a heavy takes is not yet spent out.
+        world.fighters[ME].stats.max_stamina = 100.0;
+        ahead(&mut world, 1);
+        let mut mind = Mind::new(3, FighterId(0));
+        (0..600).any(|_| {
+            // Stepped, so that the guard is there to be seen.
+            ahead(&mut world, 1);
+            world.fighters[1].guard = 500.0;
+            step(&mut world, Command::default(), &[1]);
+            let me = &mut world.fighters[ME];
+            (me.stance, me.health, me.stamina) = (Stance::Ready, me.stats.max_health, stamina);
+            let command = decide(&world, FighterId(0), &mut mind, &mut [0, 0]);
+            command.attack_pressed && command.attack_held
+        })
+    };
+    let heavy = Tuning::default().heavy.stamina;
+    assert!(starts_at(&[], heavy));
+    assert!(!starts_at(&["WideSwing"], heavy * 2.0 - 1.0));
+    assert!(starts_at(&["WideSwing"], heavy * 2.0));
+}
+
+#[test]
+fn the_sheet_counts_wide_heavies_at_their_own_cost() {
+    let line = |skills: &[&str]| {
+        let world = arena(skills);
+        let panel = examine(&world.fighters[ME], &world.tuning);
+        let row = panel
+            .groups
+            .iter()
+            .flat_map(|(_, lines)| lines)
+            .find(|line| line.label == "stamina")
+            .expect("a stamina line");
+        (row.plain.clone(), world.fighters[ME].stats.max_stamina)
+    };
+    let heavy = Tuning::default().heavy.stamina;
+    for (skills, cost) in [(&[][..], heavy), (&["WideSwing"][..], heavy * 2.0)] {
+        let (plain, pool) = line(skills);
+        assert_eq!(plain, format!("{} heavies in a row", (pool / cost).ceil()));
+    }
 }

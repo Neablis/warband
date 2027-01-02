@@ -905,7 +905,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             let (range, cost) = if heavy {
                 (
                     execution::heavy_range(world, own),
-                    world.tuning.heavy.stamina,
+                    world.tuning.heavy.stamina * own.stats.heavy_stamina_mult,
                 )
             } else {
                 (

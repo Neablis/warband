@@ -380,12 +380,13 @@ fn dash_strike(
     damage_mult: f32,
     events: &mut Vec<Event>,
 ) {
+    let blow_guard = crate::effects::dash_blow(&mut fighters[at]);
     let (by, health, guard_damage) = {
         let f = &fighters[at];
         (
             f.id,
             f.stats.quick_health_damage * verbs.dash_damage_share * damage_mult,
-            f.stats.quick_guard_damage * verbs.dash_damage_share * damage_mult,
+            f.stats.quick_guard_damage * verbs.dash_damage_share * damage_mult * blow_guard,
         )
     };
     let target = &fighters[on];

@@ -178,6 +178,20 @@ pub(crate) fn begin_swing(f: &mut Fighter, kind: AttackKind) {
     f.effects.swing_pin = taken.and_then(|blow| blow.pin);
 }
 
+/// A dash-strike lands as the next blow for what it does to a guard, and takes
+/// that; it has no wind-up, so a blow waiting to wind up faster goes on waiting.
+/// Returns what its guard damage is multiplied by.
+pub(crate) fn dash_blow(f: &mut Fighter) -> f32 {
+    let waiting = f.live.next_blow;
+    match waiting.filter(|blow| blow.pin.is_none() && (blow.guard - 1.0).abs() > f32::EPSILON) {
+        Some(blow) => {
+            f.live.next_blow = None;
+            blow.guard
+        }
+        None => 1.0,
+    }
+}
+
 fn holds(condition: Condition, f: &Fighter) -> bool {
     match condition {
         Condition::StillBehindGuard(steps) => f.stance == Stance::Guarding && f.guard_age >= steps,
