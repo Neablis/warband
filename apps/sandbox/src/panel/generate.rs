@@ -6,7 +6,7 @@
 
 use bevy::prelude::Vec2;
 use bevy_egui::egui;
-use sim::battlefield::{BattlefieldSpec, Biome, RiverSpec};
+use sim::battlefield::{BattlefieldSpec, Biome, Locale, RiverSpec};
 use sim::fighter::Side;
 use sim::scenario::Objective;
 use sim::scenario_file::{Class, Group, ScenarioFile, Shape, Slot};
@@ -54,6 +54,24 @@ impl River {
     }
 }
 
+/// Every locale the picker offers, in the order a player reads
+/// them: no place asked for first, then the places. Labels live
+/// here, beside the picker, as the river's do.
+const LOCALES: [(Option<Locale>, &str); 12] = [
+    (None, "none — biome only"),
+    (Some(Locale::Beach), "beach"),
+    (Some(Locale::CliffRace), "cliff race"),
+    (Some(Locale::DwarfCity), "dwarf city"),
+    (Some(Locale::ElfForest), "elf forest"),
+    (Some(Locale::MarshCrossing), "marsh crossing"),
+    (Some(Locale::SnowPass), "snow pass"),
+    (Some(Locale::DesertRuins), "desert ruins"),
+    (Some(Locale::VolcanicField), "volcanic field"),
+    (Some(Locale::HarborTown), "harbor town"),
+    (Some(Locale::Canyon), "canyon"),
+    (Some(Locale::DemonVolcanic), "demon volcanic"),
+];
+
 /// The generate inputs, kept between frames by the panel. Defaults
 /// are the river-bridge archetype's company on its field, so the
 /// first Generate is a known-good battle, not a blank form.
@@ -61,6 +79,7 @@ impl River {
 pub(crate) struct Generate {
     seed: u64,
     size: f32,
+    locale: Option<Locale>,
     biome: Biome,
     river: River,
     river_width: f32,
@@ -82,6 +101,7 @@ impl Default for Generate {
         Generate {
             seed: 7,
             size: 80.0,
+            locale: None,
             biome: Biome::Grassland,
             river: River::Bridge,
             river_width: 6.0,
@@ -106,6 +126,7 @@ impl Generate {
         BattlefieldSpec {
             seed: self.seed,
             size: (self.size, self.size),
+            locale: self.locale,
             biome: self.biome,
             river: self.river.spec(self.river_width),
             mountain: self.mountain,
@@ -211,6 +232,20 @@ pub(crate) fn show(
         .num_columns(2)
         .spacing([6.0, 4.0])
         .show(ui, |ui| {
+            ui.label("Locale");
+            egui::ComboBox::from_id_salt("locale")
+                .selected_text(
+                    LOCALES
+                        .iter()
+                        .find(|(locale, _)| *locale == generate.locale)
+                        .map_or("", |(_, name)| name),
+                )
+                .show_ui(ui, |ui| {
+                    for (locale, name) in LOCALES {
+                        ui.selectable_value(&mut generate.locale, locale, name);
+                    }
+                });
+            ui.end_row();
             ui.label("Biome");
             egui::ComboBox::from_id_salt("biome")
                 .selected_text(generate.biome.name())
@@ -302,6 +337,31 @@ mod tests {
             file.player.map(|slot| slot.group).as_deref(),
             Some("blue-warriors")
         );
+    }
+
+    #[test]
+    fn the_locale_picker_asks_for_the_place_and_defaults_to_none() {
+        let file = Generate::default().scenario();
+        assert_eq!(
+            file.battlefield.expect("a battlefield").locale,
+            None,
+            "no locale is asked for until the picker chooses one"
+        );
+        let generate = Generate {
+            locale: Some(Locale::DwarfCity),
+            ..Generate::default()
+        };
+        let spec = generate
+            .scenario()
+            .battlefield
+            .expect("a battlefield is asked for");
+        assert_eq!(spec.locale, Some(Locale::DwarfCity));
+        // The picker offers every locale once, none first.
+        assert_eq!(LOCALES[0].0, None);
+        let mut offered: Vec<Option<Locale>> = LOCALES.iter().map(|(locale, _)| *locale).collect();
+        offered.sort_by_key(|locale| format!("{locale:?}"));
+        offered.dedup();
+        assert_eq!(offered.len(), LOCALES.len(), "a locale is offered twice");
     }
 
     #[test]

@@ -34,12 +34,19 @@ fn every_kind_is_a_named_row() {
             "high_wall",
             "cavern_floor",
             "cavern_wall",
+            "sand",
+            "snow",
+            "marsh",
+            "lava",
+            "ruin",
+            "ancient_forest",
+            "stone_hall",
         ]
     );
     for kind in TerrainKind::ALL {
         assert_eq!(TerrainKind::from_name(kind.name()), Some(kind));
     }
-    assert_eq!(TerrainKind::from_name("lava"), None);
+    assert_eq!(TerrainKind::from_name("obsidian"), None);
 }
 
 #[test]

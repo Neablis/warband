@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 
 use glam::Vec2;
 
+use super::locale::recipe;
 use super::{BattlefieldSpec, Biome, DeployZone, RejectionReason};
 use crate::terrain::{Terrain, TerrainKind};
 use crate::tuning::TerrainTuning;
@@ -67,7 +68,14 @@ pub(super) fn rejections(
             .tile_at(pos)
             .is_some_and(|(x, y)| reached[y * width + x])
     };
-    let walled = spec.walls || spec.town > 0.0;
+    // The recipe's floors judge like the spec's own numbers: a
+    // locale town sealed by its halls is a wall seal by name.
+    let recipe = spec.locale.map(recipe);
+    let walled = spec.walls
+        || spec.town > 0.0
+        || recipe
+            .as_ref()
+            .is_some_and(|recipe| recipe.walls || recipe.town > 0.0);
     if !covers(deploy_b.center) {
         push(RejectionReason::SealedDeployment);
         if walled {
@@ -94,7 +102,7 @@ pub(super) fn rejections(
 
     // Crossings: asked for, present, and at least two tiles wide, so
     // a squad crossing is a decision and not a traffic jam of one.
-    if let Some(river) = &spec.river {
+    if let Some(river) = &spec.river.or_else(|| recipe.as_ref().and_then(|r| r.river)) {
         if !river.bridge && !river.ford {
             push(RejectionReason::NoCrossing);
         }
@@ -118,39 +126,10 @@ pub(super) fn rejections(
         }
     }
 
-    // Road connectivity: the road network (road and bridge tiles)
-    // enters at the west edge and reaches the east edge or the
-    // objective it was routed to.
-    if spec.road {
-        let on_road = |x: usize, y: usize| {
-            matches!(
-                terrain.at_tile(x, y),
-                Some(TerrainKind::Road | TerrainKind::Bridge)
-            )
-        };
-        let mut seen = vec![false; width * height];
-        let mut queue = VecDeque::new();
-        for y in 0..height {
-            if on_road(0, y) {
-                seen[y * width] = true;
-                queue.push_back((0, y));
-            }
-        }
-        while let Some((x, y)) = queue.pop_front() {
-            for (nx, ny) in neighbours(x, y, width, height) {
-                if !seen[ny * width + nx] && on_road(nx, ny) {
-                    seen[ny * width + nx] = true;
-                    queue.push_back((nx, ny));
-                }
-            }
-        }
-        let exits = (0..height).any(|y| seen[y * width + (width - 1)]);
-        let at_objective = terrain
-            .tile_at(objective)
-            .is_some_and(|(x, y)| seen[y * width + x]);
-        if !exits && !at_objective {
-            push(RejectionReason::RoadDisconnected);
-        }
+    if (spec.road || recipe.as_ref().is_some_and(|recipe| recipe.road))
+        && !road_connected(terrain, objective)
+    {
+        push(RejectionReason::RoadDisconnected);
     }
 
     // A cavern with no floor, or chambers the flood cannot join, is
@@ -162,6 +141,40 @@ pub(super) fn rejections(
     }
 
     reasons
+}
+
+/// Road connectivity: the road network (road and bridge tiles)
+/// enters at the west edge and reaches the east edge or the
+/// objective it was routed to.
+fn road_connected(terrain: &Terrain, objective: Vec2) -> bool {
+    let (width, height) = terrain.dims();
+    let on_road = |x: usize, y: usize| {
+        matches!(
+            terrain.at_tile(x, y),
+            Some(TerrainKind::Road | TerrainKind::Bridge)
+        )
+    };
+    let mut seen = vec![false; width * height];
+    let mut queue = VecDeque::new();
+    for y in 0..height {
+        if on_road(0, y) {
+            seen[y * width] = true;
+            queue.push_back((0, y));
+        }
+    }
+    while let Some((x, y)) = queue.pop_front() {
+        for (nx, ny) in neighbours(x, y, width, height) {
+            if !seen[ny * width + nx] && on_road(nx, ny) {
+                seen[ny * width + nx] = true;
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+    let exits = (0..height).any(|y| seen[y * width + (width - 1)]);
+    let at_objective = terrain
+        .tile_at(objective)
+        .is_some_and(|(x, y)| seen[y * width + x]);
+    exits || at_objective
 }
 
 /// Passable tiles reachable from `start` (all false without one).

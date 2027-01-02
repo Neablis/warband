@@ -1,0 +1,18 @@
+// Harbor town — streets and quays on the water. The town is cover, the shore is a flank nobody can turn, and the ring sits where the two meet.
+// Symmetric companies, level 3: 4 shields, 8 warriors, 6 archers a
+// side. You command blue; red is under its AI commander. Hold the
+// ring uncontested for 30 seconds, or break them.
+(
+    version: 1, line_fight: true,
+    objective: HoldGround(center: (5.0, -1.0), radius: 6.0, hold_steps: 1800),
+    battlefield: Some((seed: 7, biome: Coast, locale: Some(HarborTown), town: 0.6)),
+    groups: [
+        (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (11.0, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors", side: Blue, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (14.0, 1.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (17.5, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-shields", side: Red, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (-23.0, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-warriors", side: Red, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (-26.0, 1.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-29.5, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
+    ],
+    player: Some((group: "blue-warriors", slot: 0)),
+)

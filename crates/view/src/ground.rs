@@ -10,7 +10,7 @@ use crate::audio::Ears;
 
 /// What makes a battlefield worth naming for, and the share of it that is enough.
 /// A little water makes a river; a forest takes more trees.
-const NAMES: [(&str, &[TerrainKind], f32); 6] = [
+const NAMES: [(&str, &[TerrainKind], f32); 13] = [
     (
         "cavern",
         &[TerrainKind::CavernFloor, TerrainKind::CavernWall],
@@ -24,7 +24,21 @@ const NAMES: [(&str, &[TerrainKind], f32); 6] = [
         &[TerrainKind::LowWall, TerrainKind::HighWall],
         0.01,
     ),
-    ("forest", &[TerrainKind::Forest], 0.18),
+    (
+        "forest",
+        &[TerrainKind::Forest, TerrainKind::AncientForest],
+        0.18,
+    ),
+    // Locale places (terrain locales): a beach, a snow pass, a
+    // marsh, a volcanic field, ruins, an elf wood, a dwarf city
+    // and its demon-volcanic kin are worth naming for the music.
+    ("beach", &[TerrainKind::Sand], 0.12),
+    ("snowfield", &[TerrainKind::Snow], 0.15),
+    ("marsh", &[TerrainKind::Marsh], 0.12),
+    ("volcanic", &[TerrainKind::Lava], 0.06),
+    ("ruins", &[TerrainKind::Ruin], 0.06),
+    ("ancient-forest", &[TerrainKind::AncientForest], 0.12),
+    ("dwarf-city", &[TerrainKind::StoneHall], 0.06),
 ];
 
 /// The names of a battlefield, most telling first, for `music.ron` to give music

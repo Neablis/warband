@@ -12,6 +12,16 @@
 //!
 //! `cargo run --profile ci -p view --example terrain_sheet -- river_bridge river_bridge.ppm`
 //!
+//! Locale archetypes render the same way by name (`beach`,
+//! `dwarf_city`, `elf_forest`, `demon_volcanic`, ...) once they
+//! exist in `ARCHETYPES`; `locales` renders every locale field
+//! that exists as one contact grid, and `locale-field` /
+//! `demon_volcanic` fall back to hand-painted locale fields
+//! (every new kind, troops on each) where no archetype of that
+//! name has landed yet.
+//!
+//! `cargo run --profile ci -p view --example terrain_sheet -- locales locales.ppm`
+//!
 //! The sandbox `--shot` camera sits on the player's squad, so
 //! this sheet is the whole-field picture Mitchell judges the
 //! archetypes by; the sandbox shot is the in-game view.
@@ -30,6 +40,23 @@ const W: usize = 24;
 const H: usize = 16;
 const PX: usize = 32;
 const SCALE: usize = 3;
+
+/// The locale archetypes (terrain locales), looked up by name so
+/// this sheet renders each field as soon as Part A lands it and
+/// quietly skips the ones that do not exist yet.
+const LOCALE_ARCHETYPES: [&str; 11] = [
+    "beach",
+    "cliff_race",
+    "dwarf_city",
+    "elf_forest",
+    "marsh_crossing",
+    "snow_pass",
+    "desert_ruins",
+    "volcanic_field",
+    "harbor_town",
+    "canyon",
+    "demon_volcanic",
+];
 
 fn field() -> (Vec<Kind>, Vec<i8>) {
     let mut tiles = vec![Kind::Grass; W * H];
@@ -191,6 +218,31 @@ fn same_mask(at: &impl Fn(i32, i32) -> Option<Kind>, kind: Kind, x: usize, y: us
 /// One generated archetype whole: the shipped scenario's field,
 /// companies deployed in the generator's zones, objective ringed.
 fn archetype_sheet(name: &str, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let sheet = archetype_to_sheet(name)?;
+    write_sheet(&sheet, path, 1)
+}
+
+fn write_sheet(sheet: &Sheet, path: &str, scale: usize) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = Vec::new();
+    out.extend(
+        format!(
+            "P6\n{} {}\n255\n",
+            sheet.width * scale,
+            sheet.height * scale
+        )
+        .bytes(),
+    );
+    for y in 0..sheet.height * scale {
+        for x in 0..sheet.width * scale {
+            out.extend(sheet.pixels[(y / scale) * sheet.width + x / scale]);
+        }
+    }
+    std::fs::File::create(path)?.write_all(&out)?;
+    println!("wrote {path}");
+    Ok(())
+}
+
+fn archetype_to_sheet(name: &str) -> Result<Sheet, Box<dyn std::error::Error>> {
     let archetype = ARCHETYPES
         .iter()
         .find(|a| a.name == name)
@@ -210,6 +262,8 @@ fn archetype_sheet(name: &str, path: &str) -> Result<(), Box<dyn std::error::Err
     };
     let building_variants =
         terrain_art::building_variants(w, h, |x, y| terrain.at_tile(x, y) == Some(Kind::Building));
+    let hall_variants =
+        terrain_art::building_variants(w, h, |x, y| terrain.at_tile(x, y) == Some(Kind::StoneHall));
     for pass in 0..2 {
         // Props north first, as the game's depths stack them.
         for y in if pass == 0 {
@@ -250,10 +304,10 @@ fn archetype_sheet(name: &str, path: &str) -> Result<(), Box<dyn std::error::Err
                     );
                 } else if pass == 1 && terrain_art::prop_present(kind, x, y) {
                     let same = same_mask(&at, kind, x, y);
-                    let variant = if kind == Kind::Building {
-                        building_variants[y * w + x]
-                    } else {
-                        u16::from(terrain_art::variant(x, y))
+                    let variant = match kind {
+                        Kind::Building => building_variants[y * w + x],
+                        Kind::StoneHall => hall_variants[y * w + x],
+                        _ => u16::from(terrain_art::variant(x, y)),
                     };
                     let (pw, ph, data) = terrain_art::prop(kind, variant, same, PX as u32);
                     let prop_top = top as i32 + PX as i32 - ph as i32;
@@ -288,14 +342,59 @@ fn archetype_sheet(name: &str, path: &str) -> Result<(), Box<dyn std::error::Err
     }
     draw_companies(&mut sheet, &field);
     archetype_canopy(&mut sheet, &field);
-    let mut out = Vec::new();
-    out.extend(format!("P6\n{} {}\n255\n", sheet.width, sheet.height).bytes());
-    for pixel in &sheet.pixels {
-        out.extend(pixel);
+    Ok(sheet)
+}
+
+/// Every locale archetype that exists, as one contact grid
+/// (two fields across, dark gutters between). Where none has
+/// landed yet, the hand-painted locale field stands in, so the
+/// new kinds can still be judged as places.
+fn locales_sheet(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let present: Vec<&str> = LOCALE_ARCHETYPES
+        .into_iter()
+        .filter(|name| ARCHETYPES.iter().any(|a| a.name == *name))
+        .collect();
+    if present.is_empty() {
+        println!("no locale archetypes yet; hand-painted locale field");
+        return hand_sheet(&locale_field(), path);
     }
-    std::fs::File::create(path)?.write_all(&out)?;
-    println!("wrote {path}");
-    Ok(())
+    let sheets: Vec<Sheet> = present
+        .iter()
+        .map(|name| archetype_to_sheet(name))
+        .collect::<Result<_, _>>()?;
+    let cols = 2usize;
+    let gutter = PX / 2;
+    let cell_w = sheets.iter().map(|s| s.width).max().unwrap_or(0);
+    let rows = sheets.len().div_ceil(cols);
+    let mut heights = vec![0usize; rows];
+    for (i, sheet) in sheets.iter().enumerate() {
+        heights[i / cols] = heights[i / cols].max(sheet.height);
+    }
+    let width = cols * cell_w + (cols + 1) * gutter;
+    let height = heights.iter().sum::<usize>() + (rows + 1) * gutter;
+    let mut grid = Sheet {
+        width,
+        height,
+        pixels: vec![[24, 20, 28]; width * height],
+    };
+    let mut row_top = gutter;
+    for (row, row_height) in heights.iter().enumerate() {
+        for col in 0..cols {
+            let Some(sheet) = sheets.get(row * cols + col) else {
+                continue;
+            };
+            let at_x = gutter + col * (cell_w + gutter);
+            for y in 0..sheet.height {
+                for x in 0..sheet.width {
+                    grid.pixels[(row_top + y) * width + at_x + x] =
+                        sheet.pixels[y * sheet.width + x];
+                }
+            }
+        }
+        row_top += row_height + gutter;
+    }
+    println!("locale fields: {}", present.join(", "));
+    write_sheet(&grid, path, 1)
 }
 
 /// Canopy over a generated field's companies, faded where they
@@ -309,13 +408,17 @@ fn archetype_canopy(sheet: &mut Sheet, field: &sim::battlefield::GeneratedBattle
     };
     for y in 0..h {
         for x in 0..w {
-            if terrain.at_tile(x, y) != Some(Kind::Forest)
-                || !terrain_art::prop_present(Kind::Forest, x, y)
+            let Some(kind) = terrain.at_tile(x, y) else {
+                continue;
+            };
+            if !matches!(kind, Kind::Forest | Kind::AncientForest)
+                || !terrain_art::prop_present(kind, x, y)
             {
                 continue;
             }
-            let same = same_mask(&at, Kind::Forest, x, y);
-            let (pw, ph, data) = terrain_art::canopy(terrain_art::variant(x, y), same, PX as u32);
+            let same = same_mask(&at, kind, x, y);
+            let (pw, ph, data) =
+                terrain_art::canopy_for(kind, terrain_art::variant(x, y), same, PX as u32);
             let top = (h - 1 - y) * PX;
             let prop_top = top as i32 + PX as i32 - ph as i32;
             let centre = terrain.tile_center(x, y);
@@ -429,11 +532,15 @@ fn field_canopy(sheet: &mut Sheet, tiles: &[Kind], troops: &[(Side, TroopKind, u
     };
     for y in 0..H {
         for x in 0..W {
-            if tiles[y * W + x] != Kind::Forest || !terrain_art::prop_present(Kind::Forest, x, y) {
+            let kind = tiles[y * W + x];
+            if !matches!(kind, Kind::Forest | Kind::AncientForest)
+                || !terrain_art::prop_present(kind, x, y)
+            {
                 continue;
             }
-            let same = same_mask(&at, Kind::Forest, x, y);
-            let (w, h, data) = terrain_art::canopy(terrain_art::variant(x, y), same, PX as u32);
+            let same = same_mask(&at, kind, x, y);
+            let (w, h, data) =
+                terrain_art::canopy_for(kind, terrain_art::variant(x, y), same, PX as u32);
             let top = (H - 1 - y) * PX;
             let prop_top = top as i32 + PX as i32 - h as i32;
             // Tiles are 2 m: the fade measures metres.
@@ -497,6 +604,288 @@ fn draw_troops(sheet: &mut Sheet) {
     }
 }
 
+/// A hand-painted field for the sheet: tiles, size, heights and
+/// the troops standing on it to be read against.
+struct HandField {
+    tiles: Vec<Kind>,
+    w: usize,
+    h: usize,
+    heights: Vec<i8>,
+    troops: Vec<(Side, TroopKind, usize, usize)>,
+}
+
+impl HandField {
+    fn new(w: usize, h: usize, base: Kind) -> HandField {
+        HandField {
+            tiles: vec![base; w * h],
+            w,
+            h,
+            heights: vec![0; w * h],
+            troops: Vec::new(),
+        }
+    }
+
+    fn set(&mut self, x: usize, y: usize, kind: Kind) {
+        if x < self.w && y < self.h {
+            self.tiles[y * self.w + x] = kind;
+        }
+    }
+
+    fn rect(&mut self, x0: usize, y0: usize, x1: usize, y1: usize, kind: Kind) {
+        for y in y0..y1.min(self.h) {
+            for x in x0..x1.min(self.w) {
+                self.set(x, y, kind);
+            }
+        }
+    }
+
+    fn height(&mut self, x: usize, y: usize, level: i8) {
+        if x < self.w && y < self.h {
+            self.heights[y * self.w + x] = level;
+        }
+    }
+}
+
+/// Every locale kind as a place, panel by panel: beach, snow
+/// pass, marsh, lava flow, ruin, ancient wood, stone hall, and
+/// the old grass-and-town ground for scale. Troops on each.
+fn locale_field() -> HandField {
+    let mut f = HandField::new(32, 14, Kind::Grass);
+    // Beach (north-west): deep, shallow, wet sand, dry sand.
+    f.rect(0, 7, 2, 14, Kind::Deep);
+    f.rect(2, 7, 3, 14, Kind::Shallow);
+    f.rect(3, 7, 8, 14, Kind::Sand);
+    // Snow pass: snowfield under a rock ridge.
+    f.rect(8, 7, 16, 14, Kind::Snow);
+    f.rect(8, 13, 16, 14, Kind::Rock);
+    f.rect(15, 7, 16, 14, Kind::Rock);
+    for x in 8..16 {
+        f.height(x, 13, 2);
+        f.height(x, 12, 1);
+    }
+    // Marsh crossing: pools and mud in the reeds.
+    f.rect(16, 7, 24, 14, Kind::Marsh);
+    f.rect(18, 9, 21, 11, Kind::Shallow);
+    f.rect(16, 7, 19, 9, Kind::Mud);
+    f.set(22, 12, Kind::Shallow);
+    // Lava flow between rock banks.
+    f.rect(24, 7, 32, 14, Kind::Lava);
+    f.rect(24, 13, 32, 14, Kind::Rock);
+    f.rect(28, 7, 32, 9, Kind::Rock);
+    f.set(26, 10, Kind::Rock);
+    // Ruin in the grass, a road through it.
+    f.rect(0, 0, 8, 7, Kind::Ruin);
+    f.rect(0, 0, 8, 1, Kind::Road);
+    for (x, y) in [(1, 5), (6, 2), (3, 3)] {
+        f.set(x, y, Kind::Grass);
+    }
+    // Ancient wood, common forest at its southern edge.
+    f.rect(8, 0, 16, 7, Kind::AncientForest);
+    f.rect(8, 0, 16, 2, Kind::Forest);
+    f.set(12, 4, Kind::Grass);
+    // Stone hall over its town ground.
+    f.rect(16, 0, 24, 7, Kind::Town);
+    f.rect(17, 3, 23, 7, Kind::StoneHall);
+    f.rect(16, 0, 24, 1, Kind::Road);
+    // The old ground, for scale.
+    f.rect(24, 0, 32, 7, Kind::Grass);
+    f.rect(24, 4, 28, 7, Kind::Forest);
+    f.rect(29, 1, 32, 4, Kind::Town);
+    f.set(30, 2, Kind::Building);
+    f.troops = vec![
+        (Side::Blue, TroopKind::Shield, 4, 10),
+        (Side::Red, TroopKind::Warrior, 6, 8),
+        (Side::Blue, TroopKind::Warrior, 11, 10),
+        (Side::Red, TroopKind::Archer, 13, 8),
+        (Side::Blue, TroopKind::Shield, 19, 12),
+        (Side::Red, TroopKind::Warrior, 22, 9),
+        (Side::Blue, TroopKind::Archer, 25, 8),
+        (Side::Red, TroopKind::Shield, 30, 11),
+        (Side::Blue, TroopKind::Warrior, 3, 4),
+        (Side::Red, TroopKind::Shield, 6, 5),
+        (Side::Blue, TroopKind::Warrior, 11, 4),
+        (Side::Red, TroopKind::Archer, 14, 5),
+        (Side::Blue, TroopKind::Shield, 19, 1),
+        (Side::Red, TroopKind::Warrior, 21, 2),
+        (Side::Blue, TroopKind::Warrior, 26, 2),
+        (Side::Red, TroopKind::Shield, 30, 5),
+    ];
+    f
+}
+
+/// Demon-volcanic country: a black stone-hall fortress over a
+/// lava flow, obsidian rock and broken ruin at its feet. The
+/// dark end of the locale set, judged as one place.
+fn demon_field() -> HandField {
+    let mut f = HandField::new(28, 16, Kind::Rock);
+    // Scorched ruin apron before the fortress.
+    f.rect(0, 6, 28, 11, Kind::Ruin);
+    // The fortress: a great hall between two lesser halls (each
+    // within the packed-variant span), a high wall with a gate.
+    f.rect(11, 12, 18, 16, Kind::StoneHall);
+    f.rect(5, 12, 10, 15, Kind::StoneHall);
+    f.rect(19, 12, 24, 15, Kind::StoneHall);
+    for x in 7..22 {
+        if x != 14 {
+            f.set(x, 10, Kind::HighWall);
+        } else {
+            f.set(x, 10, Kind::StoneHall);
+        }
+        f.height(x, 11, 1);
+    }
+    for y in 12..16 {
+        for x in 5..24 {
+            f.height(x, y, 1);
+        }
+    }
+    // Ruined wings and obsidian crags flanking it.
+    f.rect(0, 11, 5, 16, Kind::Ruin);
+    f.rect(24, 11, 28, 16, Kind::Ruin);
+    f.set(2, 14, Kind::Lava);
+    f.set(25, 13, Kind::Lava);
+    f.rect(0, 0, 6, 6, Kind::Rock);
+    f.rect(22, 0, 28, 6, Kind::Rock);
+    for y in 0..6 {
+        for x in [0, 1, 26, 27] {
+            f.height(x, y, 2);
+        }
+    }
+    // The lava flow across the south, a rock causeway over it.
+    f.rect(4, 2, 24, 6, Kind::Lava);
+    f.rect(6, 0, 22, 2, Kind::Lava);
+    f.rect(13, 0, 16, 6, Kind::Rock);
+    f.set(9, 4, Kind::Ruin);
+    f.set(19, 3, Kind::Ruin);
+    f.troops = vec![
+        (Side::Blue, TroopKind::Shield, 14, 7),
+        (Side::Blue, TroopKind::Warrior, 12, 8),
+        (Side::Blue, TroopKind::Warrior, 16, 8),
+        (Side::Blue, TroopKind::Archer, 14, 1),
+        (Side::Red, TroopKind::Shield, 14, 9),
+        (Side::Red, TroopKind::Warrior, 11, 9),
+        (Side::Red, TroopKind::Warrior, 17, 9),
+        (Side::Red, TroopKind::Archer, 20, 12),
+    ];
+    f
+}
+
+/// Paint a hand field in the game's own order: ground, props,
+/// troops, canopy over them.
+fn hand_sheet(field: &HandField, path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let (w, h) = (field.w, field.h);
+    let mut sheet = Sheet {
+        width: w * PX,
+        height: h * PX,
+        pixels: vec![[24, 20, 28]; w * PX * h * PX],
+    };
+    let at = |x: i32, y: i32| -> Option<Kind> {
+        let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
+        (x < w && y < h).then(|| field.tiles[y * w + x])
+    };
+    let building_variants =
+        terrain_art::building_variants(w, h, |x, y| field.tiles[y * w + x] == Kind::Building);
+    let hall_variants =
+        terrain_art::building_variants(w, h, |x, y| field.tiles[y * w + x] == Kind::StoneHall);
+    for pass in 0..2 {
+        for y in if pass == 0 {
+            (0..h).collect::<Vec<_>>()
+        } else {
+            (0..h).rev().collect()
+        } {
+            for x in 0..w {
+                let kind = field.tiles[y * w + x];
+                let top = (h - 1 - y) * PX;
+                if pass == 0 {
+                    let look = TileLook {
+                        kind,
+                        edges: [
+                            at(x as i32, y as i32 + 1),
+                            at(x as i32 + 1, y as i32),
+                            at(x as i32, y as i32 - 1),
+                            at(x as i32 - 1, y as i32),
+                        ],
+                        variant: terrain_art::variant(x, y),
+                        level: field.heights[y * w + x],
+                        south_drop: field.heights[y * w + x]
+                            - if y > 0 {
+                                field.heights[(y - 1) * w + x]
+                            } else {
+                                field.heights[y * w + x]
+                            },
+                    };
+                    sheet.blit(
+                        &terrain_art::tile(look, PX as u32),
+                        PX,
+                        PX,
+                        (x * PX) as i32,
+                        top as i32,
+                    );
+                } else if terrain_art::prop_present(kind, x, y) {
+                    let same = same_mask(&at, kind, x, y);
+                    let variant = match kind {
+                        Kind::Building => building_variants[y * w + x],
+                        Kind::StoneHall => hall_variants[y * w + x],
+                        _ => u16::from(terrain_art::variant(x, y)),
+                    };
+                    let (pw, ph, data) = terrain_art::prop(kind, variant, same, PX as u32);
+                    let prop_top = top as i32 + PX as i32 - ph as i32;
+                    sheet.blit(&data, pw as usize, ph as usize, (x * PX) as i32, prop_top);
+                }
+            }
+        }
+    }
+    for &(side, troop, x, y) in &field.troops {
+        let feet_x = (x * PX + PX / 2) as i32;
+        let feet_y = ((h - 1 - y) * PX + PX - 6) as i32;
+        sheet.blit(
+            &figure::shadow(side),
+            figure::SHADOW_WIDTH as usize,
+            figure::SHADOW_HEIGHT as usize,
+            feet_x - figure::SHADOW_WIDTH as i32 / 2,
+            feet_y - figure::SHADOW_HEIGHT as i32 / 2,
+        );
+        sheet.blit(
+            &figure::body(Look::new(side, false, troop), Pose::Stand),
+            figure::BODY_SIZE as usize,
+            figure::BODY_SIZE as usize,
+            feet_x - figure::BODY_SIZE as i32 / 2,
+            feet_y - figure::BODY_SIZE as i32 + figure::FEET_BELOW_CENTRE as i32,
+        );
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let kind = field.tiles[y * w + x];
+            if !matches!(kind, Kind::Forest | Kind::AncientForest)
+                || !terrain_art::prop_present(kind, x, y)
+            {
+                continue;
+            }
+            let same = same_mask(&at, kind, x, y);
+            let (pw, ph, data) =
+                terrain_art::canopy_for(kind, terrain_art::variant(x, y), same, PX as u32);
+            let top = (h - 1 - y) * PX;
+            let prop_top = top as i32 + PX as i32 - ph as i32;
+            let nearest = field
+                .troops
+                .iter()
+                .map(|(_, _, tx, ty)| {
+                    let (dx, dy) = (*tx as f32 - x as f32, *ty as f32 - y as f32);
+                    (dx * dx + dy * dy).sqrt() * 2.0
+                })
+                .fold(f32::INFINITY, f32::min);
+            sheet.blit_alpha(
+                &data,
+                pw as usize,
+                ph as usize,
+                (x * PX) as i32,
+                prop_top,
+                terrain_art::canopy_alpha(nearest),
+            );
+        }
+    }
+    write_sheet(&sheet, path, SCALE)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let first = args.next();
@@ -505,6 +894,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let path = args.next().unwrap_or_else(|| format!("{name}.ppm"));
         return archetype_sheet(name, &path);
+    }
+    // Locale sheets by name, guarded by the archetype lookup
+    // above: a locale archetype renders its generated field the
+    // moment it exists; until then the hand-painted field of
+    // that place stands in.
+    match first.as_deref() {
+        Some("locales") => {
+            let path = args.next().unwrap_or_else(|| "locales.ppm".into());
+            return locales_sheet(&path);
+        }
+        Some("locale-field") => {
+            let path = args.next().unwrap_or_else(|| "locale-field.ppm".into());
+            return hand_sheet(&locale_field(), &path);
+        }
+        Some("demon_volcanic") => {
+            let path = args.next().unwrap_or_else(|| "demon_volcanic.ppm".into());
+            return hand_sheet(&demon_field(), &path);
+        }
+        _ => {}
     }
     let path = first.unwrap_or_else(|| "terrain-sheet.ppm".into());
     let (tiles, heights) = field();
@@ -574,21 +982,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     blood_pile(&mut sheet);
     draw_troops(&mut sheet);
     field_canopy(&mut sheet, &tiles, &TROOPS);
-    let mut out = Vec::new();
-    out.extend(
-        format!(
-            "P6\n{} {}\n255\n",
-            sheet.width * SCALE,
-            sheet.height * SCALE
-        )
-        .bytes(),
-    );
-    for y in 0..sheet.height * SCALE {
-        for x in 0..sheet.width * SCALE {
-            out.extend(sheet.pixels[(y / SCALE) * sheet.width + x / SCALE]);
-        }
-    }
-    std::fs::File::create(&path)?.write_all(&out)?;
-    println!("wrote {path}");
-    Ok(())
+    write_sheet(&sheet, &path, SCALE)
 }
