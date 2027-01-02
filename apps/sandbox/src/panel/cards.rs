@@ -356,6 +356,19 @@ fn start_button(context: &egui::Context, banner: Banner, actions: &mut Vec<Actio
         });
 }
 
+/// Room left of a card's words, and right of them: the title's also holds the
+/// morale square.
+const CARD_LEFT: f32 = 9.0;
+const TITLE_RIGHT: f32 = 24.0;
+const LINE_RIGHT: f32 = 8.0;
+
+/// A card's width: the layout's, or wider where a long name or a mixed squad's
+/// contents would run under the morale square or out of the card.
+fn widened(base: f32, title: f32, contents: f32) -> f32 {
+    base.max(CARD_LEFT + title + TITLE_RIGHT)
+        .max(CARD_LEFT + contents + LINE_RIGHT)
+}
+
 /// One card, painted whole so the click target is the card, not a
 /// button inside it. True when clicked; a wiped-out card takes no
 /// click at all.
@@ -365,6 +378,16 @@ fn card_widget(ui: &mut egui::Ui, card: &Card, width: f32, height: f32) -> bool 
     } else {
         egui::Sense::hover()
     };
+    let title = format!("{} {}/{}", card.title, card.standing, card.total);
+    let wide = |text: &str, size: f32| {
+        let font = egui::FontId::proportional(size);
+        let colour = egui::Color32::WHITE;
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font, colour)
+            .size()
+            .x
+    };
+    let width = widened(width, wide(&title, 14.0), wide(&card.contents, 11.0));
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), sense);
     let response = if card.selectable() {
         response
@@ -410,9 +433,8 @@ fn card_widget(ui: &mut egui::Ui, card: &Card, width: f32, height: f32) -> bool 
         let edge = egui::Rect::from_min_size(rect.min, egui::vec2(4.0, height));
         painter.rect_filled(edge, 2.0, egui::Color32::from_rgb(0xff, 0xc8, 0x5a));
     }
-    let left = rect.left() + 9.0;
+    let left = rect.left() + CARD_LEFT;
     let right = rect.right() - 8.0;
-    let title = format!("{} {}/{}", card.title, card.standing, card.total);
     painter.text(
         egui::pos2(left, rect.top() + 7.0),
         egui::Align2::LEFT_TOP,
@@ -650,6 +672,14 @@ mod tests {
         let cards = cards_of(&fight, None);
         assert_eq!(cards[0].state, MoraleState::Shaky);
         assert_eq!(cards[0].routed, 1);
+    }
+
+    #[test]
+    fn a_card_widens_for_words_that_would_not_fit_it() {
+        assert_eq!(widened(136.0, 80.0, 100.0), 136.0);
+        // The title keeps clear of the morale square, at the top right.
+        assert_eq!(widened(136.0, 130.0, 100.0), 163.0);
+        assert_eq!(widened(136.0, 80.0, 140.0), 157.0);
     }
 
     #[test]
