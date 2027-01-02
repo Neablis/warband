@@ -9,12 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::Library;
 
+mod aim;
 mod classes;
 mod fields;
 mod orders;
 mod table;
 mod terrain;
 
+pub use aim::AimTuning;
 pub use orders::{ArcheryTuning, OrdersTuning};
 use terrain::default_terrain;
 pub use terrain::{TerrainKindRow, TerrainTuning};
@@ -143,10 +145,10 @@ pub struct Tuning {
     /// Total quiet-replenished arrows per fighter per fight.
     pub arrow_replenish_total: u16,
     /// Arrows loosed in one shot. 1 is the single arrow there has always
-    /// been; more fan out by `multishot_spread` and each costs an arrow.
+    /// been; each extra arrow is paid for. Only flat shots fan out.
     #[serde(default = "one_arrow")]
     pub multishot_count: u16,
-    /// Radians between neighbouring arrows of a multishot.
+    /// Radians between neighbouring arrows of a flat multishot.
     #[serde(default = "default_multishot_spread")]
     pub multishot_spread: f32,
     /// The three classes' numbers (M5 part 1). Defaults are the rows

@@ -70,8 +70,8 @@ by a shadow under the arrow.
 
 | Shot | How it works | Good for |
 |---|---|---|
-| **Flat** | Accurate and fast. The first body in its path stops it, friend or enemy | Clear lanes, flanks, exposed targets |
-| **Arcing** | Flies over everyone and hits only where it lands. It scatters, more with distance | Shooting over your own line, wearing down a crowd |
+| **Flat** | Fast, and wide until aimed: a held draw steadies. The first body in its path stops it, friend or enemy | Clear lanes, flanks, exposed targets |
+| **Arcing** | Flies over everyone and hits only where it lands. Each arrow lands at its own random point in one circle that shrinks while held and grows with distance | Shooting over your own line, wearing down a crowd |
 
 - An arcing arrow is aimed at ground, not at a person, so someone who changes course is missed.
 - Anyone can dodge an arrow as they dodge a blow.
@@ -93,8 +93,9 @@ reduced damage on 2026-12-29.
   `friendly_damage`, from 0 to 1.
 - The rule is the same for the player, troops and enemies.
 - **Troops hold fire by default when a friend is at risk.** For a flat shot, that means a friend in the
-  lane. For an arcing shot, a friend within two scatter widths of the aim point. For a spell, a friend
-  inside the circle.
+  lane, which opens with distance as far as the shot's cone. For an arcing shot, a friend within twice the circle's radius (and how near a landing arrow hits) of the aim point. For a spell, a friend
+  inside the circle. An archer the computer shoots for leaves a further `aim.friend_gap` (0.35 m) on
+  both checks; the soldier you control does not.
 - **"Fire anyway" is an order.** It is a battlefield choice: hitting your own people costs you their
   trust, and the report names who was hit.
 - Archers who are holding fire look for another target, then move to find a clear one. They do not
@@ -164,12 +165,13 @@ M1. Level scales offense, health and guard as it does now.
 
 | Bow | Value |
 |---|---|
-| Time per shot | 2.5 seconds, half of it a visible draw |
+| Time per shot | Draw 1.25 s (visible), reload 1.25 s. A full aim takes 3 s at 10 DEX |
+| Flat shot's cone | 30 degrees unaimed to 5 fully aimed |
 | Damage to health | 25 |
 | Damage to a shield's guard | 5 |
 | Flat range and speed | 20 m, 30 m/s |
 | Arcing range and flight time | 12 to 40 m, 1.2 seconds |
-| Arcing scatter | 1.2 m at 30 m, growing evenly with distance |
+| Arcing circle, radius at 30 m | 1.92 m unaimed to 1.26 fully aimed (3 bodies wide at 25 m), growing evenly with distance |
 | Arrows carried | 20 |
 
 An arrow takes only 5 from a shield's guard because guard does not recover while raised. At a sword's

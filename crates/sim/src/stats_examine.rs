@@ -49,8 +49,9 @@ pub fn sheet_lines(f: &Fighter) -> Vec<String> {
             d.quick_splash_max_targets
         ),
         format!(
-            "draw {}  refire {}  targeting {}  reaction {}  spread x{:.2}  arc x{:.2}",
+            "draw {}  aim {}  refire {}  targeting {}  reaction {}  spread x{:.2}  arc x{:.2}",
             d.draw_steps,
+            d.aim_steps,
             d.refire_steps,
             d.targeting_steps,
             d.reaction_steps,
@@ -196,8 +197,10 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
     let warrior_quick = tuning.classes.warrior.quick_health * tuning.quick.health_damage / 25.0;
     let warrior_heavy_guard = tuning.classes.warrior.heavy_guard * tuning.heavy.guard_damage / 60.0;
     let bow = tuning.bow(f.troop);
-    let scatter_25 = bow.map_or(0.0, |b| {
-        crate::arrows::arc_scatter(&b, 25.0, d.arc_scatter_mult, 0.012)
+    // The fully aimed sizes, unpressed: the cone, and the circle 25 m out.
+    let full_cone = tuning.archery.aim.full_cone * d.flat_spread_mult;
+    let circle_25 = bow.map_or(0.0, |b| {
+        b.scatter_at_30 * d.arc_scatter_mult * tuning.archery.arc_scatter_mult * 25.0 / 30.0
     });
     Examine {
         title: format!("{} #{}, level {}", f.troop.name(), f.id.0, f.level),
@@ -312,11 +315,10 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
                         ),
                         line(
                             "accuracy",
+                            format!("full aim in {}", seconds(d.aim_steps)),
                             format!(
-                                "flat spread x{:.2}, arc scatter x{:.2}",
-                                d.flat_spread_mult, d.arc_scatter_mult
+                                "a {full_cone:.1}° cone; arcing shots land in a {circle_25:.1} m circle at 25 m"
                             ),
-                            format!("arcing shots land in a {scatter_25:.1} m circle at 25 m"),
                         ),
                         line(
                             "multishot",

@@ -201,7 +201,7 @@ The rank and file are five basic types: shield, warrior, archer, cleric and mage
 | Rogue (specialist) | Slip around edges, strike people already fighting | Reserves, alert guards, light |
 | Mage | Break formations with slow, visible spells | Archers, rogues |
 
-- **Can archers snipe mages at the back?** Yes, with an angle. Flat shots are accurate but bodies and shields stop them. Arcing shots pass over the line but scatter. Height or a flank makes a snipe possible, and a casting mage glows.
+- **Can archers snipe mages at the back?** Yes, with an angle. Flat shots are accurate only when fully aimed, and bodies and shields stop them. Arcing shots pass over the line but scatter. Height or a flank makes a snipe possible, and a casting mage glows.
 - **Can rogues sneak around?** Yes. Being noticed depends on facing, light and attention, and soldiers in a fight barely watch their backs. A rogue gets one or two kills, then needs a way out.
 
 ## 5. Simulation scale

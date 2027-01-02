@@ -29,6 +29,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::arrows::aim;
 use crate::attributes::{might, straight};
 use crate::library::SkillId;
 use crate::power;
@@ -138,6 +139,8 @@ pub struct DerivedStats {
     /// next draw may start (the refire).
     pub draw_steps: u16,
     pub refire_steps: u16,
+    /// Steps drawing and holding to a full aim (`arrows::aim`).
+    pub aim_steps: u16,
     /// Steps between an archer re-scoring its target: targeting speed.
     pub targeting_steps: u16,
     /// Steps the AI's picture of the fight lags: reaction time.
@@ -150,8 +153,8 @@ pub struct DerivedStats {
     pub arrow_range: f32,
     pub arrow_damage: f32,
     pub arrow_guard_damage: f32,
-    /// Arrows loosed in one shot, fanned by this many radians between
-    /// neighbours. Each arrow is paid for from the quiver.
+    /// Arrows loosed in one shot, flat ones fanned by this many radians
+    /// between neighbours. Each arrow is paid for from the quiver.
     pub multishot_count: u16,
     pub multishot_spread: f32,
     /// The nerve a line fight starts from and recovers toward.
@@ -415,6 +418,8 @@ pub fn derive(
     // Above or below 10 Charisma, for the command radius.
     let presence = f32::from(abilities.cha - Abilities::START.cha);
     let (heavy_health, heavy_guard) = (row.heavy_health, row.heavy_guard);
+    // The draw the skills and bow make, before DEX.
+    let bow_draw = scaled_steps(profile.draw_steps, bow.map_or(75, |b| b.draw_steps), 75);
     let mut stats = DerivedStats {
         archer: profile,
         max_health: row.health * (tuning.max_health / 100.0) * sturdy,
@@ -440,10 +445,8 @@ pub fn derive(
         // The bow row scales the skill profile: at the shipped row
         // (75/75/150) every profile is exactly itself, and sweeping the
         // row moves plain and skilled archers together.
-        draw_steps: faster(
-            scaled_steps(profile.draw_steps, bow.map_or(75, |b| b.draw_steps), 75),
-            speed,
-        ),
+        draw_steps: faster(bow_draw, speed),
+        aim_steps: 0,
         refire_steps: faster(
             scaled_steps(
                 profile.recover_steps,
@@ -474,6 +477,12 @@ pub fn derive(
     };
     apply_modifiers(&mut stats, modifiers);
     finalize(&mut stats);
+    stats.aim_steps = aim::steps(
+        &tuning.archery.aim,
+        bow_draw,
+        abilities.dex,
+        stats.draw_steps,
+    );
     stats
 }
 

@@ -51,7 +51,7 @@ pub(super) fn to_count(v: f32) -> u16 {
 }
 
 // The ranges are what the sliders offer and what a file may hold.
-pub(super) static BASE_FIELDS: [Field; 325] = [
+pub(super) static BASE_FIELDS: [Field; 338] = [
     real!(1.0, 1000.0, max_health),
     real!(1.0, 1000.0, max_guard),
     real!(1.0, 1000.0, max_stamina),
@@ -516,6 +516,19 @@ pub(super) static BASE_FIELDS: [Field; 325] = [
     real!(0.0, 100.0, archery.scavenge_safe_enemy_metres),
     real!(0.0, 100.0, archery.scavenge_source_safe_enemy_metres),
     whole!(0.0, 40.0, archery.max_shooters_per_target),
+    real!(0.0, 90.0, archery.aim.wide_cone),
+    real!(0.0, 90.0, archery.aim.full_cone),
+    real!(0.0, 20.0, archery.aim.wide_circle),
+    real!(0.0, 10.0, archery.aim.draws_to_aim),
+    real!(0.0, 0.11, archery.aim.per_dex),
+    real!(0.0, 100.0, archery.aim.pressure_metres),
+    real!(0.0, 90.0, archery.aim.pressure_cone),
+    real!(0.0, 5.0, archery.aim.pressure_circle),
+    real!(0.0, 90.0, archery.aim.tired_cone),
+    real!(0.0, 5.0, archery.aim.tired_circle),
+    real!(0.0, 90.0, archery.aim.max_cone),
+    real!(0.0, 200.0, archery.aim.tired_loose_stamina),
+    real!(0.0, 5.0, archery.aim.friend_gap),
     real!(0.0, 600.0, gate.agency_bar_per_minute),
     real!(0.0, 600.0, gate.command_cap_per_minute),
     real!(0.0, 1.0, gate.preset_win_tolerance),

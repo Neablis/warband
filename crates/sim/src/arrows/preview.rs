@@ -3,27 +3,6 @@
 
 use super::*;
 
-pub(super) fn spread_of(world: &World, i: usize, fraction: f32) -> f32 {
-    let f = &world.fighters[i];
-    let pressure = world
-        .fighters
-        .iter()
-        .any(|e| e.side != f.side && e.stance != Stance::Down && e.pos.distance(f.pos) < 7.0);
-    f.stats.flat_spread_mult
-        * (0.012 + if pressure { 0.035 } else { 0.0 } + if f.stamina <= 1.0 { 0.05 } else { 0.0 })
-        * (1.15 - fraction * 0.5)
-}
-
-/// The scatter circle's radius at `distance`: near arcs land tight, far
-/// arcs land in a big circle. `spread` is the moment's shake.
-pub fn arc_scatter(bow: &crate::troops::Bow, distance: f32, scatter_mult: f32, spread: f32) -> f32 {
-    (bow.scatter_at_30
-        * crate::maths::powf(distance / 30.0, 2.0)
-        * scatter_mult
-        * (0.85 + spread * 8.0))
-        .max(0.3 * scatter_mult)
-}
-
 /// Steps of holding before the arc ring reaches `distance`, where
 /// `arc_max_range` is the bow's maximum as height stretches or
 /// shortens it for this shot (M8 part 4); on flat ground it is
@@ -43,16 +22,13 @@ pub fn arc_sweep_steps_to(
     (share.sqrt() * f32::from(sweep_steps)).ceil() as u16
 }
 
-/// The centre an arcing shot is scattered around, and how wide.
+/// The centre an arcing shot is scattered around, and how far away it was aimed.
 /// Holding sweeps the ring toward the aim; release looses at it.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn arc_centre(
     pos: Vec2,
     facing: Vec2,
     aim: Vec2,
     bow: &crate::troops::Bow,
-    spread: f32,
-    scatter_mult: f32,
     sweep_steps: u16,
     drawn: u16,
     terrain: Option<&crate::terrain::Terrain>,
@@ -75,8 +51,7 @@ pub(super) fn arc_centre(
     let swept = bow.arc_min_range + (arc_max_range - bow.arc_min_range) * hold * hold;
     let distance = cap.min(swept);
     let dir = to.try_normalize().unwrap_or(facing);
-    let scatter = arc_scatter(bow, distance, scatter_mult, spread);
-    (pos + dir * distance, scatter)
+    (pos + dir * distance, cap)
 }
 
 /// Preview the shot `who` is drawing, if they are drawing one.
@@ -92,30 +67,25 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
     };
     let fraction =
         (f32::from(drawn.min(f.stats.draw_steps)) / f32::from(f.stats.draw_steps)).clamp(0.0, 1.0);
+    // The loose counts this step's draw first.
+    let next = drawn.saturating_add(1);
     if arcing {
-        let spread = spread_of(world, i, fraction);
-        let (landing, scatter) = arc_centre(
+        let (landing, aimed) = arc_centre(
             f.pos,
             f.facing,
             aim,
             &bow,
-            spread,
-            f.stats.arc_scatter_mult
-                * if f.order_buff {
-                    world.tuning.orders.archer_volley_scatter_mult
-                } else {
-                    world.tuning.archery.arc_scatter_mult
-                },
             f.stats.arc_sweep_steps,
-            // The loose counts this step's draw first.
-            drawn.saturating_add(1),
+            next,
             world.terrain.as_ref(),
         );
+        let scatter = aim::circle(world, f, &bow, next, aimed);
         Some(ShotPreview {
             arcing: true,
             start: f.pos,
             landing,
             scatter,
+            cone: 0.0,
             flight_steps: bow.arc_flight_steps,
             fraction,
         })
@@ -135,6 +105,7 @@ pub fn preview_shot(world: &World, who: FighterId) -> Option<ShotPreview> {
             start: f.pos,
             landing: f.pos + f.facing * range,
             scatter: 0.0,
+            cone: aim::cone(world, f, next),
             flight_steps: (range / f.stats.arrow_speed * f32::from(STEPS_PER_SECOND)) as u16,
             fraction,
         })

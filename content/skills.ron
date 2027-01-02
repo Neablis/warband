@@ -17,10 +17,10 @@
         (
             key: "SteadyHands", name: "Steady Hands", tree: "Deadeye", tier: 3,
             stage: Experimental, worth: 1.08,
-            text: "Holding a draw costs about a third of the stamina. Arrows fly much truer. Drawing takes a little less time.",
+            text: "Holding a draw costs about a third of the stamina. A fully aimed shot is much tighter. Drawing takes a little less time.",
             effects: [
                 Always(Bow(HoldDrain, Times(0.35))),
-                Always(Bow(Spread, Times(0.18))),
+                Always(Bow(Spread, Times(0.5))),
                 Always(Bow(ArcScatter, Times(0.45))),
                 Always(Bow(ArcSweep, Set(165))),
                 Always(Bow(Draw, Set(72))),

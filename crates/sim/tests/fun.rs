@@ -810,8 +810,11 @@ fn gate_arms_differ_only_where_they_say() {
     use sim::fun::gate::{Arm, Seat, run_arm, source_swap_max_diff};
     let file = ScenarioFile::from_ron(include_str!("../../../content/scenarios/company-mixed.ron"))
         .expect("company-mixed loads");
-    let tuning = Tuning::default();
+    let mut tuning = Tuning::default();
     assert_eq!(source_swap_max_diff(&tuning), 0.0, "same row, same field");
+    // The shipped 600 steps is longer than this fight, so committed orders
+    // would never be issued in it. 180 is still far apart from spam's 10.
+    tuning.gate.committed_cadence_ticks = 180;
     let on = run_arm(&file, &tuning, 1, 4, Arm::AllOn, Seat::Archer);
     let off = run_arm(&file, &tuning, 1, 4, Arm::AdoptionOff, Seat::Archer);
     assert!(on.facts.adoptions > 0, "adoption on records events");

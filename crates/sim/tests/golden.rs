@@ -111,13 +111,13 @@ fn companies_with_archers_end_in_the_same_state() {
         .expect("the shipped tuning loads");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
     for (name, steps, hash) in [
-        // M9 part 3: slower growth and less fear for its level 5s and level 3 bows,
-        // and bows no longer walk, turn and shoot faster by score, and their
-        // Charisma 14 raises their nerve.
-        ("company-mixed", 1045, "5cc28a71fe841c0f"),
-        // M9 part 3: the same, for its level 3 bows and level 5 shields, and their
-        // Charisma 14 raises their nerve.
-        ("company-archers-hold", 1082, "db037938e667faf6"),
+        // M9 part 11, aim alone: bows loose wide until a long aim, so fewer
+        // chargers fall to them and the company is overrun. Lobs no longer
+        // fan; each of the three arrows falls anywhere in one wider circle.
+        // Computer archers leave 0.35 m more round a friend.
+        ("company-mixed", 363, "145043c1661ccca7"),
+        // M9 part 11, aim alone, the same three.
+        ("company-archers-hold", 1088, "4be701f90762040f"),
     ] {
         let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
         let (took, end) = end_of(&file.expand(SEED), tuning.clone());

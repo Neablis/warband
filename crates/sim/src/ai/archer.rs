@@ -2,9 +2,13 @@
 //! Move-only.
 
 use super::*;
+use crate::arrows::aim;
 
 mod scavenge;
 use scavenge::{nearest_enemy, nearest_source};
+
+/// How far along its aim an enemy bow is when an archer steps off its line.
+const AIMED_ENOUGH_TO_DODGE: f32 = 0.4;
 
 /// Archer mirror: a drawing enemy archer is a tell. Skilled
 /// archers step off the line instead of trading mutual death.
@@ -20,7 +24,8 @@ pub(super) fn mirror_dodge(
         && world.fighters.iter().any(|f| {
             f.side != own.side
                 && f.troop == TroopKind::Archer
-                && matches!(f.stance, Stance::Drawing { drawn, .. } if drawn > 30)
+                && matches!(f.stance, Stance::Drawing { drawn, .. }
+                    if f32::from(drawn) >= AIMED_ENOUGH_TO_DODGE * f32::from(f.stats.aim_steps))
                 && f.pos.distance(own.pos) < 24.0
         })
         && own.stamina >= world.tuning.dodge_stamina
@@ -251,8 +256,16 @@ struct Shot {
     nearest_enemy: f32,
 }
 
-/// Asks everyone once. `risk` is how far round the target a friend is in danger.
-fn survey(world: &World, own: &Fighter, target: FighterId, pos: Vec2, risk: f32) -> Shot {
+/// Asks everyone once. `risk` is how far round the target a friend is in danger,
+/// `cone` the flat shot's width.
+fn survey(
+    world: &World,
+    own: &Fighter,
+    target: FighterId,
+    pos: Vec2,
+    risk: f32,
+    cone: f32,
+) -> Shot {
     let rows = world.tuning.archery;
     let mut shot = Shot {
         lane_blocked: false,
@@ -268,7 +281,7 @@ fn survey(world: &World, own: &Fighter, target: FighterId, pos: Vec2, risk: f32)
         let in_lane = execution::in_lane_width(own.pos, pos, f.pos, rows.lane_width_metres);
         shot.lane_blocked |= in_lane && f.id != target;
         if f.side == own.side {
-            shot.friend_in_lane |= in_lane;
+            shot.friend_in_lane |= aim::lane(world, own, pos, f.pos, cone);
             shot.friend_at_risk |= f.pos.distance(pos) <= risk;
         } else {
             if !f.routed && f.pos.distance(pos) <= rows.arc_cluster_radius {
@@ -307,16 +320,22 @@ fn archer_shoot(
     // lane, friend or enemy. The arc's stamina and cooldown gate
     // it, so arcing is a choice with a price, not the default.
     let rows = world.tuning.archery;
-    let scatter_mult = if own.order_buff {
-        world.tuning.orders.archer_volley_scatter_mult
-    } else {
-        rows.arc_scatter_mult
-    };
-    let scatter = crate::arrows::arc_scatter(
+    // Terrain (M8 part 4): height stretches both ranges.
+    let range_mult = execution::bow_range_mult(world, own.pos, pos);
+    let flat_range = own.stats.arrow_range * range_mult;
+    let arc_max_range = bow.arc_max_range * range_mult;
+    // A friend in the way is judged at the aim she will loose with.
+    let cone = aim::cone(
+        world,
+        own,
+        aim::loose_steps(own, &bow, false, distance, arc_max_range),
+    );
+    let radius = aim::circle(
+        world,
+        own,
         &bow,
+        aim::loose_steps(own, &bow, true, distance, arc_max_range),
         distance,
-        own.stats.arc_scatter_mult * scatter_mult,
-        0.012,
     );
     let Shot {
         lane_blocked,
@@ -324,13 +343,7 @@ fn archer_shoot(
         friend_at_risk,
         cluster,
         nearest_enemy,
-    } = survey(
-        world,
-        own,
-        id,
-        pos,
-        rows.friend_risk_scatter_share * scatter,
-    );
+    } = survey(world, own, id, pos, aim::arc_risk(world, own, radius), cone);
     let (arc_arrows, arc_share) = if own.order_buff {
         (
             world.tuning.orders.archer_volley_arrows,
@@ -340,13 +353,9 @@ fn archer_shoot(
         (rows.arc_multishot_count, rows.arc_arrow_damage_share)
     };
     let arc_value = f32::from(cluster.min(arc_arrows.max(1))) * arc_share * rows.arc_hit_share;
-    // Terrain (M8 part 4): height stretches both ranges, a flat
-    // shot needs sight past walls and buildings, and an arc needs
+    // A flat shot needs sight past walls and buildings, and an arc needs
     // its apex over them. A wall-hidden man is an arc target, not
     // a flat one, and a man neither shot reaches is no shot.
-    let range_mult = execution::bow_range_mult(world, own.pos, pos);
-    let flat_range = own.stats.arrow_range * range_mult;
-    let arc_max_range = bow.arc_max_range * range_mult;
     let flat_clear = execution::flat_shot_clear(world, own.pos, pos);
     let flat_ok = distance <= flat_range && (!friend_in_lane || anyway) && flat_clear;
     let lane_clear = flat_ok && !lane_blocked;
@@ -388,21 +397,12 @@ fn archer_shoot(
     // partials on the move; plain archers loose at full draw. An arcing
     // shot also waits for its ring to sweep out to the target: loosing
     // earlier lands near, however good the aim.
-    let hold = own.stats.archer.hold;
-    let held = u32::from(own.stats.draw_steps) * u32::from(hold.times)
-        / u32::from(hold.over.max(1))
-        + u32::from(hold.plus);
-    let path_want = u16::try_from(held).unwrap_or(u16::MAX);
-    let sweep_want = if arcing {
-        crate::arrows::arc_sweep_steps_to(&bow, own.stats.arc_sweep_steps, distance, arc_max_range)
-    } else {
-        0
-    };
+    let want_now = aim::loose_steps(own, &bow, arcing, distance, arc_max_range);
     let drawn_now = match own.stance {
         Stance::Drawing { drawn, .. } => drawn,
         _ => 0,
     };
-    let draw_left = f32::from(path_want.max(sweep_want).saturating_sub(drawn_now));
+    let draw_left = f32::from(want_now.saturating_sub(drawn_now));
     let flight = if arcing {
         f32::from(bow.arc_flight_steps)
     } else {
@@ -434,16 +434,9 @@ fn archer_shoot(
     let drawn = drawn_now;
     // The aim caps the sweep at the predicted target, so holding past
     // the sweep's arrival only builds draw; release when both are done.
-    let want = if arcing {
-        path_want.max(crate::arrows::arc_sweep_steps_to(
-            &bow,
-            own.stats.arc_sweep_steps,
-            own.pos.distance(aim_at),
-            arc_max_range,
-        ))
-    } else {
-        path_want
-    };
+    let want = aim::loose_steps(own, &bow, arcing, own.pos.distance(aim_at), arc_max_range);
+    // Holding past full draw costs stamina: loose before it runs out.
+    let spent = drawn >= own.stats.draw_steps && own.stamina <= rows.aim.tired_loose_stamina;
     Some(Command {
         face: aim_at - own.pos,
         mv: if drawing && own.stats.archer.move_draw_share < 0.3 {
@@ -452,7 +445,7 @@ fn archer_shoot(
             mv
         },
         shoot_pressed: ready && !scoot,
-        shoot_held: drawing && drawn < want,
+        shoot_held: drawing && drawn < want && !spent,
         arcing,
         aim: aim_at - own.pos,
         // Her shot, her target: the personal-shot verb, same as the
