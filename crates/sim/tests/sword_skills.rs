@@ -662,3 +662,38 @@ fn a_while_effect_holds_only_while_its_condition_does() {
     rest(&mut world, 2);
     assert!(!immune(&world), "the guard is down");
 }
+
+#[test]
+fn two_limited_skills_keep_their_own_counts() {
+    let mut world = arena(&["Momentum", "SecondWind"]);
+    ahead(&mut world, 1);
+    world.fighters[1].health = 1.0;
+    swing(&mut world, false, &[]);
+    // Momentum has counted one; Second Wind has not yet had its turn.
+    world.fighters[ME].health = world.fighters[ME].stats.max_health * 0.2;
+    rest(&mut world, 2);
+    assert_eq!(world.fighters[ME].live.stamina_regen, 2.0);
+}
+
+#[test]
+fn every_live_share_multiplies_its_own_number() {
+    let tuning = book_with(
+        "Shares",
+        "While(StillBehindGuard(0), Me, Live(ArrowTaken, 0.5)),
+         While(StillBehindGuard(0), Me, Live(GuardRegen, 3.0)),
+         While(StillBehindGuard(0), Me, Live(GuardWalk, 1.5))",
+    );
+    let mut world = arena_with(tuning, &["Shares"], TroopKind::Shield, 1);
+    let guard = Command {
+        guard: true,
+        ..Command::default()
+    };
+    for _ in 0..2 {
+        step(&mut world, guard, &[]);
+    }
+    let live = world.fighters[ME].live;
+    assert_eq!(
+        (live.arrow_taken, live.guard_regen, live.guard_walk),
+        (0.5, 3.0, 1.5)
+    );
+}
