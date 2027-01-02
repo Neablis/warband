@@ -99,7 +99,13 @@ fn field() -> (Vec<Kind>, Vec<i8>) {
             set(&mut tiles, x, y, Kind::Town);
         }
     }
-    for (x, y) in [(19, 4), (21, 4), (23, 4), (19, 1), (22, 1), (20, 2)] {
+    // One big hall, 3x2 tiles, and two lone houses.
+    for y in 3..5 {
+        for x in 19..22 {
+            set(&mut tiles, x, y, Kind::Building);
+        }
+    }
+    for (x, y) in [(23, 4), (19, 1), (22, 1)] {
         set(&mut tiles, x, y, Kind::Building);
     }
     for x in 18..W {
@@ -134,6 +140,10 @@ struct Sheet {
 
 impl Sheet {
     fn blit(&mut self, data: &[u8], w: usize, h: usize, at_x: i32, at_y: i32) {
+        self.blit_alpha(data, w, h, at_x, at_y, 1.0);
+    }
+
+    fn blit_alpha(&mut self, data: &[u8], w: usize, h: usize, at_x: i32, at_y: i32, fade: f32) {
         for y in 0..h {
             for x in 0..w {
                 let Some(pixel) = data.get((y * w + x) * 4..(y * w + x) * 4 + 4) else {
@@ -151,13 +161,31 @@ impl Sheet {
                     continue;
                 }
                 let under = self.pixels[sy * self.width + sx];
-                let a = u32::from(pixel[3]);
+                let a = (f32::from(pixel[3]) * fade) as u32;
                 self.pixels[sy * self.width + sx] = [0, 1, 2].map(|c| {
                     ((u32::from(pixel[c]) * a + u32::from(under[c]) * (255 - a)) / 255) as u8
                 });
             }
         }
     }
+}
+
+/// The same-kind neighbour mask with diagonals, as the game
+/// computes it.
+fn same_mask(at: &impl Fn(i32, i32) -> Option<Kind>, kind: Kind, x: usize, y: usize) -> u8 {
+    [
+        (terrain_art::NORTH, at(x as i32, y as i32 + 1)),
+        (terrain_art::EAST, at(x as i32 + 1, y as i32)),
+        (terrain_art::SOUTH, at(x as i32, y as i32 - 1)),
+        (terrain_art::WEST, at(x as i32 - 1, y as i32)),
+        (terrain_art::NORTH_EAST, at(x as i32 + 1, y as i32 + 1)),
+        (terrain_art::SOUTH_EAST, at(x as i32 + 1, y as i32 - 1)),
+        (terrain_art::SOUTH_WEST, at(x as i32 - 1, y as i32 - 1)),
+        (terrain_art::NORTH_WEST, at(x as i32 - 1, y as i32 + 1)),
+    ]
+    .iter()
+    .filter(|(_, n)| *n == Some(kind))
+    .fold(0u8, |mask, (bit, _)| mask | bit)
 }
 
 /// One generated archetype whole: the shipped scenario's field,
@@ -180,8 +208,15 @@ fn archetype_sheet(name: &str, path: &str) -> Result<(), Box<dyn std::error::Err
         let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
         terrain.at_tile(x, y)
     };
+    let building_variants =
+        terrain_art::building_variants(w, h, |x, y| terrain.at_tile(x, y) == Some(Kind::Building));
     for pass in 0..2 {
-        for y in 0..h {
+        // Props north first, as the game's depths stack them.
+        for y in if pass == 0 {
+            (0..h).collect::<Vec<_>>()
+        } else {
+            (0..h).rev().collect()
+        } {
             for x in 0..w {
                 let Some(kind) = terrain.at_tile(x, y) else {
                     continue;
@@ -213,18 +248,14 @@ fn archetype_sheet(name: &str, path: &str) -> Result<(), Box<dyn std::error::Err
                         (x * PX) as i32,
                         top as i32,
                     );
-                } else if terrain_art::prop_present(kind, x, y) {
-                    let same = [
-                        (terrain_art::NORTH, at(x as i32, y as i32 + 1)),
-                        (terrain_art::EAST, at(x as i32 + 1, y as i32)),
-                        (terrain_art::SOUTH, at(x as i32, y as i32 - 1)),
-                        (terrain_art::WEST, at(x as i32 - 1, y as i32)),
-                    ]
-                    .iter()
-                    .filter(|(_, n)| *n == Some(kind))
-                    .fold(0u8, |mask, (bit, _)| mask | bit);
-                    let (pw, ph, data) =
-                        terrain_art::prop(kind, terrain_art::variant(x, y), same, PX as u32);
+                } else if pass == 1 && terrain_art::prop_present(kind, x, y) {
+                    let same = same_mask(&at, kind, x, y);
+                    let variant = if kind == Kind::Building {
+                        building_variants[y * w + x]
+                    } else {
+                        u16::from(terrain_art::variant(x, y))
+                    };
+                    let (pw, ph, data) = terrain_art::prop(kind, variant, same, PX as u32);
                     let prop_top = top as i32 + PX as i32 - ph as i32;
                     sheet.blit(&data, pw as usize, ph as usize, (x * PX) as i32, prop_top);
                 }
@@ -256,6 +287,7 @@ fn archetype_sheet(name: &str, path: &str) -> Result<(), Box<dyn std::error::Err
         }
     }
     draw_companies(&mut sheet, &field);
+    archetype_canopy(&mut sheet, &field);
     let mut out = Vec::new();
     out.extend(format!("P6\n{} {}\n255\n", sheet.width, sheet.height).bytes());
     for pixel in &sheet.pixels {
@@ -264,6 +296,43 @@ fn archetype_sheet(name: &str, path: &str) -> Result<(), Box<dyn std::error::Err
     std::fs::File::create(path)?.write_all(&out)?;
     println!("wrote {path}");
     Ok(())
+}
+
+/// Canopy over a generated field's companies, faded where they
+/// stand, as the game draws it.
+fn archetype_canopy(sheet: &mut Sheet, field: &sim::battlefield::GeneratedBattlefield) {
+    let terrain = &field.terrain;
+    let (w, h) = terrain.dims();
+    let at = |x: i32, y: i32| -> Option<Kind> {
+        let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
+        terrain.at_tile(x, y)
+    };
+    for y in 0..h {
+        for x in 0..w {
+            if terrain.at_tile(x, y) != Some(Kind::Forest)
+                || !terrain_art::prop_present(Kind::Forest, x, y)
+            {
+                continue;
+            }
+            let same = same_mask(&at, Kind::Forest, x, y);
+            let (pw, ph, data) = terrain_art::canopy(terrain_art::variant(x, y), same, PX as u32);
+            let top = (h - 1 - y) * PX;
+            let prop_top = top as i32 + PX as i32 - ph as i32;
+            let centre = terrain.tile_center(x, y);
+            let nearest = [field.deploy_a.center, field.deploy_b.center]
+                .iter()
+                .map(|c| c.distance(centre))
+                .fold(f32::INFINITY, f32::min);
+            sheet.blit_alpha(
+                &data,
+                pw as usize,
+                ph as usize,
+                (x * PX) as i32,
+                prop_top,
+                terrain_art::canopy_alpha(nearest),
+            );
+        }
+    }
 }
 
 /// Both companies as the shipped scenarios deploy them, in the
@@ -308,6 +377,126 @@ fn draw_companies(sheet: &mut Sheet, field: &sim::battlefield::GeneratedBattlefi
     }
 }
 
+/// A killing ground west of the ford: joined pools of growing
+/// depth, one pile where the fighting was heaviest.
+fn blood_pile(sheet: &mut Sheet) {
+    let blood: [((usize, usize), u8); 9] = [
+        ((5, 9), 2),
+        ((6, 9), 4),
+        ((7, 9), 3),
+        ((5, 8), 3),
+        ((6, 8), 7),
+        ((7, 8), 5),
+        ((5, 7), 1),
+        ((6, 7), 4),
+        ((7, 7), 2),
+    ];
+    for ((x, y), bucket) in blood {
+        let mut joins = [0u8; 8];
+        for (slot, (dx, dy)) in joins.iter_mut().zip(terrain_art::JOIN_DIRS) {
+            let near = blood
+                .iter()
+                .find(|((nx, ny), _)| *nx as i32 == x as i32 + dx && *ny as i32 == y as i32 + dy);
+            if let Some((_, near_bucket)) = near
+                && bucket.max(*near_bucket) >= terrain_art::POOL_JOIN_BUCKET
+                && bucket.min(*near_bucket) >= 1
+            {
+                *slot = near_bucket + 1;
+            }
+        }
+        for (diag, a, b) in [(4usize, 0usize, 1usize), (5, 1, 2), (6, 2, 3), (7, 3, 0)] {
+            if joins[a] > 0 && joins[b] > 0 {
+                joins[diag] = 0;
+            }
+        }
+        let data = terrain_art::overlay(
+            sim::terrain::OverlayKind::Blood,
+            bucket,
+            terrain_art::variant(x, y),
+            joins,
+            PX as u32,
+        );
+        sheet.blit(&data, PX, PX, (x * PX) as i32, ((H - 1 - y) * PX) as i32);
+    }
+}
+
+/// Canopy over the hand-painted field's troops, faded where
+/// they stand.
+fn field_canopy(sheet: &mut Sheet, tiles: &[Kind], troops: &[(Side, TroopKind, usize, usize)]) {
+    let at = |x: i32, y: i32| -> Option<Kind> {
+        let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
+        (x < W && y < H).then(|| tiles[y * W + x])
+    };
+    for y in 0..H {
+        for x in 0..W {
+            if tiles[y * W + x] != Kind::Forest || !terrain_art::prop_present(Kind::Forest, x, y) {
+                continue;
+            }
+            let same = same_mask(&at, Kind::Forest, x, y);
+            let (w, h, data) = terrain_art::canopy(terrain_art::variant(x, y), same, PX as u32);
+            let top = (H - 1 - y) * PX;
+            let prop_top = top as i32 + PX as i32 - h as i32;
+            // Tiles are 2 m: the fade measures metres.
+            let nearest = troops
+                .iter()
+                .map(|(_, _, tx, ty)| {
+                    let (dx, dy) = (*tx as f32 - x as f32, *ty as f32 - y as f32);
+                    (dx * dx + dy * dy).sqrt() * 2.0
+                })
+                .fold(f32::INFINITY, f32::min);
+            sheet.blit_alpha(
+                &data,
+                w as usize,
+                h as usize,
+                (x * PX) as i32,
+                prop_top,
+                terrain_art::canopy_alpha(nearest),
+            );
+        }
+    }
+}
+
+/// Troops on the grounds that used to swallow them.
+const TROOPS: [(Side, TroopKind, usize, usize); 14] = [
+    (Side::Blue, TroopKind::Shield, 8, 8),
+    (Side::Red, TroopKind::Shield, 13, 8),
+    (Side::Blue, TroopKind::Archer, 3, 12),
+    (Side::Red, TroopKind::Archer, 15, 13),
+    (Side::Blue, TroopKind::Warrior, 5, 5),
+    (Side::Red, TroopKind::Warrior, 10, 3),
+    (Side::Blue, TroopKind::Warrior, 20, 3),
+    (Side::Red, TroopKind::Warrior, 2, 2),
+    (Side::Blue, TroopKind::Archer, 7, 10),
+    (Side::Red, TroopKind::Shield, 17, 10),
+    // A fight inside the north-west wood, under the canopy.
+    (Side::Blue, TroopKind::Warrior, 2, 12),
+    (Side::Blue, TroopKind::Shield, 3, 13),
+    (Side::Red, TroopKind::Warrior, 4, 12),
+    (Side::Red, TroopKind::Archer, 3, 11),
+];
+
+/// The sheet's troops at their feet, shadows first.
+fn draw_troops(sheet: &mut Sheet) {
+    for (side, troop, x, y) in TROOPS {
+        let feet_x = (x * PX + PX / 2) as i32;
+        let feet_y = ((H - 1 - y) * PX + PX - 6) as i32;
+        sheet.blit(
+            &figure::shadow(side),
+            figure::SHADOW_WIDTH as usize,
+            figure::SHADOW_HEIGHT as usize,
+            feet_x - figure::SHADOW_WIDTH as i32 / 2,
+            feet_y - figure::SHADOW_HEIGHT as i32 / 2,
+        );
+        sheet.blit(
+            &figure::body(Look::new(side, false, troop), Pose::Stand),
+            figure::BODY_SIZE as usize,
+            figure::BODY_SIZE as usize,
+            feet_x - figure::BODY_SIZE as i32 / 2,
+            feet_y - figure::BODY_SIZE as i32 + figure::FEET_BELOW_CENTRE as i32,
+        );
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let first = args.next();
@@ -328,9 +517,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (x, y) = (usize::try_from(x).ok()?, usize::try_from(y).ok()?);
         (x < W && y < H).then(|| tiles[y * W + x])
     };
-    // Ground first, then props, then troops: the game's own order.
+    let building_variants =
+        terrain_art::building_variants(W, H, |x, y| tiles[y * W + x] == Kind::Building);
+    // Ground first, then props, then blood, then troops, then
+    // canopy over them: the game's own order.
     for pass in 0..2 {
-        for y in 0..H {
+        for y in if pass == 0 {
+            (0..H).collect::<Vec<_>>()
+        } else {
+            (0..H).rev().collect()
+        } {
             for x in 0..W {
                 let kind = tiles[y * W + x];
                 // Image row 0 is north; grid y grows north.
@@ -361,17 +557,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         top as i32,
                     );
                 } else if terrain_art::prop_present(kind, x, y) {
-                    let same = [
-                        (terrain_art::NORTH, at(x as i32, y as i32 + 1)),
-                        (terrain_art::EAST, at(x as i32 + 1, y as i32)),
-                        (terrain_art::SOUTH, at(x as i32, y as i32 - 1)),
-                        (terrain_art::WEST, at(x as i32 - 1, y as i32)),
-                    ]
-                    .iter()
-                    .filter(|(_, n)| *n == Some(kind))
-                    .fold(0u8, |mask, (bit, _)| mask | bit);
-                    let (w, h, data) =
-                        terrain_art::prop(kind, terrain_art::variant(x, y), same, PX as u32);
+                    let same = same_mask(&at, kind, x, y);
+                    let variant = if kind == Kind::Building {
+                        building_variants[y * W + x]
+                    } else {
+                        u16::from(terrain_art::variant(x, y))
+                    };
+                    let (w, h, data) = terrain_art::prop(kind, variant, same, PX as u32);
                     // Anchored at the tile's foot, growing north.
                     let prop_top = top as i32 + PX as i32 - h as i32;
                     sheet.blit(&data, w as usize, h as usize, (x * PX) as i32, prop_top);
@@ -379,37 +571,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    // Troops on the grounds that used to swallow them.
-    let troops = [
-        (Side::Blue, TroopKind::Shield, 8, 8),
-        (Side::Red, TroopKind::Shield, 13, 8),
-        (Side::Blue, TroopKind::Archer, 3, 12),
-        (Side::Red, TroopKind::Archer, 15, 13),
-        (Side::Blue, TroopKind::Warrior, 5, 5),
-        (Side::Red, TroopKind::Warrior, 10, 3),
-        (Side::Blue, TroopKind::Warrior, 20, 3),
-        (Side::Red, TroopKind::Warrior, 2, 2),
-        (Side::Blue, TroopKind::Archer, 7, 10),
-        (Side::Red, TroopKind::Shield, 17, 10),
-    ];
-    for (side, troop, x, y) in troops {
-        let feet_x = (x * PX + PX / 2) as i32;
-        let feet_y = ((H - 1 - y) * PX + PX - 6) as i32;
-        sheet.blit(
-            &figure::shadow(side),
-            figure::SHADOW_WIDTH as usize,
-            figure::SHADOW_HEIGHT as usize,
-            feet_x - figure::SHADOW_WIDTH as i32 / 2,
-            feet_y - figure::SHADOW_HEIGHT as i32 / 2,
-        );
-        sheet.blit(
-            &figure::body(Look::new(side, false, troop), Pose::Stand),
-            figure::BODY_SIZE as usize,
-            figure::BODY_SIZE as usize,
-            feet_x - figure::BODY_SIZE as i32 / 2,
-            feet_y - figure::BODY_SIZE as i32 + figure::FEET_BELOW_CENTRE as i32,
-        );
-    }
+    blood_pile(&mut sheet);
+    draw_troops(&mut sheet);
+    field_canopy(&mut sheet, &tiles, &TROOPS);
     let mut out = Vec::new();
     out.extend(
         format!(

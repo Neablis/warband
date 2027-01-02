@@ -36,6 +36,11 @@ fight nobody is at the controls, so the AI stands in for the possessed fighter a
 own skill and both commanders decide — the camera follows someone fighting, not someone
 standing still. `--shot-count <n> --shot-every <steps>` captures a numbered frame
 sequence in one run, for GIFs; pick a step where the armies are already in contact.
+Forest canopy fades where troops stand; `--canopy-fade auto|full|off` (or the declutter
+toggle under `--debug`) sets how that is paid for in a big battle — auto degrades the
+update rate as tiles × standing grows, off pins the canopy at a readable veil and stops
+measuring. `cargo run --release -p view --example canopy_bench` measures the fade at 500
+standing.
 
 ## Layout
 

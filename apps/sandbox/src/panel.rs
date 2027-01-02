@@ -9,6 +9,7 @@ use sim::company::SquadId;
 use sim::fighter::Side;
 use sim::scenario_file::ScenarioFile;
 use view::SimState;
+use view::draw::canopy::CanopyFade;
 use view::feel::FeelSettings;
 use view::input::InputLatch;
 use view::overlay::Overlays;
@@ -42,6 +43,7 @@ pub(crate) struct PanelView<'a> {
     pub(crate) waiting: &'a Gate,
     pub(crate) examine: bool,
     pub(crate) overlays: Overlays,
+    pub(crate) canopy: CanopyFade,
     pub(crate) selected: Option<SquadId>,
     pub(crate) feel: FeelSettings,
     pub(crate) draft_dirty: bool,
@@ -380,6 +382,13 @@ fn declutter_toggles(ui: &mut egui::Ui, view: &PanelView<'_>, actions: &mut Vec<
         .changed()
     {
         actions.push(Action::GroundArrows);
+    }
+    if ui
+        .button(format!("Canopy fade: {}", view.canopy.label()))
+        .on_hover_text("Forest leaves thin where troops stand. Auto degrades the update rate in big battles; off pins the whole canopy at a readable veil and stops measuring")
+        .clicked()
+    {
+        actions.push(Action::CanopyFade);
     }
     ui.weak("Squad pips, top to bottom: HP (red) · morale (purple, red = routed) · obeying (gold; dim = order still landing). A hold-ground ring's arcs are each side's banked time, blue inside, red outside.");
 }

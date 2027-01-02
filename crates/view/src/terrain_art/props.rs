@@ -5,10 +5,17 @@
 
 use sim::terrain::TerrainKind;
 
-use super::{Canvas, EAST, NORTH, OUTLINE, Rng, SOUTH, WEST, hash, kind_seed, palette, scale};
+use super::{Canvas, EAST, NORTH, OUTLINE, Rng, SOUTH, WEST, hash, kind_seed, palette};
+
+mod masses;
+
+pub use masses::{building_variants, canopy_alpha};
+use masses::{house, seal_edges, tree};
 
 /// Whether this tile carries a prop. Walls, houses, trees and the
-/// bridge rail always stand; the rest is dressing, sparse by hash
+/// bridge rail always stand — a forest tile without its floor and
+/// canopy would show as a bright square in the wood; the rest is
+/// dressing, sparse by hash
 /// of the tile's place so it never crowds the fighting.
 pub fn prop_present(kind: TerrainKind, x: usize, y: usize) -> bool {
     let density = match kind {
@@ -17,7 +24,7 @@ pub fn prop_present(kind: TerrainKind, x: usize, y: usize) -> bool {
         | TerrainKind::HighWall
         | TerrainKind::CavernWall
         | TerrainKind::Bridge => 100,
-        TerrainKind::Forest => 92,
+        TerrainKind::Forest => 100,
         TerrainKind::Rock => 72,
         TerrainKind::Shallow => 34,
         TerrainKind::Mud => 20,
@@ -48,25 +55,30 @@ pub fn prop_size(kind: TerrainKind, px: u32) -> (u32, u32) {
     (side, if tall { side * 3 / 2 } else { side })
 }
 
-pub fn prop(kind: TerrainKind, variant: u8, same: u8, px: u32) -> (u32, u32, Vec<u8>) {
+/// `variant` is the tile's own variant for most kinds; for a
+/// building it is the packed whole-building variant from
+/// `building_variants`, so joined tiles sample one big house.
+pub fn prop(kind: TerrainKind, variant: u16, same: u8, px: u32) -> (u32, u32, Vec<u8>) {
     let (side, height) = prop_size(kind, px);
     let (side, height) = (
         i32::try_from(side).unwrap_or(32),
         i32::try_from(height).unwrap_or(32),
     );
     let mut canvas = Canvas::new(side, height);
+    let small = (variant & 0xff) as u8;
     let mut rng = Rng(u32::from(variant) * 104729 + kind_seed(kind));
     match kind {
-        TerrainKind::Forest => tree(&mut canvas, &mut rng),
-        TerrainKind::Building => house(&mut canvas, variant),
-        TerrainKind::Rock | TerrainKind::Deep => rocks(&mut canvas, &mut rng),
-        TerrainKind::LowWall => wall(&mut canvas, same, false),
-        TerrainKind::HighWall => wall(&mut canvas, same, true),
-        TerrainKind::CavernWall => cavern_wall(&mut canvas, &mut rng, variant),
+        TerrainKind::Forest => tree(&mut canvas, &mut rng, small, same),
+        TerrainKind::Building => house(&mut canvas, variant, same),
+        TerrainKind::Rock => rocks(&mut canvas, &mut rng, small, same),
+        TerrainKind::Deep => rocks(&mut canvas, &mut rng, small, 0),
+        TerrainKind::LowWall => wall(&mut canvas, small, same, false),
+        TerrainKind::HighWall => wall(&mut canvas, small, same, true),
+        TerrainKind::CavernWall => cavern_wall(&mut canvas, &mut rng, small),
         TerrainKind::Bridge => rails(&mut canvas, same),
         TerrainKind::Grass => bush(&mut canvas, &mut rng),
         TerrainKind::Mud | TerrainKind::Shallow => reeds(&mut canvas, &mut rng),
-        TerrainKind::Town => town_dressing(&mut canvas, variant),
+        TerrainKind::Town => town_dressing(&mut canvas, small),
         TerrainKind::Road => milestone(&mut canvas),
         TerrainKind::CavernFloor => crystals(&mut canvas, &mut rng),
     }
@@ -77,125 +89,167 @@ pub fn prop(kind: TerrainKind, variant: u8, same: u8, px: u32) -> (u32, u32, Vec
     )
 }
 
-fn tree(canvas: &mut Canvas, rng: &mut Rng) {
+/// One forest tile's canopy, the layer over the fighters: same
+/// size and anchoring as the forest prop, so the two sprites
+/// stack into one wood. Faded by `canopy_alpha` where troops
+/// stand, so the fight under the leaves stays readable.
+pub fn canopy(variant: u8, same: u8, px: u32) -> (u32, u32, Vec<u8>) {
+    let (side, height) = prop_size(TerrainKind::Forest, px);
+    let (side, height) = (
+        i32::try_from(side).unwrap_or(32),
+        i32::try_from(height).unwrap_or(48),
+    );
+    let mut canvas = Canvas::new(side, height);
+    let mut rng = Rng(u32::from(variant) * 104729 + kind_seed(TerrainKind::Forest) + 0xca40);
+    masses::canopy(&mut canvas, &mut rng, variant, same);
+    (
+        u32::try_from(side).unwrap_or(32),
+        u32::try_from(height).unwrap_or(48),
+        canvas.bytes(),
+    )
+}
+
+/// Rock: a boulder cluster alone, a joined massif with neighbours.
+/// The massif's top is a lit plateau with strata that line up
+/// across seams; an exposed south side is a cliff face — dark,
+/// streaked, with a lip of light along its top — so a rock wall
+/// reads as a wall, not a row of separate stones.
+fn rocks(canvas: &mut Canvas, rng: &mut Rng, variant: u8, same: u8) {
     let (w, h) = (canvas.width, canvas.height);
-    let cx = w / 2 + rng.below(5) - 2;
-    // A soft shadow at the foot, then trunk, then canopy discs with
-    // the light on the north-west, as every prop is lit.
-    canvas.ellipse_alpha(cx + 2, h - 3, w / 3, 3, [20, 32, 16], 110);
-    canvas.rect(cx - 1, h - w / 4, 3, w / 4, [96, 64, 36]);
-    canvas.rect(cx - 1, h - w / 4, 1, w / 4, [70, 46, 26]);
-    let r = w * 2 / 5 + rng.below(3);
-    let cy = r + 4;
-    for (dx, dy, rr) in [
-        (0, 0, r),
-        (-r / 2, r / 2, r * 2 / 3),
-        (r / 2, r / 2, r * 2 / 3),
-    ] {
-        canvas.ellipse(cx + dx, cy + dy, rr + 1, rr + 1, OUTLINE);
+    if same == 0 {
+        canvas.ellipse_alpha(w / 2 + 2, h - 4, w * 2 / 5, 3, [24, 24, 28], 110);
+        let big = w / 4 + i32::from(variant % 3);
+        for (cx, cy, rx, ry) in [
+            (w / 3, h - w / 4, big, w / 5),
+            (2 * w / 3, h - w / 5, w / 5, w / 6),
+            (w / 2, h - w / 3, w / 5, w / 4),
+        ] {
+            canvas.ellipse(cx, cy, rx + 1, ry + 1, OUTLINE);
+            canvas.ellipse(cx, cy, rx, ry, [132, 128, 122]);
+            canvas.ellipse(cx - rx / 3, cy - ry / 3, rx / 2, ry / 2, [164, 160, 152]);
+            canvas.ellipse(cx + rx / 3, cy + ry / 3, rx / 2, ry / 3, [104, 100, 96]);
+        }
+        return;
     }
-    for (dx, dy, rr) in [
-        (0, 0, r),
-        (-r / 2, r / 2, r * 2 / 3),
-        (r / 2, r / 2, r * 2 / 3),
-    ] {
-        canvas.ellipse(cx + dx, cy + dy, rr, rr, [46, 92, 38]);
-    }
-    for _ in 0..26 {
-        let (x, y) = (cx - r + rng.below(2 * r), cy - r + rng.below(2 * r));
-        if canvas.get(x, y) == Some([46, 92, 38]) {
-            let lit = x < cx && y < cy;
-            canvas.put(x, y, if lit { [92, 148, 64] } else { [62, 116, 48] });
+    let plateau = [134, 130, 122];
+    let face = [96, 92, 88];
+    let face_dark = [70, 66, 64];
+    let x0 = if same & WEST != 0 { 0 } else { 2 };
+    let x1 = if same & EAST != 0 { w } else { w - 2 };
+    let top = if same & NORTH != 0 { 0 } else { 3 };
+    // Where the plateau ends and the cliff face begins. A joined
+    // south side has no face here; the face is on the front tile.
+    let lip = if same & SOUTH != 0 { h } else { h / 2 };
+    canvas.ellipse_alpha(w / 2 + 2, h - 3, w / 2, 3, [24, 24, 28], 100);
+    // Plateau with fixed strata bands, so courses continue across
+    // the seam instead of restarting per tile.
+    canvas.rect(x0, top, x1 - x0, lip - top, plateau);
+    for y in [6, 13, 20, 27] {
+        if y > top && y < lip {
+            canvas.rect(x0, y, x1 - x0, 1, [120, 116, 110]);
         }
     }
-}
-
-fn house(canvas: &mut Canvas, variant: u8) {
-    let (w, h) = (canvas.width, canvas.height);
-    let roof =
-        [[150, 64, 48], [128, 72, 52], [96, 88, 104], [164, 98, 56]][usize::from(variant % 4)];
-    let wall_top = h * 2 / 5;
-    canvas.ellipse_alpha(w / 2 + 2, h - 2, w / 2, 3, [30, 24, 18], 100);
-    // Walls, with a door and one lit window: a house, not a block.
-    canvas.rect(3, wall_top, w - 6, h - wall_top - 2, [206, 188, 156]);
-    canvas.rect(3, wall_top, 2, h - wall_top - 2, [178, 160, 128]);
-    canvas.rect(w / 2 - 2, h - 12, 5, 10, [96, 64, 36]);
-    canvas.rect(6, wall_top + 5, 5, 5, [255, 214, 120]);
-    canvas.rect(w - 11, wall_top + 5, 5, 5, [70, 84, 96]);
-    // The roof: a ridge across the middle, slopes to the eaves.
-    for y in 2..wall_top + 3 {
-        let inset = (wall_top + 3 - y) * (w / 2 - 2) / (wall_top + 1).max(1);
-        let colour = if y < wall_top / 2 + 2 {
-            scale(roof, 1.12)
-        } else {
-            roof
-        };
-        canvas.rect(1 + inset / 2, y, w - 2 - inset, 1, colour);
+    // Embedded boulders and cracks, varied by tile.
+    for _ in 0..2 {
+        let (cx, cy) = (
+            x0 + 4 + rng.below((x1 - x0 - 8).max(1)),
+            top + 4 + rng.below((lip - top - 6).max(1)),
+        );
+        canvas.ellipse(cx, cy, 4, 3, [152, 148, 140]);
+        canvas.ellipse(cx + 1, cy + 1, 3, 2, [122, 118, 112]);
     }
-    canvas.rect(w / 2 - 1, 1, 2, wall_top, scale(roof, 1.25));
-    canvas.rect(w - 9, 4, 4, 7, [140, 120, 104]);
-    canvas.rect(w - 9, 3, 4, 2, [104, 88, 76]);
+    for _ in 0..1 {
+        let (mut x, mut y) = (x0 + rng.below((x1 - x0).max(1)), top);
+        while y < lip - 4 {
+            canvas.put(x, y, face_dark);
+            x = (x + rng.below(3) - 1).clamp(x0, x1 - 1);
+            y += 1;
+        }
+    }
+    if lip < h {
+        // The cliff face: a bright lip, then dark streaked stone
+        // down to talus at the foot.
+        canvas.rect(x0, lip, x1 - x0, 2, [178, 174, 164]);
+        canvas.rect(x0, lip + 2, x1 - x0, h - lip - 2, face);
+        let mut x = x0 + 3 + i32::from(variant % 4);
+        while x < x1 {
+            canvas.rect(x, lip + 2, 2, h - lip - 4, face_dark);
+            x += 7;
+        }
+        for _ in 0..6 {
+            let tx = x0 + rng.below((x1 - x0).max(1));
+            canvas.ellipse(tx, h - 3, 3, 2, [122, 118, 112]);
+        }
+    }
+    // Exposed sides slope: a light rim north, shade east and west.
+    if same & NORTH == 0 {
+        canvas.rect(x0, top, x1 - x0, 2, [178, 174, 164]);
+    }
+    if same & WEST == 0 {
+        canvas.rect(x0, top, 2, h - top - 2, [164, 160, 152]);
+    }
+    if same & EAST == 0 {
+        canvas.rect(x1 - 2, top, 2, h - top - 2, face_dark);
+    }
     canvas.outline();
-}
-
-fn rocks(canvas: &mut Canvas, rng: &mut Rng) {
-    let (w, h) = (canvas.width, canvas.height);
-    canvas.ellipse_alpha(w / 2 + 2, h - 4, w * 2 / 5, 3, [24, 24, 28], 110);
-    for (cx, cy, rx, ry) in [
-        (w / 3, h - w / 4, w / 4, w / 5),
-        (2 * w / 3, h - w / 5, w / 5, w / 6),
-        (w / 2, h - w / 3, w / 5, w / 4),
-    ] {
-        canvas.ellipse(cx, cy, rx + 1, ry + 1, OUTLINE);
-        canvas.ellipse(cx, cy, rx, ry, [132, 128, 122]);
-        canvas.ellipse(cx - rx / 3, cy - ry / 3, rx / 2, ry / 2, [164, 160, 152]);
-        canvas.ellipse(cx + rx / 3, cy + ry / 3, rx / 2, ry / 3, [104, 100, 96]);
-    }
-    for _ in 0..8 {
-        let (x, y) = (rng.below(w), h - rng.below(w / 2));
-        if canvas.get(x, y).is_some() {
-            canvas.put(x, y, [88, 84, 80]);
+    seal_edges(canvas, same, plateau);
+    if lip < h {
+        for y in lip..h - 1 {
+            if same & WEST != 0 {
+                canvas.put(0, y, face);
+            }
+            if same & EAST != 0 {
+                canvas.put(w - 1, y, face);
+            }
         }
     }
 }
 
 /// A wall segment along its line: the mask says where the wall
-/// continues, so a run joins up and a corner turns. A lone tile is
-/// a post. High walls stand taller, with merlons along the top.
-fn wall(canvas: &mut Canvas, same: u8, high: bool) {
+/// continues, so a run joins up edge to edge, a corner turns round
+/// a post, a T or cross grows a tower post, and an end caps in a
+/// buttress. Courses and capstones sit at fixed heights and
+/// merlons at fixed places, so a long wall is one wall. High walls
+/// stand taller, with merlons along the top.
+fn wall(canvas: &mut Canvas, variant: u8, same: u8, high: bool) {
     let (w, h) = (canvas.width, canvas.height);
-    let thick = if high { w * 3 / 8 } else { w / 4 + 1 };
-    let band = if high { h * 3 / 8 } else { h / 3 };
-    let top = h - 2 - band;
+    let thick = if high { w * 3 / 8 } else { w / 3 };
+    let top = if high { h * 3 / 8 } else { h / 2 };
     let stone = if high {
         [138, 132, 124]
     } else {
         [150, 142, 128]
     };
     let shade = [104, 98, 90];
+    let cap = [182, 176, 164];
     canvas.ellipse_alpha(w / 2 + 2, h - 3, w / 2, 3, [24, 22, 20], 100);
     let along_x = same & (EAST | WEST) != 0;
     let along_y = same & (NORTH | SOUTH) != 0;
-    let segment = |canvas: &mut Canvas, x: i32, y: i32, sw: i32, sh: i32| {
+    // One arm of the wall, from (x, y) spanning (sw, sh), with
+    // courses, joints offset by variant, and a capstone top.
+    let arm = |canvas: &mut Canvas, x: i32, y: i32, sw: i32, sh: i32| {
         canvas.rect(x, y, sw, sh, stone);
         canvas.rect(x, y + sh - 3, sw, 3, shade);
-        canvas.rect(x, y, sw, 2, [176, 170, 158]);
-        // Courses and joints.
+        canvas.rect(x, y, sw, 2, cap);
         let mut cy = y + 5;
         while cy < y + sh - 3 {
             canvas.rect(x, cy, sw, 1, shade);
             cy += 5;
         }
-        let mut cx = x + 6;
+        let mut cx = x + 3 + i32::from(variant % 5);
         while cx < x + sw {
-            canvas.rect(cx, y, 1, sh, shade);
+            canvas.rect(cx, y + 2, 1, sh - 2, shade);
             cx += 8;
         }
         if high {
-            // Merlons: teeth along the top edge.
-            let mut mx = x;
+            // Merlons at fixed places along the arm, so a run's
+            // teeth march evenly across seams.
+            let mut mx = x - x % 8;
             while mx < x + sw - 3 {
-                canvas.rect(mx, y - 4, 4, 4, stone);
+                if mx >= x {
+                    canvas.rect(mx, y - 4, 4, 4, stone);
+                    canvas.rect(mx, y - 4, 4, 1, cap);
+                }
                 mx += 8;
             }
         }
@@ -203,13 +257,42 @@ fn wall(canvas: &mut Canvas, same: u8, high: bool) {
     if along_x || !along_y {
         let x0 = if same & WEST != 0 { 0 } else { w / 4 };
         let x1 = if same & EAST != 0 { w } else { 3 * w / 4 };
-        segment(canvas, x0, top, x1 - x0, h - top - 2);
+        arm(canvas, x0, top, x1 - x0, h - top - 2);
     }
     if along_y {
         let y0 = if same & NORTH != 0 { 0 } else { top };
-        segment(canvas, w / 2 - thick / 2, y0, thick, h - 2 - y0);
+        let y1 = if same & SOUTH != 0 { h } else { h - 2 };
+        arm(canvas, w / 2 - thick / 2, y0, thick, y1 - y0);
+    }
+    // A post where the wall turns, ends or stands alone: slightly
+    // wider than the arm, capped, so corners and ends read as
+    // built things rather than cut-off runs.
+    let turns = along_x && along_y;
+    let ends = same.count_ones() <= 1;
+    if turns || ends {
+        let post = thick + 4;
+        let px = w / 2 - post / 2;
+        canvas.rect(px, top - 3, post, h - top - 2 + 3, stone);
+        canvas.rect(px, top - 3, post, 3, cap);
+        canvas.rect(px, h - 5, post, 3, shade);
+        canvas.rect(px + 2, top + 2, 1, h - top - 6, shade);
+        canvas.rect(px + post - 3, top + 2, 1, h - top - 6, shade);
+        if high {
+            canvas.rect(px - 1, top - 7, post + 2, 4, stone);
+            canvas.rect(px - 1, top - 7, post + 2, 1, cap);
+        }
     }
     canvas.outline();
+    seal_edges(canvas, same, stone);
+    // Capstones seal in cap colour along the top of joined arms.
+    if same & EAST != 0 {
+        canvas.put(w - 1, top, cap);
+        canvas.put(w - 1, top + 1, cap);
+    }
+    if same & WEST != 0 {
+        canvas.put(0, top, cap);
+        canvas.put(0, top + 1, cap);
+    }
 }
 
 fn cavern_wall(canvas: &mut Canvas, rng: &mut Rng, variant: u8) {

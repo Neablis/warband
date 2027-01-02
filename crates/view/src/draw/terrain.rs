@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 use sim::terrain::{OverlayKind, Terrain, TerrainKind};
 
+use super::canopy::CanopyPiece;
 use super::sprites::{Art, Ground, Picture};
 use super::{Zoom, snapped, to_pixels};
 use crate::SimState;
@@ -36,11 +37,12 @@ pub(crate) struct OverlayPiece {
     tile: u32,
     kind: OverlayKind,
     bucket: u8,
-    /// Blood pool joins: which edges reach an equally heavy
-    /// neighbour, so a killing ground reads as one pool. Part
-    /// of the diff key, since a neighbour crossing the join
-    /// bucket repaints this tile even if its own bucket held.
-    joins: u8,
+    /// Blood pool joins: each neighbouring pool's bucket + 1 by
+    /// direction, so joined pools paint as one pile deepening
+    /// toward the heavier end. Part of the diff
+    /// key, since a neighbour deepening repaints this tile even
+    /// if its own bucket held.
+    joins: [u8; 8],
 }
 
 /// Which battlefield is on screen: the painted grid by
@@ -57,13 +59,16 @@ pub(crate) struct ShownTerrain {
 /// Depths: tiles over the surround grass (-900) and under every
 /// shadow (-500); overlay just over the tiles (churned, then a
 /// placed deck, then blood over both); props over the tiles and
-/// the ring (-450), under every body, so a tree or a house
-/// never hides a fighter.
+/// the ring (-450), under every body, so a house never hides a
+/// fighter. The forest canopy is the one layer over the bodies:
+/// troops in a wood are under its leaves, and `fade_canopy`
+/// thins the leaves where they stand so the fight stays readable.
 const TILE_Z: f32 = -880.0;
 const CHURNED_Z: f32 = -870.0;
 const DECK_Z: f32 = -865.0;
 const BLOOD_Z: f32 = -860.0;
 const PROP_Z: f32 = -400.0;
+const CANOPY_Z: f32 = 50.0;
 
 fn fingerprint(terrain: &Terrain) -> u64 {
     // FNV over everything the picture depends on.
@@ -198,17 +203,34 @@ fn sync_overlay(
             } else {
                 terrain_art::overlay_bucket(entry.strength)
             };
-            // Blood pools join heavy neighbours across the edge.
-            let mut joins = 0u8;
-            if entry.kind == OverlayKind::Blood && bucket >= terrain_art::POOL_JOIN_BUCKET {
+            // Blood pools merge with neighbouring pools: the join
+            // carries the neighbour's bucket, so the joined pile
+            // deepens toward the heavier end. Pools merge when
+            // either end is at least a death deep and the other
+            // is more than a scratch.
+            let mut joins = [0u8; 8];
+            if entry.kind == OverlayKind::Blood {
                 let (x, y) = ((entry.tile as usize) % width, (entry.tile as usize) / width);
-                for (bit, dx, dy) in [(1u8, 0i32, 1i32), (2, 1, 0), (4, 0, -1), (8, -1, 0)] {
+                for (slot, (dx, dy)) in joins.iter_mut().zip(terrain_art::JOIN_DIRS) {
                     let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                     if let (Ok(nx), Ok(ny)) = (usize::try_from(nx), usize::try_from(ny)) {
                         let near = terrain.overlay_at_tile(nx, ny, OverlayKind::Blood);
-                        if terrain_art::overlay_bucket(near) >= terrain_art::POOL_JOIN_BUCKET {
-                            joins |= bit;
+                        let near_bucket = terrain_art::overlay_bucket(near);
+                        if near > 0
+                            && bucket.max(near_bucket) >= terrain_art::POOL_JOIN_BUCKET
+                            && bucket.min(near_bucket) >= 1
+                        {
+                            *slot = near_bucket + 1;
                         }
+                    }
+                }
+                // A diagonal join only rounds a corner: where
+                // both neighbouring sides already join, the
+                // diagonal centre adds nothing the sides have not
+                // already merged.
+                for (diag, a, b) in [(4usize, 0usize, 1usize), (5, 1, 2), (6, 2, 3), (7, 3, 0)] {
+                    if joins[a] > 0 && joins[b] > 0 {
+                        joins[diag] = 0;
                     }
                 }
             }
@@ -321,6 +343,11 @@ fn spawn_tiles(
     // art pixels stay square; the sprite is sized in metres either
     // way, so the ground is exact even if the texture is not.
     let painted = side_px.round().clamp(8.0, 160.0) as u16;
+    // Joined building tiles share their building's packed
+    // variant, so the footprint paints as one big house.
+    let building_variants = terrain_art::building_variants(width, height, |x, y| {
+        terrain.at_tile(x, y) == Some(TerrainKind::Building)
+    });
     for y in 0..height {
         for x in 0..width {
             let Some(kind) = terrain.at_tile(x, y) else {
@@ -356,16 +383,29 @@ fn spawn_tiles(
             if !terrain_art::prop_present(kind, x, y) {
                 continue;
             }
+            // The same-kind neighbour mask, diagonals included,
+            // so joined masses know their corners as well as
+            // their sides and autotile into one wood, building,
+            // rock face or wall.
             let same = [
-                (terrain_art::NORTH, edges[0]),
-                (terrain_art::EAST, edges[1]),
-                (terrain_art::SOUTH, edges[2]),
-                (terrain_art::WEST, edges[3]),
+                (terrain_art::NORTH, at(0, 1)),
+                (terrain_art::EAST, at(1, 0)),
+                (terrain_art::SOUTH, at(0, -1)),
+                (terrain_art::WEST, at(-1, 0)),
+                (terrain_art::NORTH_EAST, at(1, 1)),
+                (terrain_art::SOUTH_EAST, at(1, -1)),
+                (terrain_art::SOUTH_WEST, at(-1, -1)),
+                (terrain_art::NORTH_WEST, at(-1, 1)),
             ]
             .iter()
             .filter(|(_, neighbour)| *neighbour == Some(kind))
             .fold(0u8, |mask, (bit, _)| mask | bit);
-            let picture = Picture::Prop(kind, look.variant, same, painted);
+            let variant = if kind == TerrainKind::Building {
+                building_variants[y * width + x]
+            } else {
+                u16::from(look.variant)
+            };
+            let picture = Picture::Prop(kind, variant, same, painted);
             let (prop_w, prop_h) = picture.prop_size();
             let mut prop_sprite = Sprite::from_image(art.get(picture, images));
             prop_sprite.custom_size = Some(Vec2::new(
@@ -386,6 +426,30 @@ fn spawn_tiles(
                     prop_centre.extend(PROP_Z + (height - y) as f32 * 0.001),
                 ),
             ));
+            // The canopy over the same tile, faded where troops
+            // stand. Its own component, so the fade touches only
+            // canopy sprites; a TerrainPiece too, so a new field
+            // clears it with the rest of the ground.
+            if kind == TerrainKind::Forest {
+                let picture = Picture::Canopy(look.variant, same, painted);
+                let mut canopy_sprite = Sprite::from_image(art.get(picture, images));
+                canopy_sprite.custom_size = Some(Vec2::new(
+                    side_px * prop_w as f32 / f32::from(painted),
+                    side_px * prop_h as f32 / f32::from(painted),
+                ));
+                canopy_sprite.color =
+                    Color::WHITE.with_alpha(terrain_art::canopy_alpha(f32::INFINITY));
+                commands.spawn((
+                    TerrainPiece,
+                    CanopyPiece {
+                        at: terrain.tile_center(x, y),
+                    },
+                    canopy_sprite,
+                    Transform::from_translation(
+                        prop_centre.extend(CANOPY_Z + (height - y) as f32 * 0.001),
+                    ),
+                ));
+            }
         }
     }
 }

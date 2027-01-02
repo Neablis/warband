@@ -127,6 +127,7 @@ pub(crate) fn feet(f: &Fighter, alpha: f32) -> Vec2 {
 }
 
 mod arrows;
+pub mod canopy;
 mod fallen;
 mod marks;
 mod place;
