@@ -172,6 +172,29 @@ impl Session {
         (world, driver)
     }
 
+    /// Battles fought from the command seat open paused there, so
+    /// formations and orders can be set before anyone moves. This
+    /// is by the battle's shape, not only the old `company-` names:
+    /// terrain locales and the army chain are command battles too.
+    /// Chain-1/2 keep their soldier/squad-member seats; Q still
+    /// reaches planning before the first press starts those.
+    pub fn opens_for_planning(&self) -> bool {
+        let name = &self.scenario.name;
+        name.starts_with("company-") || name.starts_with("terrain-") || name.starts_with("chain-3")
+    }
+
+    /// Puts a fresh fight into its pre-battle planning state when
+    /// it is a command battle. Returns whether it did.
+    pub fn begin_planning(&mut self, driver: &mut Driver) -> bool {
+        if !self.opens_for_planning() {
+            return false;
+        }
+        self.paused = true;
+        driver.possessed = None;
+        self.seat = Seat::Command;
+        true
+    }
+
     /// The fighter a person starts in control of.
     pub fn player(&self) -> Option<FighterId> {
         let index = self.scenario.player?;

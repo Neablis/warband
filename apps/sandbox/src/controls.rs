@@ -237,8 +237,8 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                     "shield wall on or off; shields holding in a line are one already, and stay one when you draw them a new line",
                 ),
                 (
-                    "P + click/drag",
-                    "pause-plan with ghost lines; drawn line auto-faces, Z anchors",
+                    "Before Start battle",
+                    "command battles open paused: click/drag formations and give orders first, then Start battle (P). P also pause-plans mid-battle with ghost lines; drawn line auto-faces, Z anchors",
                 ),
                 (
                     "1 / 2 / 3",

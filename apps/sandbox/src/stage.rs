@@ -355,15 +355,10 @@ impl Stage<'_> {
             driver,
             events: Vec::new(),
         };
-        // Command scenarios start paused in the command seat, so
-        // positioning is planning, not a race: place ghost orders,
-        // then P to unpause and watch them execute.
-        if session.scenario.name.starts_with("company-")
-            || session.scenario.name == "terrain-generated"
-        {
-            self.game.0.paused = true;
-            self.sim.driver.possessed = None;
-        }
+        // Command battles start paused in the command seat, so
+        // positioning is planning, not a race: set formations and
+        // orders, then Start battle (or P) to watch them execute.
+        self.game.0.begin_planning(&mut self.sim.driver);
         // A new fight starts with a clean battlefield: no ghost
         // placements, drag, or selection carried over from the last.
         if let Some(ui) = &mut self.command {

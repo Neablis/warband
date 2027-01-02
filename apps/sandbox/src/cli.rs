@@ -128,7 +128,13 @@ pub(crate) fn run() -> AppExit {
     };
     let scenarios = Scenarios::of(Path::new(SCENARIOS));
     let (draft, watch) = editing(&session, &scenarios, args.scenario.as_deref());
-    let (world, driver) = session.restart();
+    let (world, mut driver) = session.restart();
+    // A command battle named on the command line opens for
+    // planning exactly as one picked in the panel does. A picture
+    // is not planned: its fight runs to the asked-for step.
+    if args.shot.is_none() {
+        session.begin_planning(&mut driver);
+    }
     let mut many = Many::default();
     // A picture of the Run many tab is of a run: nobody is there to press it.
     if args.shot.is_some() && args.tab == Tab::RunMany {
