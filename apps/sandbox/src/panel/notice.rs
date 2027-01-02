@@ -6,6 +6,7 @@ use bevy_egui::egui;
 use sim::casualties::{Decision, Tally};
 use sim::company::{Anchor, CompanySnapshot, Formation, SquadId, SquadOrder};
 use sim::fighter::Side;
+use sim::world::World;
 use view::input::queue_panel_order;
 
 use super::PanelView;
@@ -378,13 +379,8 @@ fn click_queues(button: &OrderButton) -> bool {
 
 /// Reads one squad's order state for the banner, or `None` when it
 /// is gone from the snapshot.
-fn orders_shown(
-    view: &PanelView<'_>,
-    snapshot: &CompanySnapshot,
-    id: SquadId,
-) -> Option<OrdersShown> {
+fn orders_shown(world: &World, snapshot: &CompanySnapshot, id: SquadId) -> Option<OrdersShown> {
     let squad = snapshot.squads.iter().find(|s| s.id == id)?;
-    let world = &view.sim.world;
     Some(OrdersShown {
         executing: world.executed_order(id)?,
         ordered: squad.order,
@@ -408,7 +404,7 @@ pub(crate) fn order_strip(ui: &mut egui::Ui, view: &PanelView<'_>) {
     }
     let snapshot = view.sim.world.squads_snapshot();
     let Some(id) = view.selected else { return };
-    let Some(shown) = orders_shown(view, &snapshot, id) else {
+    let Some(shown) = orders_shown(&view.sim.world, &snapshot, id) else {
         return;
     };
     for row in order_buttons(&shown) {
@@ -644,5 +640,24 @@ mod tests {
         assert_eq!(outcome_headline(Side::Blue, Side::Blue), "Victory");
         assert_eq!(outcome_headline(Side::Red, Side::Blue), "Defeat");
         assert_eq!(outcome_headline(Side::Red, Side::Red), "Victory");
+    }
+
+    #[test]
+    fn a_shield_and_a_bow_in_one_squad_are_offered_both_toggles() {
+        let file = sim::scenario_file::ScenarioFile::from_ron(
+            r#"(version: 1, groups: [
+                (id: "s", side: Blue, count: 2, class: Shield, at: (-5.0, 0.0), squad: Some("Ash Company")),
+                (id: "b", side: Blue, count: 2, class: Archer, at: (-7.0, 0.0), squad: Some("Ash Company")),
+                (id: "r", side: Red, count: 1, at: (5.0, 0.0)),
+            ])"#,
+        )
+        .expect("loads");
+        let world = World::new(&file.expand(1), sim::tuning::Tuning::default(), 1);
+        let snapshot = world.squads_snapshot();
+        let shown = orders_shown(&world, &snapshot, snapshot.squads[0].id).expect("shown");
+        let offered = labels(&order_buttons(&shown));
+        for toggle in ["Fire at will", "Hold fire", "Shield wall", "Wall loose"] {
+            assert!(offered.contains(&toggle), "no {toggle}: {offered:?}");
+        }
     }
 }

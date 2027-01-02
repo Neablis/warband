@@ -230,7 +230,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                 ),
                 (
                     "G",
-                    "fire at will / hold fire. The button only appears for squads it applies to (archers); warriors are never offered it",
+                    "fire at will / hold fire. The button only appears for squads it applies to: those with a bow still standing",
                 ),
                 (
                     "H",
@@ -242,7 +242,7 @@ fn desk_groups(archer: bool, watching: bool, orders_now: &str, commanding: bool)
                 ),
                 (
                     "1 / 2 / 3",
-                    "select a shield / warrior / archer squad; press again for the next squad of that type",
+                    "select a squad that is mostly shields / swords / bows (the weapon most still standing hold); press again for the next",
                 ),
                 ("7 / 8 / 9", "presets: mixed, shield-archer, archers hold"),
                 ("Enter", "possess the selected squad's next soldier"),
@@ -382,7 +382,7 @@ fn pad_groups(
                 ),
                 (b.bottom, "place squad at ghost"),
                 (b.right, "cycle order: hold, advance, fall back, charge"),
-                (b.view, "fire at will / hold fire (archer squads only)"),
+                (b.view, "fire at will / hold fire (squads with a bow only)"),
                 (
                     "Banner",
                     "the lit order button is what the selected squad is following; … is still landing. Formation buttons are clicked with the mouse",
@@ -491,6 +491,23 @@ mod tests {
             "debug helpers",
         ] {
             assert!(all.contains(said), "missing {said:?}:\n{all}");
+        }
+    }
+
+    #[test]
+    fn squads_are_not_spoken_of_as_one_weapon_each() {
+        let mut s = shown(Device::Desk, None);
+        s.commanding = true;
+        let desk = text(&groups(&s));
+        assert!(
+            desk.contains("1 / 2 / 3 select a squad that is mostly shields / swords / bows"),
+            "{desk}"
+        );
+        s.device = Device::Pad(PadKind::Xbox);
+        let pad = text(&groups(&s));
+        for all in [desk, pad] {
+            assert!(!all.contains("archer squad"), "{all}");
+            assert!(!all.contains("warriors are never offered"), "{all}");
         }
     }
 

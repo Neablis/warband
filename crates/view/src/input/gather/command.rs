@@ -245,8 +245,8 @@ fn keep_selection_living(
     side
 }
 
-/// 1/2/3 select a shield / warrior / archer squad; pressing again
-/// walks to the next living squad of that type. Dead never answer.
+/// 1/2/3 select a squad that is mostly shields / swords / bows; pressing
+/// again walks to the next such living squad. Dead never answer.
 fn select_by_kind(
     keys: &ButtonInput<KeyCode>,
     snapshot: &sim::company::CompanySnapshot,

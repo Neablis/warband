@@ -3,7 +3,7 @@
 //! (Mitchell, 2026-12-31): in the strip it sat behind the cards
 //! and blocked planning, and its PAUSED headline said nothing the
 //! button did not. A card is the
-//! squad at a glance (Mitchell, 2026-12-31): its name and type, a
+//! squad at a glance (Mitchell, 2026-12-31): its name, what is in it, a
 //! health bar, its morale as one coloured square at the top
 //! right (green good, yellow shaky, red broken; Mitchell,
 //! 2026-12-31), and the order it follows in one short phrase.
@@ -12,10 +12,13 @@
 //! selection request (the panels hold no command UI to mutate).
 //! A wiped-out squad stays on show, greyed, and cannot be selected.
 
+use std::cmp::Reverse;
+
 use bevy_egui::egui;
 use sim::company::{CompanySnapshot, Formation, Squad, SquadId, SquadOrder};
 use sim::fighter::{Fighter, Side};
-use view::overlay::{fighter_of, squad_summary};
+use sim::troops::TroopKind;
+use view::overlay::{squad_summary, weapons_standing};
 
 use super::PanelView;
 use super::layout::panel_layout;
@@ -61,9 +64,11 @@ const MORALE_SHAKY: f32 = 0.3;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Card {
     pub(crate) id: SquadId,
-    /// "Shields", "Warriors 2": the type, numbered only when the
-    /// friendly side fields more than one squad of that type.
+    /// The squad's name, numbered only when two friendly squads share it,
+    /// as the halves of a split do.
     pub(crate) title: String,
+    /// "3 swords, 1 shield": who is still standing, most first.
+    pub(crate) contents: String,
     pub(crate) standing: usize,
     pub(crate) total: usize,
     /// Health pool left, 0..1, fallen members' share gone.
@@ -86,13 +91,28 @@ impl Card {
     }
 }
 
-/// The type name a card is titled with, plural: "shield" the troop
-/// becomes "Shields" the squad.
-fn card_type(troop_name: &str) -> String {
-    let mut chars = troop_name.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}s", first.to_uppercase(), chars.as_str()),
-        None => "Squad".to_owned(),
+/// What is in a squad now, the weapon most hold first.
+fn contents(fighters: &[Fighter], squad: &Squad) -> String {
+    let mut held = weapons_standing(fighters, squad);
+    // Stable, so equals stay in the order of the keys.
+    held.sort_by_key(|(_, holding)| Reverse(*holding));
+    let words: Vec<String> = held
+        .into_iter()
+        .filter(|(_, holding)| *holding > 0)
+        .map(|(kind, holding)| {
+            let word = match kind {
+                TroopKind::Shield => "shield",
+                TroopKind::Warrior => "sword",
+                TroopKind::Archer => "bow",
+            };
+            let many = if holding == 1 { "" } else { "s" };
+            format!("{holding} {word}{many}")
+        })
+        .collect();
+    if words.is_empty() {
+        "nobody standing".to_owned()
+    } else {
+        words.join(", ")
     }
 }
 
@@ -137,39 +157,19 @@ pub(crate) fn friendly_cards(
         .iter()
         .filter(|squad| squad.side == side && !squad.members.is_empty())
         .collect();
-    let kind_of = |squad: &sim::company::Squad| {
-        squad
-            .members
-            .iter()
-            .filter_map(|member| fighter_of(fighters, *member))
-            .next()
-            .map_or("squad", |f| sim::troops::troop(f.troop).name)
-    };
-    let mut seen: Vec<(&str, usize)> = Vec::new();
+    let mut seen: Vec<&str> = Vec::new();
     friendly
         .iter()
         .filter_map(|squad| {
             let summary = squad_summary(&snapshot, fighters, squad.id)?;
-            let kind = kind_of(squad);
-            let of_kind = friendly
-                .iter()
-                .filter(|other| kind_of(other) == kind)
-                .count();
-            let entry = seen.iter_mut().find(|(name, _)| *name == kind);
-            let number = match entry {
-                Some((_, count)) => {
-                    *count += 1;
-                    *count
-                }
-                None => {
-                    seen.push((kind, 1));
-                    1
-                }
-            };
-            let title = if of_kind > 1 {
-                format!("{} {number}", card_type(kind))
+            let name = squad.name.as_str();
+            seen.push(name);
+            let shared = friendly.iter().filter(|other| other.name == name).count() > 1;
+            let title = if shared {
+                let number = seen.iter().filter(|other| **other == name).count();
+                format!("{name} {number}")
             } else {
-                card_type(kind)
+                name.to_owned()
             };
             let state = if summary.standing == 0 {
                 MoraleState::WipedOut
@@ -183,6 +183,7 @@ pub(crate) fn friendly_cards(
             Some(Card {
                 id: squad.id,
                 title,
+                contents: contents(fighters, squad),
                 standing: summary.standing,
                 total: summary.total,
                 health: summary.health,
@@ -420,7 +421,14 @@ fn card_widget(ui: &mut egui::Ui, card: &Card, width: f32, height: f32) -> bool 
         title_colour,
     );
     painter.text(
-        egui::pos2(left, rect.top() + 33.0),
+        egui::pos2(left, rect.top() + 24.0),
+        egui::Align2::LEFT_TOP,
+        &card.contents,
+        egui::FontId::proportional(11.0),
+        title_colour,
+    );
+    painter.text(
+        egui::pos2(left, rect.top() + 38.0),
         egui::Align2::LEFT_TOP,
         &card.order,
         egui::FontId::proportional(11.0),
@@ -472,22 +480,68 @@ mod tests {
     }
 
     #[test]
-    fn cards_are_the_friendly_squads_named_by_type() {
+    fn cards_name_each_friendly_squad_and_say_what_is_in_it() {
         let fight = fight("company-mixed");
         let cards = cards_of(&fight, None);
-        // Blue only, no red card. Squads spawn one per side and
-        // type, so mixed fields three blue cards.
+        // Blue only, no red card. No group is named, so there is a
+        // squad for each weapon.
         let titles: Vec<&str> = cards.iter().map(|card| card.title.as_str()).collect();
-        assert_eq!(titles, ["Shields", "Warriors", "Archers"]);
+        assert_eq!(titles, ["Oak Company", "Grey Wolves", "River Guard"]);
+        let contents: Vec<&str> = cards.iter().map(|card| card.contents.as_str()).collect();
+        assert_eq!(contents, ["4 shields", "4 swords", "6 bows"]);
         assert!(cards.iter().all(|card| card.selectable()));
         assert!(cards.iter().all(|card| card.state == MoraleState::Good));
         assert!(cards.iter().all(|card| card.health > 0.99));
     }
 
     #[test]
-    fn split_squads_of_one_type_are_numbered() {
-        // Split/merge can leave two squads of one type; their cards
-        // are numbered so each click target has its own name.
+    fn a_mixed_squads_card_counts_who_is_still_standing_most_first() {
+        let file = sim::scenario_file::ScenarioFile::from_ron(
+            r#"(version: 1, groups: [
+                (id: "s", side: Blue, count: 2, class: Shield, at: (-5.0, 0.0), squad: Some("Ash Company")),
+                (id: "w", side: Blue, count: 3, class: Warrior, at: (-5.0, 4.0), squad: Some("Ash Company")),
+                (id: "r", side: Red, count: 1, at: (5.0, 0.0)),
+            ])"#,
+        )
+        .expect("loads");
+        let mut fight = Fight::new(&file.expand(1), Tuning::default(), 1);
+        let cards = cards_of(&fight, None);
+        assert_eq!(cards[0].title, "Ash Company");
+        assert_eq!(cards[0].contents, "3 swords, 2 shields");
+        fight.fighters[0].stance = Stance::Down;
+        assert_eq!(cards_of(&fight, None)[0].contents, "3 swords, 1 shield");
+        for fighter in &mut fight.fighters {
+            fighter.stance = Stance::Down;
+        }
+        assert_eq!(cards_of(&fight, None)[0].contents, "nobody standing");
+    }
+
+    #[test]
+    fn a_card_never_prints_a_weapon_as_the_squads_name() {
+        let weapons = ["shield", "warrior", "sword", "archer", "bow"];
+        for name in [
+            "company-mixed",
+            "company-practice",
+            "mixed-40",
+            "mixed-army",
+        ] {
+            let fight = fight(name);
+            for side in [Side::Blue, Side::Red] {
+                for card in friendly_cards(fight.squads(), &fight.fighters, side, None) {
+                    let title = card.title.to_lowercase();
+                    let weapon = title
+                        .split_whitespace()
+                        .find(|word| weapons.contains(&word.trim_end_matches('s')));
+                    assert_eq!(weapon, None, "{name}: {}", card.title);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn squads_that_share_a_name_are_numbered() {
+        // A split leaves both halves the name; the cards are numbered so
+        // each click target has its own.
         let fight = fight("company-practice");
         let mut squads = fight.squads().to_vec();
         let warriors = squads
@@ -501,7 +555,15 @@ mod tests {
         squads.push(split);
         let cards = friendly_cards(&squads, &fight.fighters, Side::Blue, None);
         let titles: Vec<&str> = cards.iter().map(|card| card.title.as_str()).collect();
-        assert_eq!(titles, ["Shields 1", "Warriors", "Archers", "Shields 2"]);
+        assert_eq!(
+            titles,
+            [
+                "Oak Company 1",
+                "Grey Wolves",
+                "River Guard",
+                "Oak Company 2"
+            ]
+        );
     }
 
     #[test]

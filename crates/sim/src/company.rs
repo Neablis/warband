@@ -236,6 +236,7 @@ pub enum SquadOrder {
 pub struct Squad {
     pub id: SquadId,
     pub side: Side,
+    pub name: String, // Shown. No fight rule reads it, and it is not hashed.
     /// Members in spawn order. A fighter is in at most one squad.
     pub members: Vec<FighterId>,
     pub anchor: Anchor,
@@ -256,6 +257,7 @@ impl Squad {
         Self {
             id,
             side,
+            name: String::new(),
             members,
             anchor,
             order: SquadOrder::default(),
