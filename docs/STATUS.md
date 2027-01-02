@@ -10,6 +10,9 @@ milestone file and this keeps a pointer. A stale line here is worse than a missi
 
 The current milestone is now M4, the first three troops: `docs/milestones/M4-first-three-troops.md`, merged 2026-12-30 (PR #42) with measured numbers accepted and tuning deferred. The architecture-grounding extension (guardrails, splits, clippy threshold; plan `docs/plans/2026-12-30-architecture-grounding.md`) landed on top, giving solid grounding before M5.
 
+**M9 is being built** ahead of the open gates, as Mitchell approved: PR #83 and its stack. State and
+open questions: `docs/plans/2027-01-02-m9-build-notes.md`.
+
 ## Next action
 
 1. Close M4: Mitchell's remaining gate boxes (predict, flip, glance, fun verdict, M1 Max perf), and
