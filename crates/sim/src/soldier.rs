@@ -3,7 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::library::SkillId;
 use crate::stats::Abilities;
 use crate::troops::TroopKind;
 
@@ -32,7 +31,9 @@ pub struct Soldier {
     pub experience: u32,
     pub hired: Abilities,
     pub attributes: Abilities,
-    pub skills: Vec<SkillId>,
+    /// Keys in the skill book: a [`SkillId`](crate::library::SkillId) holds only
+    /// for the book that gave it, and the book can be read again.
+    pub skills: Vec<String>,
     /// The weapon kit.
     pub kit: TroopKind,
     /// Whether points and picks are spent as they arrive.
