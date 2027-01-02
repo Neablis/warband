@@ -29,15 +29,14 @@ champion-v-ten 4/10, archers-hold 10/20, guards-archers 12/32, company-mixed 15/
 naive-baseline 14/28, shield-archer 15/21, one-v-three 1/3. Restoring quick damage alone takes the
 champion to 297/400 v 5: its quick no longer fells a recruit.
 
-## Asked and not yet answered
+## Answered 2027-01-02 (new session)
 
-1. How many recruits should a maxed soldier beat on stats alone? "Two or three" keeps the numbers
-   (thin the scenarios, update champion tests). "About eight" needs growth that steepens at high
-   scores, unmeasured; the coordinator recommended this.
-2. Aim time: 1% per DEX gives 3.0/2.8/2.6 s at levels 1/5/9; recommended 9% for aim only (3.0/1.7/1.2).
-   Settle before part 11.
-3. "Each attribute is worth placing" gate box: recommended INT and WIS wait for magic.
-4. Brace's "still behind guard": walking with guard up, or standing only (recommended)? Before part 8.
+Asked in the session, his picks: go on building M9 ("Yes, carry on": helper agents, draft PRs, stop when
+part 6 can be played, nothing merged to main); maxed soldier "About eight recruits"; aim "9% per point,
+aim only"; Brace "Standing still only". The three rules are decisions 21 to 23 in the milestone file.
+
+Still open: whether the "each attribute is worth placing" gate box should drop INT and WIS until magic
+(recommended). Needed at the gate, not before.
 
 ## What Mitchell said (2027-01-02), in his words
 

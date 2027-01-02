@@ -88,6 +88,15 @@ Mitchell, 2027-01-02, the stat rework:
 20. What a soldier is worth, and what a level costs, come from a fixed sum of attributes and gear, and are as
     flat as the new strength. Gear can require an attribute (built with gear, M11).
 
+Mitchell, 2027-01-02, answering the build's questions:
+
+21. A maxed soldier is worth "About eight recruits" on stats alone. This bends decision 15: growth gets
+    steeper at very high scores, and stays a straight line everywhere a level up to 20 can reach. He was told
+    it bends that rule and was not yet measured.
+22. Aim time gets 9% a point of DEX, for aim only (3.0, 1.7 and 1.2 seconds at levels 1, 5 and 9). Settles
+    the "he has to pick" below.
+23. Brace works "Standing still only".
+
 Shown to Mitchell with decision 13: 30 and 5 degrees are the whole cone; the circle is that wide at
 middle range, grows with distance and ends about 1 body wide; aim time comes from DEX, about 3 s at
 level 1, 2 s at level 5 and 1.2 s at level 9 (**decision 15's 1% a point gives 3.0, 2.8 and 2.6: he has to
