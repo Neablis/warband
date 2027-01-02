@@ -12,7 +12,10 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::fighter::{FighterId, Side};
-use crate::skills::Skill;
+use crate::library::SkillId;
+
+mod ablations;
+pub use ablations::Ablations;
 
 /// A squad's identity within one fight, assigned in spawn order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -416,7 +419,7 @@ pub enum AuraSourceKind {
     /// The veteran recipe: past a level/experience threshold, not by class.
     Level,
     /// A named skill the bearer has.
-    Skill(Skill),
+    Skill(#[serde(with = "crate::skills::by_key")] SkillId),
     /// An item such as a banner or standard.
     Item,
 }
@@ -561,38 +564,6 @@ impl CompanySnapshot {
             && self.adoptions.is_empty()
             && self.auras.is_empty()
             && self.affected.is_empty()
-    }
-}
-
-/// Measurement arms, settable from tuning/scenario data. An ablation
-/// switch is a measuring instrument, not a gameplay option: all on is
-/// the game, one off is an experiment. A partial data row names only
-/// the arm it turns off.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Ablations {
-    #[serde(default = "on")]
-    pub adoption: bool,
-    #[serde(default = "on")]
-    pub policy: bool,
-    #[serde(default = "on")]
-    pub formation: bool,
-    #[serde(default = "on")]
-    pub aura: bool,
-}
-
-/// The serde default for an ablation arm: on, unless data says off.
-fn on() -> bool {
-    true
-}
-
-impl Default for Ablations {
-    fn default() -> Self {
-        Self {
-            adoption: true,
-            policy: true,
-            formation: true,
-            aura: true,
-        }
     }
 }
 

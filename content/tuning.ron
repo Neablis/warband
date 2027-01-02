@@ -312,7 +312,7 @@
             ],
         ),
         skills: [
-            (SteadyHands, (
+            ("SteadyHands", (
                 radius: 16.0,
                 falloff: 8.0,
                 channels: (

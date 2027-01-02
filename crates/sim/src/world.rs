@@ -211,7 +211,7 @@ impl World {
                     facing: grouping::facing_at_start(spawn.side),
                     troop: spawn.troop,
                     home: spawn.pos,
-                    arrows_left: spawn_arrows(spawn, &tuning),
+                    arrows_left: spawn_arrows(spawn, &stats.archer, &tuning),
                     shot_left: 0,
                     arrows_replenished: 0,
                     health: stats.max_health,

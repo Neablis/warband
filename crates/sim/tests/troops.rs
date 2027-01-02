@@ -5,6 +5,7 @@ use glam::Vec2;
 use sim::command::Command;
 use sim::driver::Driver;
 use sim::fighter::{FighterId, Side, Stance};
+use sim::library::Library;
 use sim::scenario::{Scenario, Spawn};
 use sim::soldier::Identity;
 use sim::troops::{Order, TroopKind, troop};
@@ -1043,16 +1044,15 @@ fn measure_shield_role() {
 
 #[test]
 fn archer_paths_are_exclusive_synergies_not_free_power() {
-    use sim::skills::{ArcherPath, Skill, profile};
-    let deadeye = profile(
-        &[Skill::SteadyHands, Skill::PiercingShot, Skill::Patience],
-        7,
-    );
-    let skirmisher = profile(&[Skill::QuickFingers, Skill::MovingDraw, Skill::Rhythm], 7);
-    let hybrid = profile(&[Skill::SteadyHands, Skill::MovingDraw, Skill::Rhythm], 7);
-    assert_eq!(deadeye.path, ArcherPath::Deadeye);
-    assert_eq!(skirmisher.path, ArcherPath::Skirmisher);
-    assert_eq!(hybrid.path, ArcherPath::Hybrid);
+    use sim::skills::{ArcherProfile, profile};
+    let book = &Library::shipped().skills;
+    let of = |keys: [&str; 3]| -> ArcherProfile {
+        let ids = keys.map(|key| book.id(key).expect("a shipped skill"));
+        profile(book, &ids, 7, TroopKind::Archer)
+    };
+    let deadeye = of(["SteadyHands", "PiercingShot", "Patience"]);
+    let skirmisher = of(["QuickFingers", "MovingDraw", "Rhythm"]);
+    let hybrid = of(["SteadyHands", "MovingDraw", "Rhythm"]);
     assert!(deadeye.full_damage_mult > skirmisher.full_damage_mult * 3.0);
     assert!(skirmisher.draw_steps < deadeye.draw_steps);
     assert!((hybrid.points() - deadeye.points()).abs() < 0.001);

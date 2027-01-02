@@ -10,9 +10,10 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::fighter::Side;
+use crate::library::{Library, SkillId};
 use crate::maths;
 use crate::scenario::{ORDINARY_SKILL, SideData};
-use crate::skills::{self, Skill};
+use crate::skills;
 use crate::soldier::Identity;
 use crate::stats::{Abilities, StatModifier};
 use crate::troops::{Order, TroopKind};
@@ -284,10 +285,11 @@ pub(crate) fn check(group: &Group) -> Result<(), String> {
     if !group.gear.is_empty() {
         return Err("gear, not yet".to_owned());
     }
-    let parsed: Result<Vec<Skill>, String> = group
+    let book = &Library::shipped().skills;
+    let parsed: Result<Vec<SkillId>, String> = group
         .skills
         .iter()
-        .map(|n| Skill::from_name(n).ok_or_else(|| format!("unknown skill {n}")))
+        .map(|n| skills::from_name(book, n).ok_or_else(|| format!("unknown skill {n}")))
         .collect();
     let parsed = parsed?;
     if let Some(abilities) = &group.abilities {
@@ -297,7 +299,7 @@ pub(crate) fn check(group: &Group) -> Result<(), String> {
         modifier.validate()?;
     }
     for level in &group.levels {
-        skills::validate(&parsed, *level)?;
+        skills::validate(book, &parsed, *level)?;
     }
     if group.levels.is_empty() {
         return Err("levels is empty".to_owned());

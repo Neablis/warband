@@ -22,8 +22,9 @@ const SHIPPED_GROWTH: &str = include_str!("../../../content/growth.ron");
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SkillId(u16);
 
-// As the fieldless `skills::Skill` enum hashes, so that the bow's six, first in
-// the book and in that order, leave every state hash where it was.
+// As a fieldless enum hashes its discriminant, which is how skills hashed before
+// the book: the bow's six, first in the book and in that order, leave every state
+// hash where it was.
 impl std::hash::Hash for SkillId {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         state.write_usize(usize::from(self.0));

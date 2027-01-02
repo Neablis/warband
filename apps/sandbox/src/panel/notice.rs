@@ -468,7 +468,7 @@ pub(crate) fn orders(context: &egui::Context, view: &PanelView<'_>) {
         return;
     }
     let Some(me) = me else { return };
-    let max = sim::skills::profile(&me.skills, me.level).arrows;
+    let max = me.stats.archer.arrows;
     let colour = if me.arrows_left == 0 {
         egui::Color32::from_rgb(255, 80, 64)
     } else if me.arrows_left <= 4 {

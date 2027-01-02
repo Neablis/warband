@@ -8,7 +8,7 @@ use sim::company::{
     Squad, SquadId, SquadOrder, TargetPolicy, Verb,
 };
 use sim::fighter::{FighterId, Side};
-use sim::skills::Skill;
+use sim::library::Library;
 
 #[test]
 fn a_move_to_order_round_trips_through_serde_with_its_anchor_intact() {
@@ -119,7 +119,7 @@ fn aura_source_kinds_round_trip_through_serde() {
     let kinds = [
         AuraSourceKind::Charisma,
         AuraSourceKind::Level,
-        AuraSourceKind::Skill(Skill::SteadyHands),
+        AuraSourceKind::Skill(Library::shipped().skills.id("SteadyHands").unwrap()),
         AuraSourceKind::Item,
     ];
     for kind in kinds {
