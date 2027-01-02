@@ -261,6 +261,7 @@ impl World {
                     escaped: false,
                     identity: spawn.identity.clone(),
                     live: Default::default(),
+                    effects: Default::default(),
                 }
             })
             .collect();
@@ -302,12 +303,17 @@ impl World {
             moving: bodies::Buffers::default(),
             striking: combat::Buffers::default(),
         };
-        world.index_squads();
-        world.refresh_flow_fields();
-        world.refresh_aura();
-        world.refresh_order_states(&[]);
-        world.remember(&[]);
+        world.derive_from_spawn();
         Ok(world)
+    }
+
+    /// What follows from where everyone stands, before the first step.
+    fn derive_from_spawn(&mut self) {
+        self.index_squads();
+        self.refresh_flow_fields();
+        self.refresh_aura();
+        self.refresh_order_states(&[]);
+        self.remember(&[]);
     }
 
     /// Advances one step. `commands` holds each fighter's at its id (see
@@ -377,6 +383,7 @@ impl World {
         self.refresh_order_states(commands);
         let effective = self.effective_commands(commands, events);
         self.moving.note_starts(&self.fighters);
+        crate::effects::refresh(&mut self.fighters, &self.tuning.library.skills);
         combat::advance_stances(&mut self.fighters, &effective, &self.tuning, events);
         combat::apply_commands(
             &mut self.fighters,
@@ -424,6 +431,8 @@ impl World {
         crate::arrows::loose_and_fly_verbs(self, book, events);
         self.verb_states = verb_states;
         crate::line::update(self, events);
+        let happened = &events[events_before..];
+        crate::effects::react(&mut self.fighters, &self.tuning.library.skills, happened);
         // Blood and churned ground from this step's blows, before
         // flow fields refresh: a churn bucket crossed reroutes
         // from the next step, blood never reroutes at all.

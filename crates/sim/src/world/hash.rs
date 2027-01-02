@@ -72,6 +72,7 @@ pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
         // Who they are is given, like the tuning, and no rule reads it.
         identity: _,
         live,
+        effects,
     } = fighter;
     // Only when there is one, so that a fight without stickiness hashes as it did.
     if let Some(target) = target {
@@ -114,6 +115,9 @@ pub(super) fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
     // Only once a skill acts, so that a fight with none hashes as it did.
     if *live != LiveSheet::default() {
         hash_live(live, hasher);
+    }
+    if *effects != Default::default() {
+        effects.hash(hasher);
     }
     hash_vector(*knock, hasher);
     (since_guard_hit, since_stamina_use, guard_was_held).hash(hasher);

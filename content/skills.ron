@@ -87,6 +87,57 @@
                 Always(Bow(FullDamage, Times(0.9))),
             ],
         ),
+        // The sword's six.
+        (
+            key: "WideSwing", name: "Wide Swing", tree: "Reaper", tier: 3,
+            stage: Experimental, worth: 1.08,
+            text: "Heavy blows hit two more people, for twice the stamina.",
+            effects: [
+                Always(Stat((field: HeavySplashMaxTargets, add: 2.0))),
+                Always(Stat((field: HeavyStaminaCost, mult: 2.0))),
+            ],
+        ),
+        (
+            key: "HeavyHand", name: "Heavy Hand", tree: "Breaker", tier: 3,
+            stage: Experimental, worth: 1.08,
+            text: "Heavy blows do 30 more damage to a raised guard and 20 less to health.",
+            effects: [
+                Always(Stat((field: HeavyGuardDamage, add: 30.0))),
+                Always(Stat((field: HeavyHealthDamage, add: -20.0))),
+            ],
+        ),
+        (
+            key: "Momentum", name: "Momentum", tree: "Reaper", tier: 5,
+            stage: Experimental, worth: 1.12,
+            text: "Felling someone gives back 15 stamina, at most three in a row.",
+            effects: [
+                When(Felled, Me, Gain(Stamina, 15.0), InARow(times: 3, quiet: 300)),
+            ],
+        ),
+        (
+            key: "Press", name: "Press", tree: "Breaker", tier: 5,
+            stage: Experimental, worth: 1.12,
+            text: "After a quick blow is blocked, the next one does 50% more guard damage.",
+            effects: [
+                When(MyBlowBlocked(Quick), Me, NextBlow((guard: 1.5, within: 120)), Every),
+            ],
+        ),
+        (
+            key: "SecondWind", name: "Second Wind", tree: "Reaper", tier: 7,
+            stage: Experimental, worth: 1.15,
+            text: "Once a battle, under a quarter health: stamina returns twice as fast for 10 seconds.",
+            effects: [
+                When(HealthBelow(0.25), Me, Live(StaminaRegen, 2.0), Once(lasts: 600)),
+            ],
+        ),
+        (
+            key: "FollowThrough", name: "Follow Through", tree: "Breaker", tier: 7,
+            stage: Experimental, worth: 1.15,
+            text: "After breaking a guard, your next blow winds up twice as fast.",
+            effects: [
+                When(BrokeGuard, Me, NextBlow((windup: 0.5, within: 180)), Every),
+            ],
+        ),
     ],
     // An archer with skills from both trees, and what keeping to one pays.
     mixing: (synergy: 0.82, damage: 0.88, refire: 1.18, focus: 0.08),

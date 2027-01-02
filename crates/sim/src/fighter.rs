@@ -219,6 +219,8 @@ pub struct Fighter {
     pub identity: Identity,
     /// What skills change mid-fight. Neutral with none acting.
     pub live: LiveSheet,
+    /// What its skills' effects remember. Empty until one acts.
+    pub effects: crate::effects::Memory,
 }
 
 impl Fighter {

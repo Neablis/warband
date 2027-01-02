@@ -156,6 +156,7 @@ fn modifier_line(m: &StatModifier) -> String {
         StatField::MultishotSpread => "multishot spread",
         StatField::Nerve => "nerve",
         StatField::CommandRadius => "command radius",
+        StatField::HeavyStaminaCost => "heavy stamina cost",
     };
     let mut parts = Vec::new();
     if m.add != 0.0 {
@@ -236,7 +237,7 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
                         format!("{:.0}", d.max_stamina),
                         format!(
                             "{} heavies in a row",
-                            hits(d.max_stamina, tuning.heavy.stamina)
+                            hits(d.max_stamina, tuning.heavy.stamina * d.heavy_stamina_mult)
                         ),
                     ),
                     line(
