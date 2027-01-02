@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use crate::combat::Event;
 use crate::company::{Anchor, SquadId, SquadOrder};
 use crate::fighter::{Fighter, FighterId, Side, Stance};
-use crate::power;
 use crate::troops::TroopKind;
 use crate::world::World;
 
@@ -258,7 +257,7 @@ impl Ledger {
         if victim.side == striker.side || victim.stats.max_health <= 0.0 {
             return;
         }
-        let worth = taken / victim.stats.max_health * power::points(victim.level);
+        let worth = taken / victim.stats.max_health * victim.stats.worth;
         self.mark(by, |m| m.earned += worth);
     }
 
@@ -322,7 +321,7 @@ impl World {
 
     /// The worth of the damage each fighter has done to enemies so far, in id
     /// order: the share of a victim's health taken, times what the victim is
-    /// worth (`power::points`).
+    /// worth (`DerivedStats::worth`).
     pub fn earned(&self) -> Vec<f32> {
         (0..self.fighters.len())
             .map(|i| self.ledger.marks.get(i).map_or(0.0, |m| m.earned))

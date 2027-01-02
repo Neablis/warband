@@ -2,7 +2,7 @@
 
 use sim::library::Library;
 use sim::soldier::{Identity, Soldier};
-use sim::stats::class_base;
+use sim::stats::Abilities;
 use sim::titles::title;
 use sim::troops::TroopKind;
 
@@ -30,7 +30,7 @@ const BOOK: &str = r#"(
 #[expect(clippy::unwrap_used, reason = "a test helper")]
 fn called(str_: i16, con: i16, skills: &[&str], kit: TroopKind) -> String {
     let library = Library::from_ron(BOOK, GROWTH).unwrap();
-    let hired = class_base(TroopKind::Warrior);
+    let hired = Abilities::START;
     let mut attributes = hired;
     attributes.str_ += str_;
     attributes.con += con;

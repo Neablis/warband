@@ -11,7 +11,7 @@ use sim::leveling::{
 use sim::library::Library;
 use sim::scenario::{Scenario, Spawn};
 use sim::soldier::{Identity, Roster, Soldier};
-use sim::stats::class_base;
+use sim::stats::Abilities;
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -52,8 +52,8 @@ fn soldier(name: &str, race: &str, kit: TroopKind) -> Soldier {
         },
         level: 1,
         experience: 0,
-        hired: class_base(kit),
-        attributes: class_base(kit),
+        hired: Abilities::START,
+        attributes: Abilities::START,
         skills: Vec::new(),
         kit,
         auto: true,
@@ -141,7 +141,7 @@ fn lone_kill(level: u8) -> (u32, u32) {
 #[test]
 fn a_lone_kill_pays_half_to_the_killer_and_half_to_the_pool() {
     assert_eq!(lone_kill(1), (50, 50));
-    assert_eq!(lone_kill(5), (200, 200));
+    assert_eq!(lone_kill(5), (63, 62));
 }
 
 #[test]
@@ -198,10 +198,11 @@ fn an_even_share_leaves_out_who_can_take_no_more() {
 }
 
 #[test]
-fn a_level_costs_twice_what_the_soldier_is_worth_and_the_rest_carries() {
+fn a_level_costs_twice_the_points_of_that_level_and_the_rest_carries() {
     let growth = library().growth;
     let costs: Vec<u32> = (1..=5).map(|l| cost(l, &growth)).collect();
-    assert_eq!(costs, [200, 283, 400, 566, 800]);
+    assert_eq!(costs, [200, 216, 233, 251, 269]);
+    assert_eq!(price(1, 12), 3203);
     let mut roster = Roster::new(vec![soldier("Ann", "human", TroopKind::Warrior)]);
     roster.pool = 250;
     give(&mut roster, 0, 250, &library());
@@ -227,15 +228,15 @@ fn level_twelve_takes_no_more() {
 #[test]
 fn a_human_on_auto_with_a_sword_grows_str_and_con_evenly() {
     let mut ann = soldier("Ann", "human", TroopKind::Warrior);
-    assert_eq!((ann.attributes.str_, ann.attributes.con), (14, 12));
+    assert_eq!((ann.attributes.str_, ann.attributes.con), (10, 10));
     raise(&mut ann, 3);
-    assert_eq!((ann.attributes.str_, ann.attributes.con), (18, 16));
+    assert_eq!((ann.attributes.str_, ann.attributes.con), (14, 14));
     assert_eq!(ann.points, 0);
 }
 
 #[test]
 fn an_elf_on_auto_with_a_bow_gains_three_dex_and_one_con() {
-    let base = class_base(TroopKind::Archer);
+    let base = Abilities::START;
     let mut ela = soldier("Ela", "elf", TroopKind::Archer);
     raise(&mut ela, 2);
     assert_eq!(
@@ -273,7 +274,7 @@ fn a_reaper_on_auto_picks_reaper_skills_and_with_a_bow_builds_to_what_grew() {
     let mut bo = soldier("Bo", "human", TroopKind::Warrior);
     bo.skills.push("B3".into());
     raise(&mut bo, 3);
-    let base = class_base(TroopKind::Warrior);
+    let base = Abilities::START;
     assert_eq!(
         (bo.attributes.str_, bo.attributes.con),
         (base.str_ + 6, base.con + 2)

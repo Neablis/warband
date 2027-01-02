@@ -13,8 +13,6 @@ use crate::world::World;
 
 /// A skill pick arrives on reaching each of these.
 const PICK_LEVELS: [u8; 3] = [3, 5, 7];
-/// The most a file may hold in one attribute (`Abilities::validate`).
-const TOP_SCORE: i16 = 99;
 
 /// One of the six scores. Ties go in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +67,7 @@ impl Attribute {
             Attribute::Wis => &mut scores.wis,
             Attribute::Cha => &mut scores.cha,
         };
-        *score = score.saturating_add(by).min(TOP_SCORE);
+        *score = score.saturating_add(by).min(Abilities::TOP);
     }
 }
 
@@ -187,7 +185,7 @@ fn level_up(soldier: &mut Soldier, library: &Library) {
 
 /// Spends one free point. `false` with none to spend.
 pub fn place(soldier: &mut Soldier, attribute: Attribute) -> bool {
-    if soldier.points == 0 || attribute.of(&soldier.attributes) >= TOP_SCORE {
+    if soldier.points == 0 || attribute.of(&soldier.attributes) >= Abilities::TOP {
         return false;
     }
     soldier.points -= 1;
@@ -319,7 +317,7 @@ pub fn auto_level(soldier: &mut Soldier, library: &Library) {
         // `min_by_key` keeps the first of equals, which is the order ties go in.
         let furthest = Attribute::ALL
             .into_iter()
-            .filter(|a| a.of(&soldier.attributes) < TOP_SCORE)
+            .filter(|a| a.of(&soldier.attributes) < Abilities::TOP)
             .min_by_key(|&a| -behind(a));
         if !furthest.is_some_and(|a| place(soldier, a)) {
             break;
