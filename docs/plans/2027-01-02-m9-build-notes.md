@@ -773,3 +773,17 @@ test); sim clippy, fmt, lint clean; champion 388/400 v 5, 213/400 v 8. Not run: 
 Left: `crates/view/src/bars.rs:129` still uses 2% a point, so a soldier with CON above 43 shows full bars
 too long; use `sim::attributes::might` and change the test at bars.rs:401 (CON 60 is now x2.374). Not
 reviewed.
+
+**All three helpers reported; nothing else was started.** None of this is reviewed.
+
+- Part 4: pushed 8d979d0, PR #86 on part 3 (3 commits, fire-anyway fixed per squad). Builder: only the five
+  then-red sim tests fail; view, sandbox, clippy, lint clean. It merged part 3 at 5896518, before the curve.
+  Left: the panel's fire toggle shows the first bow squad's setting and sets every bow squad of that weapon.
+- Part 11: pushed b4ebe54, draft PR #96 on part 3, now conflicting because part 3 moved (the curve).
+  Builder: sim 631 pass, 7 fail: the 5 then-red, plus `fun.rs::gate_arms_differ_only_where_they_say` and
+  `skills_data.rs::a_trees_hold_multiplies_the_draw` (312 v 322, capped by the 240-step release). Goldens
+  company-mixed and company-archers-hold moved. Perf and mutants not run. DEX 99 gives 40 aim steps, DEX 1 947.
+- For Mitchell, from part 11's tables (PR #96): arcs at 20 and 30 m hit 33% an arrow at full aim because the
+  3-arrow fan puts two outside the circle (100% and 99% without it); Skirmisher against ten swords went
+  from 55% wins to 0% (a finding by the plan's rule), Deadeye 0% to 51%; friendly hits more than doubled in
+  two scenarios.
