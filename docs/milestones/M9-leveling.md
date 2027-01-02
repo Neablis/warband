@@ -96,6 +96,11 @@ Mitchell, 2027-01-02, answering the build's questions:
 22. Aim time gets 9% a point of DEX, for aim only (3.0, 1.7 and 1.2 seconds at levels 1, 5 and 9). Settles
     the "he has to pick" below.
 23. Brace works "Standing still only".
+24. Lobbed shots: "All 3 inside, 3 bodies wide". The three arrows are no longer fanned; each lands anywhere in
+    the circle, which ends 3 bodies wide instead of decision 13's 1. This is for lobs only.
+25. Skirmisher, which aiming took from 55% to 0% against ten swords: "Give the tree a real aiming bonus". He
+    sees the rule with its price and counter before it is built.
+26. Friendly hits: "Make computer archers more careful", a wider gap around friends.
 
 Shown to Mitchell with decision 13: 30 and 5 degrees are the whole cone; the circle is that wide at
 middle range, grows with distance and ends about 1 body wide; aim time comes from DEX, about 3 s at

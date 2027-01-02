@@ -787,3 +787,9 @@ reviewed.
   3-arrow fan puts two outside the circle (100% and 99% without it); Skirmisher against ten swords went
   from 55% wins to 0% (a finding by the plan's rule), Deadeye 0% to 51%; friendly hits more than doubled in
   two scenarios.
+
+## Third session, 2027-01-02
+
+Mitchell answered the three questions from PR #96 (decisions 24 to 26; rules in the plan, end of part 11).
+The gate box "an arc's circle from about 4.6 bodies to 1 at 25 m" no longer matches decision 24: his to reword
+at the gate. Part 11 is reviewed once, after these are in, not before.
