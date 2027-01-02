@@ -11,7 +11,8 @@ use sim::library::{
 use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
 use sim::skills::{ArcherProfile, profile};
-use sim::soldier::{Identity, Roster};
+use sim::soldier::{Identity, Roster, Soldier};
+use sim::stats::class_base;
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -334,6 +335,9 @@ fn more_skills_than_an_id_can_count_are_refused() {
     let rows = vec![row("many", "T", 3, "1", FINE); usize::from(u16::MAX) + 1];
     let why = refusal(&rows);
     assert!(why.contains("too many skills"), "{why}");
+    // One fewer gets past the count, to the next thing wrong with these rows.
+    let why = refusal(&rows[1..]);
+    assert!(why.contains("two skills have the key"), "{why}");
 }
 
 #[test]
@@ -479,21 +483,23 @@ fn a_fighter_keeps_who_it_is_and_the_state_hash_does_not_see_it() {
 fn whatever_a_skill_changes_mid_fight_changes_the_state_hash() {
     let scenario = ScenarioFile::from_ron(NAMED).unwrap().expand(1);
     let mut world = World::new(&scenario, Tuning::default(), 1);
-    let neutral = world.state_hash();
     let blow = NextBlow {
         guard: 1.5,
         windup: 1.0,
         pin: None,
         within: 60,
     };
-    let changes: [fn(&mut LiveSheet); 7] = [
+    let changes: [fn(&mut LiveSheet); 10] = [
+        |_| {},
         |l| l.arrow_taken = 0.5,
+        |l| l.arrow_taken = 0.25,
         |l| l.guard_regen = 2.0,
         |l| l.guard_walk = 1.5,
         |l| l.stamina_regen = 2.0,
         |l| l.no_heavy_stagger = true,
         |l| l.no_shove = true,
         |l| l.guard_to_stamina = Some(1.0),
+        |l| l.guard_to_stamina = Some(2.0),
     ];
     let mut sheets: Vec<LiveSheet> = changes
         .iter()
@@ -503,17 +509,77 @@ fn whatever_a_skill_changes_mid_fight_changes_the_state_hash() {
             sheet
         })
         .collect();
-    sheets.push(LiveSheet {
-        next_blow: Some(blow),
+    // Each differs from the first in one field of the blow.
+    let blows = [
+        blow,
+        NextBlow { guard: 2.0, ..blow },
+        NextBlow {
+            windup: 0.5,
+            ..blow
+        },
+        NextBlow {
+            pin: Some(30),
+            ..blow
+        },
+        NextBlow {
+            pin: Some(90),
+            ..blow
+        },
+        NextBlow { within: 59, ..blow },
+    ];
+    sheets.extend(blows.map(|b| LiveSheet {
+        next_blow: Some(b),
         ..LiveSheet::default()
-    });
-    for sheet in sheets {
-        world.fighters[0].live = sheet;
-        assert_ne!(world.state_hash(), neutral, "{sheet:?}");
+    }));
+    let hashes: Vec<u64> = sheets
+        .iter()
+        .map(|&sheet| {
+            world.fighters[0].live = sheet;
+            world.state_hash()
+        })
+        .collect();
+    for (at, (sheet, hash)) in sheets.iter().zip(&hashes).enumerate() {
+        for (other, earlier) in sheets.iter().zip(&hashes).take(at) {
+            assert_ne!(hash, earlier, "{sheet:?} hashes as {other:?}");
+        }
     }
 }
 
 #[test]
 fn a_new_roster_has_an_empty_pool() {
     assert_eq!(Roster::new(Vec::new()).pool, 0);
+}
+
+#[test]
+fn a_soldiers_skills_survive_a_row_leaving_the_book() {
+    let soldier = Soldier {
+        identity: Identity::default(),
+        level: 5,
+        experience: 0,
+        hired: class_base(TroopKind::Archer),
+        attributes: class_base(TroopKind::Archer),
+        skills: vec!["PiercingShot".to_owned()],
+        kit: TroopKind::Archer,
+        auto: false,
+        points: 0,
+        picks: 0,
+    };
+    // A reload with the row above it taken out.
+    let (start, end) = (
+        SKILLS_FILE.find("key: \"QuickFingers\"").unwrap(),
+        SKILLS_FILE.find("key: \"PiercingShot\"").unwrap(),
+    );
+    let (start, end) = (
+        SKILLS_FILE[..start].rfind('(').unwrap(),
+        SKILLS_FILE[..end].rfind('(').unwrap(),
+    );
+    let reloaded = SkillBook::from_ron(&SKILLS_FILE.replace(&SKILLS_FILE[start..end], "")).unwrap();
+    assert_eq!(reloaded.id("QuickFingers"), None);
+    let kept: Vec<_> = soldier
+        .skills
+        .iter()
+        .map(|key| reloaded.id(key).and_then(|id| reloaded.get(id)))
+        .map(|row| row.map(|s| s.name.as_str()))
+        .collect();
+    assert_eq!(kept, [Some("Piercing Shot")]);
 }
