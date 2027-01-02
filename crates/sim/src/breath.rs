@@ -180,11 +180,12 @@ pub(crate) fn regenerate(
             }
         };
         if guard_rate > 0.0 && f.since_guard_hit >= tuning.guard_regen_delay {
-            let gain = tuning.guard_regen * guard_rate * recovery * seconds;
+            let gain = tuning.guard_regen * guard_rate * recovery * f.live.guard_regen * seconds;
             f.guard = (f.guard + gain).min(max_guard(f, tuning));
         }
         if stamina_rate > 0.0 && f.since_stamina_use >= tuning.stamina_regen_delay {
-            let gain = tuning.stamina_regen * stamina_rate * recovery * seconds;
+            let gain =
+                tuning.stamina_regen * stamina_rate * recovery * f.live.stamina_regen * seconds;
             f.stamina = (f.stamina + gain).min(f.stats.max_stamina);
         }
         f.since_guard_hit = f.since_guard_hit.saturating_add(1);

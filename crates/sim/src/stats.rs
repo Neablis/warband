@@ -149,6 +149,8 @@ pub struct DerivedStats {
     pub heavy_guard_damage: f32,
     pub heavy_windup: u16,
     pub heavy_recovery: u16,
+    /// What a heavy's stamina price is multiplied by.
+    pub heavy_stamina_mult: f32,
     /// Melee splash, per attack: the primary target takes full damage,
     /// further targets within the radius of the primary take this share,
     /// up to this many targets in all (the primary included).
@@ -223,10 +225,11 @@ pub enum StatField {
     MultishotSpread,
     Nerve,
     CommandRadius,
+    HeavyStaminaCost,
 }
 
 impl StatField {
-    pub const ALL: [StatField; 35] = [
+    pub const ALL: [StatField; 36] = [
         StatField::MaxHealth,
         StatField::MaxGuard,
         StatField::MaxStamina,
@@ -262,6 +265,7 @@ impl StatField {
         StatField::MultishotSpread,
         StatField::Nerve,
         StatField::CommandRadius,
+        StatField::HeavyStaminaCost,
     ];
 
     fn get(self, d: &DerivedStats) -> f32 {
@@ -301,6 +305,7 @@ impl StatField {
             StatField::MultishotSpread => d.multishot_spread,
             StatField::Nerve => d.nerve,
             StatField::CommandRadius => d.command_radius,
+            StatField::HeavyStaminaCost => d.heavy_stamina_mult,
         }
     }
 
@@ -343,6 +348,7 @@ impl StatField {
             StatField::MultishotSpread => d.multishot_spread = value,
             StatField::Nerve => d.nerve = value,
             StatField::CommandRadius => d.command_radius = value,
+            StatField::HeavyStaminaCost => d.heavy_stamina_mult = value,
         }
     }
 }
@@ -461,6 +467,7 @@ pub fn derive(
         heavy_guard_damage: heavy_guard * tuning.heavy.guard_damage / 60.0 * melee,
         heavy_windup: faster(tuning.heavy.windup, 1.0 + 0.02 * dd),
         heavy_recovery: faster(tuning.heavy.recovery, 1.0 + 0.02 * dd),
+        heavy_stamina_mult: 1.0,
         quick_splash_share: tuning.quick.splash_share + 0.02 * ds,
         quick_splash_radius: tuning.quick.splash_radius * (1.0 + 0.02 * ds),
         quick_splash_max_targets: tuning.quick.max_targets,
@@ -503,7 +510,10 @@ pub fn derive(
         nerve: tuning.nerve.pool * (1.0 + 0.02 * dw) * (1.0 + 0.03 * dh),
         command_radius: 10.0 * (1.0 + 0.05 * dh),
     };
-    apply_modifiers(&mut stats, modifiers);
+    // Gear and the skills that only change the sheet share one cap.
+    let skilled = crate::effects::always(&tuning.library.skills, skills, kind);
+    let all: Vec<StatModifier> = modifiers.iter().copied().chain(skilled).collect();
+    apply_modifiers(&mut stats, &all);
     finalize(&mut stats);
     stats
 }
@@ -562,6 +572,7 @@ fn finalize(d: &mut DerivedStats) {
     d.arc_scatter_mult = sane(d.arc_scatter_mult, 0.01, 10.0);
     d.arrow_speed = sane(d.arrow_speed, 1.0, 200.0);
     d.arrow_range = sane(d.arrow_range, 1.0, 200.0);
+    d.heavy_stamina_mult = sane(d.heavy_stamina_mult, 0.0, 10.0);
     d.nerve = sane(d.nerve, 1.0, 1000.0);
     d.command_radius = sane(d.command_radius, 0.0, 200.0);
     for steps in [

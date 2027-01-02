@@ -2,6 +2,7 @@
 //! split from `combat.rs` for the code-size cap. Move-only.
 
 use super::*;
+use crate::effects;
 
 /// The step-in a compliant warrior's quick makes as a lunge: toward
 /// the nearest enemy in the facing arc who is just past quick reach,
@@ -146,11 +147,12 @@ pub(super) fn wind_up(
 ) {
     // Holding on at a quick's wind-up end makes it a heavy.
     if kind == AttackKind::Quick
-        && elapsed == f.stats.quick_windup
+        && elapsed == windup_steps(f, tuning, kind)
         && held
         && troop(f.troop).has_heavy
     {
-        let difference = (tuning.heavy.stamina - tuning.quick.stamina).max(0.0)
+        let heavy = tuning.heavy.stamina * f.stats.heavy_stamina_mult;
+        let difference = (heavy - tuning.quick.stamina).max(0.0)
             * tuning.orders.stamina_share(f.order_buff, f.squad_coherence);
         if f.stamina >= difference {
             pay(f, difference);
@@ -170,17 +172,20 @@ pub(super) fn wind_up(
         f.slipped.clear();
         f.swing_primary = None;
         f.recoil = 0;
+        effects::begin_swing(f, kind);
         events.push(Event::Swung { who: f.id, kind });
     }
 }
 
-/// Windup steps of one attack: derived, or the tuning's for a shove.
+/// Windup steps of one attack: derived, or the tuning's for a shove, and
+/// what waits on the next blow.
 fn windup_steps(f: &Fighter, tuning: &Tuning, kind: AttackKind) -> u16 {
-    match kind {
+    let steps = match kind {
         AttackKind::Quick => f.stats.quick_windup,
         AttackKind::Heavy => f.stats.heavy_windup,
         AttackKind::Shove | AttackKind::Arrow => tuning.shove.windup,
-    }
+    };
+    effects::windup(f, kind, steps)
 }
 
 pub(super) fn start_draw(f: &mut Fighter, command: Command) {

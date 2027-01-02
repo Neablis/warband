@@ -356,6 +356,7 @@ fn force(
             .damage_mult(attacker.order_buff, attacker.squad_coherence)
         * lunge;
     let guard = guard
+        * attacker.effects.swing_guard()
         * tuning
             .orders
             .guard_damage_mult(attacker.order_buff, attacker.squad_coherence)
@@ -454,24 +455,31 @@ fn apply_to_guard(
             0.0
         }
     };
-    let cost: f32 = guarded().map(|(blow, _)| cost_of(blow)).sum::<f32>()
-        * if braced {
-            0.0
-        } else if wall {
-            tuning.orders.shield_wall_stamina_share
-        } else {
-            1.0
-        };
+    let breath_share = if braced {
+        0.0
+    } else if wall {
+        tuning.orders.shield_wall_stamina_share
+    } else {
+        1.0
+    };
+    // A guard that cannot break takes its damage out of stamina instead.
+    let drain = target.live.guard_to_stamina;
+    let drawn = |blow: &Blow, lost: f32| {
+        cost_of(blow) * breath_share + drain.map_or(0.0, |per| lost * guard_share * per)
+    };
+    let cost: f32 = guarded().map(|(blow, lost)| drawn(blow, lost)).sum();
     // Too little breath left breaks the guard, points or no points.
     let paid = cost.min(target.stamina);
-    let breath_broke = universal && cost > target.stamina;
+    let breath_broke = (universal || drain.is_some()) && cost > target.stamina;
     if cost > 0.0 {
         target.stamina -= paid;
         target.since_stamina_use = 0;
         target.breath_broke = breath_broke;
     }
-    let broke = total >= target.guard || breath_broke;
-    target.guard = (target.guard - total).max(0.0);
+    let broke = (drain.is_none() && total >= target.guard) || breath_broke;
+    if drain.is_none() {
+        target.guard = (target.guard - total).max(0.0);
+    }
     target.since_guard_hit = 0;
     for (blow, guard_lost) in guarded() {
         let Some(attacker) = fighters.get_mut(blow.by) else {
@@ -485,10 +493,14 @@ fn apply_to_guard(
                 who,
                 by,
                 kind: blow.kind,
-                guard_lost: guard_lost * guard_share,
+                guard_lost: if drain.is_some() {
+                    0.0
+                } else {
+                    guard_lost * guard_share
+                },
                 // This blow's share of what was actually paid.
                 stamina_lost: if cost > 0.0 {
-                    cost_of(blow) * paid / cost
+                    drawn(blow, guard_lost) * paid / cost
                 } else {
                     0.0
                 },
@@ -519,6 +531,8 @@ fn apply_to_body(
     let committed = committed_steps(target, tuning);
     let heavy_hit = max_health(target, tuning) * tuning.stagger_threshold;
     let heavy_block = max_guard(target, tuning) * tuning.stagger_threshold;
+    let shrugs = target.live.no_heavy_stagger;
+    let shrugged = |kind| shrugs && kind == AttackKind::Heavy;
     // Pass one has already drained the guard, so an empty one here broke this step.
     let mut broke = false;
     let mut knocked = 0;
@@ -532,13 +546,13 @@ fn apply_to_body(
                 let stagger = attack(tuning, blow.kind).block_stagger;
                 // Locked shields hold each other up, as a brace does one.
                 let braced = book.braced(fighters, on) || target.wall.is_some();
-                if !braced && stagger > 0 && lost >= heavy_block {
+                if !braced && !shrugged(blow.kind) && stagger > 0 && lost >= heavy_block {
                     knocked = knocked.max(stagger.max(committed));
                 }
             }
             Force::Health { amount, caught } => {
                 damage += amount;
-                if amount >= heavy_hit {
+                if amount >= heavy_hit && !shrugged(blow.kind) {
                     knocked = knocked.max(tuning.stagger_steps.max(committed));
                 }
                 let Some(by) = fighters.get(blow.by).map(|f| f.id) else {

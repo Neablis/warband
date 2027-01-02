@@ -156,6 +156,7 @@ fn modifier_line(m: &StatModifier) -> String {
         StatField::MultishotSpread => "multishot spread",
         StatField::Nerve => "nerve",
         StatField::CommandRadius => "command radius",
+        StatField::HeavyStaminaCost => "heavy stamina cost",
     };
     let mut parts = Vec::new();
     if m.add != 0.0 {

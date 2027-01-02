@@ -18,9 +18,9 @@ pub(super) fn apply_pins(
     events: &mut Vec<Event>,
 ) {
     for blow in blows {
-        let Some((by, from, ahead, troop)) = fighters
+        let Some((by, from, ahead, troop, longer)) = fighters
             .get(blow.by)
-            .map(|f| (f.id, f.pos, f.facing, f.troop))
+            .map(|f| (f.id, f.pos, f.facing, f.troop, f.effects.swing_pin()))
         else {
             continue;
         };
@@ -49,11 +49,12 @@ pub(super) fn apply_pins(
         if tuning.pin_steps == 0 {
             continue;
         }
-        if braced || firm || target.pinned_left > 0 || target.pin_immune_left > 0 {
+        let unmoved = braced || firm || target.live.no_shove;
+        if unmoved || target.pinned_left > 0 || target.pin_immune_left > 0 {
             events.push(Event::ShoveResisted { who, by });
             continue;
         }
-        target.pinned_left = tuning.pin_steps;
+        target.pinned_left = longer.unwrap_or(tuning.pin_steps);
         let steps = tuning.knock_steps();
         target.knock = away * (tuning.knockback_distance / f32::from(steps));
         target.knock_left = steps;

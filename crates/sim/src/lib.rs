@@ -20,6 +20,7 @@ pub mod commander;
 pub mod company;
 pub mod dice;
 pub mod driver;
+pub mod effects;
 pub mod execution;
 pub mod fight;
 pub mod fighter;
