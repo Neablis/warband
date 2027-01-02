@@ -265,7 +265,7 @@ pub(super) fn default_bow() -> BowTuning {
         arc_max_range: 40.0,
         arc_flight_steps: 72,
         arc_sweep_steps: 150,
-        scatter_at_30: 0.42,
+        scatter_at_30: 1.26,
         arrows: 20,
     }
 }

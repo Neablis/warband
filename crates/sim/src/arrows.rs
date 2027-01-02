@@ -311,11 +311,11 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
         let mut dice =
             Dice::new(world.seed ^ world.shots.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA11CE);
         for n in 0..count {
-            // Fanned evenly about the aim; one arrow is centred.
+            // Flat arrows fan evenly about the aim; one arrow is centred.
+            // Lobbed ones do not fan: each falls anywhere in the one circle.
             let fan = (f32::from(n) - f32::from(count - 1) / 2.0) * stats.multishot_spread;
             let error = dice.range(-half_cone, half_cone);
             if let Some((centre, scatter)) = arc {
-                let centre = pos + (centre - pos).rotate(Vec2::from_angle(fan));
                 let angle = dice.range(0.0, std::f32::consts::TAU);
                 let radius = scatter * dice.range(0.0, 1.0).sqrt();
                 let landing = centre + Vec2::from_angle(angle) * radius;
@@ -415,14 +415,15 @@ mod tests {
             },
             &mut events,
         );
-        // The middle one of the three: the others fan off to either side.
-        let arrow = world.projectiles.get(1).expect("arrows loosed");
-        assert!(
-            arrow.landing.distance(preview.landing) <= preview.scatter + 0.01,
-            "landed {} from preview centre, scatter {}",
-            arrow.landing.distance(preview.landing),
-            preview.scatter
-        );
+        assert_eq!(world.projectiles.len(), 3);
+        for arrow in &world.projectiles {
+            assert!(
+                arrow.landing.distance(preview.landing) <= preview.scatter + 0.01,
+                "landed {} from preview centre, scatter {}",
+                arrow.landing.distance(preview.landing),
+                preview.scatter
+            );
+        }
     }
 
     fn arc_preview(drawn: u16, aim_metres: f32) -> ShotPreview {
@@ -481,8 +482,8 @@ mod tests {
         let near = arc_preview(300, 12.0);
         let mid = arc_preview(300, 25.0);
         let far = arc_preview(300, 40.0);
-        // Fully aimed: 0.42 m at 30 m, in a straight line with the range.
-        for (shot, want) in [(near, 0.168), (mid, 0.35), (far, 0.56)] {
+        // Fully aimed: 1.26 m at 30 m, in a straight line with the range.
+        for (shot, want) in [(near, 0.504), (mid, 1.05), (far, 1.68)] {
             assert!((shot.scatter - want).abs() < 0.001, "{}", shot.scatter);
         }
     }

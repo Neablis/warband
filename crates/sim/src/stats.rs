@@ -153,8 +153,8 @@ pub struct DerivedStats {
     pub arrow_range: f32,
     pub arrow_damage: f32,
     pub arrow_guard_damage: f32,
-    /// Arrows loosed in one shot, fanned by this many radians between
-    /// neighbours. Each arrow is paid for from the quiver.
+    /// Arrows loosed in one shot, flat ones fanned by this many radians
+    /// between neighbours. Each arrow is paid for from the quiver.
     pub multishot_count: u16,
     pub multishot_spread: f32,
     /// The nerve a line fight starts from and recovers toward.

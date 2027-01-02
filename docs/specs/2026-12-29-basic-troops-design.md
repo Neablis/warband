@@ -71,7 +71,7 @@ by a shadow under the arrow.
 | Shot | How it works | Good for |
 |---|---|---|
 | **Flat** | Fast, and wide until aimed: a held draw steadies. The first body in its path stops it, friend or enemy | Clear lanes, flanks, exposed targets |
-| **Arcing** | Flies over everyone and hits only where it lands. It lands anywhere in a circle that shrinks while held and grows with distance | Shooting over your own line, wearing down a crowd |
+| **Arcing** | Flies over everyone and hits only where it lands. Each arrow lands at its own random point in one circle that shrinks while held and grows with distance | Shooting over your own line, wearing down a crowd |
 
 - An arcing arrow is aimed at ground, not at a person, so someone who changes course is missed.
 - Anyone can dodge an arrow as they dodge a blow.
@@ -170,7 +170,7 @@ M1. Level scales offense, health and guard as it does now.
 | Damage to a shield's guard | 5 |
 | Flat range and speed | 20 m, 30 m/s |
 | Arcing range and flight time | 12 to 40 m, 1.2 seconds |
-| Arcing circle, radius at 30 m | 1.92 m unaimed to 0.42 fully aimed, growing evenly with distance |
+| Arcing circle, radius at 30 m | 1.92 m unaimed to 1.26 fully aimed (3 bodies wide at 25 m), growing evenly with distance |
 | Arrows carried | 20 |
 
 An arrow takes only 5 from a shield's guard because guard does not recover while raised. At a sword's

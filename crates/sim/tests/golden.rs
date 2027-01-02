@@ -112,10 +112,11 @@ fn companies_with_archers_end_in_the_same_state() {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
     for (name, steps, hash) in [
         // M9 part 11, aim alone: bows loose wide until a long aim, so fewer
-        // chargers fall to them and the company is overrun.
-        ("company-mixed", 361, "719ad393e0c3b197"),
-        // M9 part 11, aim alone, the same.
-        ("company-archers-hold", 980, "271922c143dfd0eb"),
+        // chargers fall to them and the company is overrun. Lobs no longer
+        // fan; each of the three arrows falls anywhere in one wider circle.
+        ("company-mixed", 361, "77b88ed9334866ef"),
+        // M9 part 11, aim alone, the same two.
+        ("company-archers-hold", 980, "761dacbc439fb610"),
     ] {
         let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
         let (took, end) = end_of(&file.expand(SEED), tuning.clone());

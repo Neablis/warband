@@ -83,9 +83,9 @@ Gear can move any of the three; no score does.
 
 `multishot_count` / `multishot_spread` in `tuning.ron` (sweepable),
 derived per fighter. Default 1 arrow. More looses that many arrows
-together, fanned by the spread in radians about the aim (flat) or about
-the arc centre (arcing), **each paid from the quiver**; a short quiver
-looses what it has. No score buys an arrow; gear can add more, capped at
+together, **each paid from the quiver**; a short quiver looses what it
+has. Flat arrows fan by the spread in radians about the aim. Lobbed ones
+do not fan: each lands at its own random point in the one circle. No score buys an arrow; gear can add more, capped at
 5.
 
 ## Gear modifiers: rules and caps

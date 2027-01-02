@@ -2279,6 +2279,9 @@ fn a_personal_flat_shot_is_stopped_by_the_shield_in_the_lane() {
 #[test]
 fn a_personal_arcing_shot_clears_the_shield_and_lands_on_the_named_target() {
     let (mut w, mut st) = personal_world();
+    // No scatter: this asks where the arc is aimed, not how well.
+    w.tuning.classes.archer.bow.scatter_at_30 = 0.0;
+    w.tuning.archery.aim.wide_circle = 0.0;
     let verbs = VerbTuning::default();
     let mut events = Vec::new();
     let target = FighterId(2);

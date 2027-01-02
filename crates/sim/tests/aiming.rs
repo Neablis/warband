@@ -180,7 +180,7 @@ fn a_level_with_the_same_dex_aims_no_differently() {
 fn the_circle_shrinks_while_held_and_never_grows() {
     let world = range(archer(), 60.0);
     near(circle(&world, 0, 25.0), 1.60);
-    near(circle(&world, 180, 25.0), 0.35);
+    near(circle(&world, 180, 25.0), 1.05);
     // Through the preview, where the ring is still sweeping out to 25 m.
     let mut held = range(archer(), 60.0);
     let mut last = f32::MAX;
@@ -190,27 +190,27 @@ fn the_circle_shrinks_while_held_and_never_grows() {
         assert_eq!(shot.cone, 0.0);
         if drawn == 0 {
             // Sized by where she aims, not by how far the ring has swept.
-            near(shot.scatter, 1.586);
+            near(shot.scatter, 1.594);
         }
         assert!(shot.scatter <= last, "grew at {drawn}: {}", shot.scatter);
         last = shot.scatter;
     }
-    near(last, 0.35);
+    near(last, 1.05);
 }
 
 #[test]
 fn pressure_and_no_breath_shake_the_aim() {
     near(cone_degrees(&range(archer(), 6.9), 180), 15.0);
     near(cone_degrees(&range(archer(), 7.1), 180), 5.0);
-    near(circle(&range(archer(), 6.9), 180, 25.0), 0.525);
+    near(circle(&range(archer(), 6.9), 180, 25.0), 1.575);
     let mut spent = range(archer(), 60.0);
     spent.fighters[0].stamina = 1.0;
     near(cone_degrees(&spent, 180), 20.0);
-    near(circle(&spent, 180, 25.0), 0.70);
+    near(circle(&spent, 180, 25.0), 2.10);
     let mut both = range(archer(), 6.9);
     both.fighters[0].stamina = 1.0;
     near(cone_degrees(&both, 180), 30.0);
-    near(circle(&both, 180, 25.0), 1.05);
+    near(circle(&both, 180, 25.0), 3.15);
     near(cone_degrees(&both, 0), 45.0);
 }
 
@@ -262,19 +262,19 @@ fn every_arrow_falls_inside_the_cone_the_preview_showed() {
 
 #[test]
 fn an_arc_lands_inside_the_circle_the_preview_showed() {
-    let tuning = unfanned();
-    for drawn in [200, 60] {
+    for (drawn, looses) in [(200, 2000), (60, 300)] {
         let mut world = world_with(
             vec![
                 archer(),
                 spawn(Side::Red, TroopKind::Warrior, vec2(60.0, 0.0)),
             ],
-            tuning.clone(),
+            Tuning::default(),
             5,
         );
-        let mut furthest: f32 = 0.0;
+        // How far from the centre each of the three arrows ever fell.
+        let mut furthest = [0.0f32; 3];
         let mut radius = 0.0;
-        for _ in 0..300 {
+        for _ in 0..looses {
             world.fighters[0].arrows_left = 20;
             world.fighters[0].arc_left = 0;
             world.fighters[0].stamina = 100.0;
@@ -283,23 +283,18 @@ fn an_arc_lands_inside_the_circle_the_preview_showed() {
             radius = shot.scatter;
             let mut events = Vec::new();
             world.step(&orders([(FighterId(0), Command::default())]), &mut events);
-            for arrow in world.projectiles.drain(..) {
+            assert_eq!(world.projectiles.len(), 3);
+            for (n, arrow) in world.projectiles.drain(..).enumerate() {
                 // Before the ring arrives the arrow still lands where it was.
-                furthest = furthest.max(arrow.landing.distance(shot.landing));
+                furthest[n] = furthest[n].max(arrow.landing.distance(shot.landing));
             }
         }
-        assert!(
-            furthest <= radius + 0.001 && furthest > radius * 0.95,
-            "drawn {drawn}: furthest {furthest}, radius {radius}"
-        );
-    }
-}
-
-/// Arrows of one arc all aimed at one spot.
-fn unfanned() -> Tuning {
-    Tuning {
-        multishot_spread: 0.0,
-        ..Tuning::default()
+        for (n, far) in furthest.into_iter().enumerate() {
+            assert!(
+                far <= radius + 0.001 && far > radius * 0.9,
+                "drawn {drawn}, arrow {n}: furthest {far}, radius {radius}"
+            );
+        }
     }
 }
 
@@ -409,13 +404,12 @@ fn an_archer_steps_off_the_line_of_a_bow_two_fifths_aimed() {
 #[test]
 fn an_arc_is_aimed_as_she_stood_before_paying_for_it() {
     // The price leaves her at no breath, which must not widen the circle shown.
-    let tuning = unfanned();
     let mut world = world_with(
         vec![
             archer(),
             spawn(Side::Red, TroopKind::Warrior, vec2(60.0, 0.0)),
         ],
-        tuning,
+        Tuning::default(),
         5,
     );
     for _ in 0..100 {
@@ -478,8 +472,8 @@ fn a_friend_is_in_the_way_as_far_as_the_cone_opens() {
 
 #[test]
 fn an_arc_keeps_twice_its_circle_and_a_hit_clear_of_friends() {
-    // 30 m is past the flat range; the circle there is 0.42 m.
-    for (past, clear) in [(1.4, false), (1.7, true)] {
+    // 30 m is past the flat range; the circle there is 1.26 m.
+    for (past, clear) in [(3.1, false), (3.4, true)] {
         let world = with_friend(30.0, vec2(30.0 + past, 0.0));
         assert_eq!(shootable(&world), clear, "{past} m past");
         assert_eq!(shoots(&world), clear, "{past} m past");
@@ -501,19 +495,17 @@ fn a_tuning_file_without_aim_rows_loads_the_shipped_ones() {
 #[ignore = "a table to read, not a check"]
 fn hit_rate_table() {
     println!("kind | distance | level (DEX) | 0.5 s | 1.2 s | 3.0 s");
-    // An arc is three arrows fanned apart: "unfanned" is the circle alone.
-    for (kind, arcing, fan, distance) in [
-        ("direct", false, true, 10.0),
-        ("direct", false, true, 20.0),
-        ("arc", true, true, 20.0),
-        ("arc", true, true, 30.0),
-        ("arc unfanned", true, false, 20.0),
-        ("arc unfanned", true, false, 30.0),
+    for (kind, arcing, distance) in [
+        ("direct", false, 10.0),
+        ("direct", false, 20.0),
+        ("arc", true, 20.0),
+        ("arc", true, 25.0),
+        ("arc", true, 30.0),
     ] {
         for (level, dex) in [(1, 10), (5, 18), (9, 26)] {
             let cells: Vec<String> = [30, 72, 180]
                 .into_iter()
-                .map(|steps| format!("{:.0}%", hit_rate(arcing, fan, distance, level, dex, steps)))
+                .map(|steps| format!("{:.0}%", hit_rate(arcing, distance, level, dex, steps)))
                 .collect();
             println!(
                 "{kind} | {distance} m | {level} ({dex}) | {}",
@@ -524,21 +516,17 @@ fn hit_rate_table() {
 }
 
 /// Percent of 2000 arrows that hurt a warrior standing still.
-fn hit_rate(arcing: bool, fan: bool, distance: f32, level: u8, dex: i16, steps: u16) -> f32 {
+fn hit_rate(arcing: bool, distance: f32, level: u8, dex: i16, steps: u16) -> f32 {
     let shooter = Spawn {
         level,
         ..archer_with(dex, &[])
     };
-    let mut tuning = Tuning::default();
-    if !fan {
-        tuning.multishot_spread = 0.0;
-    }
     let mut world = world_with(
         vec![
             shooter,
             spawn(Side::Red, TroopKind::Warrior, vec2(distance, 0.0)),
         ],
-        tuning,
+        Tuning::default(),
         3,
     );
     let (mut loosed, mut hits) = (0u32, 0u32);
