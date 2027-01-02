@@ -301,6 +301,7 @@ fn combined_features_still_generate_a_valid_field() {
                 bridge: true,
                 ford: true,
                 width_metres: 8.0,
+                bridges: 0,
             }),
             mountain: 0.7,
             forest_density: 0.35,
@@ -334,6 +335,7 @@ fn an_uncrossable_river_is_a_named_failure_not_a_hang() {
             bridge: false,
             ford: false,
             width_metres: 6.0,
+            bridges: 0,
         }),
         ..BattlefieldSpec::default()
     };

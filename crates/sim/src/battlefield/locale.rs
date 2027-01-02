@@ -181,6 +181,7 @@ const BRIDGE: Option<RiverSpec> = Some(RiverSpec {
     bridge: true,
     ford: false,
     width_metres: 6.0,
+    bridges: 0,
 });
 
 /// The plain centre field every recipe starts from; a row names

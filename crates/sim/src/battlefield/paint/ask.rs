@@ -31,6 +31,11 @@ pub(in crate::battlefield) struct Ask {
     pub(in crate::battlefield) river: Option<RiverSpec>,
     pub(in crate::battlefield) scatter: &'static [(TerrainKind, f32)],
     pub(in crate::battlefield) channels: Option<(TerrainKind, usize)>,
+    /// The neighbouring biome's ground, painted as a gradient
+    /// from one flank: snow, sand, marsh, town ground or forest.
+    /// A mountain or volcanic neighbour raises floors instead —
+    /// its identity is a ridge and scatter, not a floor.
+    pub(in crate::battlefield) transition: Option<TerrainKind>,
 }
 
 /// A blocking biome base (volcanic rock) cannot be stood on, so it
@@ -58,6 +63,18 @@ impl Ask {
             mountain_floor = mountain_floor.max(0.35);
             base = TerrainKind::Mud;
         }
+        // A transition biome is the neighbour at the field's edge:
+        // its ground fades in from one flank, and a forest,
+        // mountain or town neighbour also raises that floor, so
+        // the gradient has something to fade into.
+        let transition = spec.transition_biome.and_then(|biome| match biome {
+            Biome::Grassland | Biome::Cavern | Biome::Mountain | Biome::Volcanic => None,
+            Biome::Forest => Some(TerrainKind::Forest),
+            other => Some(other.base_kind()),
+        });
+        if spec.transition_biome == Some(Biome::Mountain) {
+            mountain_floor = mountain_floor.max(0.7);
+        }
         let floor = match &recipe {
             Some(recipe) => recipe.floor,
             None if interior => TerrainKind::CavernFloor,
@@ -76,11 +93,13 @@ impl Ask {
                 .map_or(TerrainKind::Forest, |recipe| recipe.cover.0),
             forest: spec
                 .forest_density
-                .max(if spec.biome == Biome::Forest {
-                    0.35
-                } else {
-                    0.0
-                })
+                .max(
+                    if spec.biome == Biome::Forest || spec.transition_biome == Some(Biome::Forest) {
+                        0.35
+                    } else {
+                        0.0
+                    },
+                )
                 .max(recipe.as_ref().map_or(0.0, |recipe| recipe.cover.1)),
             mountain: spec
                 .mountain
@@ -88,7 +107,13 @@ impl Ask {
                 .max(recipe.as_ref().map_or(0.0, |recipe| recipe.mountain)),
             town: spec
                 .town
-                .max(if spec.biome == Biome::Town { 0.55 } else { 0.0 })
+                .max(if spec.biome == Biome::Town {
+                    0.55
+                } else if spec.transition_biome == Some(Biome::Town) {
+                    0.4
+                } else {
+                    0.0
+                })
                 .max(recipe.as_ref().map_or(0.0, |recipe| recipe.town)),
             town_ground: recipe
                 .as_ref()
@@ -103,6 +128,7 @@ impl Ask {
                 .or_else(|| recipe.as_ref().and_then(|recipe| recipe.river)),
             scatter,
             channels: recipe.as_ref().and_then(|recipe| recipe.channels),
+            transition: if interior { None } else { transition },
         }
     }
 

@@ -226,6 +226,7 @@ mod tests {
             river: None,
             scatter: &[],
             channels: None,
+            transition: None,
         }
     }
 

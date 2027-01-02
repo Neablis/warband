@@ -277,6 +277,7 @@ mod tests {
                 bridge: false,
                 ford: false,
                 width_metres: 2.0,
+                bridges: 0,
             }),
             road: true,
             ..BattlefieldSpec::default()

@@ -14,6 +14,7 @@
 
 use glam::Vec2;
 
+mod anchors;
 mod ask;
 
 use super::locale::Layout;
@@ -21,6 +22,8 @@ use super::{BattlefieldSpec, DeployZone};
 use crate::dice::Dice;
 use crate::terrain::{Terrain, TerrainKind};
 use crate::tuning::TerrainTuning;
+pub(super) use anchors::Anchors;
+use anchors::anchors;
 pub(super) use ask::Ask;
 
 /// One painted roll, before validity judges it.
@@ -148,10 +151,26 @@ pub(super) struct CentreLine {
 
 impl CentreLine {
     pub(super) fn new(dice: &mut Dice, height: usize, centre: f32, wander: f32) -> CentreLine {
+        CentreLine::drifting(dice, height, centre, centre, wander)
+    }
+
+    /// A line that enters at one place and leaves at another: a
+    /// river that starts toward the west and ends toward the
+    /// east, instead of ruling the same column top to bottom.
+    pub(super) fn drifting(
+        dice: &mut Dice,
+        height: usize,
+        from: f32,
+        to: f32,
+        wander: f32,
+    ) -> CentreLine {
         let step = (height as f32 / 5.0).max(2.0);
         let count = (height as f32 / step).ceil() as usize + 1;
         let points = (0..count)
-            .map(|_| centre + between(dice, -wander, wander))
+            .map(|i| {
+                let t = i as f32 / (count - 1).max(1) as f32;
+                lerp(from, to, t) + between(dice, -wander, wander)
+            })
             .collect();
         CentreLine { points, step }
     }
@@ -218,152 +237,6 @@ pub(super) fn path_tiles(
     out
 }
 
-/// Where one roll's features sit, decided before any painting, in a
-/// fixed dice order: crossings, pass, town, deployments, objective.
-pub(super) struct Anchors {
-    pub(super) river_line: CentreLine,
-    pub(super) ridge_line: CentreLine,
-    pub(super) bridge_y: f32,
-    pub(super) ford_y: f32,
-    pub(super) pass_y: f32,
-    pub(super) town_center: (f32, f32),
-    pub(super) town_radius: f32,
-    pub(super) river_half: f32,
-    pub(super) deploy_a: (i32, i32),
-    pub(super) deploy_b: (i32, i32),
-    pub(super) objective: (i32, i32),
-    /// Coast layout: which flank the water holds, and the nominal
-    /// shoreline column the beach band follows.
-    pub(super) water_west: bool,
-    pub(super) shore_x: f32,
-}
-
-fn anchors(
-    rows: &TerrainTuning,
-    ask: &Ask,
-    width: usize,
-    height: usize,
-    dice: &mut Dice,
-) -> Anchors {
-    let (w, h) = (width as f32, height as f32);
-    let river_line = CentreLine::new(dice, height, w / 2.0, w * 0.07);
-    let ridge_line = CentreLine::new(dice, height, w / 2.0, w * 0.05);
-    let margin = (h * 0.18).clamp(2.0, h * 0.4);
-    let bridge_y = between(dice, h * 0.38, h * 0.62);
-    let ford_side = if dice.chance(0.5) { 1.0 } else { -1.0 };
-    let ford_y = if ask.river.is_some_and(|r| r.bridge && r.ford) {
-        (bridge_y + ford_side * h * 0.28).clamp(margin, h - margin)
-    } else {
-        between(dice, h * 0.38, h * 0.62)
-    };
-    // The pass meets the crossing, so a river through a ridge can
-    // still be crossed where the road goes.
-    let pass_y = match ask.river {
-        Some(river) if river.bridge => bridge_y,
-        Some(river) if river.ford => ford_y,
-        _ => between(dice, h * 0.38, h * 0.62),
-    };
-    let town_radius = (0.16 + 0.22 * ask.town) * w.min(h);
-    let town_side = if dice.chance(0.5) { 1.0 } else { -1.0 };
-    let river_half = ask
-        .river
-        .map_or(0.0, |r| (r.width_metres / rows.tile_metres) / 2.0);
-    let town_cx = if ask.river.is_some() {
-        (w / 2.0 + town_side * (river_half + town_radius * 0.75 + 2.0)).clamp(3.0, w - 4.0)
-    } else {
-        (w / 2.0 + between(dice, -w * 0.1, w * 0.1)).clamp(3.0, w - 4.0)
-    };
-    let mut town_center = (
-        town_cx,
-        (h / 2.0 + between(dice, -h * 0.14, h * 0.14)).clamp(3.0, h - 4.0),
-    );
-    // Deployment a quarter in from each side, pushed out of a wide
-    // river's reach; the objective is the feature worth holding.
-    let mut deploy_a = ((w * 0.22) as i32, (h / 2.0) as i32);
-    let mut deploy_b = ((w * 0.78) as i32, (h / 2.0) as i32);
-    if ask.river.is_some() {
-        let west_bank = (0..height)
-            .map(|y| river_line.at(y as f32))
-            .fold(w, f32::min)
-            - river_half;
-        let east_bank = (0..height)
-            .map(|y| river_line.at(y as f32))
-            .fold(0.0, f32::max)
-            + river_half;
-        deploy_a.0 = deploy_a.0.min(west_bank as i32 - 4).max(2);
-        deploy_b.0 = deploy_b.0.max(east_bank as i32 + 4).min(width as i32 - 3);
-    }
-    let mut objective = match ask.river {
-        Some(river) if river.bridge => (river_line.at(bridge_y) as i32, bridge_y as i32),
-        Some(river) if river.ford => (river_line.at(ford_y) as i32, ford_y as i32),
-        _ if ask.town > 0.03 => (town_center.0 as i32, town_center.1 as i32),
-        _ if ask.mountain > 0.05 => (ridge_line.at(pass_y) as i32, pass_y as i32),
-        _ => (
-            (w / 2.0 + between(dice, -w * 0.06, w * 0.06)) as i32,
-            (h / 2.0 + between(dice, -h * 0.1, h * 0.1)) as i32,
-        ),
-    };
-    // Layouts place deployments and the objective by their ground.
-    // Centre spends no dice here, so old fields anchor as before.
-    let mut water_west = true;
-    let shore_x = w * 0.20;
-    match ask.layout {
-        Layout::Centre => {}
-        Layout::Coast => {
-            water_west = dice.chance(0.5);
-            let inland = |from_shore: f32| {
-                if water_west {
-                    shore_x + from_shore
-                } else {
-                    w - 1.0 - shore_x - from_shore
-                }
-            };
-            deploy_a = (inland(5.0) as i32, (h / 2.0) as i32);
-            deploy_b = (
-                if water_west { w * 0.82 } else { w * 0.18 } as i32,
-                (h / 2.0) as i32,
-            );
-            if ask.town > 0.03 {
-                town_center.0 = inland(town_radius * 0.75).clamp(3.0, w - 4.0);
-                objective = (town_center.0 as i32, town_center.1 as i32);
-            } else {
-                objective = (inland(w * 0.20) as i32, (h / 2.0) as i32);
-            }
-        }
-        Layout::Ledge => {
-            deploy_a = ((w * 0.22) as i32, (h * 0.32) as i32);
-            deploy_b = ((w * 0.78) as i32, (h * 0.32) as i32);
-            objective = ((w / 2.0) as i32, (h * 0.80) as i32);
-            if ask.town > 0.03 {
-                town_center = (objective.0 as f32, objective.1 as f32);
-            }
-        }
-        Layout::Canyon => {
-            deploy_a = ((w * 0.14) as i32, (h / 2.0) as i32);
-            deploy_b = ((w * 0.86) as i32, (h / 2.0) as i32);
-            objective = ((w / 2.0) as i32, (h / 2.0) as i32);
-            if ask.town > 0.03 {
-                town_center = (w / 2.0, h / 2.0);
-            }
-        }
-    }
-    Anchors {
-        river_line,
-        ridge_line,
-        bridge_y,
-        ford_y,
-        pass_y,
-        town_center,
-        town_radius,
-        river_half,
-        deploy_a,
-        deploy_b,
-        objective,
-        water_west,
-        shore_x,
-    }
-}
-
 /// Paints one roll. Deterministic in `seed` and `spec`.
 pub(super) fn paint(spec: &BattlefieldSpec, rows: &TerrainTuning, seed: u64) -> Painted {
     let (width, height) = spec.tile_dims(rows);
@@ -422,7 +295,7 @@ fn paint_features(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &mut
         anchors.deploy_b = chambers.1;
         anchors.objective = chambers.2;
         if ask.forest > 0.0 {
-            super::features::forest(canvas, dice, ask.forest, ask.cover_kind, true);
+            super::features::forest(canvas, dice, ask.forest, ask.cover_kind, true, true);
         }
         if ask.town > 0.03 {
             let centre = (anchors.objective.0 as f32, anchors.objective.1 as f32);
@@ -433,12 +306,22 @@ fn paint_features(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &mut
             super::features::rock_pillars(canvas, dice, ask.mountain);
         }
     } else {
+        if let Some(kind) = ask.transition {
+            super::features::transition(canvas, dice, kind, anchors.gradient_west);
+        }
         super::features::mud_patches(canvas, dice, ask.patch);
         for &(kind, density) in ask.scatter {
             super::features::scatter(canvas, dice, kind, density);
         }
         if ask.forest > 0.0 {
-            super::features::forest(canvas, dice, ask.forest, ask.cover_kind, false);
+            super::features::forest(
+                canvas,
+                dice,
+                ask.forest,
+                ask.cover_kind,
+                false,
+                anchors.gradient_west,
+            );
         }
         if ask.mountain > 0.05 {
             super::features::mountain(
@@ -453,7 +336,7 @@ fn paint_features(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &mut
         match ask.layout {
             Layout::Centre => {}
             Layout::Coast => super::features::coast(canvas, dice, anchors),
-            Layout::Ledge => super::features::ledge(canvas, dice, ask.floor),
+            Layout::Ledge => super::features::ledge(canvas, dice, ask.floor, anchors.wall_y),
             Layout::Canyon => super::features::canyon(canvas, dice),
         }
         if let Some((kind, count)) = ask.channels {
@@ -479,15 +362,17 @@ fn paint_features(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &mut
             ask.interior,
         );
         if river.bridge {
-            super::features::crossing(
-                canvas,
-                &anchors.river_line,
-                anchors.bridge_y,
-                anchors.river_half,
-                TerrainKind::Bridge,
-                2,
-                ask,
-            );
+            for &bridge_y in &anchors.bridge_ys {
+                super::features::crossing(
+                    canvas,
+                    &anchors.river_line,
+                    bridge_y,
+                    anchors.river_half,
+                    TerrainKind::Bridge,
+                    2,
+                    ask,
+                );
+            }
         }
         if river.ford {
             super::features::crossing(

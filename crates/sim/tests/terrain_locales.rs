@@ -50,25 +50,27 @@ fn count(field: &sim::battlefield::GeneratedBattlefield, kind: TerrainKind) -> u
 }
 
 #[test]
-fn old_archetype_fields_are_unchanged() {
-    // Captured on origin/main (3980da8) before locales existed.
-    // mountain_pass seeds re-captured after spawn-footprint
-    // clearing: rock stood in a warrior flank file there.
+fn old_archetype_fields_are_pinned() {
+    // Captured on origin/main (3980da8) before locales existed;
+    // mountain_pass re-captured after spawn-footprint clearing.
+    // All re-captured for asymmetric generation (2027-01-02):
+    // the seed now places rivers, crossings, deployments and
+    // cover off centre, so every old field moved on purpose.
     let golden: [(&str, u64, u64); 14] = [
-        ("river_bridge", 7, 0x0ef3_cc3d_5531_3175),
-        ("river_bridge", 42, 0xf1f9_c0d8_d2e1_71e6),
-        ("river_ford", 7, 0xaeec_a507_f679_b05f),
-        ("river_ford", 42, 0x1a8f_363e_790f_93f5),
-        ("forest", 7, 0x8d1f_ffd6_fd93_5284),
-        ("forest", 42, 0x6a3e_990d_52e5_4e6d),
-        ("town", 7, 0x0ab2_3dc1_548a_3ef4),
-        ("town", 42, 0xacfe_e3dc_58a6_7076),
-        ("mountain_pass", 7, 0x388d_ba7b_e7d6_a8a7),
-        ("mountain_pass", 42, 0xedc5_32f2_b2c4_e79b),
-        ("cavern", 7, 0xb26b_675b_933c_4b61),
-        ("cavern", 42, 0x5e04_663b_9f42_4860),
-        ("walled_field", 7, 0x620b_d7b3_c095_760e),
-        ("walled_field", 42, 0x42f2_85b4_78ef_cef6),
+        ("river_bridge", 7, 0x6ec9_0a95_2099_ee95),
+        ("river_bridge", 42, 0x93c3_d339_4fe9_9629),
+        ("river_ford", 7, 0xaacb_c55b_4732_055d),
+        ("river_ford", 42, 0x151d_41f0_7c2c_8fe5),
+        ("forest", 7, 0x9eea_e2dc_22ac_5cf3),
+        ("forest", 42, 0x8a1c_1aa3_b4fb_4c3e),
+        ("town", 7, 0x7e47_3cbb_1dc3_6596),
+        ("town", 42, 0x61cb_8e30_8ce6_7dd2),
+        ("mountain_pass", 7, 0xb7a3_cfb6_b389_643a),
+        ("mountain_pass", 42, 0x0b01_e67a_147b_5dcc),
+        ("cavern", 7, 0xf422_9503_51d7_a1fc),
+        ("cavern", 42, 0x3c6d_a1ed_6c47_cacc),
+        ("walled_field", 7, 0x5c5d_80bf_5add_b458),
+        ("walled_field", 42, 0x43ce_6663_a242_e6a8),
     ];
     let rows = TerrainTuning::default();
     for (name, seed, want) in golden {

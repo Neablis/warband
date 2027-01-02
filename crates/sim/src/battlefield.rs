@@ -50,6 +50,16 @@ pub struct RiverSpec {
     /// Metres of deep water across, banks excluded.
     #[serde(default = "default_river_width")]
     pub width_metres: f32,
+    /// Bridges to paint: 0 lets the seed decide (one, or two —
+    /// one toward the top, one toward the bottom), 1 to 3 pins
+    /// the count. Where they stand is always the seed's: a bridge
+    /// need not hold the middle of the field.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bridges: u8,
+}
+
+fn is_zero(value: &u8) -> bool {
+    *value == 0
 }
 
 impl Default for RiverSpec {
@@ -58,6 +68,7 @@ impl Default for RiverSpec {
             bridge: true,
             ford: false,
             width_metres: default_river_width(),
+            bridges: 0,
         }
     }
 }
@@ -108,6 +119,14 @@ pub struct BattlefieldSpec {
     pub size: (f32, f32),
     #[serde(default)]
     pub biome: Biome,
+    /// The neighbouring biome this field stands at the edge of: a
+    /// forest running up against a mountain, snow taking one
+    /// flank of a grassland. Its ground and cover paint as a
+    /// gradient from one flank (the seed picks which) and fade
+    /// across the field, instead of the whole field being one
+    /// biome evenly. `None` is one biome throughout, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition_biome: Option<Biome>,
     /// The place asked for, as a recipe of generator parameters.
     /// `None` is the field the spec's own numbers describe, exactly
     /// as before locales; old scenario files load unchanged.
@@ -148,6 +167,7 @@ impl Default for BattlefieldSpec {
             seed: 0,
             size: default_size(),
             biome: Biome::default(),
+            transition_biome: None,
             locale: None,
             river: None,
             mountain: 0.0,
@@ -216,6 +236,14 @@ impl BattlefieldSpec {
             return Err(format!(
                 "battlefield: river.width_metres is {}, but must be from 1 to 40",
                 river.width_metres
+            ));
+        }
+        if let Some(river) = &self.river
+            && river.bridges > 3
+        {
+            return Err(format!(
+                "battlefield: river.bridges is {}, but must be 0 (the seed decides) or 1 to 3",
+                river.bridges
             ));
         }
         Ok(())

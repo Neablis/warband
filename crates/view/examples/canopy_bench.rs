@@ -108,6 +108,7 @@ fn main() -> Result<(), String> {
                 bridge: true,
                 ford: false,
                 width_metres: 6.0,
+                bridges: 0,
             }),
             forest_density: 0.12,
             road: true,

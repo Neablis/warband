@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use glam::Vec2;
-use sim::battlefield::ARCHETYPES;
+use sim::battlefield::{ARCHETYPES, generate};
 use sim::command::Command;
 use sim::commander::AiCommander;
 use sim::driver::Driver;
@@ -34,12 +34,19 @@ pub(super) struct StepTimes {
 /// the armies meet and the overlay starts filling). Step cost includes commander
 /// cadence decisions, flow fields, blood overlay and the step.
 pub(super) fn perf_500(tuning: &Tuning) -> Perf {
+    // Companies deploy in the generator's zones: the river's
+    // seed-placed column need not leave the old authored spawn
+    // lines dry, and the measure is step cost, not spawn luck.
+    let mut spec = ARCHETYPES[0].spec(7);
+    spec.size = (120.0, 80.0);
+    let field = generate(&spec, &tuning.terrain).expect("perf field generates");
     let mut spawns = Vec::new();
-    for (side, sign) in [(Side::Blue, -1.0f32), (Side::Red, 1.0)] {
+    for (side, zone) in [(Side::Blue, field.deploy_a), (Side::Red, field.deploy_b)] {
+        let front = if zone.center.x <= 0.0 { 1.0f32 } else { -1.0 };
         for (troop, count, ahead) in [
-            (TroopKind::Shield, 100, 12.5),
-            (TroopKind::Warrior, 75, 19.5),
-            (TroopKind::Archer, 75, 26.5),
+            (TroopKind::Shield, 100, 2.0),
+            (TroopKind::Warrior, 75, -5.0),
+            (TroopKind::Archer, 75, -12.0),
         ] {
             for i in 0..count {
                 let rank = (i / 20) as f32;
@@ -48,7 +55,7 @@ pub(super) fn perf_500(tuning: &Tuning) -> Perf {
                     side,
                     level: 1,
                     ai_skill: 0.5,
-                    pos: Vec2::new(sign * (ahead + rank * 1.2), (file - 9.5) * 1.2),
+                    pos: zone.center + Vec2::new(front * (ahead - rank * 1.2), (file - 9.5) * 1.2),
                     stands: false,
                     troop,
                     order: Some(Order::Advance),
@@ -71,8 +78,6 @@ pub(super) fn perf_500(tuning: &Tuning) -> Perf {
         battlefield: None,
     };
     let mut with_terrain = base.clone();
-    let mut spec = ARCHETYPES[0].spec(7);
-    spec.size = (120.0, 80.0);
     with_terrain.battlefield = Some(spec);
     let (flat, _) = timed(&base, tuning);
     let (terrain, overlay_entries) = timed(&with_terrain, tuning);

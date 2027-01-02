@@ -4,15 +4,15 @@
 // ring uncontested for 30 seconds, or break them.
 (
     version: 1, line_fight: true,
-    objective: HoldGround(center: (1.0, 25.0), radius: 6.0, hold_steps: 1800),
+    objective: HoldGround(center: (-5.0, 19.0), radius: 6.0, hold_steps: 1800),
     battlefield: Some((seed: 7, locale: Some(CliffRace), forest_density: 0.10)),
     groups: [
-        (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (-21.0, -15.0), shape: Line(ranks: 1, spacing: 1.2)),
-        (id: "blue-warriors", side: Blue, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (-24.0, -15.0), shape: Line(ranks: 2, spacing: 1.2)),
-        (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-27.5, -15.0), shape: Line(ranks: 1, spacing: 1.2)),
-        (id: "red-shields", side: Red, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (21.0, -15.0), shape: Line(ranks: 1, spacing: 1.2)),
-        (id: "red-warriors", side: Red, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (24.0, -15.0), shape: Line(ranks: 2, spacing: 1.2)),
-        (id: "red-archers", side: Red, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (27.5, -15.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (-21.0, -17.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "blue-warriors", side: Blue, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (-24.0, -17.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "blue-archers", side: Blue, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (-27.5, -17.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-shields", side: Red, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (21.0, -17.0), shape: Line(ranks: 1, spacing: 1.2)),
+        (id: "red-warriors", side: Red, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (24.0, -17.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-archers", side: Red, count: 6, class: Archer, levels: [3], order: Some(Hold), at: (27.5, -17.0), shape: Line(ranks: 1, spacing: 1.2)),
     ],
     player: Some((group: "blue-warriors", slot: 0)),
 )
