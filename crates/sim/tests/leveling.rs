@@ -130,8 +130,10 @@ fn lone_kill(level: u8) -> (u32, u32) {
 
     let mut earner = soldier("Ann", "human", TroopKind::Warrior);
     earner.level = 9;
-    let mut roster = Roster::new(vec![earner]);
+    let stayed = soldier("Bo", "human", TroopKind::Warrior);
+    let mut roster = Roster::new(vec![earner, stayed]);
     let earned = by_soldier(&roster, &world);
+    assert_eq!(earned[1], 0.0, "he was not there");
     award(&mut roster, &earned, &library());
     (roster.soldiers[0].experience, roster.pool)
 }
@@ -182,6 +184,17 @@ fn ten_shared_by_twelve_loses_nothing() {
     let shares: Vec<u32> = roster.soldiers.iter().map(|s| s.experience).collect();
     assert_eq!(shares, [84, 84, 84, 84, 83, 83, 83, 83, 83, 83, 83, 83]);
     assert_eq!(roster.pool, 0);
+}
+
+#[test]
+fn an_even_share_leaves_out_who_can_take_no_more() {
+    let mut top = soldier("Ann", "human", TroopKind::Warrior);
+    raise(&mut top, 12);
+    let bo = soldier("Bo", "human", TroopKind::Warrior);
+    let mut roster = Roster::new(vec![top, bo]);
+    roster.pool = 100;
+    share_evenly(&mut roster, &library());
+    assert_eq!((roster.soldiers[1].experience, roster.pool), (100, 0));
 }
 
 #[test]
@@ -303,6 +316,13 @@ fn only_points_placed_in_this_visit_are_taken_back() {
     assert!(take_back(&mut ann, Attribute::Con, &visit, &library));
     assert!(!take_back(&mut ann, Attribute::Con, &visit, &library));
     assert_eq!(ann.points, 5);
+    // Over two levels, nature's CON is still not one to take back.
+    let mut bo = soldier("Bo", "human", TroopKind::Warrior);
+    bo.auto = false;
+    let visit = bo.clone();
+    raise(&mut bo, 3);
+    assert!(place(&mut bo, Attribute::Con));
+    assert!(take_back(&mut bo, Attribute::Con, &visit, &library));
     ann.points = 0;
     assert!(!place(&mut ann, Attribute::Str), "nothing to spend");
 }
@@ -316,6 +336,25 @@ fn waiting_points_are_spent_on_auto() {
     auto_level(&mut ann, &library());
     assert_eq!((ann.points, ann.picks), (0, 0));
     assert_eq!(ann.skills, ["B3"]);
+}
+
+#[test]
+fn with_nothing_grown_auto_follows_the_share_and_passes_a_full_score() {
+    let library = library();
+    let mut ela = soldier("Ela", "elf", TroopKind::Archer);
+    ela.points = 1;
+    let mut full = ela.clone();
+    auto_level(&mut ela, &library);
+    // Deadeye is first in the file, and DEX first in its tie.
+    assert_eq!(ela.attributes.dex, ela.hired.dex + 1);
+    (full.hired.dex, full.attributes.dex) = (99, 99);
+    auto_level(&mut full, &library);
+    assert_eq!((full.attributes.con, full.points), (full.hired.con + 1, 0));
+    // Nature stops at the most a file may hold.
+    full.attributes.dex = 98;
+    raise(&mut full, 2);
+    assert_eq!(full.attributes.dex, 99);
+    assert!(full.attributes.validate().is_ok());
 }
 
 #[test]

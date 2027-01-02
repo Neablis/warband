@@ -14,7 +14,7 @@ use crate::world::World;
 /// A skill pick arrives on reaching each of these.
 const PICK_LEVELS: [u8; 3] = [3, 5, 7];
 /// The most a file may hold in one attribute (`Abilities::validate`).
-const TOP_SCORE: i16 = 999;
+const TOP_SCORE: i16 = 99;
 
 /// One of the six scores. Ties go in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

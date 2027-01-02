@@ -377,6 +377,7 @@ mod tests {
         world.fighters[1].health = 20.0;
         ledger.note(&world.fighters, 0, &[hurt(1, 0, full - 20.0)]);
         let before = ledger.marks[0].earned;
+        assert!((before - (full - 20.0) / full).abs() < 1e-5, "{before}");
         world.fighters[1].health = 0.0;
         ledger.note(&world.fighters, 1, &[hurt(1, 0, 50.0)]);
         let paid = ledger.marks[0].earned - before;
@@ -384,6 +385,30 @@ mod tests {
             (paid - 20.0 / full).abs() < 1e-5,
             "paid {paid}, of {full} health"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn two_blows_in_one_step_pay_no_more_than_the_health_there_was() -> Result<(), &'static str> {
+        let mut world = duel()?;
+        let full = world.fighters[1].stats.max_health;
+        let mut ledger = Ledger::default();
+        world.fighters[1].health = 0.0;
+        let blows = [hurt(1, 0, full * 0.6), hurt(1, 0, full * 0.6)];
+        ledger.note(&world.fighters, 0, &blows);
+        assert!((ledger.marks[0].earned - 1.0).abs() < 1e-5);
+        Ok(())
+    }
+
+    #[test]
+    fn health_lost_with_no_parting_hit_pays_nobody() -> Result<(), &'static str> {
+        let mut world = duel()?;
+        let mut ledger = Ledger::default();
+        ledger.note(&world.fighters, 0, &[]);
+        // As a tuning change mid-fight would.
+        world.fighters[1].health -= 10.0;
+        ledger.note(&world.fighters, 1, &[]);
+        assert_eq!(ledger.marks[0].earned, 0.0);
         Ok(())
     }
 
