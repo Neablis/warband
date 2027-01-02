@@ -114,9 +114,10 @@ fn companies_with_archers_end_in_the_same_state() {
         // M9 part 11, aim alone: bows loose wide until a long aim, so fewer
         // chargers fall to them and the company is overrun. Lobs no longer
         // fan; each of the three arrows falls anywhere in one wider circle.
-        ("company-mixed", 361, "77b88ed9334866ef"),
-        // M9 part 11, aim alone, the same two.
-        ("company-archers-hold", 980, "761dacbc439fb610"),
+        // Computer archers leave 0.35 m more round a friend.
+        ("company-mixed", 363, "145043c1661ccca7"),
+        // M9 part 11, aim alone, the same three.
+        ("company-archers-hold", 1088, "4be701f90762040f"),
     ] {
         let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
         let (took, end) = end_of(&file.expand(SEED), tuning.clone());

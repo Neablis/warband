@@ -417,6 +417,7 @@
             tired_circle: 2.0,
             max_cone: 45.0,
             tired_loose_stamina: 10.0,
+            friend_gap: 0.35,
         ),
     ),
     gate: (

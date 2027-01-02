@@ -281,7 +281,7 @@ fn survey(
         let in_lane = execution::in_lane_width(own.pos, pos, f.pos, rows.lane_width_metres);
         shot.lane_blocked |= in_lane && f.id != target;
         if f.side == own.side {
-            shot.friend_in_lane |= aim::lane(world, own.pos, pos, f.pos, cone);
+            shot.friend_in_lane |= aim::lane(world, own, pos, f.pos, cone);
             shot.friend_at_risk |= f.pos.distance(pos) <= risk;
         } else {
             if !f.routed && f.pos.distance(pos) <= rows.arc_cluster_radius {
@@ -343,14 +343,7 @@ fn archer_shoot(
         friend_at_risk,
         cluster,
         nearest_enemy,
-    } = survey(
-        world,
-        own,
-        id,
-        pos,
-        rows.friend_risk_scatter_share * radius + world.tuning.body_radius + 0.35,
-        cone,
-    );
+    } = survey(world, own, id, pos, aim::arc_risk(world, own, radius), cone);
     let (arc_arrows, arc_share) = if own.order_buff {
         (
             world.tuning.orders.archer_volley_arrows,

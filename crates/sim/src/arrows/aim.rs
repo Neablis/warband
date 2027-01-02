@@ -71,9 +71,20 @@ pub fn circle(world: &World, f: &Fighter, bow: &Bow, drawn: u16, distance: f32) 
     radius
 }
 
-/// Whether a friend at `at` is in the way of a flat shot with this cone
-/// (radians): the lane opens with distance.
-pub fn lane(world: &World, from: Vec2, to: Vec2, at: Vec2, cone: f32) -> bool {
+/// The room `f` is made to leave round a friend: none for the soldier a
+/// person is holding.
+fn friend_gap(world: &World, f: &Fighter) -> f32 {
+    if world.possessed == Some(f.id) {
+        0.0
+    } else {
+        world.tuning.archery.aim.friend_gap
+    }
+}
+
+/// Whether a friend at `at` is in the way of `f`'s flat shot at `to` with this
+/// cone (radians): the lane opens with distance.
+pub fn lane(world: &World, f: &Fighter, to: Vec2, at: Vec2, cone: f32) -> bool {
+    let from = f.pos;
     let along = (at - from).dot((to - from).normalize_or_zero()).max(0.0);
     let half = cone / 2.0;
     let spread = world.tuning.body_radius + along * maths::sin(half) / maths::cos(half);
@@ -81,8 +92,17 @@ pub fn lane(world: &World, from: Vec2, to: Vec2, at: Vec2, cone: f32) -> bool {
         from,
         to,
         at,
-        spread.max(world.tuning.archery.lane_width_metres),
+        spread.max(world.tuning.archery.lane_width_metres) + friend_gap(world, f),
     )
+}
+
+/// How near an arc's target a friend is in danger from `f`'s circle of this
+/// radius, counting how near a landing arrow hits.
+pub fn arc_risk(world: &World, f: &Fighter, radius: f32) -> f32 {
+    world.tuning.archery.friend_risk_scatter_share * radius
+        + world.tuning.body_radius
+        + 0.35
+        + friend_gap(world, f)
 }
 
 /// The steps a computer archer draws before loosing at a target `distance`

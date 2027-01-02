@@ -30,6 +30,10 @@ pub struct AimTuning {
     /// A computer archer past full draw looses at this much stamina rather
     /// than run dry.
     pub tired_loose_stamina: f32,
+    /// Extra metres an archer the computer shoots for leaves round a friend
+    /// before it will shoot: beside a flat shot's lane, and round an arc's
+    /// target. The possessed soldier is not held back.
+    pub friend_gap: f32,
 }
 
 impl Default for AimTuning {
@@ -47,6 +51,7 @@ impl Default for AimTuning {
             tired_circle: 2.0,
             max_cone: 45.0,
             tired_loose_stamina: 10.0,
+            friend_gap: 0.35,
         }
     }
 }
@@ -66,6 +71,7 @@ impl AimTuning {
             ("tired_circle", self.tired_circle, 5.0),
             ("max_cone", self.max_cone, 90.0),
             ("tired_loose_stamina", self.tired_loose_stamina, 200.0),
+            ("friend_gap", self.friend_gap, 5.0),
         ] {
             if !(0.0..=max).contains(&value) {
                 return Err(format!(

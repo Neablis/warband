@@ -321,7 +321,7 @@ pub fn bow_target_shootable(
         world
             .fighters
             .iter()
-            .any(|f| friend(f) && aim::lane(world, own.pos, target.pos, f.pos, cone))
+            .any(|f| friend(f) && aim::lane(world, own, target.pos, f.pos, cone))
     };
     if distance <= own.stats.arrow_range * range_mult
         && flat_shot_clear(world, own.pos, target.pos)
@@ -343,7 +343,7 @@ pub fn bow_target_shootable(
     }
     let drawn = aim::loose_steps(own, &bow, true, distance, arc_max_range);
     let radius = aim::circle(world, own, &bow, drawn, distance);
-    let risk = rows.friend_risk_scatter_share * radius + world.tuning.body_radius + 0.35;
+    let risk = aim::arc_risk(world, own, radius);
     let friend_at_risk = world
         .fighters
         .iter()

@@ -459,24 +459,65 @@ fn shoots(world: &World) -> bool {
     decide(world, FighterId(0), &mut mind, &mut places).shoot_pressed
 }
 
+/// Asks about the friend as the computer does, then with archer 0 in a
+/// person's hands, then under an order to fire anyway.
+fn friend_blocks(world: &mut World, clear: bool, shown: &str) {
+    assert_eq!(shootable(world), clear, "computer, {shown}");
+    assert_eq!(shoots(world), clear, "computer, {shown}");
+    world.possessed = Some(FighterId(0));
+    // Your own soldier keeps the old room: the gap is not asked of her.
+    assert!(shootable(world), "your own soldier, {shown}");
+    assert!(shoots(world), "your own soldier, {shown}");
+    world.possessed = None;
+}
+
 #[test]
-fn a_friend_is_in_the_way_as_far_as_the_cone_opens() {
-    for (aside, clear) in [(0.9, false), (1.1, true)] {
+fn a_friend_is_in_the_way_as_far_as_the_cone_and_the_gap_reach() {
+    // At 15 m a full aim's cone reaches 1.0 m, and the gap 0.35 more.
+    for (aside, clear) in [(1.3, false), (1.4, true)] {
         let mut world = with_friend(20.0, vec2(15.0, aside));
         // The arc is on its cooldown, so only the flat shot is asked about.
         world.fighters[0].arc_left = 100;
-        assert_eq!(shootable(&world), clear, "{aside} m aside");
-        assert_eq!(shoots(&world), clear, "{aside} m aside");
+        friend_blocks(&mut world, clear, &format!("{aside} m aside"));
     }
 }
 
 #[test]
-fn an_arc_keeps_twice_its_circle_and_a_hit_clear_of_friends() {
-    // 30 m is past the flat range; the circle there is 1.26 m.
-    for (past, clear) in [(3.1, false), (3.4, true)] {
-        let world = with_friend(30.0, vec2(30.0 + past, 0.0));
-        assert_eq!(shootable(&world), clear, "{past} m past");
-        assert_eq!(shoots(&world), clear, "{past} m past");
+fn an_arc_keeps_twice_its_circle_a_hit_and_the_gap_clear_of_friends() {
+    // 30 m is past the flat range. The circle there is 1.26 m, so twice it and
+    // a hit are 3.22 m, and with the gap 3.57.
+    for (past, clear) in [(3.5, false), (3.65, true)] {
+        let mut world = with_friend(30.0, vec2(30.0 + past, 0.0));
+        friend_blocks(&mut world, clear, &format!("{past} m past"));
+    }
+}
+
+#[test]
+fn an_order_to_fire_anyway_ignores_the_gap() {
+    // One friend beside a flat shot, with the arc on its cooldown; one behind
+    // a target too far off for a flat shot.
+    for (target, friend, arc_left) in [(20.0, vec2(15.0, 1.3), 100), (30.0, vec2(33.5, 0.0), 0)] {
+        let mut world = world_with(
+            vec![
+                Spawn {
+                    fire_anyway: true,
+                    ..archer()
+                },
+                spawn(Side::Red, TroopKind::Warrior, vec2(target, 0.0)),
+                spawn(Side::Blue, TroopKind::Warrior, friend),
+            ],
+            Tuning::default(),
+            7,
+        );
+        for _ in 0..30 {
+            world.step(
+                &orders([(FighterId(0), Command::default())]),
+                &mut Vec::new(),
+            );
+        }
+        world.fighters[0].arc_left = arc_left;
+        assert!(shootable(&world), "friend at {friend}");
+        assert!(shoots(&world), "friend at {friend}");
     }
 }
 

@@ -94,7 +94,8 @@ reduced damage on 2026-12-29.
 - The rule is the same for the player, troops and enemies.
 - **Troops hold fire by default when a friend is at risk.** For a flat shot, that means a friend in the
   lane, which opens with distance as far as the shot's cone. For an arcing shot, a friend within twice the circle's radius (and how near a landing arrow hits) of the aim point. For a spell, a friend
-  inside the circle.
+  inside the circle. An archer the computer shoots for leaves a further `aim.friend_gap` (0.35 m) on
+  both checks; the soldier you control does not.
 - **"Fire anyway" is an order.** It is a battlefield choice: hitting your own people costs you their
   trust, and the report names who was hit.
 - Archers who are holding fire look for another target, then move to find a clear one. They do not
