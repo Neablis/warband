@@ -7,7 +7,8 @@ Plan: `docs/plans/2027-01-01-m9-leveling.md` (decomposition map there).
 Screens: `docs/specs/assets/2027-01-01-m9-level-up-mockup.html`,
 `docs/specs/assets/2027-01-01-m9-skills-mockup.html`. Why it works this way:
 `docs/architecture/ADR-005-a-level-is-only-attributes.md`.
-**Status: approved to build as planned, Mitchell, 2027-01-01.** Merging and the playtest verdict stay
+**Status: approved to build as planned, Mitchell, 2027-01-01.** Aiming was added by Mitchell on
+2027-01-02 ("Add aiming to M9"); how it looks still needs his approval before it is drawn. Merging and the playtest verdict stay
 Mitchell's.
 
 Mitchell, 2027-01-01: "the goal of a milestone is to refine a gameplay mechanic". So this is one
@@ -29,6 +30,8 @@ battle, one level-up screen, and the same battle again. It is not a chain of bat
    sword and six for the shield.
 8. **Squads are named and mixed.** "Ash Company: 3 swords, 1 shield", not "Warrior squad".
 9. **A scenario made to test this,** and the screen after it.
+10. **Aiming.** A bow starts inaccurate and steadies while the draw is held. Training makes that
+    faster. This is the answer to archers being too strong.
 
 ## Not solving
 
@@ -63,6 +66,25 @@ Mitchell, 2027-01-01:
     place more; elves get more DEX and place less; orcs lean to strength.
 12. Races are their own milestone after this one. Approach their looks like gear: one shared body,
     changed by race and by gear, with no separate art per race and no loss of speed.
+13. Bows need aiming (added to M9 on 2027-01-02). An arc's landing circle starts 4 to 5
+    characters wide and shrinks while held. A direct shot starts at about 30 degrees and gets down to
+    about 5. The arrow can go anywhere inside. Higher levels need less time.
+
+Shown to Mitchell with decision 13: 30 and 5 degrees are the whole cone; the circle is that wide at
+middle range, grows with distance and ends about 1 body wide; aim time comes from DEX, about 3 s at
+level 1, 2 s at level 5 and 1.2 s at level 9; holding costs stamina as now; he sees a picture before the
+cone is drawn in the game.
+
+My calls on aiming, **not yet confirmed by Mitchell:**
+
+| Call | Why |
+|---|---|
+| The fully aimed cone is the same at every level; only the time changes | His words for levels were about time. At the same hold, a trained archer is still far more accurate |
+| DEX no longer narrows a shot by itself | It would count twice, and DEX may already be worth too much |
+| The cone tightens fast at first, then slowly | Loosing early is a real choice up close. Otherwise a full aim is always best |
+| Steady Hands halves the full cone (its number was 0.18, now 0.5) | At 0.18 it would undo the change at level 3 |
+| An enemy within 7 m adds 10 degrees; walking at full draw slows aiming to the walking share | An archer should lose up close. Moving Draw keeps its point |
+| A fully aimed arc hits someone standing still every time, more than today | It follows from a circle 1 body wide. Measured; if arcs got stronger, 3 bodies wide is the fix |
 
 My calls, approved with the plan:
 
@@ -86,6 +108,7 @@ My calls, approved with the plan:
 - Skills moving to data changes nothing: same fights, same hashes, proven before any number moves.
 - Scenarios with only swords and shields keep their results, except where a veteran's Charisma
   changes nerve or an aura. Each one that moves is listed with its reason.
+- Aiming changes only fights with a bow in them. The eight built-in fights keep their hashes.
 - No soldier's numbers are worked out again during a step. Large battles get no slower.
 
 ## Exit gate
@@ -99,6 +122,15 @@ My calls, approved with the plan:
   in `crates/sim/src` outside tests.
 - [ ] Changing a number in the skills file changes the next fight with no rebuild. A broken file
   keeps the last good one and says what is wrong.
+- [ ] Mitchell has approved the picture of the cone and circle, and the game's own picture matches it.
+- [ ] Holding a draw narrows a direct shot from 30 degrees to 5 and an arc's circle from about 4.6
+  bodies to 1 at 25 m, and arrows land anywhere inside. Player and computer archers follow one rule.
+- [ ] Hit rates at levels 1, 5 and 9, at 10, 20 and 30 m, are in this file, and at the same short hold
+  a higher level hits more often.
+- [ ] Every old scenario with a bow is measured before and after aiming, 200 fights each, with arrows
+  that hit friends. Archers win less than before, and Mitchell accepts any scenario that became one-sided.
+- [ ] The `company_lessons` orders test, failing since part 3, is measured again with aiming in, and
+  passes or is settled by Mitchell.
 - [ ] Each of the twelve new skills is measured with and without, 200 fights each. Any that wins under
   45% or over 70% is fixed, or accepted by Mitchell by name.
 - [ ] Every race and every weapon is measured at equal levels, and each attribute is worth placing

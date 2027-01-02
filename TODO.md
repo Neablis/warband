@@ -79,8 +79,8 @@ nothing below is approved to build until it is planned.
   → `docs/milestones/M8-terrain.md`, plan `docs/plans/2026-12-31-m8-terrain.md`
 - [ ] **M9 Abilities, stats and leveling:** one battle, a level-up screen, and the same battle again.
   Experience by enemy worth, levels that are only attributes, race growth, auto level, titles,
-  weapons that can change, skills as data with live reload, and twelve skills for sword and shield.
-  Planned and approved to build 2027-01-01
+  weapons that can change, skills as data with live reload, twelve skills for sword and shield, and
+  aiming for bows (added 2027-01-02). Planned and approved to build 2027-01-01
   → `docs/milestones/M9-leveling.md`, plan `docs/plans/2027-01-01-m9-leveling.md`
 - [ ] **M10 Races:** how elves, orcs and others look, built the way gear will be: one shared body
   changed by race (taller and slender, green and muscled, red), with no separate art per race and no
