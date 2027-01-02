@@ -103,7 +103,7 @@ idea is a new `StatField` (invariant 5).
 - **Per scenario group** (optional RON fields, old files untouched):
   `abilities: Some((str: 18, dex: 12, con: 14, int: 10, wis: 10, cha: 12))`
   and `modifiers: [(field: MultishotCount, add: 2.0, mult: 1.0), …]`.
-  Scores validate 1..999, modifier adds ±1000, mults 0..4.
+  Scores validate 1..99, modifier adds ±1000, mults 0..4.
 - **Per fighter in code**: `Spawn.abilities` / `Spawn.modifiers`.
 - **Not yet**: gear as named items (the scenario `gear:` list still
   refuses, as before), command radius as a rule. The modifier primitive
