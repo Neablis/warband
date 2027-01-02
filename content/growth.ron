@@ -20,6 +20,6 @@
         shield: "Shieldbearer", warrior: "Swordhand", archer: "Bowhand",
         recruit: "Recruit",
     ),
-    // A level costs 2.00 experience times the soldier's worth: 2.00, 2.83, 4.00.
+    // A level costs 2.00 experience times `power::points`: 2.00, 2.16, 2.33.
     experience: (cost_per_worth: 2.0, earner_share: 0.5, top_level: 12),
 )

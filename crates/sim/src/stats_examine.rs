@@ -216,12 +216,12 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
             d.nerve
         ),
         proxies: vec![
-            proxy("STR", a.str_, "melee damage, splash"),
-            proxy("DEX", a.dex, "arrow damage, speed, draw, spread"),
+            proxy("STR", a.str_, "melee damage"),
+            proxy("DEX", a.dex, "arrow damage, blow, draw and reload speed"),
             proxy("CON", a.con, "health, guard"),
-            proxy("INT", a.int, "targeting, multishot"),
-            proxy("WIS", a.wis, "reaction, arc accuracy, nerve"),
-            proxy("CHA", a.cha, "nerve, command radius"),
+            proxy("INT", a.int, "nothing yet"),
+            proxy("WIS", a.wis, "nothing yet"),
+            proxy("CHA", a.cha, "nerve, aura, command radius"),
         ],
         groups: vec![
             (

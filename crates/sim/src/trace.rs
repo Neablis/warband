@@ -10,7 +10,6 @@ use crate::fight::{self, FightResult, PerSeed};
 use crate::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use crate::maths;
 use crate::policy::unable_to_answer;
-use crate::power::points;
 use crate::tuning::Tuning;
 use crate::world::World;
 
@@ -36,6 +35,8 @@ pub struct Entrant {
     pub id: FighterId,
     pub side: Side,
     pub level: u8,
+    /// What it was worth (`power::worth`).
+    pub worth: f32,
     pub ai_skill: f32,
     pub start: Vec2,
     pub max_health: f32,
@@ -48,7 +49,7 @@ pub struct Entrant {
 impl Entrant {
     /// What it brought: nothing if it was not there.
     pub fn points(&self) -> f32 {
-        if self.absent { 0.0 } else { points(self.level) }
+        if self.absent { 0.0 } else { self.worth }
     }
 }
 
@@ -162,6 +163,7 @@ impl Trace {
                     id: f.id,
                     side: f.side,
                     level: f.level,
+                    worth: f.stats.worth,
                     ai_skill: f.ai_skill,
                     start: f.pos,
                     max_health: f.health,

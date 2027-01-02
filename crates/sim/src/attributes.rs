@@ -1,62 +1,38 @@
 //! What attributes are worth, and what a soldier with none of their own has.
 //! A level is only attributes (ADR-005): no fight rule reads it.
 
-use crate::maths;
-use crate::stats::{Abilities, class_base};
+use crate::stats::Abilities;
 use crate::troops::TroopKind;
 
-/// What `points` above the class base multiply by: 8 of them double it, and
-/// below the base it divides the same way. Held where the result stays finite.
-pub fn doubling(points: i16) -> f32 {
-    // 508 is 2 a level up to level 255, and 2 to the 127th still fits.
-    maths::powf(2.0, f32::from(points.clamp(-508, 508)) / 4.0).sqrt()
+/// What a score multiplies by: `per_point` more for each point over 10, the
+/// same less for each point under it.
+pub fn straight(score: i16, per_point: f32) -> f32 {
+    1.0 + per_point * (f32::from(score) - f32::from(Abilities::START.str_))
 }
 
-/// The scores of a soldier whose file gives none: the weapon's base, 2 a level
-/// in the weapon's own attribute and in CON, and for a veteran the Charisma
-/// their aura needs.
+/// The scores of a soldier whose file gives none: the start, and 4 points a
+/// level. A veteran's Charisma comes first, out of those points. What is left
+/// goes half to the weapon's attribute and half to CON, an odd one to the
+/// weapon's.
 pub fn placed(weapon: TroopKind, level: u8) -> Abilities {
-    let grown = 2 * (i16::from(level.max(1)) - 1);
-    let mut scores = class_base(weapon);
-    match weapon {
-        TroopKind::Shield | TroopKind::Warrior => scores.str_ += grown,
-        TroopKind::Archer => scores.dex += grown,
-    }
-    scores.con += grown;
-    let veteran = match level {
-        0..=4 => scores.cha,
+    let start = Abilities::START;
+    let points = 4 * (i16::from(level.max(1)) - 1);
+    let cha = match level {
+        0..=4 => start.cha,
         5 => 14,
         6 => 15,
         7 => 17,
         8 => 18,
         9.. => 20,
     };
-    scores.cha = scores.cha.max(veteran);
+    let rest = points - (cha - start.cha);
+    let top = |score: i16| score.min(Abilities::TOP);
+    let mut scores = Abilities { cha, ..start };
+    let arm = match weapon {
+        TroopKind::Shield | TroopKind::Warrior => &mut scores.str_,
+        TroopKind::Archer => &mut scores.dex,
+    };
+    *arm = top(*arm + (rest + 1) / 2);
+    scores.con = top(scores.con + rest / 2);
     scores
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::power::points;
-
-    #[test]
-    fn two_points_a_level_is_the_square_root_of_that_levels_points_to_the_bit() {
-        for level in 1..=u8::MAX {
-            let placed = 2 * (i16::from(level) - 1);
-            assert_eq!(
-                doubling(placed).to_bits(),
-                points(level).sqrt().to_bits(),
-                "level {level}"
-            );
-        }
-    }
-
-    #[test]
-    fn any_number_of_points_stays_finite_and_above_nothing() {
-        for points in [i16::MIN, -998, 998, i16::MAX] {
-            let value = doubling(points);
-            assert!(value.is_finite() && value > 0.0, "{points}: {value}");
-        }
-    }
 }

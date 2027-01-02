@@ -241,8 +241,10 @@ pub(super) fn nearest_enemy(
         };
         let distance = own.pos.distance(pos);
         // The cheap tests first: almost no one is taken, and `feared` is not free.
-        let full =
-            margin > 0.0 && taken(f.id) >= PLACES && engaging != Some(f.id) && feared(own, f.level);
+        let full = margin > 0.0
+            && taken(f.id) >= PLACES
+            && engaging != Some(f.id)
+            && feared(own, f.stats.worth);
         if own.target == Some(f.id) {
             kept = Some((full, distance, f));
         }
