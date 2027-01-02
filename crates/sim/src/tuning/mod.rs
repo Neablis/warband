@@ -9,12 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::Library;
 
+mod aim;
 mod classes;
 mod fields;
 mod orders;
 mod table;
 mod terrain;
 
+pub use aim::AimTuning;
 pub use orders::{ArcheryTuning, OrdersTuning};
 use terrain::default_terrain;
 pub use terrain::{TerrainKindRow, TerrainTuning};

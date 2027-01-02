@@ -12,6 +12,7 @@
 
 use glam::Vec2;
 
+use crate::arrows::aim;
 use crate::bodies::Grid;
 use crate::combat::weapon;
 use crate::company::{SquadOrder, Verb};
@@ -313,11 +314,14 @@ pub fn bow_target_shootable(
     // answer still decides something.
     let anyway = || world.fire_anyway(own.side, own.troop);
     let friend = |f: &Fighter| f.side == own.side && f.id != own.id && !f.is_down();
+    let arc_max_range = bow.arc_max_range * range_mult;
     let friend_in_lane = || {
+        let drawn = aim::loose_steps(own, &bow, false, distance, arc_max_range);
+        let cone = aim::cone(world, own, drawn);
         world
             .fighters
             .iter()
-            .any(|f| friend(f) && in_lane_width(own.pos, target.pos, f.pos, rows.lane_width_metres))
+            .any(|f| friend(f) && aim::lane(world, own.pos, target.pos, f.pos, cone))
     };
     if distance <= own.stats.arrow_range * range_mult
         && flat_shot_clear(world, own.pos, target.pos)
@@ -337,20 +341,13 @@ pub fn bow_target_shootable(
     {
         return false;
     }
-    let scatter_mult = if own.order_buff {
-        world.tuning.orders.archer_volley_scatter_mult
-    } else {
-        rows.arc_scatter_mult
-    };
-    let scatter = crate::arrows::arc_scatter(
-        &bow,
-        distance,
-        own.stats.arc_scatter_mult * scatter_mult,
-        0.012,
-    );
-    let friend_at_risk = world.fighters.iter().any(|f| {
-        friend(f) && f.pos.distance(target.pos) <= rows.friend_risk_scatter_share * scatter
-    });
+    let drawn = aim::loose_steps(own, &bow, true, distance, arc_max_range);
+    let radius = aim::circle(world, own, &bow, drawn, distance);
+    let risk = rows.friend_risk_scatter_share * radius + world.tuning.body_radius + 0.35;
+    let friend_at_risk = world
+        .fighters
+        .iter()
+        .any(|f| friend(f) && f.pos.distance(target.pos) <= risk);
     !friend_at_risk || anyway()
 }
 

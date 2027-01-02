@@ -11,13 +11,14 @@ use crate::tuning::Tuning;
 use crate::world::{STEPS_PER_SECOND, World};
 use glam::Vec2;
 
+pub mod aim;
 mod flight;
 mod preview;
 use flight::fly;
 #[cfg(test)]
 use flight::land;
-use preview::{arc_centre, spread_of};
-pub use preview::{arc_scatter, arc_sweep_steps_to, preview_shot};
+use preview::arc_centre;
+pub use preview::{arc_sweep_steps_to, preview_shot};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projectile {
@@ -49,7 +50,10 @@ pub struct ShotPreview {
     pub arcing: bool,
     pub start: Vec2,
     pub landing: Vec2,
+    /// Radius of an arc's circle; 0 for a flat shot.
     pub scatter: f32,
+    /// Whole width of a flat shot's cone, in radians; 0 for an arc.
+    pub cone: f32,
     pub flight_steps: u16,
     pub fraction: f32,
 }
@@ -170,14 +174,26 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
         let command = crate::command::of(&world.commands_snapshot, world.fighters[i].id);
         let profile = world.fighters[i].stats.archer;
         let full = world.fighters[i].stats.draw_steps;
-        let drawn = drawn.saturating_add(1);
-        let held = if drawn > full {
+        // Past full draw every step is held, but a walking archer steadies
+        // only for her walking share of them.
+        let past_full = drawn >= full;
+        let was_held = held;
+        let held = if past_full {
             held.saturating_add(1)
         } else {
             held
         };
+        let share = profile.move_draw_share;
+        let steadies = !past_full
+            || command.mv == Vec2::ZERO
+            || (f32::from(held) * share).floor() > (f32::from(was_held) * share).floor();
+        let drawn = if steadies {
+            drawn.saturating_add(1)
+        } else {
+            drawn
+        };
         // Waiting at full draw costs stamina.
-        if drawn > full {
+        if past_full {
             let f = &mut world.fighters[i];
             f.stamina = (f.stamina - profile.hold_drain_per_step).max(0.0);
             f.since_stamina_use = 0;
@@ -185,7 +201,7 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
         let min_draw = (full / 4).max(8);
         let release = (drawn >= min_draw && !command.shoot_held && drawn > 1)
             || held >= 240
-            || (drawn > full && world.fighters[i].stamina <= 0.0);
+            || (past_full && world.fighters[i].stamina <= 0.0);
         if !release {
             world.fighters[i].stance = Stance::Drawing {
                 left: full.saturating_sub(drawn.min(full)),
@@ -216,6 +232,20 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
         let (id, side, pos, facing, level) = (f.id, f.side, f.pos, f.facing, f.level);
         let stats = f.stats;
         let (buff, coherence, arrows_left) = (f.order_buff, f.squad_coherence, f.arrows_left);
+        // The aim, taken before the arc is paid for: what the preview showed.
+        let half_cone = aim::cone(world, f, drawn) / 2.0;
+        let arc = arcing.then(|| {
+            let (centre, aimed) = arc_centre(
+                pos,
+                facing,
+                aim,
+                &bow,
+                stats.arc_sweep_steps,
+                drawn,
+                world.terrain.as_ref(),
+            );
+            (centre, aim::circle(world, f, &bow, drawn, aimed))
+        });
         // Shot pricing (M6 playtest fixes): an arc is a multishot of
         // several arrows at a damage share each, paid in arrows,
         // stamina and arc cooldown, so one bow cannot kite twenty by
@@ -223,22 +253,20 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
         // arrows, tighter scatter, shorter cooldown. A direct shot
         // is a basic action and takes the orders damage buff.
         let volley = arcing && buff;
-        let (wanted, arrow_share, scatter_mult, cooldown_share) = if volley {
+        let (wanted, arrow_share, cooldown_share) = if volley {
             (
                 tuning.orders.archer_volley_arrows,
                 tuning.orders.archer_volley_damage_share,
-                tuning.orders.archer_volley_scatter_mult,
                 tuning.orders.archer_volley_cooldown_share,
             )
         } else if arcing {
             (
                 tuning.archery.arc_multishot_count,
                 tuning.archery.arc_arrow_damage_share,
-                tuning.archery.arc_scatter_mult,
                 1.0,
             )
         } else {
-            (stats.multishot_count, 1.0, 1.0, 1.0)
+            (stats.multishot_count, 1.0, 1.0)
         };
         let damage_mult = damage_mult
             * arrow_share
@@ -280,26 +308,13 @@ pub(crate) fn loose_and_fly_verbs(world: &mut World, book: VerbBook<'_>, events:
             .as_ref()
             .map_or(0.0, |terrain| terrain.ground_metres(pos));
         let flat_range = flat_range(world.terrain.as_ref(), pos, facing, aim, stats.arrow_range);
-        // Pressure, movement and an exhausted hold shake the aim.
-        let spread = spread_of(world, i, fraction);
         let mut dice =
             Dice::new(world.seed ^ world.shots.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA11CE);
         for n in 0..count {
             // Fanned evenly about the aim; one arrow is centred.
             let fan = (f32::from(n) - f32::from(count - 1) / 2.0) * stats.multishot_spread;
-            let error = dice.range(-spread, spread);
-            if arcing {
-                let (centre, scatter) = arc_centre(
-                    pos,
-                    facing,
-                    aim,
-                    &bow,
-                    spread,
-                    stats.arc_scatter_mult * scatter_mult,
-                    stats.arc_sweep_steps,
-                    drawn,
-                    world.terrain.as_ref(),
-                );
+            let error = dice.range(-half_cone, half_cone);
+            if let Some((centre, scatter)) = arc {
                 let centre = pos + (centre - pos).rotate(Vec2::from_angle(fan));
                 let angle = dice.range(0.0, std::f32::consts::TAU);
                 let radius = scatter * dice.range(0.0, 1.0).sqrt();
@@ -373,6 +388,8 @@ mod tests {
         let i = 0;
         world.fighters[i].troop = crate::troops::TroopKind::Archer;
         world.fighters[i].arrows_left = 20;
+        // No pressure, which the preview and the loose would both read.
+        world.fighters[1].pos = world.fighters[i].pos + Vec2::new(60.0, 0.0);
         world.fighters[i].stance = Stance::Drawing {
             left: 0,
             arcing: true,
@@ -398,7 +415,8 @@ mod tests {
             },
             &mut events,
         );
-        let arrow = world.projectiles.last().expect("arrow loosed");
+        // The middle one of the three: the others fan off to either side.
+        let arrow = world.projectiles.get(1).expect("arrows loosed");
         assert!(
             arrow.landing.distance(preview.landing) <= preview.scatter + 0.01,
             "landed {} from preview centre, scatter {}",
@@ -463,10 +481,10 @@ mod tests {
         let near = arc_preview(300, 12.0);
         let mid = arc_preview(300, 25.0);
         let far = arc_preview(300, 40.0);
-        assert!(near.scatter < 0.5, "near circle {}", near.scatter);
-        assert!(mid.scatter > near.scatter * 2.0, "mid {}", mid.scatter);
-        assert!(far.scatter > 2.4, "far circle {}", far.scatter);
-        assert!(far.scatter > mid.scatter * 1.4, "far {}", far.scatter);
+        // Fully aimed: 0.42 m at 30 m, in a straight line with the range.
+        for (shot, want) in [(near, 0.168), (mid, 0.35), (far, 0.56)] {
+            assert!((shot.scatter - want).abs() < 0.001, "{}", shot.scatter);
+        }
     }
 
     #[test]

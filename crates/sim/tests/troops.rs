@@ -43,9 +43,17 @@ fn world(spawns: Vec<Spawn>) -> World {
     World::new(&scenario, Tuning::default(), 7)
 }
 
+/// Takes the spread out of a bow: these tests are about what an arrow does
+/// when it arrives, and `aiming.rs` about where it goes.
+fn sure_aim(world: &mut World) {
+    world.tuning.archery.aim.wide_cone = 0.0;
+    world.tuning.archery.aim.full_cone = 0.0;
+}
+
 /// Steps with the archer (id 0) shooting flat at whoever is in front, the rest
 /// holding guard, until `steps` pass.
 fn shoot_at(world: &mut World, steps: u32) {
+    sure_aim(world);
     let mut events = Vec::new();
     for step in 0..steps {
         let commands: Vec<Command> = world
@@ -614,6 +622,7 @@ fn an_archer_leads_a_crossing_target() {
         spawn(Side::Blue, TroopKind::Archer, -15.0, 0.0),
         spawn(Side::Red, TroopKind::Warrior, 0.0, -6.0),
     ]);
+    sure_aim(&mut w);
     let mut driver = Driver::new(&w, 7);
     driver.possessed = Some(FighterId(1));
     let mut events = Vec::new();

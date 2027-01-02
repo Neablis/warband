@@ -49,7 +49,9 @@ and gear and never from level:
 
 - **STR** quick and heavy health and guard damage +2%.
 - **DEX** arrow health and guard damage +2%; speed +1%, which divides the
-  windup and recovery of blows and the draw and reload of the bow.
+  windup and recovery of blows and the draw and reload of the bow. Aim
+  time is shortened by 9% a point, never below the draw; no score changes
+  the spread.
 - **CON** max health and guard +2%.
 - **INT**, **WIS** nothing. Kept for magic.
 - **CHA** nerve +3%; command radius +5% (base 10 m; derived and shown,

@@ -24,7 +24,7 @@ pub struct BowTuning {
     /// Steps of holding an arcing draw for its ring to sweep from minimum
     /// range to maximum. The aim caps where the sweep stops.
     pub arc_sweep_steps: u16,
-    /// Scatter radius at 30 m; the circle grows faster than range.
+    /// Radius of a fully aimed arc's circle at 30 m; it grows with the range.
     pub scatter_at_30: f32,
     pub arrows: u16,
 }
@@ -265,7 +265,7 @@ pub(super) fn default_bow() -> BowTuning {
         arc_max_range: 40.0,
         arc_flight_steps: 72,
         arc_sweep_steps: 150,
-        scatter_at_30: 1.6,
+        scatter_at_30: 0.42,
         arrows: 20,
     }
 }

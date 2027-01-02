@@ -1,6 +1,7 @@
 //! Orders-reward and archer shot-selection rows, split from
 //! `mod.rs` for the code-size cap. Move-only.
 
+use super::AimTuning;
 use serde::{Deserialize, Serialize};
 
 /// Orders-reward (M6 playtest fixes): following the current order,
@@ -436,6 +437,9 @@ pub struct ArcheryTuning {
     /// every bow on one man, the old pile-on.
     #[serde(default = "max_shooters_per_target")]
     pub max_shooters_per_target: u16,
+    /// How a held draw steadies, and what disturbs it.
+    #[serde(default)]
+    pub aim: AimTuning,
 }
 
 /// Serde defaults for the scavenge rows, so a tuning file written
@@ -475,12 +479,14 @@ impl Default for ArcheryTuning {
             scavenge_safe_enemy_metres: scavenge_safe_enemy_metres(),
             scavenge_source_safe_enemy_metres: scavenge_source_safe_enemy_metres(),
             max_shooters_per_target: max_shooters_per_target(),
+            aim: AimTuning::default(),
         }
     }
 }
 
 impl ArcheryTuning {
     pub(super) fn validate(&self) -> Result<(), String> {
+        self.aim.validate()?;
         for (name, value, min, max) in [
             (
                 "archery.lane_width_metres",

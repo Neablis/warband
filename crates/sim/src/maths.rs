@@ -1,6 +1,6 @@
 //! The maths whose last digit depends on the machine's maths library.
 //!
-//! The system's `atan2`, `cos`, `sin` and `powf` may round differently between, say, a
+//! The system's `atan2`, `cos` and `sin` may round differently between, say, a
 //! Mac and a Linux server, and one bit is enough to send a fight another way.
 //! The `libm` crate computes them in Rust, the same everywhere. glam's `libm`
 //! feature does this for the angles glam itself takes. Square roots and the four
@@ -17,8 +17,4 @@ pub(crate) fn cos(radians: f32) -> f32 {
 
 pub(crate) fn sin(radians: f32) -> f32 {
     libm::sinf(radians)
-}
-
-pub(crate) fn powf(base: f32, exponent: f32) -> f32 {
-    libm::powf(base, exponent)
 }
