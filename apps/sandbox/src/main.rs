@@ -38,6 +38,7 @@ use bevy_egui::{EguiContexts, EguiInput, egui};
 use sim::combat::Event;
 use sim::policy::Player;
 use sim::scenario_file::ScenarioFile;
+use view::draw::canopy::CanopyFade;
 use view::feel::Impact;
 use view::input::{InputLatch, PointerOverPanel};
 use view::report::fall_line;
@@ -215,6 +216,7 @@ pub(crate) fn fight(app: &mut App) {
         .init_resource::<Typing>()
         .init_resource::<ExamineShown>()
         .init_resource::<Many>()
+        .init_resource::<CanopyFade>()
         .init_resource::<soundtrack::Place>()
         .add_systems(
             PreUpdate,
