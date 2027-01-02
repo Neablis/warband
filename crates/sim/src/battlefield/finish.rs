@@ -88,50 +88,134 @@ pub(super) fn fill_sealed_pockets(
     }
 }
 
-/// The road: in at the west edge, winding through deployment, town
-/// and objective (the bridge or pass among them), out at the east
-/// edge. It cuts gates through walls and streets through buildings
-/// rather than stopping at them, and where it crosses deep water it
-/// is bridge, so the road network is one piece by construction.
+/// The road: in at the edge nearest one deployment, through that
+/// deployment, squarely over the objective crossing, through the
+/// other deployment and out at a different edge. It cuts gates
+/// through walls and streets through buildings rather than
+/// stopping at them, and where it crosses deep water it is bridge,
+/// so the road network is one piece by construction — whichever
+/// way the river runs and whichever sides the armies stand on.
 pub(super) fn road(canvas: &mut Canvas, dice: &mut Dice, anchors: &Anchors, has_town: bool) {
     let (w, h) = (canvas.width as f32, canvas.height as f32);
-    let west_y =
-        (anchors.objective.1 as f32 + between(dice, -h * 0.16, h * 0.16)).clamp(1.0, h - 2.0);
-    let east_y =
-        (anchors.objective.1 as f32 + between(dice, -h * 0.16, h * 0.16)).clamp(1.0, h - 2.0);
-    let mut middle = vec![
-        (anchors.deploy_a.0 as f32, anchors.deploy_a.1 as f32),
-        (anchors.objective.0 as f32, anchors.objective.1 as f32),
-        (anchors.deploy_b.0 as f32, anchors.deploy_b.1 as f32),
-    ];
-    if has_town {
-        middle.push(anchors.town_center);
+    let deploy_a = (
+        anchors.deploy_a.0 as f32 + 0.5,
+        anchors.deploy_a.1 as f32 + 0.5,
+    );
+    let deploy_b = (
+        anchors.deploy_b.0 as f32 + 0.5,
+        anchors.deploy_b.1 as f32 + 0.5,
+    );
+    let objective = (
+        anchors.objective.0 as f32 + 0.5,
+        anchors.objective.1 as f32 + 0.5,
+    );
+    // Each deployment's edge: the nearest edge point whose stretch
+    // to the deployment does not cross the river (a road that
+    // bridges the water twice is two crossings, not one road).
+    // The two ends use different edges.
+    let edge_point = |deploy: (f32, f32), taken: Option<usize>| -> (usize, (f32, f32)) {
+        let candidates = [
+            (deploy.0, h - 0.5),
+            (w - 0.5, deploy.1),
+            (deploy.0, 0.5),
+            (0.5, deploy.1),
+        ];
+        let mut best = (usize::MAX, candidates[0], f32::INFINITY);
+        for (edge, point) in candidates.iter().enumerate() {
+            if taken == Some(edge) {
+                continue;
+            }
+            let (dx, dy) = (point.0 - deploy.0, point.1 - deploy.1);
+            let mut score = (dx * dx + dy * dy).sqrt();
+            if anchors.river_path.crosses_segment(*point, deploy) {
+                score += 1000.0;
+            }
+            if score < best.2 {
+                best = (edge, *point, score);
+            }
+        }
+        (best.0, best.1)
+    };
+    let (edge_a, entry_a) = edge_point(deploy_a, None);
+    let (_, entry_b) = edge_point(deploy_b, Some(edge_a));
+
+    // Approach points square to the crossing on each bank, so the
+    // road meets the deck head-on instead of wandering across the
+    // water somewhere else and bridging it a second time.
+    let approaches = anchors.crossing.map(|(center, tangent)| {
+        let normal = (-tangent.1, tangent.0);
+        let approach = |deploy: (f32, f32)| {
+            let side = (deploy.0 - center.0) * normal.0 + (deploy.1 - center.1) * normal.1;
+            let sign = if side < 0.0 { -1.0 } else { 1.0 };
+            (
+                (center.0 + normal.0 * sign * (anchors.river_half + 3.5)).clamp(1.0, w - 2.0),
+                (center.1 + normal.1 * sign * (anchors.river_half + 3.5)).clamp(1.0, h - 2.0),
+            )
+        };
+        (approach(deploy_a), approach(deploy_b))
+    });
+
+    // The town joins the road on its own side of the crossing, so
+    // routing through it never bridges the river twice either.
+    let town = has_town.then_some(anchors.town_center);
+    let town_with_a = town.is_some_and(|town| {
+        let dist2 = |a: (f32, f32), b: (f32, f32)| {
+            let (dx, dy) = (a.0 - b.0, a.1 - b.1);
+            dx * dx + dy * dy
+        };
+        let to_a = dist2(town, deploy_a);
+        let to_b = dist2(town, deploy_b);
+        to_a <= to_b
+    });
+
+    let mut waypoints = vec![entry_a, deploy_a];
+    if town_with_a && let Some(town) = town {
+        waypoints.push(town);
     }
-    middle.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut waypoints = vec![(0.0, west_y)];
-    waypoints.extend(middle);
-    waypoints.push((w - 1.0, east_y));
+    if let Some((approach_a, _)) = approaches {
+        waypoints.push(approach_a);
+    }
+    waypoints.push(objective);
+    if let Some((_, approach_b)) = approaches {
+        waypoints.push(approach_b);
+    }
+    if !town_with_a && let Some(town) = town {
+        waypoints.push(town);
+    }
+    waypoints.push(deploy_b);
+    waypoints.push(entry_b);
+
     let bow = between(dice, 0.8, 2.0);
     let phase = between(dice, 0.0, std::f32::consts::TAU);
-    for (x, y) in path_tiles(&waypoints, bow, phase, 0.75, canvas) {
-        let there = canvas.tiles[y * canvas.width + x];
-        match there {
-            TerrainKind::Bridge => {}
-            TerrainKind::Deep => {
-                canvas.set(x as i32, y as i32, TerrainKind::Bridge);
-                canvas.set_height(x as i32, y as i32, 0);
+    for (index, pair) in waypoints.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let length = {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            (dx * dx + dy * dy).sqrt()
+        };
+        // Short stretches and the crossing approaches run true;
+        // only the long hauls wind.
+        let segment_bow = if length < 9.0 { 0.0 } else { bow };
+        for (x, y) in path_tiles(&[a, b], segment_bow, phase + index as f32, 0.75, canvas) {
+            let there = canvas.tiles[y * canvas.width + x];
+            match there {
+                TerrainKind::Bridge => {}
+                TerrainKind::Deep => {
+                    canvas.set(x as i32, y as i32, TerrainKind::Bridge);
+                    canvas.set_height(x as i32, y as i32, 0);
+                }
+                TerrainKind::Rock
+                | TerrainKind::Building
+                | TerrainKind::StoneHall
+                | TerrainKind::Lava
+                | TerrainKind::LowWall
+                | TerrainKind::HighWall
+                | TerrainKind::CavernWall => {
+                    canvas.set(x as i32, y as i32, TerrainKind::Road);
+                    canvas.set_height(x as i32, y as i32, 0);
+                }
+                _ => canvas.set(x as i32, y as i32, TerrainKind::Road),
             }
-            TerrainKind::Rock
-            | TerrainKind::Building
-            | TerrainKind::StoneHall
-            | TerrainKind::Lava
-            | TerrainKind::LowWall
-            | TerrainKind::HighWall
-            | TerrainKind::CavernWall => {
-                canvas.set(x as i32, y as i32, TerrainKind::Road);
-                canvas.set_height(x as i32, y as i32, 0);
-            }
-            _ => canvas.set(x as i32, y as i32, TerrainKind::Road),
         }
     }
 }
@@ -227,6 +311,9 @@ mod tests {
             scatter: &[],
             channels: None,
             transition: None,
+            biome: super::super::Biome::Grassland,
+            block_tags: &[],
+            block_chance: 0.0,
         }
     }
 

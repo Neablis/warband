@@ -42,8 +42,12 @@ pub(super) fn perf_500(tuning: &Tuning) -> Result<Perf, String> {
     let field = generate(&spec, &tuning.terrain)
         .map_err(|why| format!("terrain perf: perf field: {why}"))?;
     let mut spawns = Vec::new();
-    for (side, zone) in [(Side::Blue, field.deploy_a), (Side::Red, field.deploy_b)] {
-        let front = if zone.center.x <= 0.0 { 1.0f32 } else { -1.0 };
+    for (side, zone, other) in [
+        (Side::Blue, field.deploy_a, field.deploy_b),
+        (Side::Red, field.deploy_b, field.deploy_a),
+    ] {
+        let front = (other.center - zone.center).normalize_or_zero();
+        let flank = Vec2::new(-front.y, front.x);
         for (troop, count, ahead) in [
             (TroopKind::Shield, 100, 2.0),
             (TroopKind::Warrior, 75, -5.0),
@@ -56,7 +60,7 @@ pub(super) fn perf_500(tuning: &Tuning) -> Result<Perf, String> {
                     side,
                     level: 1,
                     ai_skill: 0.5,
-                    pos: zone.center + Vec2::new(front * (ahead - rank * 1.2), (file - 9.5) * 1.2),
+                    pos: zone.center + front * (ahead - rank * 1.2) + flank * ((file - 9.5) * 1.2),
                     stands: false,
                     troop,
                     order: Some(Order::Advance),

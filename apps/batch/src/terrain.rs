@@ -98,7 +98,7 @@ pub(crate) fn terrain_report(
         });
         done.extend(results);
     }
-    for archetype in ARCHETYPES {
+    for archetype in ARCHETYPES.iter() {
         let mut take = |commanded: bool| {
             done.iter()
                 .position(|(name, arm_commanded, _)| {
@@ -272,7 +272,13 @@ fn archetype_scenario(
         [(Side::Blue, deploy_a), (Side::Red, deploy_b)]
     };
     for (side, zone) in zones {
-        let front = if zone.center.x <= 0.0 { 1.0 } else { -1.0 };
+        let other = if side == Side::Blue {
+            zones[1].1.center
+        } else {
+            zones[0].1.center
+        };
+        let front = (other - zone.center).normalize_or_zero();
+        let flank = Vec2::new(-front.y, front.x);
         for (troop, count, ahead) in [
             (TroopKind::Shield, 4, 2.0),
             (TroopKind::Warrior, 12, -1.0),
@@ -284,7 +290,8 @@ fn archetype_scenario(
                     level: 3,
                     ai_skill: 0.5,
                     pos: zone.center
-                        + Vec2::new(front * ahead, (i as f32 - (count - 1) as f32 / 2.0) * 1.2),
+                        + front * ahead
+                        + flank * ((i as f32 - (count - 1) as f32 / 2.0) * 1.2),
                     stands: false,
                     troop,
                     order: Some(Order::Hold),
@@ -358,14 +365,11 @@ fn face_opposing_deployment(world: &mut World) {
             Side::Blue => red - blue,
             Side::Red => blue - red,
         };
-        let facing = if toward.x > 0.0 {
-            Vec2::X
-        } else if toward.x < 0.0 {
-            Vec2::NEG_X
-        } else {
+        let facing = toward.normalize_or_zero();
+        if facing == Vec2::ZERO {
             continue;
-        };
-        if anchor.facing.dot(facing) < 0.0 {
+        }
+        if anchor.facing.dot(facing) < 0.99 {
             placed |= world.place_squad_before_battle(id, Anchor { facing, ..anchor });
         }
     }

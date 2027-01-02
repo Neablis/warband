@@ -13,7 +13,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use bevy::prelude::Vec2;
-use sim::battlefield::{BattlefieldSpec, RiverSpec, generate};
+use sim::battlefield::{BattlefieldSpec, RiverCourse, RiverSpec, generate};
 use sim::terrain::TerrainKind;
 use sim::tuning::TerrainTuning;
 use view::draw::canopy::{CanopyFade, canopy_alphas, fade_stride};
@@ -109,6 +109,7 @@ fn main() -> Result<(), String> {
                 ford: false,
                 width_metres: 6.0,
                 bridges: 0,
+                course: RiverCourse::Seed,
             }),
             forest_density: 0.12,
             road: true,

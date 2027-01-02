@@ -62,6 +62,8 @@ pub(super) fn generate_hand(
         deploy_a,
         deploy_b,
         objective,
+        river_course: None,
+        placed_blocks: Vec::new(),
         report: GenerationReport::default(),
     })
 }

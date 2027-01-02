@@ -26,13 +26,32 @@
 //! parallel river-and-ridge and a biome transition, the sheet
 //! the seed-placed layout is judged by.
 //!
+//! `river-courses` renders the pinned courses — east–west, the
+//! bend in from the top and out the right, to forest, to lake —
+//! beside a seed-chosen north–south and the pinned north–south,
+//! companies in their deploy zones and the objective ringed, the
+//! sheet the course layouts are judged by.
+//!
+//! `landscape-blocks` renders every catalogue block dropped on
+//! a plain field, then the combinations: plain against walled
+//! town, walled town with a wizard tower, the lumberjack camp
+//! in forest, the walled village gate, the castle courtyard,
+//! and one village block across biomes and seeds so rotation,
+//! mirroring and house-sprite variants can be judged. Its last
+//! panel is a night-palette preview of the walled-town combo —
+//! a colour shift of the same pixels, labelled as such in the
+//! printed panel order; nighttime is metadata for later
+//! lighting work and no lighting rule stands behind it.
+//!
 //! The sandbox `--shot` camera sits on the player's squad, so
 //! this sheet is the whole-field picture Mitchell judges the
 //! archetypes by; the sandbox shot is the in-game view.
 
 use std::io::Write;
 
-use sim::battlefield::{ARCHETYPES, BattlefieldSpec, Biome, RiverSpec, generate};
+use sim::battlefield::{
+    ARCHETYPES, BLOCKS, BattlefieldSpec, Biome, RiverCourse, RiverSpec, generate,
+};
 use sim::fighter::Side;
 use sim::terrain::TerrainKind as Kind;
 use sim::troops::TroopKind;
@@ -163,6 +182,7 @@ fn field() -> (Vec<Kind>, Vec<i8>) {
     (tiles, heights)
 }
 
+#[derive(Clone)]
 struct Sheet {
     width: usize,
     height: usize,
@@ -259,6 +279,14 @@ fn archetype_to_sheet(name: &str) -> Result<Sheet, Box<dyn std::error::Error>> {
 fn spec_to_sheet(spec: &BattlefieldSpec) -> Result<Sheet, Box<dyn std::error::Error>> {
     let field = generate(spec, &TerrainTuning::default())
         .map_err(|e| format!("spec does not generate: {e:?}"))?;
+    field_to_sheet(&field)
+}
+
+/// One generated field whole, already rolled: the river-courses
+/// sheet renders the exact roll it inspected for its course.
+fn field_to_sheet(
+    field: &sim::battlefield::GeneratedBattlefield,
+) -> Result<Sheet, Box<dyn std::error::Error>> {
     let terrain = &field.terrain;
     let (w, h) = terrain.dims();
     let mut sheet = Sheet {
@@ -350,8 +378,8 @@ fn spec_to_sheet(spec: &BattlefieldSpec) -> Result<Sheet, Box<dyn std::error::Er
             }
         }
     }
-    draw_companies(&mut sheet, &field);
-    archetype_canopy(&mut sheet, &field);
+    draw_companies(&mut sheet, field);
+    archetype_canopy(&mut sheet, field);
     Ok(sheet)
 }
 
@@ -378,7 +406,17 @@ fn locales_sheet(path: &str) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Sheets in a two-column contact grid with dark gutters.
 fn grid_sheet(sheets: Vec<Sheet>, path: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let cols = 2usize;
+    grid_sheet_cols(sheets, path, 2)
+}
+
+/// Sheets in a contact grid of `cols` columns with dark
+/// gutters; the landscape catalogue needs more columns than
+/// the archetype sheets or it runs off the page.
+fn grid_sheet_cols(
+    sheets: Vec<Sheet>,
+    path: &str,
+    cols: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
     let gutter = PX / 2;
     let cell_w = sheets.iter().map(|s| s.width).max().unwrap_or(0);
     let rows = sheets.len().div_ceil(cols);
@@ -452,6 +490,215 @@ fn asymmetry_sheet(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     grid_sheet(sheets, path)
 }
 
+/// The river courses: pinned east–west, bend, to-forest and
+/// to-lake fields, then a seed-chosen north–south (the first
+/// seed whose roll the generator reports as north–south, so
+/// the panel is the seed's choice and not a pin in disguise)
+/// and the pinned north–south the shipped scenarios keep.
+/// Companies stand in the deploy zones facing each other and
+/// the objective is ringed, as on every generated sheet; the
+/// panel order and each roll's reported course print, since
+/// the sheet itself carries no labels.
+fn river_courses_sheet(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let pinned = |course: RiverCourse, forest_density: f32| BattlefieldSpec {
+        seed: 7,
+        river: Some(RiverSpec {
+            course,
+            ..RiverSpec::default()
+        }),
+        forest_density,
+        road: true,
+        ..BattlefieldSpec::default()
+    };
+    let mut panels: Vec<(&str, BattlefieldSpec)> = vec![
+        ("east-west (pinned)", pinned(RiverCourse::EastWest, 0.12)),
+        ("bend (pinned)", pinned(RiverCourse::Bend, 0.12)),
+        ("to forest (pinned)", pinned(RiverCourse::ToForest, 0.35)),
+        ("to lake (pinned)", pinned(RiverCourse::ToLake, 0.12)),
+    ];
+    // The seed panel: search seeds for a north–south roll
+    // rather than assuming a seed's course, which is the
+    // generator's to change.
+    let seed_spec = (0..512u64)
+        .map(|seed| BattlefieldSpec {
+            seed,
+            river: Some(RiverSpec {
+                course: RiverCourse::Seed,
+                ..RiverSpec::default()
+            }),
+            forest_density: 0.12,
+            road: true,
+            ..BattlefieldSpec::default()
+        })
+        .find(|spec| {
+            generate(spec, &TerrainTuning::default())
+                .is_ok_and(|field| field.river_course == Some(RiverCourse::NorthSouth))
+        })
+        .ok_or("no seed in 0..512 rolled a north-south river")?;
+    println!("seed panel: seed {} rolled north-south", seed_spec.seed);
+    panels.push(("north-south (seed-chosen)", seed_spec));
+    panels.push((
+        "north-south (pinned)",
+        pinned(RiverCourse::NorthSouth, 0.12),
+    ));
+    let mut sheets = Vec::new();
+    for (label, spec) in &panels {
+        let field = generate(spec, &TerrainTuning::default())
+            .map_err(|e| format!("{label} does not generate: {e:?}"))?;
+        println!(
+            "{label}: course {:?}, deploy {:?} to {:?}, objective {:?}",
+            field.river_course, field.deploy_a.center, field.deploy_b.center, field.objective
+        );
+        sheets.push(field_to_sheet(&field)?);
+    }
+    grid_sheet(sheets, path)
+}
+
+/// The catalogue name of the first block whose name carries
+/// `needle`, so the combo panels ask for the lumberjack camp
+/// or the wizard tower by what they are, not by a spelling
+/// this sheet would have to keep in step with the catalogue.
+fn block_named(needle: &str) -> Option<String> {
+    BLOCKS
+        .iter()
+        .find(|block| block.name.to_lowercase().contains(needle))
+        .map(|block| block.name.to_owned())
+}
+
+/// The landscape blocks: every catalogue piece on plain
+/// ground, then the combinations a player would meet — plain
+/// against walled town, the walled town with a wizard tower
+/// dropped in, the original combos in their country, and one
+/// village block across biomes and seeds for the rotated,
+/// mirrored and re-roofed variants. Panel order and each
+/// roll's placed blocks print, since the sheet carries no
+/// labels. The last panel is the walled-town combo under a
+/// night palette: the same pixels colour-shifted, a preview
+/// of a mood and nothing more — no lighting rule, no vision
+/// change, until the lighting milestone says so.
+fn landscape_blocks_sheet(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let base = |seed: u64, biome: Biome| BattlefieldSpec {
+        seed,
+        size: (64.0, 64.0),
+        biome,
+        road: true,
+        ..BattlefieldSpec::default()
+    };
+    let with_block = |mut spec: BattlefieldSpec, block: &Option<String>| {
+        if let Some(name) = block {
+            spec.landscape_blocks = vec![name.clone()];
+        }
+        spec
+    };
+    let mut panels: Vec<(String, BattlefieldSpec)> = Vec::new();
+    // The catalogue, piece by piece on plain ground.
+    for block in BLOCKS {
+        let mut spec = base(7, Biome::Grassland);
+        spec.road = false;
+        spec.landscape_blocks = vec![block.name.to_owned()];
+        panels.push((format!("catalogue: {}", block.name), spec));
+    }
+    let wizard = block_named("wizard");
+    let lumberjack = block_named("lumberjack");
+    let village = block_named("village");
+    let castle = block_named("castle");
+    for (what, found) in [
+        ("wizard tower", &wizard),
+        ("lumberjack camp", &lumberjack),
+        ("walled village gate", &village),
+        ("castle courtyard", &castle),
+    ] {
+        if found.is_none() {
+            println!("landscape-blocks: no catalogue block for {what}; panel skipped");
+        }
+    }
+    // Plain against combo: the same seed, the town and walls
+    // asked for, then the tower dropped into it.
+    panels.push(("plain grassland".into(), base(7, Biome::Grassland)));
+    let mut walled_town = base(7, Biome::Grassland);
+    walled_town.town = 0.6;
+    walled_town.walls = true;
+    panels.push(("walled town, no block".into(), walled_town.clone()));
+    panels.push((
+        "walled town + wizard tower".into(),
+        with_block(walled_town, &wizard),
+    ));
+    // The original combos in their country.
+    let mut camp = base(7, Biome::Forest);
+    camp.forest_density = 0.35;
+    panels.push((
+        "lumberjack camp in forest".into(),
+        with_block(camp, &lumberjack),
+    ));
+    let mut gate = base(7, Biome::Grassland);
+    gate.town = 0.35;
+    gate.walls = true;
+    panels.push(("walled village gate".into(), with_block(gate, &village)));
+    let mut courtyard = base(7, Biome::Grassland);
+    courtyard.mountain = 0.3;
+    panels.push(("castle courtyard".into(), with_block(courtyard, &castle)));
+    // One village block across biomes and seeds: rotation,
+    // mirroring and the house variants (roof, material,
+    // facade, door and windows by biome, block and seed) are
+    // judged here, houses against each country's ground.
+    for (seed, biome) in [
+        (11, Biome::Grassland),
+        (23, Biome::Desert),
+        (37, Biome::Snowfield),
+        (53, Biome::Coast),
+        (71, Biome::Marshland),
+        (97, Biome::Volcanic),
+    ] {
+        panels.push((
+            format!("village block, {} seed {seed}", biome.name()),
+            with_block(base(seed, biome), &village),
+        ));
+    }
+    // The tower at other seeds: the same piece turned and
+    // mirrored by the roll.
+    for seed in [11, 23, 37] {
+        panels.push((
+            format!("wizard tower, seed {seed}"),
+            with_block(base(seed, Biome::Grassland), &wizard),
+        ));
+    }
+    let mut sheets = Vec::new();
+    let mut night = None;
+    for (label, spec) in &panels {
+        let field = generate(spec, &TerrainTuning::default())
+            .map_err(|e| format!("{label} does not generate: {e:?}"))?;
+        println!("{label}: placed {:?}", field.placed_blocks);
+        let sheet = field_to_sheet(&field)?;
+        if label == "walled town + wizard tower" {
+            night = Some(night_palette(&sheet));
+        }
+        sheets.push(sheet);
+    }
+    if let Some(sheet) = night {
+        println!(
+            "night palette preview of walled town + wizard tower \
+             (palette only, no lighting rules)"
+        );
+        sheets.push(sheet);
+    }
+    grid_sheet_cols(sheets, path, 4)
+}
+
+/// A sheet under a night palette: the same pixels darkened
+/// and blued. A preview for later lighting work, which is
+/// note and metadata for now; nothing in the fight reads it.
+fn night_palette(sheet: &Sheet) -> Sheet {
+    let mut night = sheet.clone();
+    for pixel in &mut night.pixels {
+        *pixel = [
+            (u32::from(pixel[0]) * 35 / 100) as u8,
+            (u32::from(pixel[1]) * 42 / 100) as u8,
+            ((u32::from(pixel[2]) * 68 / 100) + 18).min(255) as u8,
+        ];
+    }
+    night
+}
+
 /// Canopy over a generated field's companies, faded where they
 /// stand, as the game draws it.
 fn archetype_canopy(sheet: &mut Sheet, field: &sim::battlefield::GeneratedBattlefield) {
@@ -505,8 +752,20 @@ fn draw_companies(sheet: &mut Sheet, field: &sim::battlefield::GeneratedBattlefi
             sheet_height - ((pos.y - terrain.origin().y) * scale) as i32,
         )
     };
-    for (side, zone) in [(Side::Blue, field.deploy_a), (Side::Red, field.deploy_b)] {
-        let front = if zone.center.x <= 0.0 { 1.0 } else { -1.0 };
+    for (side, zone, enemy) in [
+        (Side::Blue, field.deploy_a, field.deploy_b),
+        (Side::Red, field.deploy_b, field.deploy_a),
+    ] {
+        // The echelon rotates with the deploy axis: shields
+        // toward the enemy zone, files across it, whatever
+        // course the river took between them.
+        let facing = (enemy.center - zone.center).normalize_or_zero();
+        let facing = if facing == glam::Vec2::ZERO {
+            glam::Vec2::X
+        } else {
+            facing
+        };
+        let across = glam::Vec2::new(-facing.y, facing.x);
         for (troop, count, ahead) in [
             (TroopKind::Shield, 4, 2.0),
             (TroopKind::Warrior, 8, -1.0),
@@ -514,7 +773,8 @@ fn draw_companies(sheet: &mut Sheet, field: &sim::battlefield::GeneratedBattlefi
         ] {
             for i in 0..count {
                 let pos = zone.center
-                    + glam::Vec2::new(front * ahead, (i as f32 - (count - 1) as f32 / 2.0) * 1.2);
+                    + facing * ahead
+                    + across * ((i as f32 - (count - 1) as f32 / 2.0) * 1.2);
                 let (feet_x, feet_y) = px_of(pos);
                 sheet.blit(
                     &figure::shadow(side),
@@ -955,6 +1215,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // moment it exists; until then the hand-painted field of
     // that place stands in.
     match first.as_deref() {
+        Some("landscape-blocks") => {
+            let path = args.next().unwrap_or_else(|| "landscape-blocks.ppm".into());
+            return landscape_blocks_sheet(&path);
+        }
+        Some("river-courses") => {
+            let path = args.next().unwrap_or_else(|| "river-courses.ppm".into());
+            return river_courses_sheet(&path);
+        }
         Some("asymmetry") => {
             let path = args.next().unwrap_or_else(|| "asymmetry.ppm".into());
             return asymmetry_sheet(&path);

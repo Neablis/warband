@@ -117,17 +117,29 @@ fn validity(
         }
     }
     if spec.road {
+        // The road through the objective reaches both deployments
+        // and two different edges, whichever sides the river's
+        // course put the armies on.
         let road = |kind: TerrainKind| matches!(kind, TerrainKind::Road | TerrainKind::Bridge);
-        let west =
-            (0..height).find(|&y| road(field.terrain.at_tile(0, y).unwrap_or(TerrainKind::Grass)));
-        let Some(west_y) = west else {
-            return Err("road does not enter at the west edge".into());
-        };
-        let reached = flood(field, (0, west_y), road);
-        let exits = (0..height).any(|y| reached[y * width + (width - 1)]);
         let (ox, oy) = tile_of(field, field.objective)?;
-        if !exits && !reached[oy * width + ox] {
-            return Err("road connects neither edge to edge nor edge to objective".into());
+        if !road(field.terrain.at_tile(ox, oy).unwrap_or(TerrainKind::Grass)) {
+            return Err("objective is not on the road".into());
+        }
+        let reached = flood(field, (ox, oy), road);
+        let edges = [
+            (0..width).any(|x| reached[(height - 1) * width + x]),
+            (0..height).any(|y| reached[y * width + width - 1]),
+            (0..width).any(|x| reached[x]),
+            (0..height).any(|y| reached[y * width]),
+        ];
+        if edges.iter().filter(|edge| **edge).count() < 2 {
+            return Err(format!("road reaches fewer than two edges: {edges:?}"));
+        }
+        for (name, zone) in [("deploy_a", field.deploy_a), ("deploy_b", field.deploy_b)] {
+            let (x, y) = tile_of(field, zone.center)?;
+            if !reached[y * width + x] {
+                return Err(format!("{name} is not on the road network"));
+            }
         }
     }
     Ok(())
@@ -208,7 +220,7 @@ fn the_road_winds_from_edge_to_feature() {
 #[test]
 fn generation_is_deterministic_from_seed_and_spec() {
     let rows = TerrainTuning::default();
-    for archetype in ARCHETYPES {
+    for archetype in ARCHETYPES.iter() {
         let spec = archetype.spec(42);
         let one = generate(&spec, &rows).expect("it generates");
         let two = generate(&spec, &rows).expect("it generates");
@@ -302,6 +314,7 @@ fn combined_features_still_generate_a_valid_field() {
                 ford: true,
                 width_metres: 8.0,
                 bridges: 0,
+                ..RiverSpec::default()
             }),
             mountain: 0.7,
             forest_density: 0.35,
@@ -336,6 +349,7 @@ fn an_uncrossable_river_is_a_named_failure_not_a_hang() {
             ford: false,
             width_metres: 6.0,
             bridges: 0,
+            ..RiverSpec::default()
         }),
         ..BattlefieldSpec::default()
     };
@@ -364,7 +378,7 @@ fn dynamic_size_fits_the_armies_and_archetypes_scale() {
     );
     // Every archetype generates valid at skirmish, company and
     // host sizes: attributes scale, they are not painted for 80m.
-    for archetype in ARCHETYPES {
+    for archetype in ARCHETYPES.iter() {
         for total in [16usize, 72, 500] {
             let spec = archetype.spec_for(11, total, 6.0);
             generate(&spec, &rows).unwrap_or_else(|why| {

@@ -16,15 +16,18 @@ use glam::Vec2;
 
 mod anchors;
 mod ask;
+mod blocks;
+mod course;
 
 use super::locale::Layout;
-use super::{BattlefieldSpec, DeployZone};
+use super::{BattlefieldSpec, DeployZone, PlacedBlock, RiverCourse};
 use crate::dice::Dice;
 use crate::terrain::{Terrain, TerrainKind};
 use crate::tuning::TerrainTuning;
 pub(super) use anchors::Anchors;
 use anchors::anchors;
 pub(super) use ask::Ask;
+pub(super) use course::{Terminal, TerminalKind};
 
 /// One painted roll, before validity judges it.
 pub(super) struct Painted {
@@ -32,6 +35,8 @@ pub(super) struct Painted {
     pub deploy_a: DeployZone,
     pub deploy_b: DeployZone,
     pub objective: Vec2,
+    pub river_course: Option<RiverCourse>,
+    pub placed_blocks: Vec<PlacedBlock>,
 }
 
 /// The tile canvas features paint on.
@@ -184,6 +189,176 @@ impl CentreLine {
     }
 }
 
+/// A feature's course as a polyline in tile coordinates (a tile
+/// centre is at half-integers): a river bending out a side, a ridge
+/// running beside it. Crossings and passes stand at a share `u`
+/// along its length, so the same placement rolls work whichever
+/// way the course runs; painting brushes by distance to the line,
+/// so width is measured across the course, not across the grid.
+pub(super) struct Path {
+    points: Vec<(f32, f32)>,
+    /// Cumulative length at each point.
+    lengths: Vec<f32>,
+    total: f32,
+}
+
+impl Path {
+    pub(super) fn empty() -> Path {
+        Path {
+            points: Vec::new(),
+            lengths: Vec::new(),
+            total: 0.0,
+        }
+    }
+
+    pub(super) fn new(points: Vec<(f32, f32)>) -> Path {
+        let mut lengths = Vec::with_capacity(points.len());
+        let mut total = 0.0;
+        for pair in points.windows(2) {
+            lengths.push(total);
+            total += dist(pair[0], pair[1]);
+        }
+        lengths.push(total);
+        Path {
+            points,
+            lengths,
+            total,
+        }
+    }
+
+    pub(super) fn length(&self) -> f32 {
+        self.total
+    }
+
+    /// The point a share `u` (0 to 1) along the course.
+    pub(super) fn point_at(&self, u: f32) -> (f32, f32) {
+        if self.points.is_empty() {
+            return (0.0, 0.0);
+        }
+        let want = u.clamp(0.0, 1.0) * self.total;
+        let i = self
+            .lengths
+            .partition_point(|length| *length < want)
+            .saturating_sub(1)
+            .min(self.points.len() - 2);
+        let span = self.lengths[i + 1] - self.lengths[i];
+        let t = if span > 0.0 {
+            (want - self.lengths[i]) / span
+        } else {
+            0.0
+        };
+        (
+            lerp(self.points[i].0, self.points[i + 1].0, t),
+            lerp(self.points[i].1, self.points[i + 1].1, t),
+        )
+    }
+
+    /// The direction of travel a share `u` along the course,
+    /// smoothed over the neighbouring stretch so a crossing near
+    /// a bend still squares itself to the water.
+    pub(super) fn tangent_at(&self, u: f32) -> (f32, f32) {
+        let back = self.point_at(u - 0.03);
+        let ahead = self.point_at(u + 0.03);
+        let (dx, dy) = (ahead.0 - back.0, ahead.1 - back.1);
+        let length = (dx * dx + dy * dy).sqrt();
+        if length > 0.0 {
+            (dx / length, dy / length)
+        } else {
+            (0.0, 1.0)
+        }
+    }
+
+    /// Distance from a place to the course, and the nearest point.
+    pub(super) fn nearest(&self, at: (f32, f32)) -> (f32, (f32, f32)) {
+        let mut best = (f32::INFINITY, at);
+        for pair in self.points.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            let span = dx * dx + dy * dy;
+            let t = if span > 0.0 {
+                (((at.0 - a.0) * dx + (at.1 - a.1) * dy) / span).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let near = (a.0 + dx * t, a.1 + dy * t);
+            let distance = dist(at, near);
+            if distance < best.0 {
+                best = (distance, near);
+            }
+        }
+        best
+    }
+
+    /// Whether the straight stretch `a` to `b` crosses the course.
+    pub(super) fn crosses_segment(&self, a: (f32, f32), b: (f32, f32)) -> bool {
+        self.points
+            .windows(2)
+            .any(|pair| segments_cross(a, b, pair[0], pair[1]))
+    }
+
+    /// The course's extent: west, east, south, north.
+    pub(super) fn bounds(&self) -> (f32, f32, f32, f32) {
+        self.points.iter().fold(
+            (
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+            ),
+            |(west, east, south, north), point| {
+                (
+                    west.min(point.0),
+                    east.max(point.0),
+                    south.min(point.1),
+                    north.max(point.1),
+                )
+            },
+        )
+    }
+
+    /// Every tile's distance to the course, capped at `cap`:
+    /// samples every half tile brush a disc, so a painter reads
+    /// width across the course in one pass over the grid.
+    pub(super) fn distance_grid(&self, width: usize, height: usize, cap: f32) -> Vec<f32> {
+        let mut grid = vec![cap; width * height];
+        if self.points.is_empty() {
+            return grid;
+        }
+        let steps = (self.total * 2.0).ceil().max(1.0) as usize;
+        let reach = cap.ceil() as i32;
+        for step in 0..=steps {
+            let (cx, cy) = self.point_at(step as f32 / steps as f32);
+            for y in cy.floor() as i32 - reach..=cy.floor() as i32 + reach {
+                for x in cx.floor() as i32 - reach..=cx.floor() as i32 + reach {
+                    if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+                        continue;
+                    }
+                    let distance = dist((x as f32 + 0.5, y as f32 + 0.5), (cx, cy));
+                    let cell = &mut grid[y as usize * width + x as usize];
+                    if distance < *cell {
+                        *cell = distance;
+                    }
+                }
+            }
+        }
+        grid
+    }
+}
+
+fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn segments_cross(a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32)) -> bool {
+    let side = |p: (f32, f32), q: (f32, f32), r: (f32, f32)| {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    };
+    let (s1, s2) = (side(a, b, c), side(a, b, d));
+    let (s3, s4) = (side(c, d, a), side(c, d, b));
+    s1 * s2 < 0.0 && s3 * s4 < 0.0
+}
+
 /// Tiles a brushed path covers: samples along each segment, bowed
 /// sideways between waypoints so a road or corridor winds, with the
 /// brush radius deciding its width. Waypoints themselves are exact,
@@ -251,9 +426,13 @@ pub(super) fn paint(spec: &BattlefieldSpec, rows: &TerrainTuning, seed: u64) -> 
     let mut anchors = anchors(rows, &ask, width, height, &mut dice);
     paint_features(&mut canvas, &mut dice, &ask, &mut anchors);
     super::finish::fill_sealed_pockets(&mut canvas, rows, &anchors, ask.interior);
+    // Landscape blocks stand on the finished ground, clear of the
+    // road's route; the road then runs, and entrances join it.
+    let placement = blocks::place(&mut canvas, &mut dice, &ask, &anchors, spec, rows);
     if ask.road {
         super::finish::road(&mut canvas, &mut dice, &anchors, ask.town > 0.03);
     }
+    blocks::connect_entrances(&mut canvas, &placement.entrances, anchors.objective, rows);
     super::finish::clear_spawn(&mut canvas, anchors.deploy_a, &ask);
     super::finish::clear_spawn(&mut canvas, anchors.deploy_b, &ask);
     super::finish::clear_objective(&mut canvas, anchors.objective, &ask);
@@ -280,6 +459,8 @@ pub(super) fn paint(spec: &BattlefieldSpec, rows: &TerrainTuning, seed: u64) -> 
             radius,
         },
         objective: place(anchors.objective),
+        river_course: anchors.course,
+        placed_blocks: placement.placed,
     }
 }
 
@@ -327,8 +508,8 @@ fn paint_features(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &mut
             super::features::mountain(
                 canvas,
                 dice,
-                &anchors.ridge_line,
-                anchors.pass_y,
+                &anchors.ridge_path,
+                anchors.pass_u,
                 ask.mountain,
                 ask.floor,
             );
@@ -355,18 +536,24 @@ fn paint_features(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &mut
         }
     }
     if let Some(river) = &ask.river {
+        // The grove or lake the course ends in first, so the river
+        // cuts into it and the crossings restore their decks over
+        // its rim.
+        if let Some(terminal) = &anchors.terminal {
+            super::features::terminal(canvas, terminal, ask);
+        }
         super::features::river_paint(
             canvas,
-            &anchors.river_line,
+            &anchors.river_path,
             anchors.river_half,
             ask.interior,
         );
         if river.bridge {
-            for &bridge_y in &anchors.bridge_ys {
+            for &bridge_u in &anchors.bridge_us {
                 super::features::crossing(
                     canvas,
-                    &anchors.river_line,
-                    bridge_y,
+                    &anchors.river_path,
+                    bridge_u,
                     anchors.river_half,
                     TerrainKind::Bridge,
                     2,
@@ -377,8 +564,8 @@ fn paint_features(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &mut
         if river.ford {
             super::features::crossing(
                 canvas,
-                &anchors.river_line,
-                anchors.ford_y,
+                &anchors.river_path,
+                anchors.ford_u,
                 anchors.river_half,
                 TerrainKind::Shallow,
                 3,

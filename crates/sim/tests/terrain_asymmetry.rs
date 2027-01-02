@@ -6,7 +6,7 @@
 //! symmetry cannot hide behind one lucky roll.
 
 use sim::battlefield::{
-    BattlefieldSpec, Biome, GeneratedBattlefield, RiverSpec, archetype, generate,
+    BattlefieldSpec, Biome, GeneratedBattlefield, RiverCourse, RiverSpec, archetype, generate,
 };
 use sim::terrain::TerrainKind;
 use sim::tuning::TerrainTuning;
@@ -44,6 +44,13 @@ fn row_bands(field: &GeneratedBattlefield, kind: TerrainKind) -> Vec<(usize, usi
     bands
 }
 
+fn north_south() -> RiverSpec {
+    RiverSpec {
+        course: RiverCourse::NorthSouth,
+        ..RiverSpec::default()
+    }
+}
+
 #[expect(clippy::expect_used, reason = "a test helper")]
 fn river_field(seed: u64, river: RiverSpec) -> GeneratedBattlefield {
     let spec = BattlefieldSpec {
@@ -60,7 +67,7 @@ fn the_river_holds_the_west_or_the_east_by_seed() {
     let shares: Vec<f32> = (0..40u64)
         .map(|seed| {
             mean_x_share(
-                &river_field(seed * 7919 + 1, RiverSpec::default()),
+                &river_field(seed * 7919 + 1, north_south()),
                 TerrainKind::Deep,
             )
             .expect("deep water")
@@ -78,7 +85,7 @@ fn the_river_holds_the_west_or_the_east_by_seed() {
 fn bridges_stand_at_the_top_the_bottom_or_both() {
     let (mut top, mut bottom, mut two) = (0, 0, 0);
     for seed in 0..60u64 {
-        let field = river_field(seed * 104729 + 3, RiverSpec::default());
+        let field = river_field(seed * 104729 + 3, north_south());
         let (_, height) = field.terrain.dims();
         let bands = row_bands(&field, TerrainKind::Bridge);
         // The road may add bridge tiles where it crosses; bands
@@ -93,7 +100,7 @@ fn bridges_stand_at_the_top_the_bottom_or_both() {
         }
         let spec = BattlefieldSpec {
             seed: seed * 104729 + 3,
-            river: Some(RiverSpec::default()),
+            river: Some(north_south()),
             ..BattlefieldSpec::default()
         };
         let plain = generate(&spec, &TerrainTuning::default()).expect("generates");
@@ -114,7 +121,7 @@ fn the_spec_can_pin_the_bridge_count() {
                 seed: seed * 31 + 7,
                 river: Some(RiverSpec {
                     bridges,
-                    ..RiverSpec::default()
+                    ..north_south()
                 }),
                 ..BattlefieldSpec::default()
             };
@@ -158,7 +165,7 @@ fn a_river_runs_parallel_beside_a_ridge_not_through_it() {
     for seed in 0..30u64 {
         let spec = BattlefieldSpec {
             seed: seed * 8191 + 11,
-            river: Some(RiverSpec::default()),
+            river: Some(north_south()),
             mountain: 0.8,
             ..BattlefieldSpec::default()
         };

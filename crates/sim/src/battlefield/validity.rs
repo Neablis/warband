@@ -113,21 +113,22 @@ pub(super) fn rejections(
             (river.bridge, TerrainKind::Bridge),
             (river.ford, TerrainKind::Shallow),
         ] {
-            if asked {
-                let rows_used = (0..height)
-                    .filter(|&y| (0..width).any(|x| terrain.at_tile(x, y) == Some(kind)))
-                    .count();
-                if rows_used == 0 {
-                    push(RejectionReason::NoCrossing);
-                } else if rows_used < 2 {
+            if asked && !crossing_usable(terrain, kind) {
+                // Present but a thread is too narrow; absent is no
+                // crossing at all. Judged by component shape, not
+                // rows, so a deck across an east–west river counts
+                // the same as one across a north–south river.
+                if terrain.tiles().contains(&kind) {
                     push(RejectionReason::CrossingTooNarrow);
+                } else {
+                    push(RejectionReason::NoCrossing);
                 }
             }
         }
     }
 
     if (spec.road || recipe.as_ref().is_some_and(|recipe| recipe.road))
-        && !road_connected(terrain, objective)
+        && !road_connected(terrain, deploy_a, deploy_b, objective)
     {
         push(RejectionReason::RoadDisconnected);
     }
@@ -143,10 +144,54 @@ pub(super) fn rejections(
     reasons
 }
 
+/// A usable crossing of one kind: a connected deck at least two
+/// tiles wide in both directions of its bounding box, whichever
+/// way the river runs. A ford the road has cut in two still
+/// counts by its total shallow ground.
+fn crossing_usable(terrain: &Terrain, kind: TerrainKind) -> bool {
+    let (width, height) = terrain.dims();
+    let mut seen = vec![false; width * height];
+    let mut total = 0usize;
+    for y in 0..height {
+        for x in 0..width {
+            if seen[y * width + x] || terrain.at_tile(x, y) != Some(kind) {
+                continue;
+            }
+            let (mut count, mut queue) = (0usize, VecDeque::from([(x, y)]));
+            let (mut west, mut east, mut south, mut north) = (x, x, y, y);
+            seen[y * width + x] = true;
+            while let Some((cx, cy)) = queue.pop_front() {
+                count += 1;
+                west = west.min(cx);
+                east = east.max(cx);
+                south = south.min(cy);
+                north = north.max(cy);
+                for (nx, ny) in neighbours(cx, cy, width, height) {
+                    if !seen[ny * width + nx] && terrain.at_tile(nx, ny) == Some(kind) {
+                        seen[ny * width + nx] = true;
+                        queue.push_back((nx, ny));
+                    }
+                }
+            }
+            total += count;
+            if count >= 4 && east - west >= 1 && north - south >= 1 {
+                return true;
+            }
+        }
+    }
+    kind == TerrainKind::Shallow && total >= 6
+}
+
 /// Road connectivity: the road network (road and bridge tiles)
-/// enters at the west edge and reaches the east edge or the
-/// objective it was routed to.
-fn road_connected(terrain: &Terrain, objective: Vec2) -> bool {
+/// through the objective reaches both deployments and at least
+/// two different field edges — in one side and out another,
+/// whichever sides the course put the armies on.
+fn road_connected(
+    terrain: &Terrain,
+    deploy_a: DeployZone,
+    deploy_b: DeployZone,
+    objective: Vec2,
+) -> bool {
     let (width, height) = terrain.dims();
     let on_road = |x: usize, y: usize| {
         matches!(
@@ -154,14 +199,15 @@ fn road_connected(terrain: &Terrain, objective: Vec2) -> bool {
             Some(TerrainKind::Road | TerrainKind::Bridge)
         )
     };
-    let mut seen = vec![false; width * height];
-    let mut queue = VecDeque::new();
-    for y in 0..height {
-        if on_road(0, y) {
-            seen[y * width] = true;
-            queue.push_back((0, y));
-        }
+    let Some(start) = terrain.tile_at(objective) else {
+        return false;
+    };
+    if !on_road(start.0, start.1) {
+        return false;
     }
+    let mut seen = vec![false; width * height];
+    let mut queue = VecDeque::from([start]);
+    seen[start.1 * width + start.0] = true;
     while let Some((x, y)) = queue.pop_front() {
         for (nx, ny) in neighbours(x, y, width, height) {
             if !seen[ny * width + nx] && on_road(nx, ny) {
@@ -170,11 +216,18 @@ fn road_connected(terrain: &Terrain, objective: Vec2) -> bool {
             }
         }
     }
-    let exits = (0..height).any(|y| seen[y * width + (width - 1)]);
-    let at_objective = terrain
-        .tile_at(objective)
-        .is_some_and(|(x, y)| seen[y * width + x]);
-    exits || at_objective
+    let edges = [
+        (0..width).any(|x| seen[(height - 1) * width + x]),
+        (0..height).any(|y| seen[y * width + width - 1]),
+        (0..width).any(|x| seen[x]),
+        (0..height).any(|y| seen[y * width]),
+    ];
+    let covers = |zone: DeployZone| {
+        terrain
+            .tile_at(zone.center)
+            .is_some_and(|(x, y)| seen[y * width + x])
+    };
+    edges.iter().filter(|edge| **edge).count() >= 2 && covers(deploy_a) && covers(deploy_b)
 }
 
 /// Passable tiles reachable from `start` (all false without one).
@@ -278,6 +331,7 @@ mod tests {
                 ford: false,
                 width_metres: 2.0,
                 bridges: 0,
+                course: super::super::RiverCourse::NorthSouth,
             }),
             road: true,
             ..BattlefieldSpec::default()
