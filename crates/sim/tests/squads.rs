@@ -1,6 +1,9 @@
 //! Squads at spawn: who joins whom, and what each squad is called.
 
+use glam::Vec2;
+use sim::ai::{Mind, decide};
 use sim::company::{Squad, SquadOrder};
+use sim::execution::bow_target_shootable;
 use sim::fighter::Side;
 use sim::scenario_file::ScenarioFile;
 use sim::troops::TroopKind;
@@ -214,4 +217,57 @@ fn a_squads_name_is_not_in_the_state_hash() {
         assert!(world.issue_squad_order(id, SquadOrder::FallBack));
     }
     assert_eq!(one.state_hash(), two.state_hash());
+}
+
+/// Two bow squads of one side, only the second told to fire anyway. Each bow
+/// has a friend in its lane and an enemy near enough that only a flat shot
+/// is on offer.
+#[test]
+fn fire_anyway_is_asked_of_the_shooters_own_squad() {
+    let group = |id: &str, side: &str, class: &str, x: f32, y: f32, extra: &str| {
+        format!(
+            "(id: \"{id}\", side: {side}, count: 1, class: {class}, at: ({x:?}, {y:?}){extra}),"
+        )
+    };
+    let lane = |squad: &str, y: f32, anyway: bool| {
+        let extra = format!(", squad: Some(\"{squad}\"), fire_anyway: {anyway}");
+        [
+            group(&format!("bow{y}"), "Blue", "Archer", 0.0, y, &extra),
+            group(&format!("friend{y}"), "Blue", "Shield", 6.0, y, ""),
+            group(&format!("foe{y}"), "Red", "Warrior", 11.0, y, ""),
+        ]
+        .concat()
+    };
+    let rows = lane("Ash Company", 0.0, false) + &lane("The Long Watch", 200.0, true);
+    let file = ScenarioFile::from_ron(&format!("(version: 1, groups: [{rows}])")).unwrap();
+    let mut world = World::new(&file.expand(1), Tuning::default(), 1);
+    let places = [(0.0, 0.0), (6.0, 0.0), (11.0, 0.0)];
+    for (at, f) in world.fighters.iter_mut().enumerate() {
+        let (x, y) = places[at % 3];
+        f.pos = Vec2::new(x, y + if at < 3 { 0.0 } else { 200.0 });
+        f.arc_left = 300;
+    }
+    let shootable = |bow: usize| {
+        bow_target_shootable(
+            &world,
+            &world.fighters[bow],
+            &world.fighters[bow + 2],
+            false,
+        )
+    };
+    let shoots = |bow: usize| {
+        let mut mind = Mind::new(1, world.fighters[bow].id);
+        let mut places = vec![0u8; world.fighters.len()];
+        decide(&world, world.fighters[bow].id, &mut mind, &mut places).shoot_pressed
+    };
+    assert_eq!(
+        [shootable(0), shootable(3)],
+        [false, true],
+        "shootable, by the squad's own fire order"
+    );
+    assert_eq!(
+        [shoots(0), shoots(3)],
+        [false, true],
+        "shoots, by the squad's own fire order"
+    );
 }

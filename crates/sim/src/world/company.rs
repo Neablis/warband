@@ -412,12 +412,21 @@ impl World {
             .position(|(at, squad)| squad.side == side && self.holds_standing(at, kind))
     }
 
+    /// What the first squad of `side` holding `kind` was told, for a display
+    /// that speaks of a whole troop kind.
     pub fn fire_anyway(&self, side: Side, kind: TroopKind) -> bool {
+        self.squad_holding(side, kind)
+            .is_some_and(|at| self.squad_extra[at].fire_anyway)
+    }
+
+    /// Whether the squad `who` is in was told to fire anyway.
+    pub(crate) fn fire_anyway_for(&self, who: FighterId) -> bool {
         // Hardly anyone is ever told to, and every bow asks of every target, so
-        // whose squad it would be is looked for only where some squad was.
+        // their squad is looked for only where some squad was.
         self.squad_extra.iter().any(|extra| extra.fire_anyway)
             && self
-                .squad_holding(side, kind)
+                .squad_of(who)
+                .and_then(|id| self.squad_at(id))
                 .is_some_and(|at| self.squad_extra[at].fire_anyway)
     }
 

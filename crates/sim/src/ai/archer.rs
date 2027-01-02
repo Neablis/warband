@@ -296,7 +296,7 @@ fn archer_shoot(
     distance: f32,
 ) -> Option<Command> {
     let bow = world.tuning.bow(own.troop)?;
-    let anyway = world.fire_anyway(own.side, own.troop);
+    let anyway = world.fire_anyway_for(own.id);
     let free = matches!(own.stance, Stance::Ready | Stance::Guarding);
     let ready = free && own.shot_left == 0;
     let drawing = matches!(own.stance, Stance::Drawing { .. });
