@@ -7,6 +7,7 @@ pub mod alarm;
 // Grandfathered until a milestone touches it; flight/landing split is that work.
 #[allow(clippy::too_many_lines)]
 pub mod arrows;
+pub mod attributes;
 pub mod battle;
 pub mod battlefield;
 pub mod bodies;

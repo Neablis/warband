@@ -9,9 +9,19 @@ use sim::fight;
 use sim::fighter::{AttackKind, Fighter, FighterId, Side, Stance};
 use sim::scenario::{self, Scenario, Spawn};
 use sim::soldier::Identity;
+use sim::stats::Abilities;
 use sim::troops::Order;
 use sim::tuning::Tuning;
 use sim::world::World;
+
+/// What makes a fighter a champion here, worth 16.10 recruits: a level alone no
+/// longer does.
+const CHAMPION: Abilities = Abilities {
+    str_: 99,
+    con: 99,
+    cha: 20,
+    ..Abilities::START
+};
 
 /// The AI under test.
 const AI: FighterId = FighterId(0);
@@ -888,7 +898,7 @@ fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
         fire_anyway: false,
         arrows: None,
         skills: Vec::new(),
-        abilities: None,
+        abilities: (level >= 5).then_some(CHAMPION),
         modifiers: Vec::new(),
         identity: Identity::default(),
     };
@@ -907,11 +917,46 @@ fn match_up(standing: u8, moving: u8, distance: f32, seed: u64) -> World {
     World::new(&scenario, Tuning::default(), seed)
 }
 
+/// A target is feared from 4 times a recruit's worth: STR 99 alone is worth
+/// 4.01 and STR 98 alone 3.97.
+#[test]
+fn recruits_fear_from_four_times_their_worth() {
+    for (str_, feared) in [(99, true), (98, false)] {
+        for seed in 0..100 {
+            let mut w = match_up(1, 1, 6.0, seed);
+            let scores = Abilities {
+                str_,
+                ..Abilities::START
+            };
+            w.fighters[0].abilities = scores;
+            w.fighters[0].stats = sim::stats::derive(
+                w.fighters[0].troop,
+                scenario::ORDINARY_SKILL,
+                &[],
+                scores,
+                &[],
+                &w.tuning,
+            );
+            let mut driver = Driver::new(&w, seed);
+            let mut hung_back = false;
+            for _ in 0..600 {
+                driver.step(&mut w, Command::default(), &mut Vec::new());
+                // A decided or routed fight says HangBack for other reasons.
+                if w.is_over() || w.fighters[1].routed {
+                    break;
+                }
+                hung_back |= driver.minds[1].intent == Intent::HangBack;
+            }
+            assert_eq!(hung_back, feared, "STR {str_}, seed {seed}");
+        }
+    }
+}
+
 #[test]
 fn recruits_hang_back_from_a_fresh_champion() {
     let tuning = Tuning::default();
     let heavy_reaches = tuning.heavy.reach + tuning.body_radius;
-    // Level 5 is worth just four recruits, and level 9 sixteen.
+    // Both have the champion's scores: worth 16.10 recruits at either level.
     for level in [5, 9] {
         for seed in 0..100 {
             let mut w = match_up(level, 1, 6.0, seed);
@@ -993,7 +1038,7 @@ fn recruits_commit_on_an_opening() {
                 fire_anyway: false,
                 arrows: None,
                 skills: Vec::new(),
-                abilities: None,
+                abilities: (level == 9).then_some(CHAMPION),
                 modifiers: Vec::new(),
                 identity: Identity::default(),
             };
@@ -1543,7 +1588,7 @@ fn strikes_a_tired_champion_that_is_not_guarding() {
             fire_anyway: false,
             arrows: None,
             skills: Vec::new(),
-            abilities: None,
+            abilities: (level == 9).then_some(CHAMPION),
             modifiers: Vec::new(),
             identity: Identity::default(),
         };
@@ -1605,7 +1650,7 @@ fn shove_scene(levels: [u8; 3], at: [Vec2; 3], seed: u64) -> World {
             fire_anyway: false,
             arrows: None,
             skills: Vec::new(),
-            abilities: None,
+            abilities: (level == 9).then_some(CHAMPION),
             modifiers: Vec::new(),
             identity: Identity::default(),
         })
@@ -1753,7 +1798,7 @@ fn crowd(spawns: &[(Side, u8, Vec2, bool)]) -> World {
                 fire_anyway: false,
                 arrows: None,
                 skills: Vec::new(),
-                abilities: None,
+                abilities: (level == 9).then_some(CHAMPION),
                 modifiers: Vec::new(),
                 identity: Identity::default(),
             })
@@ -1900,12 +1945,16 @@ fn breath_world(distance: f32, foe_level: u8) -> World {
     w.tuning.backward_speed_share = 0.5;
     w.tuning.recovery_max_speed_share = 0.7;
     w.fighters[1].level = foe_level;
+    if foe_level == 9 {
+        w.fighters[1].abilities = CHAMPION;
+    } else {
+        w.fighters[1].abilities = sim::attributes::placed(w.fighters[1].troop, foe_level);
+    }
     w.fighters[1].stats = sim::stats::derive(
         w.fighters[1].troop,
-        foe_level,
         0.5,
         &[],
-        sim::stats::class_base(w.fighters[1].troop),
+        w.fighters[1].abilities,
         &[],
         &w.tuning,
     );

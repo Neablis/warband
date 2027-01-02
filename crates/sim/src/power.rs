@@ -1,16 +1,32 @@
-//! How strong a level is.
+//! What a soldier is worth: as a price, as experience and as a threat the AI
+//! judges (`feared`). It comes from scores and gear, never from the level
+//! (ADR-005). All gear is worth 1.00 today, so it is not here yet, and Charisma,
+//! INT, WIS and skills add nothing.
+//!
+//! The level is still read for two things: what the next level costs, through
+//! `points`, and nerve's `shock_per_level` and `level_weight`, which are about
+//! what others make of a reputation.
 
-use crate::maths;
+use crate::attributes::{might, straight};
+use crate::stats::Abilities;
+use crate::troops::TroopKind;
 
-/// What a fighter of this level is predicted to be worth. Level 0 counts as level 1.
-pub fn points(level: u8) -> f32 {
-    maths::powf(2.0, (f32::from(level.max(1)) - 1.0) / 2.0)
+/// Offence times durability.
+pub fn worth(weapon: TroopKind, scores: Abilities) -> f32 {
+    let offence = match weapon {
+        TroopKind::Shield | TroopKind::Warrior => might(scores.str_),
+        TroopKind::Archer => might(scores.dex),
+    };
+    let hit = offence * straight(scores.dex, 0.01);
+    let stand = might(scores.con);
+    hit * stand
 }
 
-/// What offense and durability are multiplied by: the square root of the points.
-/// Stamina is left out on purpose, since it is what eventually stops a hero.
-pub fn stat_mult(level: u8) -> f32 {
-    points(level).sqrt()
+/// What an ordinary soldier of this level is worth: a sword with 2 STR and
+/// 2 CON a level. Only the cost of a level reads it. Level 0 counts as level 1.
+pub fn points(level: u8) -> f32 {
+    let grown = 1.0 + 0.04 * (f32::from(level.max(1)) - 1.0);
+    grown * grown
 }
 
 #[cfg(test)]
@@ -18,20 +34,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn points_double_every_two_levels() {
-        assert_eq!(points(1), 1.0);
-        assert!((points(5) - 4.0).abs() < 1e-4);
-        assert!((points(9) - 16.0).abs() < 1e-3);
-        assert!((points(20) - 724.0).abs() < 1.0);
-    }
-
-    #[test]
     fn level_zero_counts_as_level_one() {
         assert_eq!(points(0), points(1));
-    }
-
-    #[test]
-    fn stats_grow_by_square_root_of_points() {
-        assert!((stat_mult(9) - 4.0).abs() < 1e-3);
     }
 }

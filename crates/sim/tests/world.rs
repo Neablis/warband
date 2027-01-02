@@ -385,11 +385,20 @@ fn a_side_with_no_one_standing_loses() {
 }
 
 #[test]
-fn champion_has_four_times_the_health_but_equal_stamina() {
-    let w = world_of(vec![spawn(Side::Blue, 9, Vec2::ZERO)]);
+fn champion_has_the_health_of_his_con_but_equal_stamina() {
+    let scores = sim::stats::Abilities {
+        str_: 99,
+        con: 99,
+        cha: 20,
+        ..sim::stats::Abilities::START
+    };
+    let w = world_of(vec![Spawn {
+        abilities: Some(scores),
+        ..spawn(Side::Blue, 9, Vec2::ZERO)
+    }]);
     let champion = &w.fighters[0];
-    assert!((champion.health - 400.0).abs() < 1e-2);
-    assert!((champion.guard - 400.0).abs() < 1e-2);
+    assert!((champion.health - 401.2).abs() < 1e-2);
+    assert!((champion.guard - 401.2).abs() < 1e-2);
     assert_eq!(champion.stamina, 100.0);
 }
 

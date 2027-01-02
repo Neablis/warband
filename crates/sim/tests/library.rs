@@ -12,7 +12,7 @@ use sim::scenario::Scenario;
 use sim::scenario_file::ScenarioFile;
 use sim::skills::{ArcherProfile, profile};
 use sim::soldier::{Identity, Roster, Soldier};
-use sim::stats::class_base;
+use sim::stats::Abilities;
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -556,8 +556,8 @@ fn a_soldiers_skills_survive_a_row_leaving_the_book() {
         identity: Identity::default(),
         level: 5,
         experience: 0,
-        hired: class_base(TroopKind::Archer),
-        attributes: class_base(TroopKind::Archer),
+        hired: Abilities::START,
+        attributes: Abilities::START,
         skills: vec!["PiercingShot".to_owned()],
         kit: TroopKind::Archer,
         auto: false,

@@ -414,9 +414,10 @@ pub enum AuraEmitter {
 /// while the field itself stays kind-blind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AuraSourceKind {
-    /// Charisma scaled by level.
+    /// A high Charisma score.
     Charisma,
-    /// The veteran recipe: past a level/experience threshold, not by class.
+    /// No soldier emits this. The row stays because the fun gates and tests
+    /// that swap one source for another name it.
     Level,
     /// A named skill the bearer has.
     Skill(#[serde(with = "crate::skills::by_key")] SkillId),

@@ -306,10 +306,10 @@ fn the_players_openings_warnings_and_nearest_enemy_are_the_worlds() {
 }
 
 #[test]
-fn an_entrant_is_worth_its_levels_points() {
+fn an_entrant_is_worth_what_it_came_with() {
     let (_, trace) = Trace::of(&shipped("champion-v-ten"), &Tuning::default(), 1, 1);
     let points: Vec<f32> = trace.fighters.iter().map(Entrant::points).collect();
-    let levels = trace.fighters.iter().map(|f| sim::power::points(f.level));
-    assert_eq!(points, levels.collect::<Vec<_>>());
-    assert!(points.iter().any(|&p| p > 1.0));
+    // The champion's STR 99 and CON 99; ten ordinary recruits.
+    assert!((points[0] - 16.10).abs() < 0.005, "{points:?}");
+    assert_eq!(points[1..], [1.0; 10]);
 }

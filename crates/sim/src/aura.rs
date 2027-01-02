@@ -1,7 +1,6 @@
 //! Aura field sources (M6 part 4): execution quality as a field emitted by data, not
-//! a veteran command layer. A source is a recipe row made live: charisma scaled by
-//! level, level past a threshold (the veteran recipe, not by class), a named skill,
-//! or a banner item. The field is kind-blind (source-swap test); a new way to inspire
+//! a veteran command layer. A source is a recipe row made live: charisma, a named
+//! skill or a banner item. No source is derived from a level (ADR-005). The field is kind-blind (source-swap test); a new way to inspire
 //! troops is a new row, never private code (invariant 5). Starting rows: full within
 //! 8 m, zero at 16 m; latency 72 ticks toward 24; correction 2x, discipline 1.5x,
 //! nerve +50%, recovery +5% max (never damage/health); stacking strongest + 25% of
@@ -77,10 +76,6 @@ pub struct AuraTuning {
     pub skills: Vec<(String, AuraRecipe)>,
     pub cha_threshold: i16,
     pub cha_full: i16,
-    pub cha_level_floor: f32,
-    pub cha_level_full: u8,
-    pub level_threshold: u8,
-    pub level_full: u8,
     pub second_share: f32,
     pub stacking_cap: f32,
     pub shock_nerve_dip: f32,
@@ -104,10 +99,6 @@ impl Default for AuraTuning {
             )],
             cha_threshold: 12,
             cha_full: 20,
-            cha_level_floor: 0.75,
-            cha_level_full: 5,
-            level_threshold: 5,
-            level_full: 9,
             second_share: 0.25,
             stacking_cap: 1.5,
             shock_nerve_dip: 8.0,
@@ -123,7 +114,6 @@ impl AuraTuning {
     pub fn validate(&self) -> Result<(), String> {
         let recipes = [&self.charisma, &self.level, &self.item];
         let ranged = [
-            (self.cha_level_floor, 0.0, 1.0),
             (self.second_share, 0.0, 1.0),
             (self.stacking_cap, 1.0, 4.0),
             (self.shock_nerve_dip, 0.0, 1000.0),
@@ -133,8 +123,7 @@ impl AuraTuning {
             && self.skills.iter().all(|(k, r)| r.valid() && in_book(k))
             && ranged.iter().all(|&(v, lo, hi)| (lo..=hi).contains(&v))
             && (1..=3600).contains(&self.rookie_latency_ticks)
-            && self.cha_full > self.cha_threshold
-            && self.level_full >= self.level_threshold;
+            && self.cha_full > self.cha_threshold;
         if ok {
             Ok(())
         } else {
@@ -315,35 +304,15 @@ pub fn recovery_rate(base: f32, field: &AuraField) -> f32 {
     base * field.channels.capped().recovery
 }
 
-pub fn charisma_potency(cha: i16, level: u8, tuning: &AuraTuning) -> f32 {
-    let cha_share = (f32::from(cha - tuning.cha_threshold)
-        / f32::from(tuning.cha_full - tuning.cha_threshold))
-    .clamp(0.0, 1.0);
-    let level_share = if tuning.cha_level_full <= 1 {
-        1.0
-    } else {
-        (f32::from(level.saturating_sub(1)) / f32::from(tuning.cha_level_full - 1)).clamp(0.0, 1.0)
-    };
-    cha_share * (tuning.cha_level_floor + (1.0 - tuning.cha_level_floor) * level_share)
-}
-
-pub fn level_potency(level: u8, tuning: &AuraTuning) -> f32 {
-    if level < tuning.level_threshold {
-        0.0
-    } else if tuning.level_full <= tuning.level_threshold {
-        1.0
-    } else {
-        (f32::from(level - tuning.level_threshold + 1)
-            / f32::from(tuning.level_full - tuning.level_threshold + 1))
+pub fn charisma_potency(cha: i16, tuning: &AuraTuning) -> f32 {
+    (f32::from(cha - tuning.cha_threshold) / f32::from(tuning.cha_full - tuning.cha_threshold))
         .clamp(0.0, 1.0)
-    }
 }
 
 pub fn troop_source(
     id: AuraSourceId,
     fighter: FighterId,
     cha: i16,
-    level: u8,
     known: Known,
     tuning: &AuraTuning,
 ) -> Option<AuraSource> {
@@ -361,13 +330,7 @@ pub fn troop_source(
     let mut best: Best<'_> = None;
     consider(
         &mut best,
-        level_potency(level, tuning),
-        AuraSourceKind::Level,
-        &tuning.level,
-    );
-    consider(
-        &mut best,
-        charisma_potency(cha, level, tuning),
+        charisma_potency(cha, tuning),
         AuraSourceKind::Charisma,
         &tuning.charisma,
     );

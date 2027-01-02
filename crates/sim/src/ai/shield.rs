@@ -18,7 +18,7 @@ pub(super) fn shield_act(
     slot: Vec2,
     grid: Option<&Grid>,
 ) -> Option<Command> {
-    if own.troop != TroopKind::Shield || feared(own, enemy.level) {
+    if own.troop != TroopKind::Shield || feared(own, enemy.worth) {
         return None;
     }
     if enemy.distance <= execution::danger_range(world, own, enemy.troop) + 0.3 {

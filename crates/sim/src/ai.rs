@@ -19,7 +19,6 @@ use crate::dice::Dice;
 use crate::execution::{self, Purpose};
 use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
 use crate::maths;
-use crate::power::points;
 use crate::troops::{TroopKind, troop};
 use crate::world::{STEPS_PER_SECOND, World};
 
@@ -180,7 +179,7 @@ struct Enemy {
     stamina: f32,
     pinned: bool,
     pinnable: bool,
-    level: u8,
+    worth: f32,
     troop: TroopKind,
     distance: f32,
     /// Steps it expects them to be unable to act.
@@ -381,14 +380,14 @@ pub(crate) fn decide_on(
                 return command;
             }
             if enemy.distance > execution::danger_range(world, own, enemy.troop) + 0.5
-                && !feared(own, enemy.level)
+                && !feared(own, enemy.worth)
                 && let Some(command) = execution::sealed_hold(world, own, slot, enemy.pos)
             {
                 release_place(world, own, mind, places);
                 return command;
             }
             if enemy.distance > execution::danger_range(world, own, enemy.troop) + 0.5
-                && !feared(own, enemy.level)
+                && !feared(own, enemy.worth)
                 && own.stamina >= EXHAUSTED * own.stats.max_stamina
             {
                 // Advance keeping the line, shields guarded.
@@ -453,7 +452,7 @@ pub(crate) fn decide_on(
             mind.intent,
             Intent::Strike | Intent::Punish | Intent::Approach
         ) && purpose != Purpose::Hold
-            && !feared(own, enemy.level);
+            && !feared(own, enemy.worth);
         command.verb = execution::verb_for(
             world,
             own,
@@ -496,7 +495,7 @@ fn take_place(world: &World, own: &Fighter, enemy: &Enemy, mind: &mut Mind, plac
         mind.intent,
         Intent::HangBack | Intent::BackOff | Intent::Dodge
     );
-    let wanted = (feared(own, enemy.level) && !holds_off).then_some(enemy.id);
+    let wanted = (feared(own, enemy.worth) && !holds_off).then_some(enemy.id);
     let count = |places: &mut [u8], who: FighterId, change: i8| {
         if let Some(n) = usize::try_from(who.0).ok().and_then(|i| places.get_mut(i)) {
             *n = n.saturating_add_signed(change);
@@ -624,9 +623,10 @@ fn shove_is_worth_it(world: &World, own: &Fighter, enemy: &Enemy, around: &Aroun
         && own.stamina >= world.tuning.shove.stamina
 }
 
-/// Whether the enemy is so much stronger that `own` keeps clear of it.
-fn feared(own: &Fighter, level: u8) -> bool {
-    points(level) >= FEARED * points(own.level)
+/// Whether the enemy is so much stronger that `own` keeps clear of it: by what
+/// each is worth, never by level.
+fn feared(own: &Fighter, worth: f32) -> bool {
+    worth >= FEARED * own.stats.worth
 }
 
 /// Whether even a feared enemy can be gone at.
@@ -681,7 +681,7 @@ fn seen_enemy(world: &World, own: &Fighter, f: &Fighter, delay: u16) -> Option<E
         stamina: seen.stamina,
         pinned: seen.pinned,
         pinnable: seen.pinnable,
-        level: f.level,
+        worth: f.stats.worth,
         troop: f.troop,
         distance: own.pos.distance(pos),
         busy: busy_for(world, seen.stance).saturating_sub(delay),
@@ -755,14 +755,14 @@ fn think(
         && enemy.facing.dot(own.pos - enemy.pos) > 0.0
     {
         Intent::Dodge
-    } else if feared(own, enemy.level) && !opening(world, own, enemy, around, mind) {
+    } else if feared(own, enemy.worth) && !opening(world, own, enemy, around, mind) {
         // Fear is not a choice to get wrong.
         return Intent::HangBack;
     } else if enemy.busy > world.tuning.quick.windup {
         Intent::Punish
     } else if shove_is_worth_it(world, own, enemy, around) {
         Intent::Shove
-    } else if feared(own, enemy.level) {
+    } else if feared(own, enemy.worth) {
         Intent::Strike
     } else if mind.blocked_at.is_some_and(|at| {
         let reaction = u32::from(own.stats.reaction_steps);
@@ -883,7 +883,7 @@ fn act(world: &World, own: &Fighter, enemy: &Enemy, around: &Around, mind: &mut 
             breath,
             enemy.distance,
             execution::danger_range(world, own, enemy.troop)
-                + if feared(own, enemy.level) { 0.5 } else { 0.0 }, // feared ring wider
+                + if feared(own, enemy.worth) { 0.5 } else { 0.0 }, // feared ring wider
             enemy.busy,
             mind.expects_blow,
             toward,
