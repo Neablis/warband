@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use sim::attributes::straight;
+use sim::attributes::might;
 use sim::combat::Event;
 use sim::fighter::{Fighter, FighterId, Stance};
 use sim::world::STEPS_PER_SECOND;
@@ -127,7 +127,7 @@ fn moving_fast(f: &Fighter, tuning: &sim::tuning::Tuning) -> bool {
 /// How much longer than the tuning's pool this fighter's full health and guard
 /// bars stand for: what their CON multiplies them by.
 fn sturdiness(f: &Fighter) -> f32 {
-    straight(f.abilities.con, 0.02)
+    might(f.abilities.con)
 }
 
 /// Whole pixels of a bar to fill. Anything left at all shows one.
@@ -405,9 +405,9 @@ mod tests {
             {
                 let mut sim = world.resource_mut::<SimState>();
                 let you = &mut sim.world.fighters[0];
-                // CON 60 is twice the health and guard of 10.
+                // CON 60 is 2.374 times the health and guard of 10.
                 you.abilities.con = 60;
-                you.health = 200.0 * share;
+                you.health = 237.4 * share;
             }
             shown(world, YOU, 1, &[])?;
             Ok(under(world, YOU)?
