@@ -213,7 +213,7 @@ fn try_new_names_a_spawn_standing_in_deep_water() {
     let scenario = duel(
         "Some((seed: 7, river: Some((bridge: true, ford: false, width_metres: 6.0)), forest_density: 0.12, road: true))",
         "None",
-        "(-3.0, 0.0)",
+        "(-11.0, 0.0)",
         "(23.0, 1.0)",
     );
     let why = World::try_new(&scenario, Tuning::default(), 1)

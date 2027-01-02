@@ -32,23 +32,26 @@ impl River {
         (River::Both, "bridge + ford"),
     ];
 
-    fn spec(self, width_metres: f32) -> Option<RiverSpec> {
+    fn spec(self, width_metres: f32, bridges: u8) -> Option<RiverSpec> {
         match self {
             River::None => None,
             River::Bridge => Some(RiverSpec {
                 bridge: true,
                 ford: false,
                 width_metres,
+                bridges,
             }),
             River::Ford => Some(RiverSpec {
                 bridge: false,
                 ford: true,
                 width_metres,
+                bridges,
             }),
             River::Both => Some(RiverSpec {
                 bridge: true,
                 ford: true,
                 width_metres,
+                bridges,
             }),
         }
     }
@@ -83,6 +86,8 @@ pub(crate) struct Generate {
     biome: Biome,
     river: River,
     river_width: f32,
+    bridges: u8,
+    transition: Option<Biome>,
     mountain: f32,
     forest: f32,
     town: f32,
@@ -105,6 +110,8 @@ impl Default for Generate {
             biome: Biome::Grassland,
             river: River::Bridge,
             river_width: 6.0,
+            bridges: 0,
+            transition: None,
             mountain: 0.0,
             forest: 0.12,
             town: 0.0,
@@ -128,7 +135,8 @@ impl Generate {
             size: (self.size, self.size),
             locale: self.locale,
             biome: self.biome,
-            river: self.river.spec(self.river_width),
+            transition_biome: self.transition,
+            river: self.river.spec(self.river_width, self.bridges),
             mountain: self.mountain,
             forest_density: self.forest,
             town: self.town,
@@ -269,9 +277,31 @@ pub(crate) fn show(
                     }
                 });
             ui.end_row();
+            ui.label("Edge of");
+            egui::ComboBox::from_id_salt("transition")
+                .selected_text(
+                    generate
+                        .transition
+                        .map_or("nothing — one biome", |b| b.name()),
+                )
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut generate.transition, None, "nothing — one biome");
+                    for biome in Biome::ALL {
+                        ui.selectable_value(&mut generate.transition, Some(biome), biome.name());
+                    }
+                });
+            ui.end_row();
         });
     if generate.river != River::None {
         ui.add(egui::Slider::new(&mut generate.river_width, 3.0..=12.0).text("river width m"));
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Bridges");
+            ui.add(egui::DragValue::new(&mut generate.bridges).range(0..=3))
+                .on_hover_text("0 lets the seed decide: one, or two — top and bottom");
+            if generate.bridges == 0 {
+                ui.weak("seed decides");
+            }
+        });
     }
     ui.add(egui::Slider::new(&mut generate.size, 56.0..=176.0).text("field size m"));
     ui.add(egui::Slider::new(&mut generate.forest, 0.0..=0.6).text("forest"));

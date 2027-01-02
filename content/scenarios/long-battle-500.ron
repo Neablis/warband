@@ -3,10 +3,12 @@
 // overlay and history build up while armies are still standing.
 // This is the long-perf scenario: batch --long-perf reads step cost
 // in 30-second buckets and verdicts gradual buildup leaks that
-// quick-decided scenarios never showed. You are a warrior.
+// quick-decided scenarios never showed. Seed 15 keeps the offset
+// river clear of the authored companies, as terrain-mixed-500.
+// You are a warrior.
 (
     version: 1, line_fight: true,
-    battlefield: Some((seed: 7, size: (120.0, 80.0), river: Some((bridge: true, ford: false, width_metres: 6.0)), forest_density: 0.12, road: true)),
+    battlefield: Some((seed: 15, size: (120.0, 80.0), river: Some((bridge: true, ford: false, width_metres: 6.0)), forest_density: 0.12, road: true)),
     groups: [
         (id: "blue-shields", side: Blue, count: 100, class: Shield, levels: [6], order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 5, spacing: 1.2)),
         (id: "blue-warriors", side: Blue, count: 75, class: Warrior, levels: [6], order: Some(Advance), at: (-19.5, 0.0), shape: Line(ranks: 5, spacing: 1.2)),

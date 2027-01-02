@@ -22,13 +22,17 @@
 //!
 //! `cargo run --profile ci -p view --example terrain_sheet -- locales locales.ppm`
 //!
+//! `asymmetry` renders the same river spec at four seeds plus a
+//! parallel river-and-ridge and a biome transition, the sheet
+//! the seed-placed layout is judged by.
+//!
 //! The sandbox `--shot` camera sits on the player's squad, so
 //! this sheet is the whole-field picture Mitchell judges the
 //! archetypes by; the sandbox shot is the in-game view.
 
 use std::io::Write;
 
-use sim::battlefield::{ARCHETYPES, generate};
+use sim::battlefield::{ARCHETYPES, BattlefieldSpec, Biome, RiverSpec, generate};
 use sim::fighter::Side;
 use sim::terrain::TerrainKind as Kind;
 use sim::troops::TroopKind;
@@ -247,8 +251,14 @@ fn archetype_to_sheet(name: &str) -> Result<Sheet, Box<dyn std::error::Error>> {
         .iter()
         .find(|a| a.name == name)
         .ok_or_else(|| format!("no archetype {name}"))?;
-    let field = generate(&archetype.spec(7), &TerrainTuning::default())
-        .map_err(|e| format!("{name} does not generate: {e:?}"))?;
+    spec_to_sheet(&archetype.spec(7))
+}
+
+/// One generated field whole, from any spec: the asymmetry sheet
+/// renders seed variants and transition specs this way.
+fn spec_to_sheet(spec: &BattlefieldSpec) -> Result<Sheet, Box<dyn std::error::Error>> {
+    let field = generate(spec, &TerrainTuning::default())
+        .map_err(|e| format!("spec does not generate: {e:?}"))?;
     let terrain = &field.terrain;
     let (w, h) = terrain.dims();
     let mut sheet = Sheet {
@@ -362,6 +372,12 @@ fn locales_sheet(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         .iter()
         .map(|name| archetype_to_sheet(name))
         .collect::<Result<_, _>>()?;
+    println!("locale fields: {}", present.join(", "));
+    grid_sheet(sheets, path)
+}
+
+/// Sheets in a two-column contact grid with dark gutters.
+fn grid_sheet(sheets: Vec<Sheet>, path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let cols = 2usize;
     let gutter = PX / 2;
     let cell_w = sheets.iter().map(|s| s.width).max().unwrap_or(0);
@@ -393,8 +409,47 @@ fn locales_sheet(path: &str) -> Result<(), Box<dyn std::error::Error>> {
         }
         row_top += row_height + gutter;
     }
-    println!("locale fields: {}", present.join(", "));
     write_sheet(&grid, path, 1)
+}
+
+/// The asymmetry sheet: the same river spec at four seeds (the
+/// river west or east, bridges top, bottom or both), a river
+/// running parallel beside a ridge with forest against it, and
+/// a snow transition taking one flank.
+fn asymmetry_sheet(path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let river = |seed: u64| BattlefieldSpec {
+        seed,
+        river: Some(RiverSpec::default()),
+        forest_density: 0.12,
+        road: true,
+        ..BattlefieldSpec::default()
+    };
+    let specs = [
+        river(7),
+        river(42),
+        river(1234),
+        river(98765),
+        BattlefieldSpec {
+            seed: 7,
+            river: Some(RiverSpec {
+                ford: true,
+                ..RiverSpec::default()
+            }),
+            mountain: 0.8,
+            forest_density: 0.3,
+            road: true,
+            ..BattlefieldSpec::default()
+        },
+        BattlefieldSpec {
+            seed: 42,
+            biome: Biome::Grassland,
+            transition_biome: Some(Biome::Snowfield),
+            forest_density: 0.2,
+            ..BattlefieldSpec::default()
+        },
+    ];
+    let sheets: Vec<Sheet> = specs.iter().map(spec_to_sheet).collect::<Result<_, _>>()?;
+    grid_sheet(sheets, path)
 }
 
 /// Canopy over a generated field's companies, faded where they
@@ -900,6 +955,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // moment it exists; until then the hand-painted field of
     // that place stands in.
     match first.as_deref() {
+        Some("asymmetry") => {
+            let path = args.next().unwrap_or_else(|| "asymmetry.ppm".into());
+            return asymmetry_sheet(&path);
+        }
         Some("locales") => {
             let path = args.next().unwrap_or_else(|| "locales.ppm".into());
             return locales_sheet(&path);

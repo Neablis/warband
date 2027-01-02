@@ -5,6 +5,10 @@
 //! spec's and recipe's numbers over the canvas `paint` prepares;
 //! none of them judges validity.
 
+mod cover;
+
+pub(super) use cover::{forest, transition};
+
 use super::paint::{Anchors, Ask, Canvas, CentreLine, below, between, open_ground, path_tiles};
 use crate::dice::Dice;
 use crate::terrain::TerrainKind;
@@ -16,33 +20,6 @@ pub(super) fn mud_patches(canvas: &mut Canvas, dice: &mut Dice, kind: TerrainKin
             between(dice, 2.0, canvas.height as f32 - 3.0),
         );
         canvas.disc(cx, cy, between(dice, 1.5, 3.2), kind, &open_ground);
-    }
-}
-
-/// Forest as overlapping copses until the asked share is roughly
-/// covered. Inside a cavern it is a grove on the floor.
-pub(super) fn forest(
-    canvas: &mut Canvas,
-    dice: &mut Dice,
-    density: f32,
-    kind: TerrainKind,
-    interior: bool,
-) {
-    let area = (canvas.width * canvas.height) as f32;
-    let copses = ((density * area) / 13.0).ceil() as usize;
-    for _ in 0..copses {
-        let (cx, cy) = (
-            between(dice, 1.0, canvas.width as f32 - 2.0),
-            between(dice, 1.0, canvas.height as f32 - 2.0),
-        );
-        let radius = between(dice, 1.8, 3.8);
-        if interior {
-            canvas.disc(cx, cy, radius, kind, &|there| {
-                there == TerrainKind::CavernFloor
-            });
-        } else {
-            canvas.disc(cx, cy, radius, kind, &open_ground);
-        }
     }
 }
 
@@ -248,15 +225,25 @@ pub(super) fn crossing(
 /// seal.
 pub(super) fn walls(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &Anchors) {
     let (w, h) = (canvas.width as f32, canvas.height as f32);
-    let base_x = if ask.river.is_some() || ask.mountain > 0.05 {
-        if dice.chance(0.5) { w * 0.3 } else { w * 0.7 }
+    // The long line stands offset from whatever holds the field
+    // — river, ridge, or nothing — at a seed-rolled column.
+    let feature = if ask.river.is_some() {
+        anchors.river_centre
+    } else if ask.mountain > 0.05 {
+        anchors.ridge_centre
     } else {
-        w / 2.0 + between(dice, -w * 0.08, w * 0.08)
+        w / 2.0
+    };
+    let side = if feature <= w / 2.0 { 1.0 } else { -1.0 };
+    let base_x = if ask.river.is_some() || ask.mountain > 0.05 {
+        (feature + side * between(dice, w * 0.16, w * 0.28)).clamp(w * 0.14, w * 0.86)
+    } else {
+        between(dice, w * 0.32, w * 0.68)
     };
     let gaps = [
         anchors.objective.1 as f32,
-        between(dice, h * 0.2, h * 0.42),
-        between(dice, h * 0.58, h * 0.82),
+        between(dice, h * 0.12, h * 0.45),
+        between(dice, h * 0.55, h * 0.88),
     ];
     let phase = between(dice, 0.0, std::f32::consts::TAU);
     let mut segment_kind = TerrainKind::LowWall;
@@ -421,7 +408,8 @@ pub(super) fn channels(
     let (w, h) = (canvas.width as f32, canvas.height as f32);
     let gaps = [h * 0.30, objective_y as f32, h * 0.70];
     for i in 0..count {
-        let centre = w * (i as f32 + 1.0) / (count as f32 + 1.0);
+        let centre =
+            w * (i as f32 + 1.0) / (count as f32 + 1.0) + between(dice, -w * 0.09, w * 0.09);
         let line = CentreLine::new(dice, canvas.height, centre, w * 0.05);
         for y in 0..canvas.height as i32 {
             if gaps.iter().any(|gap| (y as f32 - gap).abs() <= 1.5) {
@@ -499,12 +487,13 @@ pub(super) fn coast(canvas: &mut Canvas, dice: &mut Dice, anchors: &Anchors) {
 /// rock wall at its foot with two narrow passes, and a slope level
 /// below the wall. The shelf keeps its painted kinds; only its
 /// height and the wall are the layout's.
-pub(super) fn ledge(canvas: &mut Canvas, dice: &mut Dice, floor: TerrainKind) {
-    let (w, h) = (canvas.width as f32, canvas.height as f32);
-    let wall_y = (h * 0.64).round() as i32;
+pub(super) fn ledge(canvas: &mut Canvas, dice: &mut Dice, floor: TerrainKind, wall_y: i32) {
+    let w = canvas.width as f32;
+    // Two passes at unrelated columns: the race up need not be
+    // the same race for both sides.
     let passes = [
-        w * 0.30 + between(dice, -w * 0.04, w * 0.04),
-        w * 0.70 + between(dice, -w * 0.04, w * 0.04),
+        between(dice, w * 0.16, w * 0.42),
+        between(dice, w * 0.58, w * 0.86),
     ];
     for y in 0..canvas.height as i32 {
         for x in 0..canvas.width as i32 {
@@ -533,14 +522,18 @@ pub(super) fn ledge(canvas: &mut Canvas, dice: &mut Dice, floor: TerrainKind) {
 /// the floor keeps its painted kinds.
 pub(super) fn canyon(canvas: &mut Canvas, dice: &mut Dice) {
     let h = canvas.height as f32;
-    let band = (h * 0.18).round() as i32;
+    // The two walls need not match: one side can loom deeper
+    // into the field than the other.
+    let north = (h * between(dice, 0.10, 0.26)).round() as i32;
+    let south = (h * between(dice, 0.10, 0.26)).round() as i32;
     for y in 0..canvas.height as i32 {
-        let from_edge = y.min(canvas.height as i32 - 1 - y);
+        let in_wall = y < north || y >= canvas.height as i32 - south;
+        let at_foot = y == north || y == canvas.height as i32 - south - 1;
         for x in 0..canvas.width as i32 {
-            if from_edge < band {
+            if in_wall {
                 canvas.set(x, y, TerrainKind::Rock);
                 canvas.set_height(x, y, 2);
-            } else if from_edge == band {
+            } else if at_foot {
                 canvas.set_height(x, y, 1);
                 if dice.chance(0.35) {
                     canvas.set(x, y, TerrainKind::Rock);

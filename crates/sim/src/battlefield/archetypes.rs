@@ -42,6 +42,7 @@ const PLAIN: BattlefieldSpec = BattlefieldSpec {
     seed: 0,
     size: (80.0, 80.0),
     biome: Biome::Grassland,
+    transition_biome: None,
     locale: None,
     river: None,
     mountain: 0.0,
@@ -57,11 +58,13 @@ const BRIDGE: Option<RiverSpec> = Some(RiverSpec {
     bridge: true,
     ford: false,
     width_metres: 6.0,
+    bridges: 0,
 });
 const FORD: Option<RiverSpec> = Some(RiverSpec {
     bridge: false,
     ford: true,
     width_metres: 8.0,
+    bridges: 0,
 });
 
 /// The archetype table, in picker order.
