@@ -13,8 +13,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::battlefield::BattlefieldSpec;
 use crate::dice::Dice;
 use crate::fighter::Side;
+use crate::library::Library;
 use crate::scenario::{Objective, Scenario, Spawn};
-use crate::skills::Skill;
+use crate::skills;
 use crate::troops::Order;
 
 mod groups;
@@ -279,6 +280,7 @@ impl ScenarioFile {
 
     /// The fight this file makes under `seed`.
     pub fn expand(&self, seed: u64) -> Scenario {
+        let library = Library::shipped();
         let mut spawns = Vec::new();
         let mut player = None;
         for group in &self.groups {
@@ -308,7 +310,7 @@ impl ScenarioFile {
                     skills: group
                         .skills
                         .iter()
-                        .filter_map(|n| Skill::from_name(n))
+                        .filter_map(|n| skills::from_name(&library.skills, n))
                         .collect(),
                     abilities: group.abilities,
                     modifiers: group.modifiers.clone(),

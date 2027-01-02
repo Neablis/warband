@@ -3,8 +3,7 @@
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-use crate::library::LiveSheet;
-use crate::skills::Skill;
+use crate::library::{LiveSheet, SkillId};
 use crate::soldier::Identity;
 use crate::stats::{Abilities, DerivedStats, StatModifier};
 use crate::troops::TroopKind;
@@ -168,7 +167,7 @@ pub struct Fighter {
     /// The enemy its AI is keeping to. Always `None` for one a person holds, and with
     /// `target_stickiness` at 0.
     pub target: Option<FighterId>,
-    pub skills: Vec<Skill>,
+    pub skills: Vec<SkillId>,
     /// The proxy sheet, and the modifiers gear or a scenario gave them.
     pub abilities: Abilities,
     pub modifiers: Vec<StatModifier>,

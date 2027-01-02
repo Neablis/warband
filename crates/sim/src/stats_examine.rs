@@ -186,7 +186,8 @@ pub fn examine(f: &Fighter, tuning: &Tuning) -> Examine {
     } else {
         f.skills
             .iter()
-            .map(|s| s.data().name)
+            .filter_map(|&id| tuning.library.skills.get(id))
+            .map(|s| s.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     };

@@ -34,8 +34,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::library::SkillId;
 use crate::power::stat_mult;
-use crate::skills::{self, Skill};
+use crate::skills::{self, ArcherProfile, Known};
 use crate::troops::TroopKind;
 use crate::tuning::Tuning;
 
@@ -56,10 +57,10 @@ pub fn aura_source_for(
     fighter: crate::fighter::FighterId,
     abilities: Abilities,
     level: u8,
-    skills: &[Skill],
+    known: Known,
     tuning: &aura::AuraTuning,
 ) -> Option<crate::company::AuraSource> {
-    aura::troop_source(id, fighter, abilities.cha, level, skills, tuning)
+    aura::troop_source(id, fighter, abilities.cha, level, known, tuning)
 }
 
 /// The six proxies. Scores run 1..=30 as written in a scenario file.
@@ -131,6 +132,8 @@ impl Abilities {
 /// Distances are metres, durations are steps (60 a second).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DerivedStats {
+    /// What its skills make of the bow, before abilities and tuning scale it.
+    pub archer: ArcherProfile,
     pub max_health: f32,
     pub max_guard: f32,
     pub max_stamina: f32,
@@ -417,7 +420,7 @@ pub fn derive(
     kind: TroopKind,
     level: u8,
     ai_skill: f32,
-    skills: &[Skill],
+    skills: &[SkillId],
     abilities: Abilities,
     modifiers: &[StatModifier],
     tuning: &Tuning,
@@ -434,13 +437,14 @@ pub fn derive(
         d(abilities.cha, base.cha),
     );
     let level_mult = stat_mult(level);
-    let profile = skills::profile(skills, level);
+    let profile = skills::profile(&tuning.library.skills, skills, level, kind);
     let bow = tuning.bow(kind);
     // A type's damage is its design row scaled by how far the tuning in
     // force sits from the warrior's design row, as combat always scaled it.
     let melee = 1.0 + 0.03 * ds;
     let (heavy_health, heavy_guard) = (row.heavy_health, row.heavy_guard);
     let mut stats = DerivedStats {
+        archer: profile,
         max_health: row.health * (tuning.max_health / 100.0) * level_mult * (1.0 + 0.03 * dc),
         max_guard: row.guard * (tuning.max_guard / 100.0) * level_mult * (1.0 + 0.02 * dc),
         max_stamina: tuning.max_stamina * (1.0 + 0.03 * dc),

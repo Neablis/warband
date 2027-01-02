@@ -12,7 +12,7 @@ use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::fighter::{FighterId, Side};
-use crate::skills::Skill;
+use crate::library::SkillId;
 
 /// A squad's identity within one fight, assigned in spawn order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -416,7 +416,7 @@ pub enum AuraSourceKind {
     /// The veteran recipe: past a level/experience threshold, not by class.
     Level,
     /// A named skill the bearer has.
-    Skill(Skill),
+    Skill(#[serde(with = "crate::skills::by_key")] SkillId),
     /// An item such as a banner or standard.
     Item,
 }

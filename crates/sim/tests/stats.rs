@@ -393,14 +393,22 @@ fn a_scenario_group_may_carry_abilities_and_modifiers() {
 #[test]
 fn aura_sources_derive_through_stats_and_feed_examine_and_overlay() {
     use sim::company::{AuraSourceId, AuraSourceKind};
+    use sim::library::Library;
+    use sim::skills::Known;
     use sim::stats::aura::{self, AuraTuning, ResolvedAura};
     use sim::stats::aura_source_for;
+    let library = Library::shipped();
+    let none = Known {
+        book: &library.skills,
+        ids: &[],
+        gear: TroopKind::Warrior,
+    };
     let tuning = AuraTuning::default();
     let base = class_base(TroopKind::Warrior);
     // Ordinary rookie: no source. Veteran, charismatic rookie, banner:
     // same field schema, different rows.
-    assert!(aura_source_for(AuraSourceId(1), FighterId(1), base, 1, &[], &tuning).is_none());
-    let veteran = aura_source_for(AuraSourceId(1), FighterId(1), base, 9, &[], &tuning)
+    assert!(aura_source_for(AuraSourceId(1), FighterId(1), base, 1, none, &tuning).is_none());
+    let veteran = aura_source_for(AuraSourceId(1), FighterId(1), base, 9, none, &tuning)
         .expect("level recipe");
     assert_eq!(veteran.kind, AuraSourceKind::Level);
     let charismatic = aura_source_for(
@@ -408,7 +416,7 @@ fn aura_sources_derive_through_stats_and_feed_examine_and_overlay() {
         FighterId(2),
         Abilities { cha: 20, ..base },
         5,
-        &[],
+        none,
         &tuning,
     )
     .expect("charisma recipe");

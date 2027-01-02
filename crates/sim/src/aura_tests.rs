@@ -3,10 +3,16 @@ use glam::{Vec2, vec2};
 use super::*;
 use crate::company::{AuraChannels, AuraEmitter, AuraEnd, AuraSourceId, AuraSourceKind, ItemId};
 use crate::fighter::{FighterId, Side};
-use crate::skills::Skill;
+use crate::library::{Library, SkillId};
+use crate::skills::Known;
+use crate::troops::TroopKind;
 
 fn tuning() -> AuraTuning {
     AuraTuning::default()
+}
+
+fn skill(key: &str) -> SkillId {
+    Library::shipped().skills.id(key).expect("a shipped skill")
 }
 
 fn resolved(id: u32, kind: AuraSourceKind, emitter: AuraEmitter, pos: Vec2) -> ResolvedAura {
@@ -132,7 +138,7 @@ fn source_swap_identical_rows_give_identical_fields_tick_for_tick() {
         )],
         vec![resolved(
             4,
-            AuraSourceKind::Skill(Skill::SteadyHands),
+            AuraSourceKind::Skill(skill("SteadyHands")),
             AuraEmitter::Troop(FighterId(4)),
             Vec2::ZERO,
         )],
@@ -149,13 +155,17 @@ fn source_swap_identical_rows_give_identical_fields_tick_for_tick() {
 #[test]
 fn recipes_derive_from_cha_level_and_skill_as_data() {
     let t = tuning();
+    let book = &Library::shipped().skills;
+    let (hands, rhythm) = ([skill("SteadyHands")], [skill("Rhythm")]);
+    let known = |ids, gear| Known { book, ids, gear };
+    let none = known(&[], TroopKind::Warrior);
     // A rookie of ordinary CHA and level emits nothing.
-    assert!(troop_source(AuraSourceId(1), FighterId(1), 12, 1, &[], &t).is_none());
+    assert!(troop_source(AuraSourceId(1), FighterId(1), 12, 1, none, &t).is_none());
     // Level past the threshold is the veteran recipe, full at level_full.
     assert_eq!(level_potency(4, &t), 0.0);
     assert!(level_potency(5, &t) > 0.0);
     assert_eq!(level_potency(9, &t), 1.0);
-    let vet = troop_source(AuraSourceId(1), FighterId(1), 12, 9, &[], &t).expect("veteran");
+    let vet = troop_source(AuraSourceId(1), FighterId(1), 12, 9, none, &t).expect("veteran");
     assert_eq!(vet.kind, AuraSourceKind::Level);
     assert_eq!(vet.channels.correction, 2.0);
     assert!(vet.end.contains(&AuraEnd::BearerDown));
@@ -165,7 +175,7 @@ fn recipes_derive_from_cha_level_and_skill_as_data() {
     let rookie = charisma_potency(20, 1, &t);
     assert!(rookie > 0.0 && rookie < 1.0);
     assert_eq!(charisma_potency(20, 5, &t), 1.0);
-    let cha = troop_source(AuraSourceId(2), FighterId(2), 20, 1, &[], &t).expect("charisma");
+    let cha = troop_source(AuraSourceId(2), FighterId(2), 20, 1, none, &t).expect("charisma");
     assert_eq!(cha.kind, AuraSourceKind::Charisma);
     // A named skill is a recipe row; an unlisted skill is not.
     let skilled = troop_source(
@@ -173,22 +183,26 @@ fn recipes_derive_from_cha_level_and_skill_as_data() {
         FighterId(3),
         8,
         3,
-        &[Skill::SteadyHands],
+        known(&hands, TroopKind::Archer),
         &t,
     )
     .expect("skill");
-    assert_eq!(skilled.kind, AuraSourceKind::Skill(Skill::SteadyHands));
-    assert!(troop_source(AuraSourceId(4), FighterId(4), 8, 3, &[Skill::Rhythm], &t).is_none());
+    assert_eq!(skilled.kind, AuraSourceKind::Skill(hands[0]));
+    let unlisted = known(&rhythm, TroopKind::Archer);
+    assert!(troop_source(AuraSourceId(4), FighterId(4), 8, 3, unlisted, &t).is_none());
+    // A skill for other gear is asleep.
+    let asleep = known(&hands, TroopKind::Warrior);
+    assert!(troop_source(AuraSourceId(4), FighterId(4), 8, 3, asleep, &t).is_none());
     // One troop, one source: a veteran with high CHA does not stack with
     // themselves; the strongest recipe wins.
-    let both = troop_source(AuraSourceId(5), FighterId(5), 20, 9, &[], &t).expect("one");
+    let both = troop_source(AuraSourceId(5), FighterId(5), 20, 9, none, &t).expect("one");
     assert_eq!(both.channels.correction, 2.0);
     // Every number is a tuning row: retuning the recipe retunes the field.
     let mut retuned = t.clone();
     retuned.level.radius = 10.0;
     retuned.level.falloff = 5.0;
     retuned.level.channels.correction = 3.0;
-    let source = troop_source(AuraSourceId(6), FighterId(6), 12, 9, &[], &retuned).expect("row");
+    let source = troop_source(AuraSourceId(6), FighterId(6), 12, 9, none, &retuned).expect("row");
     assert_eq!((source.radius, source.falloff), (10.0, 5.0));
     assert_eq!(source.channels.correction, 3.0);
     assert!(retuned.validate().is_ok());
@@ -328,4 +342,12 @@ fn rookie_only_troops_still_get_their_order_late_not_never() {
     assert_eq!(correction_rate(0.5, &field), 0.5);
     assert_eq!(discipline_swap_share(0.3, &field), 0.3);
     assert_eq!(nerve_recovery(0.27, &field), 0.27);
+}
+
+#[test]
+fn a_recipe_for_a_skill_the_book_lacks_is_refused() {
+    let mut t = tuning();
+    assert!(t.validate().is_ok());
+    t.skills[0].0 = "SteadyHand".to_owned();
+    assert!(t.validate().is_err());
 }

@@ -16,7 +16,7 @@ use crate::company::{
     AuraSourceKind, ItemId,
 };
 use crate::fighter::{FighterId, Side};
-use crate::skills::Skill;
+use crate::skills::{Known, in_book};
 
 pub type TroopAt = (FighterId, Vec2, Side);
 
@@ -74,7 +74,7 @@ pub struct AuraTuning {
     pub charisma: AuraRecipe,
     pub level: AuraRecipe,
     pub item: AuraRecipe,
-    pub skills: Vec<(Skill, AuraRecipe)>,
+    pub skills: Vec<(String, AuraRecipe)>,
     pub cha_threshold: i16,
     pub cha_full: i16,
     pub cha_level_floor: f32,
@@ -99,7 +99,7 @@ impl Default for AuraTuning {
             level: AuraRecipe::starting(vec![BearerDown]),
             item: AuraRecipe::starting(vec![ItemDropped, Planted, Destroyed, Captured]),
             skills: vec![(
-                Skill::SteadyHands,
+                "SteadyHands".to_owned(),
                 AuraRecipe::starting(vec![BearerDown, SkillLapses]),
             )],
             cha_threshold: 12,
@@ -130,7 +130,7 @@ impl AuraTuning {
             (self.shock_dip_cap, 0.0, 1000.0),
         ];
         let ok = recipes.iter().all(|r| r.valid())
-            && self.skills.iter().all(|(_, r)| r.valid())
+            && self.skills.iter().all(|(k, r)| r.valid() && in_book(k))
             && ranged.iter().all(|&(v, lo, hi)| (lo..=hi).contains(&v))
             && (1..=3600).contains(&self.rookie_latency_ticks)
             && self.cha_full > self.cha_threshold
@@ -344,7 +344,7 @@ pub fn troop_source(
     fighter: FighterId,
     cha: i16,
     level: u8,
-    skills: &[Skill],
+    known: Known,
     tuning: &AuraTuning,
 ) -> Option<AuraSource> {
     type Best<'a> = Option<(f32, AuraSourceKind, &'a AuraRecipe)>;
@@ -371,9 +371,9 @@ pub fn troop_source(
         AuraSourceKind::Charisma,
         &tuning.charisma,
     );
-    for (skill, recipe) in &tuning.skills {
-        if skills.contains(skill) {
-            consider(&mut best, 1.0, AuraSourceKind::Skill(*skill), recipe);
+    for (key, recipe) in &tuning.skills {
+        if let Some(skill) = known.awake(key) {
+            consider(&mut best, 1.0, AuraSourceKind::Skill(skill), recipe);
         }
     }
     best.map(|(potency, kind, recipe)| {
