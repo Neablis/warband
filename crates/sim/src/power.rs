@@ -7,18 +7,18 @@
 //! `points`, and nerve's `shock_per_level` and `level_weight`, which are about
 //! what others make of a reputation.
 
-use crate::attributes::straight;
+use crate::attributes::{might, straight};
 use crate::stats::Abilities;
 use crate::troops::TroopKind;
 
 /// Offence times durability.
 pub fn worth(weapon: TroopKind, scores: Abilities) -> f32 {
     let offence = match weapon {
-        TroopKind::Shield | TroopKind::Warrior => straight(scores.str_, 0.02),
-        TroopKind::Archer => straight(scores.dex, 0.02),
+        TroopKind::Shield | TroopKind::Warrior => might(scores.str_),
+        TroopKind::Archer => might(scores.dex),
     };
     let hit = offence * straight(scores.dex, 0.01);
-    let stand = straight(scores.con, 0.02);
+    let stand = might(scores.con);
     hit * stand
 }
 

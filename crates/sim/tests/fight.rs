@@ -104,9 +104,10 @@ fn a_long_fight_with_blows_is_not_cut_short() {
     let result = fight::run(&scenario, &Tuning::default(), 1, fight::MAX_STEPS, None);
     // 844 steps at M7 close: warrior pace 4.0 (was 3.0) closes it
     // faster than M6 close (904), which ordered advance and verb
-    // timing had already brought down from M5's 1507. M9 part 3: 829, the champion
-    // now has STR 99 and CON 99 where it had a level.
-    assert_eq!((result.draw, result.steps), (None, 829));
+    // timing had already brought down from M5's 1507. M9 part 3: the champion
+    // now has STR 99 and CON 99 where it had a level, and above 43 a point is
+    // worth 4.2%.
+    assert_eq!((result.draw, result.steps), (None, 844));
 }
 
 /// Cancels the run as the fifth seed is set up.

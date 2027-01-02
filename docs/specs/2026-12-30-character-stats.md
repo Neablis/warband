@@ -29,7 +29,8 @@ split between CON and the weapon's score (STR, or DEX for a bow).
 
 A soldier is worth (`power::worth`) offence times durability, from scores
 and gear and never from level:
-`(1 + 0.02 x (STR or DEX - 10)) x (1 + 0.01 x (DEX - 10)) x (1 + 0.02 x (CON - 10))`.
+`might(STR or DEX) x (1 + 0.01 x (DEX - 10)) x might(CON)`, where
+`might(s) = 1 + 0.02 x (s - 10) + 0.022 x max(0, s - 43)`.
 
 ## Audit: what was data, what was hardcoded
 
@@ -47,10 +48,10 @@ and gear and never from level:
 
 ## Proxy mapping (per point above or below 10)
 
-- **STR** quick and heavy health and guard damage +2%.
-- **DEX** arrow health and guard damage +2%; speed +1%, which divides the
+- **STR** quick and heavy health and guard damage +2%, 4.2% above 43.
+- **DEX** arrow health and guard damage +2%, 4.2% above 43; speed +1%, which divides the
   windup and recovery of blows and the draw and reload of the bow.
-- **CON** max health and guard +2%.
+- **CON** max health and guard +2%, 4.2% above 43.
 - **INT**, **WIS** nothing. Kept for magic.
 - **CHA** nerve +3%; command radius +5% (base 10 m; derived and shown,
   no rule spends it yet — the placeholder a command system will use). An

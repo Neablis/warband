@@ -10,6 +10,19 @@ pub fn straight(score: i16, per_point: f32) -> f32 {
     1.0 + per_point * (f32::from(score) - f32::from(Abilities::START.str_))
 }
 
+/// A point of STR, CON or a bow's DEX, and what a point past `STEEP_ABOVE` adds
+/// to it. A level 20 reaches 43, so only a soldier raised past that is on the
+/// steep part. At 0.022 a maxed quick (100.3) still fells a recruit (100).
+const PER_POINT: f32 = 0.02;
+const STEEP_EXTRA: f32 = 0.022;
+const STEEP_ABOVE: i16 = 43;
+
+/// What STR multiplies melee damage by, CON health and guard, and DEX arrow
+/// damage: 2% a point, and 4.2% a point above 43.
+pub fn might(score: i16) -> f32 {
+    straight(score, PER_POINT) + STEEP_EXTRA * f32::from((score - STEEP_ABOVE).max(0))
+}
+
 /// The scores of a soldier whose file gives none: the start, and 4 points a
 /// level. A veteran's Charisma comes first, out of those points. What is left
 /// goes half to the weapon's attribute and half to CON, an odd one to the
