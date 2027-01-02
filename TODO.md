@@ -97,6 +97,19 @@ nothing below is approved to build until it is planned.
 
 No milestone numbers until each is planned, because playing the ones above will change them.
 
+Not yet placed in the order below (Mitchell, 2027-01-01; note only, do not implement):
+**Dynamic lighting, time of day and weather.** Battles at dawn, dusk and night; weather over the
+field; fire arrows and spells lighting the ground around them; light from houses and lanterns;
+houses burning on the battlefield. Earliest sensible home is after the pieces it lights exist:
+spells arrive with the mage in M12, and time of day needs M11's overworld clock to mean anything,
+so this is not M8 scope (M8 excludes weather and day/night) and gets its number when planned.
+Open questions for that planning: visual only, or rules too (night and fog cutting sight range,
+rain making mud and dousing fire, wind pushing arrows, fire spreading between houses)? Anything
+that changes who wins is `sim` state and must stay deterministic; light itself is `view`. Burning
+houses touch destructible terrain, also excluded from M8. Cost it at 500 troops before committing,
+the way canopy transparency was costed: many small lights and weather particles are exactly the
+kind of per-frame cost that only shows up in a big battle.
+
 1. Ultimates (after M13): one per class, once every basic class is fun without one
    (`docs/specs/2026-12-29-class-roles-design.md`)
 2. One war, both careers: one army, the full loop, to captain or as a soldier to the end
