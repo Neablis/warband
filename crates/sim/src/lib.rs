@@ -24,6 +24,7 @@ pub mod execution;
 pub mod fight;
 pub mod fighter;
 pub mod fun;
+pub mod leveling;
 pub mod library;
 pub mod line;
 mod maths;
@@ -39,6 +40,7 @@ pub mod soldier;
 #[allow(clippy::too_many_lines)]
 pub mod stats;
 pub mod terrain;
+pub mod titles;
 pub mod trace;
 pub mod troops;
 pub mod tuning;
