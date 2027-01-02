@@ -47,15 +47,18 @@ const GOLDEN: [(&str, u32, u64); 8] = [
     ("duel", 351, 0x2ba7_57b8_981b_aec7),
     ("duel-veteran", 1060, 0xa4bf_605d_8638_0fb9),
     ("duel-master", 871, 0x00e4_c6e6_f7dc_094e),
-    ("champions", 621, 0x7f6e_d4b7_dc07_2379),
-    // M9 part 3: the level 5 soldier's aura is Charisma 14 now (0.25 of full), where
-    // the level aura gave 0.2. Nothing else about this fight moved.
-    ("one-v-three", 306, 0x389c_d85d_86af_eeb8),
-    ("champion-v-ten", 844, 0xa8f3_34f1_69ff_6b6b),
+    // M9 part 3: slower growth. A placed level 9 has STR 21 and CON 21, not four
+    // times the health and damage.
+    ("champions", 621, 0xf573_d12a_0bcc_9e80),
+    // M9 part 3: slower growth and no fear. The placed level 5 has STR 16, CON 16 and
+    // CHA 14, and is no longer worth four of the three it faces.
+    ("one-v-three", 236, 0x305e_b86b_da78_d6f4),
+    // M9 part 3: the champion is written with STR 99, CON 99 and CHA 20, worth 7.73
+    // recruits, where its level made it worth sixteen.
+    ("champion-v-ten", 829, 0x21ac_ce92_d8f3_1a3c),
     ("still-v-three", 149, 0x5da9_649c_3c59_396c),
-    // M9 part 3: the level 9 champions have the Charisma 20 that carries their
-    // aura, so their nerve and command radius are higher than at Charisma 12.
-    ("crowd-500", 117, 0x27ec_3da1_61ad_0c82),
+    // M9 part 3: slower growth and less fear, from level 2 up.
+    ("crowd-500", 119, 0x5fef_f8e9_f140_c5a1),
 ];
 
 /// Steps taken and `state_hash` when the fight is over or out of time.
@@ -107,11 +110,11 @@ fn companies_with_archers_end_in_the_same_state() {
         .expect("the shipped tuning loads");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
     for (name, steps, hash) in [
-        // M9 part 3: level 3 bows have DEX 20 and so draw and move faster, bow melee
-        // no longer grows with level, and level 5 soldiers' auras are Charisma's.
-        ("company-mixed", 1993, "b9c8d2d7227dee9a"),
+        // M9 part 3: slower growth and less fear for its level 5s and level 3 bows,
+        // and bows no longer walk, turn and shoot faster by score.
+        ("company-mixed", 1045, "5cc28a71fe841c0f"),
         // M9 part 3: the same, for its level 3 bows and level 5 shields.
-        ("company-archers-hold", 1148, "8b211162950d6ce1"),
+        ("company-archers-hold", 1082, "db037938e667faf6"),
     ] {
         let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
         let (took, end) = end_of(&file.expand(SEED), tuning.clone());
@@ -138,7 +141,8 @@ fn a_fight_the_system_maths_would_change_ends_in_the_same_state() {
     let (steps, hash) = end_of(&scenario, tuning);
     assert_eq!(
         (steps, format!("{hash:016x}")),
-        // Rebaked with the table above at M7 close, same reasons.
-        (1010, "a09864ed1f51881e".to_string())
+        // Rebaked at M9 part 3: its champion is written with STR 99, CON 99 and CHA 20
+        // where it had a level.
+        (813, "d42b5a408ef7a3a7".to_string())
     );
 }

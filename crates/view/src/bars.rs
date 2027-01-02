@@ -6,10 +6,9 @@
 use std::collections::HashMap;
 
 use bevy::prelude::*;
-use sim::attributes::doubling;
+use sim::attributes::straight;
 use sim::combat::Event;
 use sim::fighter::{Fighter, FighterId, Stance};
-use sim::stats::class_base;
 use sim::world::STEPS_PER_SECOND;
 
 use crate::SimState;
@@ -128,7 +127,7 @@ fn moving_fast(f: &Fighter, tuning: &sim::tuning::Tuning) -> bool {
 /// How much longer than the tuning's pool this fighter's full health and guard
 /// bars stand for: what their CON multiplies them by.
 fn sturdiness(f: &Fighter) -> f32 {
-    doubling(f.abilities.con - class_base(f.troop).con)
+    straight(f.abilities.con, 0.02)
 }
 
 /// Whole pixels of a bar to fill. Anything left at all shows one.
@@ -395,6 +394,33 @@ mod tests {
             }
             assert!(shown(&mut world, THEM, 13, &[])?, "all-bars shows none");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_sturdy_fighters_full_bars_are_full_and_half_is_half() -> Result<(), String> {
+        let red = Color::srgb_u8(216, 72, 64);
+        let mut world = duel()?;
+        let health = |world: &mut World, share: f32| -> Result<f32, String> {
+            {
+                let mut sim = world.resource_mut::<SimState>();
+                let you = &mut sim.world.fighters[0];
+                // CON 60 is twice the health and guard of 10.
+                you.abilities.con = 60;
+                you.health = 200.0 * share;
+            }
+            shown(world, YOU, 1, &[])?;
+            Ok(under(world, YOU)?
+                .into_iter()
+                .filter(|m| m.colour == red)
+                .map(|m| match m.drawn {
+                    Drawn::Block(size) => size.x,
+                    Drawn::Picture(_) => 0.0,
+                })
+                .sum())
+        };
+        assert_eq!(health(&mut world, 1.0)?, LENGTH);
+        assert_eq!(health(&mut world, 0.5)?, LENGTH / 2.0);
         Ok(())
     }
 

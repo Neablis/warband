@@ -48,7 +48,7 @@ pub struct Spawn {
         with = "crate::skills::by_key::list"
     )]
     pub skills: Vec<SkillId>,
-    /// Proxy scores in place of the class base, where a scenario says so.
+    /// Proxy scores, where a scenario says so; otherwise `attributes::placed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abilities: Option<Abilities>,
     /// Gear-shaped modifiers to the derived sheet.

@@ -42,6 +42,7 @@ fn made_up(fighters: &[(Side, u8)], blows: &[(u32, u32, u32, f32)]) -> Trace {
             id: FighterId(id),
             side,
             level,
+            worth: sim::power::points(level),
             ai_skill: 0.2,
             start: Vec2::ZERO,
             max_health: 100.0,
@@ -170,7 +171,8 @@ fn a_fight_far_beyond_the_others_is_named_with_its_seed() {
 fn a_sides_output_is_the_points_the_other_side_lost() {
     let champion = ScenarioFile::from_ron(
         "(version: 1, groups: [\
-         (id: \"a\", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0)),\
+         (id: \"a\", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0),\
+          abilities: Some((str: 99, dex: 10, con: 99, int: 10, wis: 10, cha: 20))),\
          (id: \"b\", side: Red, count: 12, order: Some(Advance), levels: [1, 3], at: (3.0, 0.0),\
           shape: Column(files: 4, spacing: 1.2))])",
     )
@@ -252,7 +254,8 @@ fn anomalies(report: &Report, is: impl Fn(Odd) -> bool) -> Vec<(u32, u64)> {
 fn a_level_that_returns_under_its_points_is_named() {
     let twelve = ScenarioFile::from_ron(
         "(version: 1, groups: [\
-         (id: \"a\", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0)),\
+         (id: \"a\", side: Blue, count: 1, order: Some(Advance), levels: [9], skill: (0.8, 0.8), at: (-4.0, 0.0),\
+          abilities: Some((str: 99, dex: 10, con: 99, int: 10, wis: 10, cha: 20))),\
          (id: \"b\", side: Red, count: 12, order: Some(Advance), at: (3.0, 0.0),\
           shape: Column(files: 5, spacing: 1.2))])",
     )
@@ -276,7 +279,8 @@ fn a_level_that_returns_under_its_points_is_named() {
 #[test]
 fn a_side_that_took_down_every_enemy_is_never_under() {
     let trace = made_up(
-        &[(Side::Blue, 5), RED],
+        // Level 26 is worth four recruits.
+        &[(Side::Blue, 26), RED],
         &[(1, 1, 0, 12.5), (2, 0, 1, 100.0)],
     );
     let fights: Vec<Fought> = (1..=40)
@@ -288,7 +292,7 @@ fn a_side_that_took_down_every_enemy_is_never_under() {
     assert_eq!(anomalies(&report, |o| matches!(o, Odd::Return { .. })), []);
 }
 
-/// A level 3 that takes its one man down one fight in five returns under the
+/// A level 11, worth two recruits, that takes its one man down one fight in five returns under the
 /// recruit on average, but 30 such fights could easily be luck.
 #[test]
 fn a_level_is_not_named_on_luck() {
@@ -297,7 +301,7 @@ fn a_level_is_not_named_on_luck() {
         if seed.is_multiple_of(5) {
             blows.push((2, 1, 0, 100.0));
         }
-        let trace = made_up(&[BLUE, (Side::Red, 3)], &blows);
+        let trace = made_up(&[BLUE, (Side::Red, 11)], &blows);
         Fought::of(seed, &ended(None, 10), &trace)
     };
     let report = Report::of(&(0..30).map(fight).collect::<Vec<_>>(), &[]);

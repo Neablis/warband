@@ -11,7 +11,7 @@ use sim::library::{Library, SkillBook, SkillId};
 use sim::scenario::{Scenario, Spawn};
 use sim::scenario_file::ScenarioFile;
 use sim::soldier::Identity;
-use sim::stats::class_base;
+use sim::stats::Abilities;
 use sim::troops::TroopKind;
 use sim::tuning::Tuning;
 use sim::world::World;
@@ -35,8 +35,8 @@ fn spawn(side: Side, troop: TroopKind, x: f32, skills: &[SkillId]) -> Spawn {
         fire_anyway: false,
         arrows: None,
         skills: skills.to_vec(),
-        // The class sheet, so that the level places nothing that moves the draw.
-        abilities: Some(class_base(troop)),
+        // The starting scores, so that the level places nothing that moves the draw.
+        abilities: Some(Abilities::START),
         modifiers: Vec::new(),
         identity: Identity::default(),
     }

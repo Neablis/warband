@@ -93,8 +93,8 @@ pub struct Group {
     /// Not yet: must be empty.
     #[serde(default)]
     pub skills: Vec<String>,
-    /// Proxy scores in place of the class base, for the whole group.
-    /// Left out, the class base stands and the fight is as it was.
+    /// Proxy scores for the whole group. Left out, each member has what
+    /// `attributes::placed` gives its weapon and level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abilities: Option<Abilities>,
     /// Gear-shaped modifiers to each member's derived sheet.
@@ -298,7 +298,8 @@ pub(crate) fn check(group: &Group) -> Result<(), String> {
     for modifier in &group.modifiers {
         modifier.validate()?;
     }
-    for level in &group.levels {
+    let excepted = group.except.iter().map(|e| &e.level);
+    for level in group.levels.iter().chain(excepted) {
         skills::validate(book, &parsed, *level)?;
     }
     if group.levels.is_empty() {

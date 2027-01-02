@@ -4,29 +4,21 @@
 //! The proxies are a reading aid and a gear hook, never a second rule set:
 //! every number combat, bodies, arrows and the AI use lives in
 //! [`DerivedStats`], computed once at spawn (and again if the tuning in
-//! force changes) from class base, skills, abilities and modifiers. A level is
+//! force changes) from the weapon's row, skills, abilities and modifiers. A level is
 //! only attributes (ADR-005), so nothing here reads one.
 //!
-//! Neutrality is the contract: a fighter with its class's base abilities and
-//! no modifiers derives *exactly* the numbers it fought with before this
-//! module existed, so golden hashes and the win matrix do not move. Every
-//! ability formula is therefore written as a delta from the class base, and
-//! a delta of zero is a multiplier of one.
+//! Neutrality is the contract: 10 in every score and no modifiers derives
+//! *exactly* the numbers of the weapon's row. Every ability formula is
+//! `attributes::straight`, which is one at 10, whatever the weapon.
 //!
-//! What each proxy moves, per point above (or below) the class base. "Doubles"
-//! is `attributes::doubling`: 8 points double it.
-//! - STR: melee health/guard damage doubles, splash share +0.02, splash radius +2%.
-//! - DEX: arrow health/guard damage doubles, walk and turn speed +1.5%, attack windup/recovery and draw/refire
-//!   steps divided by (1 + 2% per point) and (1 + 3% per point), flat-shot
-//!   spread divided by (1 + 4% per point), arrow speed +1%.
-//! - CON: max health and guard double.
-//! - INT: targeting (archer re-score) steps divided by (1 + 5% per point),
-//!   multishot spread divided by (1 + 3% per point), and one extra arrow in
-//!   a multishot per full +6.
-//! - WIS: reaction steps and arc scatter divided by (1 + 4% per point),
-//!   guard arc +1 degree, nerve +2%.
+//! What each score moves, per point above (or below) 10:
+//! - STR: melee health/guard damage +2%, quick and heavy.
+//! - DEX: arrow health/guard damage +2%; attack windup/recovery and draw/refire
+//!   steps divided by (1 + 1% per point).
+//! - CON: max health and guard +2%.
 //! - CHA: nerve +3%, command radius +5%, and aura source derivation
 //!   (below): charisma is one aura recipe row.
+//! - INT, WIS: nothing. Kept for magic.
 //!
 //! Gear, skills-as-items and scenario overrides speak [`StatModifier`]:
 //! additive first, then multiplicative, with the *total* multiplier per
@@ -36,8 +28,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::attributes::doubling;
+use crate::attributes::straight;
 use crate::library::SkillId;
+use crate::power;
 use crate::skills::{self, ArcherProfile, Known};
 use crate::troops::TroopKind;
 use crate::tuning::Tuning;
@@ -76,38 +69,19 @@ pub struct Abilities {
     pub cha: i16,
 }
 
-/// Each class's proxy sheet. Distinct on purpose: the sheet should read as
-/// the troop, and these are the neutral point every formula measures from.
-pub fn class_base(kind: TroopKind) -> Abilities {
-    match kind {
-        TroopKind::Shield => Abilities {
-            str_: 14,
-            dex: 8,
-            con: 16,
-            int: 8,
-            wis: 12,
-            cha: 12,
-        },
-        TroopKind::Warrior => Abilities {
-            str_: 14,
-            dex: 12,
-            con: 12,
-            int: 10,
-            wis: 10,
-            cha: 12,
-        },
-        TroopKind::Archer => Abilities {
-            str_: 10,
-            dex: 16,
-            con: 10,
-            int: 12,
-            wis: 14,
-            cha: 8,
-        },
-    }
-}
-
 impl Abilities {
+    /// Everyone is hired with these, and they change nothing.
+    pub const START: Abilities = Abilities {
+        str_: 10,
+        dex: 10,
+        con: 10,
+        int: 10,
+        wis: 10,
+        cha: 10,
+    };
+    /// The highest score there is; the lowest is 1.
+    pub const TOP: i16 = 99;
+
     /// Whether a file may hold these scores.
     pub fn validate(&self) -> Result<(), String> {
         for (name, score) in [
@@ -118,9 +92,10 @@ impl Abilities {
             ("wis", self.wis),
             ("cha", self.cha),
         ] {
-            if !(1..=99).contains(&score) {
+            if !(1..=Self::TOP).contains(&score) {
                 return Err(format!(
-                    "abilities.{name} is {score}, but must be from 1 to 99"
+                    "abilities.{name} is {score}, but must be from 1 to {}",
+                    Self::TOP
                 ));
             }
         }
@@ -183,6 +158,9 @@ pub struct DerivedStats {
     /// How far a commander's presence reaches, derived and displayed.
     /// Aura reach itself is a recipe row in `aura`, not this number.
     pub command_radius: f32,
+    /// What this fighter is worth to others (`power::worth`). Gear modifiers
+    /// do not move it.
+    pub worth: f32,
 }
 
 /// One derived field a modifier can move.
@@ -413,8 +391,8 @@ fn reaction_at_skill(skill: f32) -> u16 {
         .unwrap_or(24)
 }
 
-/// The whole derivation: class row and tuning as the base, skills through the archer profile, abilities as deltas
-/// from the class base, then modifiers, then caps.
+/// The whole derivation: weapon row and tuning as the base, skills through the archer profile, abilities as deltas
+/// from 10, then modifiers, then caps.
 pub fn derive(
     kind: TroopKind,
     ai_skill: f32,
@@ -424,55 +402,46 @@ pub fn derive(
     tuning: &Tuning,
 ) -> DerivedStats {
     let row = tuning.class(kind);
-    let base = class_base(kind);
-    let d = |score: i16, neutral: i16| f32::from(score - neutral);
-    let (ds, dd, di, dw, dh) = (
-        d(abilities.str_, base.str_),
-        d(abilities.dex, base.dex),
-        d(abilities.int, base.int),
-        d(abilities.wis, base.wis),
-        d(abilities.cha, base.cha),
-    );
     // Knowing a skill is having it: the level gates the pick, not the fight.
     let profile = skills::profile(&tuning.library.skills, skills, u8::MAX, kind);
     let bow = tuning.bow(kind);
     // A type's damage is its design row scaled by how far the tuning in
     // force sits from the warrior's design row, as combat always scaled it.
-    let grown = |score: i16, neutral: i16| doubling(score.saturating_sub(neutral));
-    let (melee, sturdy, deadly) = (
-        grown(abilities.str_, base.str_),
-        grown(abilities.con, base.con),
-        grown(abilities.dex, base.dex),
-    );
+    let melee = straight(abilities.str_, 0.02);
+    let sturdy = straight(abilities.con, 0.02);
+    let deadly = straight(abilities.dex, 0.02);
+    let speed = straight(abilities.dex, 0.01);
+    // Above or below 10 Charisma, for the command radius.
+    let presence = f32::from(abilities.cha - Abilities::START.cha);
     let (heavy_health, heavy_guard) = (row.heavy_health, row.heavy_guard);
     let mut stats = DerivedStats {
         archer: profile,
         max_health: row.health * (tuning.max_health / 100.0) * sturdy,
         max_guard: row.guard * (tuning.max_guard / 100.0) * sturdy,
         max_stamina: tuning.max_stamina,
-        walk_speed: row.walk_speed * tuning.walk_speed / 3.0 * (1.0 + 0.015 * dd),
-        turn_rate_deg: tuning.turn_rate * (1.0 + 0.015 * dd),
-        guard_arc_deg: row.guard_arc_deg * tuning.guard_arc_deg / 120.0 + dw,
+        walk_speed: row.walk_speed * tuning.walk_speed / 3.0,
+        turn_rate_deg: tuning.turn_rate,
+        guard_arc_deg: row.guard_arc_deg * tuning.guard_arc_deg / 120.0,
         quick_health_damage: row.quick_health * tuning.quick.health_damage / 25.0 * melee,
         quick_guard_damage: row.quick_guard * tuning.quick.guard_damage / 25.0 * melee,
-        quick_windup: faster(tuning.quick.windup, 1.0 + 0.02 * dd),
-        quick_recovery: faster(tuning.quick.recovery, 1.0 + 0.02 * dd),
+        quick_windup: faster(tuning.quick.windup, speed),
+        quick_recovery: faster(tuning.quick.recovery, speed),
         heavy_health_damage: heavy_health * tuning.heavy.health_damage / 50.0 * melee,
         heavy_guard_damage: heavy_guard * tuning.heavy.guard_damage / 60.0 * melee,
-        heavy_windup: faster(tuning.heavy.windup, 1.0 + 0.02 * dd),
-        heavy_recovery: faster(tuning.heavy.recovery, 1.0 + 0.02 * dd),
-        quick_splash_share: tuning.quick.splash_share + 0.02 * ds,
-        quick_splash_radius: tuning.quick.splash_radius * (1.0 + 0.02 * ds),
+        heavy_windup: faster(tuning.heavy.windup, speed),
+        heavy_recovery: faster(tuning.heavy.recovery, speed),
+        quick_splash_share: tuning.quick.splash_share,
+        quick_splash_radius: tuning.quick.splash_radius,
         quick_splash_max_targets: tuning.quick.max_targets,
-        heavy_splash_share: tuning.heavy.splash_share + 0.02 * ds,
-        heavy_splash_radius: tuning.heavy.splash_radius * (1.0 + 0.02 * ds),
+        heavy_splash_share: tuning.heavy.splash_share,
+        heavy_splash_radius: tuning.heavy.splash_radius,
         heavy_splash_max_targets: tuning.heavy.max_targets,
         // The bow row scales the skill profile: at the shipped row
         // (75/75/150) every profile is exactly itself, and sweeping the
         // row moves plain and skilled archers together.
         draw_steps: faster(
             scaled_steps(profile.draw_steps, bow.map_or(75, |b| b.draw_steps), 75),
-            1.0 + 0.03 * dd,
+            speed,
         ),
         refire_steps: faster(
             scaled_steps(
@@ -480,28 +449,27 @@ pub fn derive(
                 bow.map_or(75, |b| b.recover_steps),
                 75,
             ),
-            1.0 + 0.03 * dd,
+            speed,
         ),
-        targeting_steps: faster(6, 1.0 + 0.05 * di),
-        reaction_steps: faster(reaction_at_skill(ai_skill), 1.0 + 0.04 * dw),
-        flat_spread_mult: profile.spread_mult / (1.0 + 0.04 * dd).max(0.1),
-        arc_scatter_mult: profile.arc_scatter_mult / (1.0 + 0.04 * dw).max(0.1),
+        targeting_steps: 6,
+        reaction_steps: reaction_at_skill(ai_skill),
+        flat_spread_mult: profile.spread_mult,
+        arc_scatter_mult: profile.arc_scatter_mult,
         arc_sweep_steps: scaled_steps(
             profile.arc_sweep_steps,
             bow.map_or(150, |b| b.arc_sweep_steps),
             150,
         ),
-        arrow_speed: bow.map_or(30.0, |b| b.flat_speed) * (1.0 + 0.01 * dd),
+        arrow_speed: bow.map_or(30.0, |b| b.flat_speed),
         arrow_range: bow.map_or(20.0, |b| b.flat_range),
         // Bow damage is the design's 25, scaled with the tuning as melee is.
         arrow_damage: bow.map_or(25.0, |b| b.damage) * tuning.quick.health_damage / 25.0 * deadly,
         arrow_guard_damage: bow.map_or(5.0, |b| b.guard_damage) * deadly,
-        multishot_count: (i32::from(tuning.multishot_count)
-            + i32::from(abilities.int - base.int).div_euclid(6))
-        .clamp(1, 5) as u16,
-        multishot_spread: tuning.multishot_spread / (1.0 + 0.03 * di).max(0.1),
-        nerve: tuning.nerve.pool * (1.0 + 0.02 * dw) * (1.0 + 0.03 * dh),
-        command_radius: 10.0 * (1.0 + 0.05 * dh),
+        multishot_count: tuning.multishot_count.clamp(1, 5),
+        multishot_spread: tuning.multishot_spread,
+        nerve: tuning.nerve.pool * straight(abilities.cha, 0.03),
+        command_radius: 10.0 * (1.0 + 0.05 * presence),
+        worth: power::worth(kind, abilities),
     };
     apply_modifiers(&mut stats, modifiers);
     finalize(&mut stats);

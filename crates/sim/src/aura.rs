@@ -1,7 +1,6 @@
 //! Aura field sources (M6 part 4): execution quality as a field emitted by data, not
-//! a veteran command layer. A source is a recipe row made live: charisma scaled by
-//! level, level past a threshold (the veteran recipe, not by class), a named skill,
-//! or a banner item. The field is kind-blind (source-swap test); a new way to inspire
+//! a veteran command layer. A source is a recipe row made live: charisma, a named
+//! skill or a banner item. No source is derived from a level (ADR-005). The field is kind-blind (source-swap test); a new way to inspire
 //! troops is a new row, never private code (invariant 5). Starting rows: full within
 //! 8 m, zero at 16 m; latency 72 ticks toward 24; correction 2x, discipline 1.5x,
 //! nerve +50%, recovery +5% max (never damage/health); stacking strongest + 25% of
