@@ -5,8 +5,10 @@
 //! spec's and recipe's numbers over the canvas `paint` prepares;
 //! none of them judges validity.
 
+mod course;
 mod cover;
 
+pub(in crate::battlefield) use course::{crossing, mountain, river_paint, terminal};
 pub(super) use cover::{forest, transition};
 
 use super::paint::{Anchors, Ask, Canvas, CentreLine, below, between, open_ground, path_tiles};
@@ -20,57 +22,6 @@ pub(super) fn mud_patches(canvas: &mut Canvas, dice: &mut Dice, kind: TerrainKin
             between(dice, 2.0, canvas.height as f32 - 3.0),
         );
         canvas.disc(cx, cy, between(dice, 1.5, 3.2), kind, &open_ground);
-    }
-}
-
-/// A ridge edge to edge with one pass: rock at height 2, slopes at
-/// height 1, the pass floor a level up so holding it means something.
-pub(super) fn mountain(
-    canvas: &mut Canvas,
-    dice: &mut Dice,
-    line: &CentreLine,
-    pass_y: f32,
-    prominence: f32,
-    floor: TerrainKind,
-) {
-    let half = (0.5 + prominence * 1.6).round() as i32;
-    for y in 0..canvas.height as i32 {
-        let cx = line.at(y as f32).round() as i32;
-        let in_pass = (y as f32 - pass_y).abs() <= 1.5;
-        for x in cx - half - 1..=cx + half + 1 {
-            let core = (x - cx).abs() <= half;
-            if in_pass {
-                if core {
-                    canvas.set(x, y, floor);
-                    canvas.set_height(x, y, 1);
-                } else if canvas.height_at(x, y) == 0 {
-                    canvas.set_height(x, y, 1);
-                }
-            } else if core {
-                canvas.set(x, y, TerrainKind::Rock);
-                canvas.set_height(x, y, 2);
-            } else {
-                canvas.set_height(x, y, 1);
-                if prominence > 0.65 && dice.chance(0.4) {
-                    canvas.set(x, y, TerrainKind::Rock);
-                }
-            }
-        }
-    }
-    // Outcrops and foothills scattered off the ridge.
-    let outcrops = (prominence * 10.0) as usize;
-    for _ in 0..outcrops {
-        let (cx, cy) = (
-            between(dice, 2.0, canvas.width as f32 - 3.0),
-            between(dice, 2.0, canvas.height as f32 - 3.0),
-        );
-        canvas.disc(
-            cx,
-            cy,
-            between(dice, 0.9, 1.8),
-            TerrainKind::Rock,
-            &open_ground,
-        );
     }
 }
 
@@ -150,74 +101,6 @@ pub(super) fn town(
     }
 }
 
-/// Deep water edge to edge along the centre line, mud banks beside
-/// it. Inside a cavern the stream only runs where floor was carved.
-pub(super) fn river_paint(canvas: &mut Canvas, line: &CentreLine, half: f32, interior: bool) {
-    for y in 0..canvas.height as i32 {
-        let cx = line.at(y as f32);
-        let from = (cx - half - 2.0).floor() as i32;
-        let to = (cx + half + 2.0).ceil() as i32;
-        for x in from..=to {
-            let distance = (x as f32 + 0.5 - cx).abs();
-            let there = canvas.get(x, y);
-            if interior && there == Some(TerrainKind::CavernWall) {
-                continue;
-            }
-            if distance <= half {
-                canvas.set(x, y, TerrainKind::Deep);
-                canvas.set_height(x, y, 0);
-            } else if distance <= half + 1.0 && there != Some(TerrainKind::Bridge) {
-                canvas.set(x, y, TerrainKind::Mud);
-                canvas.set_height(x, y, 0);
-            }
-        }
-    }
-}
-
-/// A bridge or ford of `rows` width across the river, with its
-/// approaches cleared of blocking ground so the crossing can be used
-/// from both banks.
-pub(super) fn crossing(
-    canvas: &mut Canvas,
-    line: &CentreLine,
-    at_y: f32,
-    half: f32,
-    kind: TerrainKind,
-    rows: i32,
-    ask: &Ask,
-) {
-    let top = (at_y as i32 - rows / 2).clamp(0, canvas.height as i32 - rows);
-    for y in top..top + rows {
-        let cx = line.at(y as f32);
-        let from = (cx - half - 3.0).floor() as i32;
-        let to = (cx + half + 3.0).ceil() as i32;
-        for x in from..=to {
-            let distance = (x as f32 + 0.5 - cx).abs();
-            let there = canvas.get(x, y);
-            if ask.interior && there == Some(TerrainKind::CavernWall) {
-                continue;
-            }
-            if distance <= half + 1.0 {
-                canvas.set(x, y, kind);
-                canvas.set_height(x, y, 0);
-            } else if matches!(
-                there,
-                Some(
-                    TerrainKind::Building
-                        | TerrainKind::StoneHall
-                        | TerrainKind::Lava
-                        | TerrainKind::Rock
-                        | TerrainKind::LowWall
-                        | TerrainKind::HighWall
-                )
-            ) {
-                canvas.set(x, y, ask.clear_ground());
-                canvas.set_height(x, y, 0);
-            }
-        }
-    }
-}
-
 /// Wall lines with deliberate gaps: one long line across the field
 /// (offset when a river or ridge already holds the centre), plus
 /// short field walls. Gaps are at least three tiles, one of them on
@@ -226,39 +109,70 @@ pub(super) fn crossing(
 pub(super) fn walls(canvas: &mut Canvas, dice: &mut Dice, ask: &Ask, anchors: &Anchors) {
     let (w, h) = (canvas.width as f32, canvas.height as f32);
     // The long line stands offset from whatever holds the field
-    // — river, ridge, or nothing — at a seed-rolled column.
-    let feature = if ask.river.is_some() {
-        anchors.river_centre
-    } else if ask.mountain > 0.05 {
-        anchors.ridge_centre
+    // — river, ridge, or nothing — running parallel to a river
+    // that runs east–west, so wall and water together never seal
+    // a quadrant. Gaps on the objective's and both deployments'
+    // lines as well as two rolled ones: a wall beside a river of
+    // any course is cover to fight around, never the thing that
+    // seals an army from the crossing.
+    let east_west = matches!(
+        anchors.course,
+        Some(super::RiverCourse::EastWest | super::RiverCourse::ToLake)
+    );
+    let (base, gaps, extent) = if east_west {
+        let feature = anchors.river_center.1;
+        let side = if feature <= h / 2.0 { 1.0 } else { -1.0 };
+        let base = (feature + side * between(dice, h * 0.16, h * 0.28)).clamp(h * 0.14, h * 0.86);
+        let gaps = [
+            anchors.objective.0 as f32,
+            anchors.deploy_a.0 as f32,
+            anchors.deploy_b.0 as f32,
+            between(dice, w * 0.12, w * 0.45),
+            between(dice, w * 0.55, w * 0.88),
+        ];
+        (base, gaps, w)
     } else {
-        w / 2.0
+        let feature = if ask.river.is_some() {
+            anchors.river_center.0
+        } else if ask.mountain > 0.05 {
+            anchors.ridge_centre
+        } else {
+            w / 2.0
+        };
+        let side = if feature <= w / 2.0 { 1.0 } else { -1.0 };
+        let base = if ask.river.is_some() || ask.mountain > 0.05 {
+            (feature + side * between(dice, w * 0.16, w * 0.28)).clamp(w * 0.14, w * 0.86)
+        } else {
+            between(dice, w * 0.32, w * 0.68)
+        };
+        let gaps = [
+            anchors.objective.1 as f32,
+            anchors.deploy_a.1 as f32,
+            anchors.deploy_b.1 as f32,
+            between(dice, h * 0.12, h * 0.45),
+            between(dice, h * 0.55, h * 0.88),
+        ];
+        (base, gaps, h)
     };
-    let side = if feature <= w / 2.0 { 1.0 } else { -1.0 };
-    let base_x = if ask.river.is_some() || ask.mountain > 0.05 {
-        (feature + side * between(dice, w * 0.16, w * 0.28)).clamp(w * 0.14, w * 0.86)
-    } else {
-        between(dice, w * 0.32, w * 0.68)
-    };
-    let gaps = [
-        anchors.objective.1 as f32,
-        between(dice, h * 0.12, h * 0.45),
-        between(dice, h * 0.55, h * 0.88),
-    ];
     let phase = between(dice, 0.0, std::f32::consts::TAU);
     let mut segment_kind = TerrainKind::LowWall;
-    for y in (h * 0.1) as i32..(h * 0.9) as i32 {
-        if y % 6 == 0 {
+    for along in (extent * 0.1) as i32..(extent * 0.9) as i32 {
+        if along % 6 == 0 {
             segment_kind = if dice.chance(0.3) {
                 TerrainKind::HighWall
             } else {
                 TerrainKind::LowWall
             };
         }
-        if gaps.iter().any(|gap| (y as f32 - gap).abs() <= 1.5) {
+        if gaps.iter().any(|gap| (along as f32 - gap).abs() <= 1.5) {
             continue;
         }
-        let x = (base_x + crate::maths::sin(y as f32 * 0.22 + phase) * 1.4).round() as i32;
+        let across = (base + crate::maths::sin(along as f32 * 0.22 + phase) * 1.4).round() as i32;
+        let (x, y) = if east_west {
+            (along, across)
+        } else {
+            (across, along)
+        };
         paint_wall(canvas, x, y, segment_kind, ask);
     }
     for _ in 0..4 + below(dice, 4) {

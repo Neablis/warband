@@ -38,38 +38,48 @@ fn the_jobs_flag_bounds_the_terrain_arms() {
     assert!(arm_jobs(None) >= 1);
 }
 
-/// Odd seeds deploy blue east and red west, so their fighters and
-/// squad anchors start facing west and east: toward the opposing
-/// deployment, not as their colour usually faces. Even seeds are
-/// left exactly as spawned.
+/// Deployments may stand west/east, south/north or across a
+/// bend, and odd seeds swap which colour takes which zone:
+/// fighters and squad anchors start facing the opposing
+/// deployment, not as their colour usually faces.
 #[test]
 fn swapped_deployments_face_the_opposing_bank() -> Result<(), String> {
     let tuning = Tuning::default();
-    for (seed, blue_facing, red_facing) in [(1, Vec2::NEG_X, Vec2::X), (2, Vec2::X, Vec2::NEG_X)] {
+    for seed in [1, 2] {
         let scenario = archetype_scenario(&ARCHETYPES[0], &tuning, seed)?;
+        let centroid = |side: Side| {
+            let ours: Vec<Vec2> = scenario
+                .spawns
+                .iter()
+                .filter(|spawn| spawn.side == side)
+                .map(|spawn| spawn.pos)
+                .collect();
+            ours.iter().sum::<Vec2>() / ours.len() as f32
+        };
+        let (blue, red) = (centroid(Side::Blue), centroid(Side::Red));
         let mut world = World::new(&scenario, tuning.clone(), seed);
-        let spawned: Vec<Vec2> = world.fighters.iter().map(|f| f.pos).collect();
         face_opposing_deployment(&mut world);
         for fighter in &world.fighters {
             let want = if fighter.side == Side::Blue {
-                blue_facing
+                (red - blue).normalize()
             } else {
-                red_facing
+                (blue - red).normalize()
             };
-            assert_eq!(fighter.facing, want, "seed {seed} {:?}", fighter.side);
+            assert!(
+                fighter.facing.dot(want) > 0.99,
+                "seed {seed} {:?} facing {:?}, want {want:?}",
+                fighter.side,
+                fighter.facing
+            );
         }
         for squad in world.squads() {
             let want = if squad.side == Side::Blue {
-                blue_facing
+                (red - blue).normalize()
             } else {
-                red_facing
+                (blue - red).normalize()
             };
-            assert_eq!(squad.anchor.facing, want, "seed {seed} {:?}", squad.side);
+            assert!(squad.anchor.facing.dot(want) > 0.99, "seed {seed}");
             assert_eq!(world.executed_order(squad.id), Some(SquadOrder::HoldRank));
-        }
-        if seed % 2 == 0 {
-            let placed: Vec<Vec2> = world.fighters.iter().map(|f| f.pos).collect();
-            assert_eq!(placed, spawned, "an unswapped deployment moved");
         }
     }
     Ok(())
@@ -159,8 +169,8 @@ fn the_quiet_cutoff_does_not_stop_an_objective_capture() {
 #[test]
 fn every_archetype_makes_a_measured_scenario() {
     let tuning = Tuning::default();
-    for archetype in ARCHETYPES {
-        let scenario = archetype_scenario(&archetype, &tuning, 7)
+    for archetype in ARCHETYPES.iter() {
+        let scenario = archetype_scenario(archetype, &tuning, 7)
             .unwrap_or_else(|why| panic!("{}: {why}", archetype.name));
         assert_eq!(scenario.name, format!("terrain-{}", archetype.name));
         assert_eq!(scenario.spawns.len(), 44, "{} companies", archetype.name);

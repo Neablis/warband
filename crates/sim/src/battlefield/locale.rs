@@ -8,7 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::RiverSpec;
+use super::blocks::BlockTag;
+use super::{RiverCourse, RiverSpec};
 use crate::terrain::TerrainKind;
 
 /// The ground a battlefield is mostly made of. Identity only: which
@@ -175,6 +176,11 @@ pub(super) struct Recipe {
     /// Winding channels of a blocking kind (lava), each with gap
     /// rows a crossing can use: kind and channel count.
     pub(super) channels: Option<(TerrainKind, usize)>,
+    /// Landscape-block tags this place may roll, and how often it
+    /// rolls one at all — the rest of the time it is plain. A
+    /// rolled piece may bring a combo partner.
+    pub(super) block_tags: &'static [BlockTag],
+    pub(super) block_chance: f32,
 }
 
 const BRIDGE: Option<RiverSpec> = Some(RiverSpec {
@@ -182,6 +188,7 @@ const BRIDGE: Option<RiverSpec> = Some(RiverSpec {
     ford: false,
     width_metres: 6.0,
     bridges: 0,
+    course: RiverCourse::Seed,
 });
 
 /// The plain centre field every recipe starts from; a row names
@@ -201,6 +208,8 @@ const PLAIN: Recipe = Recipe {
     river: None,
     scatter: &[],
     channels: None,
+    block_tags: &[],
+    block_chance: 0.0,
 };
 
 /// The recipe table, one row per locale.
@@ -212,12 +221,16 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             floor: TerrainKind::Sand,
             cover: (TerrainKind::Forest, 0.08),
             scatter: &[(TerrainKind::Rock, 0.02)],
+            block_tags: &[BlockTag::Harbor],
+            block_chance: 0.40,
             ..PLAIN
         },
         Locale::CliffRace => Recipe {
             layout: Layout::Ledge,
             cover: (TerrainKind::Forest, 0.10),
             scatter: &[(TerrainKind::Rock, 0.05)],
+            block_tags: &[BlockTag::Mountain, BlockTag::Sacred],
+            block_chance: 0.45,
             ..PLAIN
         },
         Locale::DwarfCity => Recipe {
@@ -229,10 +242,14 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             road: true,
             walls: true,
             scatter: &[(TerrainKind::Rock, 0.08)],
+            block_tags: &[BlockTag::Industry, BlockTag::Mountain],
+            block_chance: 0.40,
             ..PLAIN
         },
         Locale::ElfForest => Recipe {
             cover: (TerrainKind::AncientForest, 0.50),
+            block_tags: &[BlockTag::Forest, BlockTag::Sacred],
+            block_chance: 0.45,
             scatter: &[(TerrainKind::Forest, 0.10)],
             ..PLAIN
         },
@@ -243,6 +260,8 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             road: true,
             river: BRIDGE,
             scatter: &[(TerrainKind::Shallow, 0.06)],
+            block_tags: &[BlockTag::Marsh, BlockTag::River],
+            block_chance: 0.50,
             ..PLAIN
         },
         Locale::SnowPass => Recipe {
@@ -251,6 +270,8 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             cover: (TerrainKind::Forest, 0.12),
             mountain: 0.8,
             road: true,
+            block_tags: &[BlockTag::Snow],
+            block_chance: 0.50,
             ..PLAIN
         },
         Locale::DesertRuins => Recipe {
@@ -261,6 +282,8 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             town_ground: TerrainKind::Sand,
             building: TerrainKind::Ruin,
             road: true,
+            block_tags: &[BlockTag::Desert, BlockTag::Ruin],
+            block_chance: 0.50,
             scatter: &[(TerrainKind::Rock, 0.04)],
             ..PLAIN
         },
@@ -273,6 +296,8 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             mountain: 0.35,
             scatter: &[(TerrainKind::Rock, 0.10), (TerrainKind::Ruin, 0.03)],
             channels: Some((TerrainKind::Lava, 1)),
+            block_tags: &[BlockTag::Volcanic, BlockTag::Arcane],
+            block_chance: 0.45,
             ..PLAIN
         },
         Locale::HarborTown => Recipe {
@@ -280,6 +305,8 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             patch: TerrainKind::Sand,
             cover: (TerrainKind::Forest, 0.05),
             town: 0.6,
+            block_tags: &[BlockTag::Harbor],
+            block_chance: 0.55,
             ..PLAIN
         },
         Locale::Canyon => Recipe {
@@ -289,6 +316,8 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             cover: (TerrainKind::Forest, 0.05),
             road: true,
             scatter: &[(TerrainKind::Rock, 0.04), (TerrainKind::Ruin, 0.03)],
+            block_tags: &[BlockTag::Mountain, BlockTag::Ruin],
+            block_chance: 0.40,
             ..PLAIN
         },
         Locale::DemonVolcanic => Recipe {
@@ -300,6 +329,8 @@ pub(super) fn recipe(locale: Locale) -> Recipe {
             walls: true,
             scatter: &[(TerrainKind::Rock, 0.08), (TerrainKind::Ruin, 0.04)],
             channels: Some((TerrainKind::Lava, 2)),
+            block_tags: &[BlockTag::Volcanic, BlockTag::Arcane],
+            block_chance: 0.45,
             ..PLAIN
         },
     }

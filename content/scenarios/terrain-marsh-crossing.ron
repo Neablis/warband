@@ -4,8 +4,8 @@
 // ring uncontested for 30 seconds, or break them.
 (
     version: 1, line_fight: true,
-    objective: HoldGround(center: (-13.0, 19.0), radius: 6.0, hold_steps: 1800),
-    battlefield: Some((seed: 7, biome: Marshland, locale: Some(MarshCrossing), river: Some((bridge: true, ford: false, width_metres: 6.0)), forest_density: 0.15, road: true)),
+    objective: HoldGround(center: (-5.0, 5.0), radius: 6.0, hold_steps: 1800),
+    battlefield: Some((seed: 5, biome: Marshland, locale: Some(MarshCrossing), river: Some((bridge: true, ford: false, width_metres: 6.0, course: NorthSouth)), forest_density: 0.15, road: true)),
     groups: [
         (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (-21.0, 1.0), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-warriors", side: Blue, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (-24.0, 1.0), shape: Line(ranks: 2, spacing: 1.2)),

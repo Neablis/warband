@@ -1,6 +1,7 @@
 //! What one roll asks for: biome and locale floors folded into the
 //! numbers and kinds the painters read.
 
+use super::super::blocks::BlockTag;
 use super::super::locale::{Layout, recipe};
 use super::super::{BattlefieldSpec, Biome, RiverSpec};
 use crate::terrain::TerrainKind;
@@ -36,6 +37,12 @@ pub(in crate::battlefield) struct Ask {
     /// A mountain or volcanic neighbour raises floors instead —
     /// its identity is a ridge and scatter, not a floor.
     pub(in crate::battlefield) transition: Option<TerrainKind>,
+    /// The spec's biome, for block affinities and palettes.
+    pub(in crate::battlefield) biome: Biome,
+    /// The locale recipe's block request: tags it may roll and
+    /// how often, the rest of the time plain.
+    pub(in crate::battlefield) block_tags: &'static [BlockTag],
+    pub(in crate::battlefield) block_chance: f32,
 }
 
 /// A blocking biome base (volcanic rock) cannot be stood on, so it
@@ -129,6 +136,9 @@ impl Ask {
             scatter,
             channels: recipe.as_ref().and_then(|recipe| recipe.channels),
             transition: if interior { None } else { transition },
+            biome: spec.biome,
+            block_tags: recipe.as_ref().map_or(&[][..], |recipe| recipe.block_tags),
+            block_chance: recipe.as_ref().map_or(0.0, |recipe| recipe.block_chance),
         }
     }
 

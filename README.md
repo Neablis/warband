@@ -33,19 +33,31 @@ language you do. Nobody gets private rules for being the player, or for being th
 
 ## The ground is a weapon
 
-Battlefields are generated from the kind of place the fight happens in: a river with one
-bridge, a forest that swallows arrows, a mountain pass, a town street, a cavern mouth.
-Mud slows you, deep water stops you, walls and trees give cover, high ground extends a
-bow's reach. Troops path around obstacles as companies, not as a traffic jam, and the
-field remembers the fight: churned earth, and blood that builds gradually — a scratch
-barely marks the grass, one death leaves a small pool, and a killing ground soaks and
-connects into one.
+Battlefields are generated from the kind of place the fight happens in — a beach
+landing, a dwarf city, an elf forest, a marsh crossing, a snow pass, desert ruins, a
+harbor town, a canyon, a volcanic field where demons would feel at home. Rivers do not
+all run the same way, either: one may cut straight across the field, bend in at the top
+and out the side, end in a forest, or open into a lake, with one bridge or two and the
+armies deployed to match. Mud slows you, deep water stops you, walls and trees give
+cover, high ground extends a bow's reach. Troops path around obstacles as companies, not
+as a traffic jam, and the field remembers the fight: churned earth, and blood that
+builds gradually — a scratch barely marks the grass, one death leaves a small pool, and
+a killing ground soaks and connects into one.
+
+![Rivers running across the field and bending out the side, armies deployed to match](docs/media/river-courses.jpg)
 
 ![Troops fighting across generated terrain](docs/media/terrain.gif)
 
-A few special places are hand-authored. Ordinary fields are generated, sized to the armies
-fighting on them, and checked before the first soldier spawns: crossings exist, spawns are
-legal, the objective can be reached.
+Hand-built pieces of landscape drop into the generated fields where they fit: a
+lumberjack camp at the forest edge, a walled village with a gate, a castle courtyard, a
+wizard's tower, a watermill, a ruined watchtower, a drowned chapel in the marsh. They
+rotate, mirror, and re-skin to the country around them, and they are seasoning, not
+garnish on every plate — sometimes a forest is just a forest, and sometimes the walled
+town also has a wizard's tower. A few special places are hand-authored whole. Ordinary
+fields are generated, sized to the armies fighting on them, and checked before the first
+soldier spawns: crossings exist, spawns are legal, the objective can be reached.
+
+![Generated fields plain, with a walled town, and with hand-built pieces combined](docs/media/landscape-blocks.jpg)
 
 | River ford | Forest | Town | Mountain pass |
 |---|---|---|---|
@@ -159,7 +171,8 @@ make play SCENARIO=chain-3-the-army
 ```
 
 `make` alone lists the shortcuts. In the sandbox you can pick a scenario, generate a battle
-from the same inputs the real game will use — biome, river, densities, company sizes — or
+from the same inputs the real game will use — locale, biome, river course, landscape
+pieces, company sizes — or
 open it with `--debug` for the fine-tuning controls.
 
 ## For developers

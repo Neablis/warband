@@ -56,21 +56,30 @@ fn old_archetype_fields_are_pinned() {
     // All re-captured for asymmetric generation (2027-01-02):
     // the seed now places rivers, crossings, deployments and
     // cover off centre, so every old field moved on purpose.
+    // Re-captured again for river courses (2027-01-02): rivers
+    // and ridges paint as paths, crossings stand at a share along
+    // the course, the road joins deployments and edges whichever
+    // sides they stand on, and wall gaps cover deployment rows —
+    // every field with a river, ridge, road or wall moved; the
+    // cavern, with none of those, is byte-identical.
+    // Re-captured again for landscape blocks (2027-01-02): a
+    // forest, town or mountain field may roll a catalogue piece,
+    // and the roll itself moves the road's dice.
     let golden: [(&str, u64, u64); 14] = [
-        ("river_bridge", 7, 0x6ec9_0a95_2099_ee95),
-        ("river_bridge", 42, 0x93c3_d339_4fe9_9629),
-        ("river_ford", 7, 0xaacb_c55b_4732_055d),
-        ("river_ford", 42, 0x151d_41f0_7c2c_8fe5),
-        ("forest", 7, 0x9eea_e2dc_22ac_5cf3),
-        ("forest", 42, 0x8a1c_1aa3_b4fb_4c3e),
-        ("town", 7, 0x7e47_3cbb_1dc3_6596),
-        ("town", 42, 0x61cb_8e30_8ce6_7dd2),
-        ("mountain_pass", 7, 0xb7a3_cfb6_b389_643a),
-        ("mountain_pass", 42, 0x0b01_e67a_147b_5dcc),
+        ("river_bridge", 7, 0x1ead_7c4e_c905_0cff),
+        ("river_bridge", 42, 0x7192_ad48_0e2b_93e5),
+        ("river_ford", 7, 0x7732_9d1e_ecb7_1020),
+        ("river_ford", 42, 0x4feb_3a2f_9b74_8948),
+        ("forest", 7, 0xca0b_f9b9_e3a7_dc34),
+        ("forest", 42, 0xd2b7_47f4_e068_9b58),
+        ("town", 7, 0xdbc1_59fc_d3a6_8f16),
+        ("town", 42, 0x4f28_787b_3715_7e82),
+        ("mountain_pass", 7, 0x1c17_59a9_ed01_38b8),
+        ("mountain_pass", 42, 0x210f_c1ec_fcab_91fc),
         ("cavern", 7, 0xf422_9503_51d7_a1fc),
         ("cavern", 42, 0x3c6d_a1ed_6c47_cacc),
-        ("walled_field", 7, 0x5c5d_80bf_5add_b458),
-        ("walled_field", 42, 0x43ce_6663_a242_e6a8),
+        ("walled_field", 7, 0xd291_eecb_a52b_dbab),
+        ("walled_field", 42, 0x3b01_08d4_e206_7d9b),
     ];
     let rows = TerrainTuning::default();
     for (name, seed, want) in golden {
@@ -416,7 +425,7 @@ fn hand_specials_paint_the_new_kinds() {
 #[test]
 fn deploy_zones_hold_a_company_footprint() {
     let rows = TerrainTuning::default();
-    for archetype in ARCHETYPES {
+    for archetype in ARCHETYPES.iter() {
         for seed in 1..=12u64 {
             let field = generate(&archetype.spec(seed), &rows)
                 .unwrap_or_else(|why| panic!("{} seed {seed}: {why}", archetype.name));

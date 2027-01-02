@@ -23,6 +23,7 @@ use crate::terrain::Terrain;
 use crate::tuning::TerrainTuning;
 
 mod archetypes;
+pub mod blocks;
 mod features;
 mod finish;
 mod hand;
@@ -32,9 +33,64 @@ mod startup;
 mod validity;
 
 pub use archetypes::{ARCHETYPES, BattlefieldArchetype, archetype};
+pub use blocks::{
+    BLOCK_SETS, BLOCKS, BlockRole, BlockSet, BlockTag, FitZone, LandscapeBlock, block,
+};
 pub use hand::{SPECIALS, special};
 pub use locale::{Biome, Locale};
 pub use startup::startup;
+
+/// The course a river takes across the field. `Seed` lets the
+/// generation seed pick — north–south stays the common course, the
+/// others share the rest — and a pinned course is the author's:
+/// shipped scenarios pin theirs so the fight they tuned stays the
+/// fight. Deployments stand on opposite sides of the course and
+/// the objective on a chosen crossing, whichever way it runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RiverCourse {
+    /// The seed decides, north–south most often.
+    #[default]
+    Seed,
+    /// In at the south edge, out at the north; armies west and east.
+    NorthSouth,
+    /// In at the west edge, out at the east; armies south and north.
+    EastWest,
+    /// In at the top, bending to leave by the right side; one army
+    /// in the north-east corner the bend cuts off, one outside it.
+    Bend,
+    /// In at the top, ending in a forest grove inside the field;
+    /// armies west and east, free to flank through the trees.
+    ToForest,
+    /// In from the west, ending in a lake inside the field;
+    /// armies south and north of the water.
+    ToLake,
+}
+
+impl RiverCourse {
+    /// Every concrete course a seed can resolve to.
+    pub const CONCRETE: [RiverCourse; 5] = [
+        RiverCourse::NorthSouth,
+        RiverCourse::EastWest,
+        RiverCourse::Bend,
+        RiverCourse::ToForest,
+        RiverCourse::ToLake,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RiverCourse::Seed => "seed",
+            RiverCourse::NorthSouth => "north_south",
+            RiverCourse::EastWest => "east_west",
+            RiverCourse::Bend => "bend",
+            RiverCourse::ToForest => "to_forest",
+            RiverCourse::ToLake => "to_lake",
+        }
+    }
+}
+
+fn seed_course(course: &RiverCourse) -> bool {
+    *course == RiverCourse::Seed
+}
 
 /// A river across the field, and how it may be crossed. At least one
 /// crossing is the generator's validity bar, not the spec's: a spec
@@ -56,6 +112,12 @@ pub struct RiverSpec {
     /// need not hold the middle of the field.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub bridges: u8,
+    /// Which way the river runs. `Seed` (the default, never
+    /// written to a file) lets the seed pick among the courses;
+    /// pinning one keeps a tuned scenario's river running the
+    /// way its author fought it.
+    #[serde(default, skip_serializing_if = "seed_course")]
+    pub course: RiverCourse,
 }
 
 fn is_zero(value: &u8) -> bool {
@@ -69,6 +131,7 @@ impl Default for RiverSpec {
             ford: false,
             width_metres: default_river_width(),
             bridges: 0,
+            course: RiverCourse::Seed,
         }
     }
 }
@@ -154,6 +217,16 @@ pub struct BattlefieldSpec {
     /// not a mode — the same movement and cover rules apply.
     #[serde(default)]
     pub interior: bool,
+    /// Landscape blocks asked for by catalogue name, dropped into
+    /// the field where they fit. Empty is none asked for; the
+    /// seed may still roll one from the biome or locale.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landscape_blocks: Vec<String>,
+    /// Landscape blocks asked for by tag: the seed picks a
+    /// matching catalogue piece per tag, so a repeated tag asks
+    /// for two. A picked piece may bring a combo partner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_tags: Vec<BlockTag>,
     /// A hand-authored special location, painted tile by tile.
     /// Where present it is the field; the attribute fields above
     /// are ignored and size comes from the rows.
@@ -176,6 +249,8 @@ impl Default for BattlefieldSpec {
             road: false,
             walls: false,
             interior: false,
+            landscape_blocks: Vec::new(),
+            block_tags: Vec::new(),
             hand: None,
         }
     }
@@ -246,6 +321,16 @@ impl BattlefieldSpec {
                 river.bridges
             ));
         }
+        if self.landscape_blocks.len() + self.block_tags.len() > 8 {
+            return Err("battlefield: at most 8 landscape blocks may be asked for".to_owned());
+        }
+        for name in &self.landscape_blocks {
+            if block(name).is_none() {
+                return Err(format!(
+                    "battlefield: no landscape block named '{name}' in the catalogue"
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -310,10 +395,12 @@ pub enum RejectionReason {
     WallSealed,
     /// A cavern mouth too narrow, or chambers unjoined.
     MouthTooNarrow,
+    /// An asked-for landscape block found no ground it fits.
+    BlockUnplaced,
 }
 
 impl RejectionReason {
-    pub const ALL: [RejectionReason; 8] = [
+    pub const ALL: [RejectionReason; 9] = [
         RejectionReason::SealedDeployment,
         RejectionReason::SealedObjective,
         RejectionReason::NoCrossing,
@@ -322,6 +409,7 @@ impl RejectionReason {
         RejectionReason::RoadDisconnected,
         RejectionReason::WallSealed,
         RejectionReason::MouthTooNarrow,
+        RejectionReason::BlockUnplaced,
     ];
 
     pub fn name(self) -> &'static str {
@@ -334,6 +422,7 @@ impl RejectionReason {
             RejectionReason::RoadDisconnected => "road_disconnected",
             RejectionReason::WallSealed => "wall_sealed",
             RejectionReason::MouthTooNarrow => "mouth_too_narrow",
+            RejectionReason::BlockUnplaced => "block_unplaced",
         }
     }
 }
@@ -346,6 +435,18 @@ pub struct GenerationReport {
     pub rejections: Vec<RejectionReason>,
 }
 
+/// One landscape block as it landed: catalogue name, centre in
+/// metres, footprint in tiles after rotation, and the quarter
+/// turns clockwise it was turned by. Mirror is a placement
+/// detail the painted tiles already carry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlacedBlock {
+    pub name: String,
+    pub center: Vec2,
+    pub size: (usize, usize),
+    pub rotation: u8,
+}
+
 /// A generated battlefield: the grid the sim and the view share, both
 /// deployment zones, the objective place, and the report.
 #[derive(Clone, Debug, PartialEq)]
@@ -354,6 +455,12 @@ pub struct GeneratedBattlefield {
     pub deploy_a: DeployZone,
     pub deploy_b: DeployZone,
     pub objective: Vec2,
+    /// The concrete course the river ran, resolved from the seed
+    /// where the spec left it to the seed. `None` where there is
+    /// no river, and on a hand-authored field.
+    pub river_course: Option<RiverCourse>,
+    /// Landscape blocks placed on the field, in placement order.
+    pub placed_blocks: Vec<PlacedBlock>,
     pub report: GenerationReport,
 }
 
@@ -397,7 +504,7 @@ pub fn generate(
             .seed
             .wrapping_add(u64::from(roll).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let painted = paint::paint(spec, rows, seed);
-        let refused = validity::rejections(
+        let mut refused = validity::rejections(
             spec,
             &painted.terrain,
             painted.deploy_a,
@@ -405,12 +512,18 @@ pub fn generate(
             painted.objective,
             rows,
         );
+        let asked = spec.landscape_blocks.len() + spec.block_tags.len();
+        if painted.placed_blocks.len() < asked {
+            refused.push(RejectionReason::BlockUnplaced);
+        }
         if refused.is_empty() {
             return Ok(GeneratedBattlefield {
                 terrain: painted.terrain,
                 deploy_a: painted.deploy_a,
                 deploy_b: painted.deploy_b,
                 objective: painted.objective,
+                river_course: painted.river_course,
+                placed_blocks: painted.placed_blocks,
                 report: GenerationReport {
                     rerolls: roll,
                     rejections,

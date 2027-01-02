@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use sim::battlefield::{ARCHETYPES, generate};
+use sim::battlefield::{ARCHETYPES, RiverCourse, generate};
 use sim::fighter::Side;
 use sim::scenario::Objective;
 use sim::scenario_file::ScenarioFile;
@@ -48,7 +48,19 @@ fn every_archetype_ships_a_terrain_scenario_on_legal_ground() {
             .unwrap_or_else(|| panic!("{name} has no battlefield spec"));
         // The shipped spec is the archetype's row at its seed, so
         // the picker, the measurement and the generator agree.
-        assert_eq!(spec, archetype.spec(spec.seed), "{name} spec drifted");
+        // One deliberate exception: an authored river scenario
+        // pins NorthSouth, because its companies are authored on
+        // the west and east banks, while the archetype's river
+        // course seed-varies for generated fields.
+        let mut expected = archetype.spec(spec.seed);
+        if let (Some(shipped), Some(row)) = (&spec.river, &mut expected.river) {
+            assert!(
+                shipped.course == row.course || shipped.course == RiverCourse::NorthSouth,
+                "{name} river course drifted"
+            );
+            row.course = shipped.course;
+        }
+        assert_eq!(spec, expected, "{name} spec drifted");
         let field = generate(&spec, &tuning.terrain).expect("it generates");
         let scenario = file.expand(1);
         let world = World::new(&scenario, tuning.clone(), 1);

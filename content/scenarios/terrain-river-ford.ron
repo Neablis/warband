@@ -7,8 +7,8 @@
 // uncontested for 30 seconds, or break them.
 (
     version: 1, line_fight: true,
-    objective: HoldGround(center: (-9.0, -9.0), radius: 6.0, hold_steps: 1800),
-    battlefield: Some((seed: 7, river: Some((bridge: false, ford: true, width_metres: 8.0)), forest_density: 0.15)),
+    objective: HoldGround(center: (-9.0, -7.0), radius: 6.0, hold_steps: 1800),
+    battlefield: Some((seed: 7, river: Some((bridge: false, ford: true, width_metres: 8.0, course: NorthSouth)), forest_density: 0.15)),
     groups: [
         (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [3], order: Some(Hold), at: (-21.0, -1.0), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-warriors", side: Blue, count: 8, class: Warrior, levels: [3], order: Some(Hold), at: (-24.0, -1.0), shape: Line(ranks: 2, spacing: 1.2)),

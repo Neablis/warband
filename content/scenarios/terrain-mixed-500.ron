@@ -6,7 +6,7 @@
 // sandbox. You are a warrior.
 (
     version: 1, line_fight: true,
-    battlefield: Some((seed: 15, size: (120.0, 80.0), river: Some((bridge: true, ford: false, width_metres: 6.0)), forest_density: 0.12, road: true)),
+    battlefield: Some((seed: 15, size: (120.0, 80.0), river: Some((bridge: true, ford: false, width_metres: 6.0, course: NorthSouth)), forest_density: 0.12, road: true)),
     groups: [
         (id: "blue-shields", side: Blue, count: 100, class: Shield, order: Some(Advance), at: (-12.5, 0.0), shape: Line(ranks: 5, spacing: 1.2)),
         (id: "blue-warriors", side: Blue, count: 75, class: Warrior, order: Some(Advance), at: (-19.5, 0.0), shape: Line(ranks: 5, spacing: 1.2)),
