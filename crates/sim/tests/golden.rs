@@ -43,15 +43,25 @@ const MOST_STEPS: u32 = 7200;
 // M7 command work since the M6 values above were recorded. Every
 // fight moved; champion-v-ten's 844 matches fight.rs's long
 // fight under default tuning.
+// Jan 2: walking backwards keeps its speed but no longer bends
+// off the asked line (straight up drifted up-left under a diagonal
+// facing). Same speed every direction as before, straightened, so
+// circling fights resolve differently and every value moved.
+// Later Jan 2, Mitchell's tuning call on that: backwards share
+// 0.5 -> 0.35 and a bow carrier kiting pays breath, so the
+// straight retreat helps a little and is not forever. Champion
+// back in band (184/400), mirror alarms 1/40, company lessons
+// re-measured after two scenario tweaks (archers-hold charge
+// starts half a metre closer, chain-3 wings 21 -> 22). Rebaked.
 const GOLDEN: [(&str, u32, u64); 8] = [
-    ("duel", 351, 0x2ba7_57b8_981b_aec7),
-    ("duel-veteran", 1060, 0xa4bf_605d_8638_0fb9),
-    ("duel-master", 871, 0x00e4_c6e6_f7dc_094e),
-    ("champions", 621, 0x7f6e_d4b7_dc07_2379),
-    ("one-v-three", 306, 0x1dd0_3820_561f_2c70),
-    ("champion-v-ten", 844, 0xa8f3_34f1_69ff_6b6b),
-    ("still-v-three", 149, 0x5da9_649c_3c59_396c),
-    ("crowd-500", 118, 0x53d3_6f78_b062_bc44),
+    ("duel", 417, 0x7e61_7726_24c2_69ee),
+    ("duel-veteran", 657, 0x3e18_825b_665e_9d7c),
+    ("duel-master", 493, 0x7a4b_c3f0_8701_a5ec),
+    ("champions", 1565, 0x1d0a_f474_91dc_448f),
+    ("one-v-three", 711, 0xf06f_fdbe_0a5d_93b7),
+    ("champion-v-ten", 681, 0xf6ac_7c1f_2da5_062f),
+    ("still-v-three", 149, 0xe9fc_50a5_ce81_9ed4),
+    ("crowd-500", 127, 0xde98_e98b_57a3_c5e2),
 ];
 
 /// Steps taken and `state_hash` when the fight is over or out of time.
@@ -103,8 +113,8 @@ fn companies_with_archers_end_in_the_same_state() {
         .expect("the shipped tuning loads");
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content/scenarios");
     for (name, steps, hash) in [
-        ("company-mixed", 1410, "c92a9aa45edb700e"),
-        ("company-archers-hold", 1060, "6d9b01ed98dbe9d8"),
+        ("company-mixed", 1843, "92b1483e332a3746"),
+        ("company-archers-hold", 1831, "939e97283a4a2793"),
     ] {
         let file = ScenarioFile::find(Path::new(folder), name).expect("its file loads");
         let (took, end) = end_of(&file.expand(SEED), tuning.clone());
@@ -132,6 +142,6 @@ fn a_fight_the_system_maths_would_change_ends_in_the_same_state() {
     assert_eq!(
         (steps, format!("{hash:016x}")),
         // Rebaked with the table above at M7 close, same reasons.
-        (1010, "a09864ed1f51881e".to_string())
+        (1036, "0b5812cb06e71992".to_string())
     );
 }

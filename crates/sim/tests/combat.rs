@@ -1642,16 +1642,30 @@ fn walking_backwards_is_half_speed_and_sideways_is_not() {
         w.fighters[0].pos
     };
     // Facing +x for a second at warrior pace 4.0 (was 3.0): forward
-    // 4 m, back 2 m, sideways 4 m, and the back diagonal keeps its
-    // sideways part whole (smooth between).
+    // 4 m, back 2 m, sideways 4 m. The back diagonal is slower
+    // overall but stays on its line: scaling only the backward part
+    // bent it sideways, so pressing straight up drifted up-left
+    // whenever the facing was diagonal (Mitchell, Jan 2).
     assert!((moved(Vec2::X).x - 4.0).abs() < 0.01);
     assert!((moved(Vec2::NEG_X).x + 2.0).abs() < 0.01);
     assert!((moved(Vec2::Y).y - 4.0).abs() < 0.01);
     let diagonal = moved(vec2(-1.0, 1.0).normalize());
     assert!(
-        (diagonal.x + 2.0 / std::f32::consts::SQRT_2).abs() < 0.01
-            && (diagonal.y - 4.0 / std::f32::consts::SQRT_2).abs() < 0.01,
-        "back diagonal {diagonal:?}"
+        (diagonal.x + diagonal.y).abs() < 0.01 && diagonal.length() < 4.0,
+        "back diagonal stays on its line, slower: {diagonal:?}"
+    );
+    // Straight up while facing down-left: up, not up-left.
+    let mut w = breath_duel(10.0);
+    let walk = Command {
+        mv: Vec2::Y,
+        face: vec2(-1.0, -1.0),
+        ..IDLE
+    };
+    play(&mut w, 60, |_| (walk, IDLE));
+    assert!(
+        w.fighters[0].pos.x.abs() < 0.01 && w.fighters[0].pos.y > 2.0,
+        "straight up went {:?}",
+        w.fighters[0].pos
     );
     // With the guard up too: guard pace backwards is half of guard
     // pace (1.5 scaled by warrior pace 4.0 over the 3.0 baseline is
@@ -1699,6 +1713,53 @@ fn no_breath_comes_back_while_moving_fast() {
     let (stamina, guard) = (w.fighters[0].stamina, w.fighters[0].guard);
     play(&mut w, 60, |_| (IDLE, IDLE));
     assert!(w.fighters[0].stamina > stamina && w.fighters[0].guard > guard);
+}
+
+#[test]
+fn kiting_with_a_bow_spends_breath_and_winds_down() {
+    // Mitchell, Jan 2: kiting helps a little, it is not forever.
+    // A bow carrier backing away facing the enemy pays stamina for
+    // the retreat and gets none back while doing it, so the arc and
+    // dodge budget runs down; winded, the retreat itself slows and
+    // a pursuer closes. Melee backing off to breathe is untouched.
+    let back = Command {
+        mv: Vec2::NEG_X,
+        face: Vec2::X,
+        ..IDLE
+    };
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Archer, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(30.0, 0.0)),
+    ]);
+    let fresh = w.fighters[0].stamina;
+    play(&mut w, 60, |_| (back, IDLE));
+    assert!(
+        w.fighters[0].stamina < fresh - 4.0,
+        "a second of kiting cost no breath: {} of {fresh}",
+        w.fighters[0].stamina
+    );
+    let fresh_distance = -w.fighters[0].pos.x;
+    assert!(fresh_distance > 0.5, "kiting still buys ground");
+
+    // Winded: same retreat, about half the ground.
+    let mut w = verb_world(&[
+        (Side::Blue, TroopKind::Archer, Vec2::ZERO),
+        (Side::Red, TroopKind::Warrior, vec2(30.0, 0.0)),
+    ]);
+    w.fighters[0].stamina = 0.0;
+    play(&mut w, 60, |_| (back, IDLE));
+    assert!(
+        -w.fighters[0].pos.x < fresh_distance * 0.65,
+        "winded retreat {} vs fresh {fresh_distance}",
+        -w.fighters[0].pos.x
+    );
+    assert_eq!(w.fighters[0].stamina, 0.0, "no breath back while kiting");
+
+    // A warrior backing off still breathes: the melee loop stands.
+    let mut w = breath_duel(30.0);
+    w.fighters[0].stamina = 50.0;
+    play(&mut w, 60, |_| (back, IDLE));
+    assert!(w.fighters[0].stamina > 50.0, "melee breath loop broke");
 }
 
 // ---- M6 part 3: player verbs -------------------------------------------

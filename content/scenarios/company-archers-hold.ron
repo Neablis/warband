@@ -10,7 +10,7 @@
     groups: [
         (id: "blue-shields", side: Blue, count: 4, class: Shield, levels: [5], order: Some(Hold), at: (-3.8, 0.0), shape: Line(ranks: 1, spacing: 1.2)),
         (id: "blue-archers", side: Blue, count: 12, class: Archer, levels: [3], order: Some(Hold), at: (-8.2, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
-        (id: "red-charge", side: Red, count: 20, class: Warrior, levels: [1], order: Some(Advance), at: (9.0, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
+        (id: "red-charge", side: Red, count: 20, class: Warrior, levels: [1], order: Some(Advance), at: (8.5, 0.0), shape: Line(ranks: 2, spacing: 1.2)),
     ],
     player: Some((group: "blue-archers", slot: 0)),
 )

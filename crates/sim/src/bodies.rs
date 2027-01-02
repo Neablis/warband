@@ -12,6 +12,7 @@ use crate::fighter::{AttackKind, Fighter, FighterId, Stance};
 use crate::maths;
 use crate::pathing;
 use crate::terrain::Terrain;
+use crate::troops::troop;
 use crate::tuning::Tuning;
 use crate::world::STEPS_PER_SECOND;
 
@@ -92,12 +93,36 @@ pub(crate) fn move_fighters(
         };
         let mut velocity = velocity;
         // Walking backwards is slower: the backward component is
-        // scaled, sideways untouched. A dodge keeps its speed; to
-        // get away at full pace you turn your back.
+        // scaled, sideways untouched, which sets the speed. But
+        // that bent the step off its line (straight up drifted
+        // up-left under a diagonal facing), so the step keeps that
+        // speed and walks the direction asked for. A dodge keeps
+        // its speed; to get away at full pace you turn your back.
         if !matches!(f.stance, Stance::Dodging { .. }) {
             let forward = velocity.dot(f.facing);
             if forward < 0.0 {
-                velocity -= f.facing * forward * (1.0 - tuning.backward_speed_share);
+                let bent = velocity - f.facing * forward * (1.0 - tuning.backward_speed_share);
+                velocity = mv.normalize_or_zero() * bent.length();
+                // Kiting with a bow spends breath (Mitchell, Jan 2):
+                // backing away facing the enemy drains stamina in
+                // proportion to the backward share, and none comes
+                // back while it lasts. Winded, the retreat itself
+                // halves, so a pursuer closes instead of chasing
+                // forever. Melee backing off to breathe pays nothing.
+                // Priced off the existing archery row (two thirds
+                // of an arc per second) rather than a new tuning
+                // field: the M9 stats stack is rewriting the tuning
+                // schema, and this stays out of its way.
+                if troop(f.troop).has_bow && tuning.archery.arc_stamina > 0.0 {
+                    let backward_share = (-mv.dot(f.facing)).clamp(0.0, 1.0);
+                    if f.stamina <= 0.0 {
+                        velocity *= 0.5;
+                    }
+                    f.stamina = (f.stamina
+                        - tuning.archery.arc_stamina * (2.0 / 3.0) * backward_share * seconds)
+                        .max(0.0);
+                    f.since_stamina_use = 0;
+                }
             }
         }
         let engagement = tuning.engagement;
