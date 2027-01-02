@@ -742,3 +742,12 @@ company_lessons was not re-checked. M9 milestone file is on part 0, not read.
 Also: one squad name on both sides is not refused (part 4); scenario race keys are not checked
 against growth.ron. Majors in these files are fixed, or moved to part 8's row (friend effects and
 live numbers on arrows, dashes and lane shoves).
+
+## Mitchell on balance (2027-01-02), in his words
+
+- "I anticipate it's going to be really hard to keep everything balanced with out the correct tools and a
+  strong foundation for how to approach balancing, as we go through this, I want you to challenge me to be
+  thinking through strong primitives, especially as we add skills and equipment."
+
+So: when a skill, a number or a piece of gear is proposed, say what primitive it is, what it is priced at,
+what counters it, which breakpoints it crosses (hits to kill), and how it will be measured.
